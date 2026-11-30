@@ -1,17 +1,22 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,6 +33,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -35,8 +41,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaixu.desktop.presentation.theme.DesktopChromeColors
+import com.kaixu.desktop.presentation.theme.KaiXuThemeStore
+import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 
-/** 统一日历工作台的浅色视觉规范，保持与首页同源的毛玻璃、圆角与克制配色。 */
+/** 统一日历工作台视觉规范：联动全局动态高对比配色方案，保持纯净冷白画廊质感与克制谐波色系。 */
 internal object CalendarWorkspaceStyle {
     val WindowBg = DesktopChromeColors.Color0
     val PanelBg = DesktopChromeColors.ContentBackground
@@ -50,54 +58,78 @@ internal object CalendarWorkspaceStyle {
     val HourHeight = 64.dp
     val TimeAxisWidth = 54.dp
 
-    val Text = Color(0xFF1A202C)
-    val Muted = Color(0xFF666F7C)
-    val AxisText = Color(0xFF9CA3AF)
+    val Text: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.ink
+    val Muted: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.muted
+    val AxisText: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.subtle
 
-    val CardSurface = Color(0xFFF8F9FB)
+    val CardSurface = Color(0xFFF8F9FC)
     val CardGlassTop = Color(0xFFFAFBFD)
-    val CardGlassBottom = Color(0xFFF6F7F9)
-    val CardBorderTop = Color(0xFFE7E9EF)
-    val CardBorderBottom = Color(0xFFD9DDE6)
-    val CardInnerRefraction = Color(0xFFDCE0E8).copy(alpha = .22f)
-    val CardShadow = Color(0xFF1E293B)
+    val CardGlassBottom = Color(0xFFF5F7FB)
+    val CardBorderTop = Color(0xFFE6E9F0)
+    val CardBorderBottom = Color(0xFFD8DCE6)
+    val CardInnerRefraction = Color(0xFFDCE0EA).copy(alpha = .22f)
+    val CardShadow = Color(0xFF0F172A)
 
-    val PillTrackBg = Color(0xFFF1F3F6)
-    val GridLine = Color(0xFFEEF0F4)
-    val SubtleDivider = Color(0xFFEBEFF4)
-    val HoverSlotBg = Color(0xFFEFF4F4)
+    val PillTrackBg = Color(0xFFF1F3F8)
+    val GridLine = Color(0xFFEDF0F5)
+    val SubtleDivider = Color(0xFFEAEFF5)
 
-    /** 固定事件：松石墨青 */
-    val FixedEventAccent = Color(0xFF28555C)
-    val FixedEventTint = Color(0xFFF2F6F6)
+    val PrimaryAccent: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.primary
+    val PrimaryDeep: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.primaryDeep
+    val PrimarySoft: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.primarySoft
+    val PrimaryBorder: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.primaryBorder
 
-    /** 共享事件：冷靛灰蓝 */
-    val SharedEventAccent = Color(0xFF3B5B8C)
-    val SharedEventTint = Color(0xFFF2F5FA)
+    val HoverSlotBg: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.primarySoft
 
-    /** 个人工作时段（仅我）：青苔绿 */
-    val WorkSessionAccent = Color(0xFF3D6B58)
-    val WorkSessionTint = Color(0xFFF2F7F4)
+    /** 固定事件：跟随当前配色固定事件谐波色 */
+    val FixedEventAccent: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.fixedAccent
+    val FixedEventTint: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.fixedTint
 
-    /** 进行中 / 此刻线 / 逾期截止：朱砂 */
-    val HighlightOngoing = Color(0xFFC44B32)
-    val HighlightOngoingTint = Color(0xFFFCF3F1)
+    /** 共享事件：跟随当前配色共享谐波色 */
+    val SharedEventAccent: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.sharedAccent
+    val SharedEventTint: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.sharedTint
+
+    /** 个人工作时段（仅我）：跟随当前配色个人时段谐波色 */
+    val WorkSessionAccent: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.sessionAccent
+    val WorkSessionTint: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.sessionTint
+
+    /** 进行中 / 此刻线 / 逾期截止：高对比实时信号色 */
+    val HighlightOngoing: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.liveAccent
+    val HighlightOngoingTint: Color
+        @Composable @ReadOnlyComposable get() = currentKaiXuPalette.liveTint
 
     /** 待办任务截止常规色 */
-    val DeadlineTint = Color(0xFFF5F6F8)
+    val DeadlineTint = Color(0xFFF4F6FA)
 
-    val HeaderTitleStyle = TextStyle(
-        fontSize = 20.sp,
-        fontWeight = FontWeight.Bold,
-        fontFeatureSettings = "tnum",
-        color = Text,
-    )
-    val HeaderSubStyle = TextStyle(
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Medium,
-        fontFeatureSettings = "tnum",
-        color = Muted,
-    )
+    val HeaderTitleStyle: TextStyle
+        get() = TextStyle(
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            fontFeatureSettings = "tnum",
+            color = KaiXuThemeStore.currentPalette.ink,
+        )
+    val HeaderSubStyle: TextStyle
+        get() = TextStyle(
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            fontFeatureSettings = "tnum",
+            color = KaiXuThemeStore.currentPalette.muted,
+        )
     val PillTextStyle = TextStyle(
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium,
@@ -108,23 +140,174 @@ internal object CalendarWorkspaceStyle {
         fontWeight = FontWeight.Medium,
         fontFeatureSettings = "tnum",
     )
-    val TimeAxisStyle = TextStyle(
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Medium,
-        fontFeatureSettings = "tnum",
-        color = AxisText,
+    val TimeAxisStyle: TextStyle
+        get() = TextStyle(
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            fontFeatureSettings = "tnum",
+            color = KaiXuThemeStore.currentPalette.subtle,
+        )
+    val CardTitleStyle: TextStyle
+        get() = TextStyle(
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = KaiXuThemeStore.currentPalette.ink,
+        )
+    val CardMetaStyle: TextStyle
+        get() = TextStyle(
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            fontFeatureSettings = "tnum",
+            color = KaiXuThemeStore.currentPalette.muted,
+        )
+}
+
+/**
+ * 实体白滑块弹簧分段胶囊开关：
+ * 选中切换时白色高光胶囊在轨道内平滑弹性滑行，兼具清晰对比与物理阻尼手感。
+ */
+@Composable
+internal fun <T> CalendarSlidingSegmentedPill(
+    options: List<Triple<T, String, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = 30.dp,
+    fixedTabWidth: Dp? = null,
+    textStyle: TextStyle = CalendarWorkspaceStyle.PillTextStyle,
+) {
+    val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    val animatedIndex by animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = spring(dampingRatio = .80f, stiffness = 380f),
+        label = "sliding-seg-idx",
     )
-    val CardTitleStyle = TextStyle(
-        fontSize = 12.5.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = Text,
-    )
-    val CardMetaStyle = TextStyle(
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Medium,
-        fontFeatureSettings = "tnum",
-        color = Muted,
-    )
+    val pad = 3.dp
+    val palette = currentKaiXuPalette
+
+    if (fixedTabWidth != null) {
+        val totalWidth = fixedTabWidth * options.size + pad * 2
+        Box(
+            modifier = modifier
+                .width(totalWidth)
+                .height(height)
+                .clip(RoundedCornerShape(999.dp))
+                .background(CalendarWorkspaceStyle.PillTrackBg)
+                .border(1.dp, CalendarWorkspaceStyle.CardBorderTop, RoundedCornerShape(999.dp))
+                .padding(pad),
+        ) {
+            // 弹簧滑行的实体白色胶囊指示块
+            Box(
+                modifier = Modifier
+                    .offset(x = fixedTabWidth * animatedIndex)
+                    .width(fixedTabWidth)
+                    .fillMaxHeight()
+                    .shadow(
+                        elevation = 2.dp,
+                        shape = RoundedCornerShape(999.dp),
+                        clip = false,
+                        ambientColor = CalendarWorkspaceStyle.CardShadow.copy(alpha = .06f),
+                        spotColor = CalendarWorkspaceStyle.CardShadow.copy(alpha = .12f),
+                    )
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White)
+                    .border(.8.dp, CalendarWorkspaceStyle.CardBorderBottom, RoundedCornerShape(999.dp)),
+            )
+
+            Row(Modifier.fillMaxSize()) {
+                for ((value, label, tag) in options) {
+                    val isSelected = value == selected
+                    val fg by animateColorAsState(
+                        targetValue = if (isSelected) palette.ink else palette.muted,
+                        animationSpec = tween(150),
+                        label = "seg-fg-$tag",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(fixedTabWidth)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Tab,
+                                onClick = { onSelect(value) },
+                            )
+                            .testTag(tag),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = textStyle,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = fg,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        BoxWithConstraints(
+            modifier = modifier
+                .height(height)
+                .clip(RoundedCornerShape(999.dp))
+                .background(CalendarWorkspaceStyle.PillTrackBg)
+                .border(1.dp, CalendarWorkspaceStyle.CardBorderTop, RoundedCornerShape(999.dp))
+                .padding(pad),
+        ) {
+            val tabWidth = (maxWidth / options.size.coerceAtLeast(1)).coerceAtLeast(24.dp)
+            Box(
+                modifier = Modifier
+                    .offset(x = tabWidth * animatedIndex)
+                    .width(tabWidth)
+                    .fillMaxHeight()
+                    .shadow(
+                        elevation = 2.dp,
+                        shape = RoundedCornerShape(999.dp),
+                        clip = false,
+                        ambientColor = CalendarWorkspaceStyle.CardShadow.copy(alpha = .06f),
+                        spotColor = CalendarWorkspaceStyle.CardShadow.copy(alpha = .12f),
+                    )
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White)
+                    .border(.8.dp, CalendarWorkspaceStyle.CardBorderBottom, RoundedCornerShape(999.dp)),
+            )
+
+            Row(Modifier.fillMaxSize()) {
+                for ((value, label, tag) in options) {
+                    val isSelected = value == selected
+                    val fg by animateColorAsState(
+                        targetValue = if (isSelected) palette.ink else palette.muted,
+                        animationSpec = tween(150),
+                        label = "seg-flex-fg-$tag",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Tab,
+                                onClick = { onSelect(value) },
+                            )
+                            .testTag(tag),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = textStyle,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = fg,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -166,8 +349,8 @@ internal fun DrawScope.drawFrostedCardSurface(
     drawRect(
         brush = Brush.linearGradient(
             colorStops = arrayOf(
-                0f to Color.White.copy(alpha = .32f),
-                .36f to Color.White.copy(alpha = .08f),
+                0f to Color.White.copy(alpha = .36f),
+                .36f to Color.White.copy(alpha = .09f),
                 .75f to Color.White.copy(alpha = 0f),
             ),
             start = Offset.Zero,
@@ -178,8 +361,8 @@ internal fun DrawScope.drawFrostedCardSurface(
     val innerRadius = (cornerRadiusPx - bevelInset).coerceAtLeast(0f)
     drawRoundRect(
         brush = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = .94f),
-            .45f to Color.White.copy(alpha = .38f),
+            0f to Color.White.copy(alpha = .95f),
+            .45f to Color.White.copy(alpha = .40f),
             1f to CalendarWorkspaceStyle.CardInnerRefraction,
         ),
         topLeft = Offset(bevelInset, bevelInset),
@@ -374,7 +557,6 @@ internal fun CalendarExternalArrowGlyph(color: Color, modifier: Modifier = Modif
     }
 }
 
-/** 效仿首页「回到此刻」的回环箭头微标，用于顶栏条件显现的「回到今天」。 */
 @Composable
 internal fun CalendarReturnTodayGlyph(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
@@ -421,34 +603,5 @@ internal fun CalendarDownChevronGlyph(color: Color, modifier: Modifier = Modifie
             lineTo(9.6f * u, 4.4f * u)
         }
         drawPath(path, color, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-}
-
-@Composable
-internal fun CalendarIconPillButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    size: Dp = 28.dp,
-    background: Color = Color.White,
-    borderColor: Color = CalendarWorkspaceStyle.CardBorderTop,
-    content: @Composable () -> Unit,
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(background)
-            .border(1.dp, borderColor, RoundedCornerShape(999.dp))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .let { base ->
-                if (size > 0.dp) base else base
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
     }
 }

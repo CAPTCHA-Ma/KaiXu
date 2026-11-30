@@ -25,6 +25,8 @@ import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.datasource.local.entity.newLocalId
 import com.kaixu.desktop.app.DesktopApp
+import com.kaixu.desktop.presentation.theme.KaiXuPaletteId
+import com.kaixu.desktop.presentation.theme.KaiXuThemeStore
 import com.kaixu.desktop.preview.seedDesktopCalendarShowcase
 import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.WorkSession
@@ -40,6 +42,7 @@ import org.jetbrains.skia.Image
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
@@ -52,8 +55,14 @@ class LocalScheduleScreenTest {
     private val sources = LocalDataSources(database)
     private val zone = ZoneId.of("Asia/Shanghai")
 
+    @Before
+    fun setUp() {
+        KaiXuThemeStore.resetForTesting(suppressPersistence = true)
+    }
+
     @After
     fun close() {
+        KaiXuThemeStore.resetForTesting(suppressPersistence = false)
         compose.runOnUiThread {
             visible.value = false
             owner.lifecycle.currentState = Lifecycle.State.DESTROYED
@@ -338,6 +347,45 @@ class LocalScheduleScreenTest {
         awaitTagGone("schedule-side-drawer")
         compose.waitForIdle()
         screenshot("v2-05-stream-view")
+    }
+
+    @Test
+    fun settingsPaletteStudioSwitchesGlobalThemeAndCapturesComparisonScreenshots() {
+        runBlocking { seedDesktopCalendarShowcase(sources, System.currentTimeMillis()) }
+        startApp(fixedDesktopSize = true)
+        awaitTag("home-screen")
+        compose.waitForIdle()
+        screenshot("palette-06-home-klein-cobalt")
+
+        // 进入日程工作台，再打开设置页验证返回文案与 5 套高对比配色卡片
+        clickTag("nav-schedule")
+        awaitTag("schedule-drawer-task-list")
+        clickTag("titlebar-settings")
+        awaitTag("settings-screen")
+        compose.onNodeWithTag("settings-live-preview").assertExists()
+        for (id in KaiXuPaletteId.entries) {
+            compose.onNodeWithTag("settings-palette-${id.name}").assertExists()
+        }
+        compose.waitForIdle()
+        screenshot("palette-00-settings-studio")
+
+        val captureOrder = listOf(
+            KaiXuPaletteId.KLEIN_COBALT to "palette-01-klein-cobalt",
+            KaiXuPaletteId.OBSIDIAN_VERMILION to "palette-02-obsidian-vermilion",
+            KaiXuPaletteId.ULTRAVIOLET_STUDIO to "palette-03-ultraviolet-studio",
+            KaiXuPaletteId.CRIMSON_EDITORIAL to "palette-04-crimson-editorial",
+            KaiXuPaletteId.SAPPHIRE_AMBER to "palette-05-sapphire-amber",
+        )
+        for ((paletteId, shotName) in captureOrder) {
+            clickTag("settings-palette-${paletteId.name}", scroll = true)
+            assertEquals(paletteId, KaiXuThemeStore.selectedId)
+            clickTag("settings-back-btn")
+            awaitTag("schedule-drawer-task-list")
+            compose.waitForIdle()
+            screenshot(shotName)
+            clickTag("titlebar-settings")
+            awaitTag("settings-screen")
+        }
     }
 }
 

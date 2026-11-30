@@ -1,18 +1,27 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,10 +34,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -47,9 +58,9 @@ import kotlinx.coroutines.launch
 
 /**
  * 统一日历工作台顶栏：
- * - 第一行左侧三段固定锚位（主日期 / 副日期或星期 / 条件显现的「回到今天」），切换日期与日周时不产生横向抖动；
- * - 第一行右侧为双轴胶囊（[按日|按周] × [日历|平铺]）、新建胶囊与任务抽屉开关；
- * - 第二行左侧为支持鼠标滚轮横向滚动及边缘渐隐遮罩的工作区胶囊栏，右侧为克制几何微图例。
+ * - 第一行左侧三段固定锚位（主日期 / 副信息 / 非今日时浮现的「回到今天」），内部文字带微滚过渡且左边界纹丝不动；
+ * - 第一行右侧为实体滑块双轴胶囊（[按日|按周] × [日历|平铺]）、高对比光泽新建按钮与抽屉开关；
+ * - 第二行左侧为支持鼠标滚轮横向滑动及边缘渐隐遮罩的工作区胶囊栏，右侧为克制几何微图例。
  */
 @Composable
 internal fun CalendarHeaderBar(
@@ -87,6 +98,7 @@ internal fun CalendarHeaderBar(
             val primarySlotWidth = if (compactHeader) 104.dp else 118.dp
             val subSlotWidth = if (compactHeader) 78.dp else 88.dp
             val slotGap = if (compactHeader) 8.dp else 12.dp
+            val segTabWidth = if (compactHeader) 40.dp else 44.dp
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -103,15 +115,25 @@ internal fun CalendarHeaderBar(
                             .testTag("schedule-header-primary-date"),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        Text(
-                            text = primaryDateLabel,
-                            style = if (compactHeader) {
-                                CalendarWorkspaceStyle.HeaderTitleStyle.copy(fontSize = 18.sp)
-                            } else {
-                                CalendarWorkspaceStyle.HeaderTitleStyle
+                        AnimatedContent(
+                            targetState = primaryDateLabel,
+                            transitionSpec = {
+                                (fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 3 })
+                                    .togetherWith(fadeOut(tween(120)) + slideOutVertically(tween(140)) { -it / 3 })
                             },
-                            maxLines = 1,
-                        )
+                            label = "header-primary-date-roll",
+                        ) { label ->
+                            Text(
+                                text = label,
+                                style = if (compactHeader) {
+                                    CalendarWorkspaceStyle.HeaderTitleStyle.copy(fontSize = 18.sp)
+                                } else {
+                                    CalendarWorkspaceStyle.HeaderTitleStyle
+                                },
+                                color = CalendarWorkspaceStyle.Text,
+                                maxLines = 1,
+                            )
+                        }
                     }
 
                     Spacer(Modifier.width(slotGap))
@@ -122,22 +144,31 @@ internal fun CalendarHeaderBar(
                             .testTag("schedule-header-sub-date"),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        if (subDateLabel.isNotEmpty()) {
-                            Text(
-                                text = subDateLabel,
-                                style = if (compactHeader) {
-                                    CalendarWorkspaceStyle.HeaderSubStyle.copy(fontSize = 12.sp)
-                                } else {
-                                    CalendarWorkspaceStyle.HeaderSubStyle
-                                },
-                                maxLines = 1,
-                            )
+                        AnimatedContent(
+                            targetState = subDateLabel,
+                            transitionSpec = {
+                                (fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 3 })
+                                    .togetherWith(fadeOut(tween(120)) + slideOutVertically(tween(140)) { -it / 3 })
+                            },
+                            label = "header-sub-date-roll",
+                        ) { subLabel ->
+                            if (subLabel.isNotEmpty()) {
+                                Text(
+                                    text = subLabel,
+                                    style = if (compactHeader) {
+                                        CalendarWorkspaceStyle.HeaderSubStyle.copy(fontSize = 12.sp)
+                                    } else {
+                                        CalendarWorkspaceStyle.HeaderSubStyle
+                                    },
+                                    color = CalendarWorkspaceStyle.Muted,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
 
                     Spacer(Modifier.width(slotGap))
 
-                    // 效仿首页「回到此刻」：仅当切换至非今日（或非本周）时柔滑浮现
                     AnimatedVisibility(
                         visible = !isCurrentAnchor,
                         enter = fadeIn(tween(180)) + expandHorizontally(tween(200), expandFrom = Alignment.Start),
@@ -150,27 +181,29 @@ internal fun CalendarHeaderBar(
                     }
                 }
 
-                // 右侧：双轴胶囊 + 新建 + 抽屉开关
+                // 右侧：弹簧滑块双轴胶囊 + 高对比光泽新建按钮 + 抽屉开关
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    SegmentedPillSwitch(
+                    CalendarSlidingSegmentedPill(
                         options = listOf(
                             Triple(CalendarScopeMode.DAY, "按日", "schedule-mode-day"),
                             Triple(CalendarScopeMode.WEEK, "按周", "schedule-mode-week"),
                         ),
                         selected = scopeMode,
                         onSelect = onScopeModeChange,
+                        fixedTabWidth = segTabWidth,
                     )
 
-                    SegmentedPillSwitch(
+                    CalendarSlidingSegmentedPill(
                         options = listOf(
                             Triple(CalendarPresentationMode.CALENDAR, "日历", "schedule-view-calendar"),
                             Triple(CalendarPresentationMode.STREAM, "平铺", "schedule-view-stream"),
                         ),
                         selected = presentationMode,
                         onSelect = onPresentationModeChange,
+                        fixedTabWidth = segTabWidth,
                     )
 
                     CreateActionPill(
@@ -217,14 +250,36 @@ private fun ReturnTodayCapsule(
     compact: Boolean,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = when {
+            pressed -> .96f
+            hovered -> 1.025f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = .75f, stiffness = 420f),
+        label = "return-today-scale",
+    )
+    val bg by animateColorAsState(
+        targetValue = if (hovered) CalendarWorkspaceStyle.PrimarySoft else Color.White,
+        animationSpec = tween(140),
+        label = "return-today-bg",
+    )
     Row(
         modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .height(28.dp)
             .clip(RoundedCornerShape(999.dp))
-            .background(Color.White)
-            .border(1.dp, CalendarWorkspaceStyle.FixedEventAccent.copy(alpha = .28f), RoundedCornerShape(999.dp))
+            .background(bg)
+            .border(1.dp, CalendarWorkspaceStyle.PrimaryBorder, RoundedCornerShape(999.dp))
+            .hoverable(interaction)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
@@ -236,23 +291,18 @@ private fun ReturnTodayCapsule(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         CalendarReturnTodayGlyph(
-            color = CalendarWorkspaceStyle.FixedEventAccent,
+            color = CalendarWorkspaceStyle.PrimaryAccent,
             modifier = Modifier.size(12.dp),
         )
         Text(
             text = if (compact) "今天" else "回到今天",
-            style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
-            color = CalendarWorkspaceStyle.FixedEventAccent,
+            style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+            color = CalendarWorkspaceStyle.PrimaryAccent,
             maxLines = 1,
         )
     }
 }
 
-/**
- * 工作区横向胶囊筛选栏：
- * - 超出可用宽度时在左右边缘施加与白板融合的柔光渐隐遮罩；
- * - 鼠标悬停其上滚动纵/横滚轮时平滑横向移动，无需按 Shift 键。
- */
 @Composable
 private fun WorkspaceWheelFilterStrip(
     workspaces: List<CalendarWorkspaceChipModel>,
@@ -352,76 +402,45 @@ private fun WorkspaceWheelFilterStrip(
 }
 
 @Composable
-private fun <T> SegmentedPillSwitch(
-    options: List<Triple<T, String, String>>,
-    selected: T,
-    onSelect: (T) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .height(30.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(CalendarWorkspaceStyle.PillTrackBg)
-            .border(1.dp, CalendarWorkspaceStyle.CardBorderTop, RoundedCornerShape(999.dp))
-            .padding(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        for ((value, label, tag) in options) {
-            val isSelected = value == selected
-            val bg by animateColorAsState(
-                targetValue = if (isSelected) Color.White else Color.Transparent,
-                animationSpec = tween(160),
-                label = "seg-bg-$tag",
-            )
-            val fg by animateColorAsState(
-                targetValue = if (isSelected) CalendarWorkspaceStyle.Text else CalendarWorkspaceStyle.Muted,
-                animationSpec = tween(160),
-                label = "seg-fg-$tag",
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(bg)
-                    .then(
-                        if (isSelected) Modifier.border(.8.dp, CalendarWorkspaceStyle.CardBorderBottom, RoundedCornerShape(999.dp))
-                        else Modifier,
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Tab,
-                        onClick = { onSelect(value) },
-                    )
-                    .padding(horizontal = 8.dp)
-                    .testTag(tag),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    style = CalendarWorkspaceStyle.PillTextStyle,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = fg,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun CreateActionPill(
     compact: Boolean,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = when {
+            pressed -> .96f
+            hovered -> 1.028f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = .75f, stiffness = 420f),
+        label = "create-pill-scale",
+    )
+    val primary = CalendarWorkspaceStyle.PrimaryAccent
+    val primaryDeep = CalendarWorkspaceStyle.PrimaryDeep
+    val shape = RoundedCornerShape(999.dp)
+
     Row(
         modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .height(30.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(CalendarWorkspaceStyle.FixedEventAccent)
+            .shadow(
+                elevation = if (hovered) 5.dp else 2.5.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = primary.copy(alpha = .16f),
+                spotColor = primary.copy(alpha = .28f),
+            )
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(primary, primaryDeep)))
+            .hoverable(interaction)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
@@ -449,29 +468,51 @@ private fun DrawerTogglePill(
     count: Int,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = when {
+            pressed -> .96f
+            hovered -> 1.02f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = .78f, stiffness = 400f),
+        label = "drawer-pill-scale",
+    )
     val bg by animateColorAsState(
-        targetValue = if (open) Color.White else CalendarWorkspaceStyle.PillTrackBg,
-        animationSpec = tween(160),
+        targetValue = when {
+            open && hovered -> CalendarWorkspaceStyle.PrimarySoft
+            open -> Color.White
+            hovered -> Color.White
+            else -> CalendarWorkspaceStyle.PillTrackBg
+        },
+        animationSpec = tween(150),
         label = "drawer-toggle-bg",
     )
     val border by animateColorAsState(
-        targetValue = if (open) CalendarWorkspaceStyle.FixedEventAccent.copy(alpha = .34f) else CalendarWorkspaceStyle.CardBorderTop,
-        animationSpec = tween(160),
+        targetValue = if (open) CalendarWorkspaceStyle.PrimaryBorder else CalendarWorkspaceStyle.CardBorderTop,
+        animationSpec = tween(150),
         label = "drawer-toggle-border",
     )
     val fg by animateColorAsState(
-        targetValue = if (open) CalendarWorkspaceStyle.FixedEventAccent else CalendarWorkspaceStyle.Muted,
-        animationSpec = tween(160),
+        targetValue = if (open) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.Muted,
+        animationSpec = tween(150),
         label = "drawer-toggle-fg",
     )
     Row(
         modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .height(30.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
             .border(1.dp, border, RoundedCornerShape(999.dp))
+            .hoverable(interaction)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
@@ -496,7 +537,7 @@ private fun DrawerTogglePill(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (open) CalendarWorkspaceStyle.FixedEventTint else Color.White)
+                    .background(if (open) CalendarWorkspaceStyle.PrimarySoft else Color.White)
                     .padding(horizontal = 5.dp, vertical = 1.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -524,29 +565,58 @@ private fun WorkspaceFilterPill(
     tag: String,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = when {
+            pressed -> .97f
+            hovered -> 1.02f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = .78f, stiffness = 400f),
+        label = "ws-pill-scale-$tag",
+    )
     val bg by animateColorAsState(
-        targetValue = if (selected) CalendarWorkspaceStyle.FixedEventAccent else CalendarWorkspaceStyle.CardSurface,
-        animationSpec = tween(160),
+        targetValue = when {
+            selected -> CalendarWorkspaceStyle.PrimaryAccent
+            hovered -> CalendarWorkspaceStyle.PrimarySoft
+            else -> CalendarWorkspaceStyle.CardSurface
+        },
+        animationSpec = tween(150),
         label = "ws-bg-$tag",
     )
     val border by animateColorAsState(
-        targetValue = if (selected) CalendarWorkspaceStyle.FixedEventAccent else CalendarWorkspaceStyle.CardBorderTop,
-        animationSpec = tween(160),
+        targetValue = when {
+            selected -> CalendarWorkspaceStyle.PrimaryAccent
+            hovered -> CalendarWorkspaceStyle.PrimaryBorder
+            else -> CalendarWorkspaceStyle.CardBorderTop
+        },
+        animationSpec = tween(150),
         label = "ws-border-$tag",
     )
     val fg by animateColorAsState(
-        targetValue = if (selected) Color.White else CalendarWorkspaceStyle.Muted,
-        animationSpec = tween(160),
+        targetValue = when {
+            selected -> Color.White
+            hovered -> CalendarWorkspaceStyle.PrimaryAccent
+            else -> CalendarWorkspaceStyle.Muted
+        },
+        animationSpec = tween(150),
         label = "ws-fg-$tag",
     )
     Box(
         modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .height(26.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
             .border(1.dp, border, RoundedCornerShape(999.dp))
+            .hoverable(interaction)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
                 role = Role.Tab,
                 onClick = onClick,

@@ -1,15 +1,24 @@
 package com.kaixu.desktop.presentation.components
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -18,12 +27,14 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.kaixu.desktop.presentation.navigation.DesktopDestination
 import com.kaixu.desktop.presentation.theme.DesktopChromeColors as Colors
+import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 
-/** 窄版主导航，背景与标题栏连续，页面跳转由外部导航负责。 */
+/** 窄版主导航，背景与标题栏连续，激活态融合当前全局主品牌色。 */
 @Composable
 fun DesktopSidebar(
     activeSection: DesktopDestination.Section?,
@@ -33,6 +44,7 @@ fun DesktopSidebar(
     onPreview: (source: String, destination: DesktopDestination?) -> Unit = { _, _ -> },
     showWorkspaces: Boolean = true,
 ) {
+    val palette = currentKaiXuPalette
     val sections = buildList {
         add(DesktopDestination.Tasks)
         if (showSchedule) add(DesktopDestination.Schedule)
@@ -46,15 +58,40 @@ fun DesktopSidebar(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         for (destination in sections) {
-            DesktopNavigationButton(
-                destination = destination,
-                tag = "nav-${destination.route}",
-                onNavigate = onNavigate,
-                modifier = Modifier.size(Colors.SidebarButtonSize),
-                selected = activeSection == destination,
-                onPreview = onPreview,
-            ) { foreground ->
-                SidebarIcon(destination, foreground)
+            val isSelected = activeSection == destination
+            val indicatorHeight by animateDpAsState(
+                targetValue = if (isSelected) 16.dp else 4.dp,
+                animationSpec = spring(dampingRatio = .76f, stiffness = 360f),
+                label = "sidebar-indicator-h-${destination.route}",
+            )
+            val indicatorAlpha by animateFloatAsState(
+                targetValue = if (isSelected) 1f else 0f,
+                animationSpec = spring(dampingRatio = .85f, stiffness = 360f),
+                label = "sidebar-indicator-a-${destination.route}",
+            )
+            Box(contentAlignment = Alignment.CenterStart) {
+                DesktopNavigationButton(
+                    destination = destination,
+                    tag = "nav-${destination.route}",
+                    onNavigate = onNavigate,
+                    modifier = Modifier.size(Colors.SidebarButtonSize),
+                    selected = isSelected,
+                    activeBackground = palette.primarySoft,
+                    selectedForeground = palette.primary,
+                    onPreview = onPreview,
+                ) { foreground ->
+                    SidebarIcon(destination, foreground)
+                }
+                if (indicatorAlpha > .01f) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(indicatorHeight)
+                            .graphicsLayer { alpha = indicatorAlpha }
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.primary),
+                    )
+                }
             }
         }
     }

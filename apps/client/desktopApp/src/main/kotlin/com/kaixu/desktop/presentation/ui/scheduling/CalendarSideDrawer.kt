@@ -22,6 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -40,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -57,13 +59,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.tasks.TaskWorkspaceFilter
 
 /**
  * 右侧可折叠工作抽屉：
- * - 常态（TASK_LIST）：简洁展示任务清单（未完成 / 已完成 + 组合筛选下拉菜单），移除重复关闭与底部输入栏；
- * - 交互态（EDITOR）：原地平滑切换为「新建 / 详情编辑」面板，保持左侧日历时间流全程可见。
+ * - 常态（TASK_LIST）：简洁展示任务清单（弹簧滑块切换「未完成 / 已完成」 + 组合筛选下拉菜单）；
+ * - 交互态（EDITOR）：原地平滑切换为「新建 / 详情编辑」面板，同步联动全局高对比主题色。
  */
 @Composable
 internal fun CalendarSideDrawer(
@@ -150,6 +153,13 @@ private fun TaskDrawerListContent(
     val listState = rememberLazyListState()
     var filterMenuOpen by remember { mutableStateOf(false) }
     val density = LocalDensity.current
+    val palette = currentKaiXuPalette
+    val inputStyle = TextStyle(
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.Medium,
+        color = palette.ink,
+        fontFeatureSettings = "tnum",
+    )
 
     Column(
         modifier = Modifier
@@ -158,7 +168,6 @@ private fun TaskDrawerListContent(
             .testTag("schedule-drawer-task-list"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 抽屉顶栏（仅保留标题计数与快捷新建，移除重复关闭叉号）
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -171,17 +180,19 @@ private fun TaskDrawerListContent(
                 Text(
                     text = "任务清单",
                     style = CalendarWorkspaceStyle.HeaderTitleStyle.copy(fontSize = 16.sp),
+                    color = CalendarWorkspaceStyle.Text,
                 )
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(CalendarWorkspaceStyle.PillTrackBg)
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                        .background(CalendarWorkspaceStyle.PrimarySoft)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
                         text = "${tasks.size}",
                         style = CalendarWorkspaceStyle.SmallPillTextStyle,
-                        color = CalendarWorkspaceStyle.Muted,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CalendarWorkspaceStyle.PrimaryAccent,
                     )
                 }
             }
@@ -191,7 +202,7 @@ private fun TaskDrawerListContent(
                 description = "新建任务",
                 onClick = onStartCreateTask,
             ) {
-                CalendarPlusGlyph(color = CalendarWorkspaceStyle.FixedEventAccent, modifier = Modifier.size(11.dp))
+                CalendarPlusGlyph(color = CalendarWorkspaceStyle.PrimaryAccent, modifier = Modifier.size(11.dp))
             }
         }
 
@@ -212,7 +223,7 @@ private fun TaskDrawerListContent(
                 if (keyword.isEmpty()) {
                     Text(
                         text = "搜索任务…",
-                        style = DrawerInputStyle,
+                        style = inputStyle,
                         color = CalendarWorkspaceStyle.AxisText,
                     )
                 }
@@ -220,8 +231,8 @@ private fun TaskDrawerListContent(
                     value = keyword,
                     onValueChange = onKeywordChange,
                     singleLine = true,
-                    textStyle = DrawerInputStyle,
-                    cursorBrush = SolidColor(CalendarWorkspaceStyle.FixedEventAccent),
+                    textStyle = inputStyle,
+                    cursorBrush = SolidColor(CalendarWorkspaceStyle.PrimaryAccent),
                     modifier = Modifier.fillMaxWidth().testTag("schedule-task-search"),
                 )
             }
@@ -242,83 +253,49 @@ private fun TaskDrawerListContent(
             }
         }
 
-        // 三段分类与筛选栏：[ 未完成 | 已完成 ] + [ 筛选 ▾ ] 下拉菜单
+        // 三段分类与筛选栏：实体滑块 [ 未完成 | 已完成 ] + [ 筛选 ▾ ] 下拉菜单
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // 主分类切换：未完成 / 已完成
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(30.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(CalendarWorkspaceStyle.PillTrackBg)
-                    .border(1.dp, CalendarWorkspaceStyle.CardBorderTop, RoundedCornerShape(999.dp))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                for ((itemBucket, label, tag) in listOf(
+            CalendarSlidingSegmentedPill(
+                options = listOf(
                     Triple(CalendarTaskBucket.INCOMPLETE, "未完成", "schedule-task-bucket-incomplete"),
                     Triple(CalendarTaskBucket.COMPLETED, "已完成", "schedule-task-bucket-completed"),
-                )) {
-                    val selected = bucket == itemBucket
-                    val bg by animateColorAsState(
-                        targetValue = if (selected) Color.White else Color.Transparent,
-                        animationSpec = tween(150),
-                        label = "bucket-bg-$tag",
-                    )
-                    val fg by animateColorAsState(
-                        targetValue = if (selected) CalendarWorkspaceStyle.Text else CalendarWorkspaceStyle.Muted,
-                        animationSpec = tween(150),
-                        label = "bucket-fg-$tag",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(bg)
-                            .then(
-                                if (selected) Modifier.border(.8.dp, CalendarWorkspaceStyle.CardBorderBottom, RoundedCornerShape(999.dp))
-                                else Modifier,
-                            )
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                role = Role.Tab,
-                                onClick = { onBucketChange(itemBucket) },
-                            )
-                            .testTag(tag),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            style = CalendarWorkspaceStyle.SmallPillTextStyle,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = fg,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
+                ),
+                selected = bucket,
+                onSelect = onBucketChange,
+                modifier = Modifier.weight(1f),
+                height = 30.dp,
+                textStyle = CalendarWorkspaceStyle.SmallPillTextStyle,
+            )
 
-            // 下拉筛选触发胶囊
             Box {
+                val filterInteraction = remember { MutableInteractionSource() }
+                val filterHovered by filterInteraction.collectIsHoveredAsState()
+                val filterPressed by filterInteraction.collectIsPressedAsState()
+                val filterScale by animateFloatAsState(
+                    targetValue = when {
+                        filterPressed -> .96f
+                        filterHovered -> 1.025f
+                        else -> 1f
+                    },
+                    animationSpec = spring(dampingRatio = .76f, stiffness = 400f),
+                    label = "filter-trigger-scale",
+                )
                 val hasFilters = !filterCriteria.isDefault
                 val triggerBg by animateColorAsState(
                     targetValue = when {
-                        filterMenuOpen -> CalendarWorkspaceStyle.FixedEventTint
-                        hasFilters -> CalendarWorkspaceStyle.FixedEventTint
+                        filterMenuOpen || hasFilters || filterHovered -> CalendarWorkspaceStyle.PrimarySoft
                         else -> CalendarWorkspaceStyle.CardSurface
                     },
                     animationSpec = tween(150),
                     label = "filter-trigger-bg",
                 )
                 val triggerBorder by animateColorAsState(
-                    targetValue = if (filterMenuOpen || hasFilters) {
-                        CalendarWorkspaceStyle.FixedEventAccent.copy(alpha = .36f)
+                    targetValue = if (filterMenuOpen || hasFilters || filterHovered) {
+                        CalendarWorkspaceStyle.PrimaryBorder
                     } else {
                         CalendarWorkspaceStyle.CardBorderTop
                     },
@@ -326,8 +303,8 @@ private fun TaskDrawerListContent(
                     label = "filter-trigger-bd",
                 )
                 val triggerFg by animateColorAsState(
-                    targetValue = if (filterMenuOpen || hasFilters) {
-                        CalendarWorkspaceStyle.FixedEventAccent
+                    targetValue = if (filterMenuOpen || hasFilters || filterHovered) {
+                        CalendarWorkspaceStyle.PrimaryAccent
                     } else {
                         CalendarWorkspaceStyle.Muted
                     },
@@ -337,12 +314,17 @@ private fun TaskDrawerListContent(
 
                 Row(
                     modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = filterScale
+                            scaleY = filterScale
+                        }
                         .height(30.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(triggerBg)
                         .border(1.dp, triggerBorder, RoundedCornerShape(999.dp))
+                        .hoverable(filterInteraction)
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                            interactionSource = filterInteraction,
                             indication = null,
                             role = Role.Button,
                             onClick = { filterMenuOpen = !filterMenuOpen },
@@ -363,7 +345,7 @@ private fun TaskDrawerListContent(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(CalendarWorkspaceStyle.FixedEventAccent)
+                                .background(CalendarWorkspaceStyle.PrimaryAccent)
                                 .padding(horizontal = 5.dp, vertical = 1.dp),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -396,7 +378,6 @@ private fun TaskDrawerListContent(
             }
         }
 
-        // 仅当存在生效的附加筛选条件时显示可一键清除的摘要胶囊条
         AnimatedVisibility(
             visible = !filterCriteria.isDefault,
             enter = fadeIn(tween(150)) + expandVertically(tween(170)),
@@ -409,7 +390,6 @@ private fun TaskDrawerListContent(
             )
         }
 
-        // 任务列表主体（底部快速录入已移除，释放完整列表纵向空间）
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (tasks.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -490,6 +470,7 @@ private fun TaskFilterDropdownCard(
                 Text(
                     text = "筛选条件",
                     style = CalendarWorkspaceStyle.CardTitleStyle.copy(fontSize = 13.5.sp),
+                    color = CalendarWorkspaceStyle.Text,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!criteria.isDefault) {
@@ -513,7 +494,7 @@ private fun TaskFilterDropdownCard(
                     Text(
                         text = "完成",
                         style = CalendarWorkspaceStyle.SmallPillTextStyle,
-                        color = CalendarWorkspaceStyle.FixedEventAccent,
+                        color = CalendarWorkspaceStyle.PrimaryAccent,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -529,7 +510,6 @@ private fun TaskFilterDropdownCard(
                 }
             }
 
-            // 按工作区筛选
             EditorFieldBlock(label = "工作区") {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -559,7 +539,6 @@ private fun TaskFilterDropdownCard(
                 }
             }
 
-            // 按截止日期筛选
             EditorFieldBlock(label = "截止日期") {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -576,7 +555,6 @@ private fun TaskFilterDropdownCard(
                 }
             }
 
-            // 按排期状态筛选
             EditorFieldBlock(label = "排期状态") {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -604,12 +582,12 @@ private fun DropdownFilterPill(
     onClick: () -> Unit,
 ) {
     val bg by animateColorAsState(
-        targetValue = if (selected) CalendarWorkspaceStyle.FixedEventAccent else CalendarWorkspaceStyle.CardSurface,
+        targetValue = if (selected) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.CardSurface,
         animationSpec = tween(130),
         label = "dd-bg-$tag",
     )
     val border by animateColorAsState(
-        targetValue = if (selected) CalendarWorkspaceStyle.FixedEventAccent else CalendarWorkspaceStyle.CardBorderTop,
+        targetValue = if (selected) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.CardBorderTop,
         animationSpec = tween(130),
         label = "dd-bd-$tag",
     )
@@ -685,8 +663,8 @@ private fun ActiveFilterSummaryPill(
         modifier = Modifier
             .height(23.dp)
             .clip(RoundedCornerShape(999.dp))
-            .background(CalendarWorkspaceStyle.FixedEventTint)
-            .border(.8.dp, CalendarWorkspaceStyle.FixedEventAccent.copy(alpha = .28f), RoundedCornerShape(999.dp))
+            .background(CalendarWorkspaceStyle.PrimarySoft)
+            .border(.8.dp, CalendarWorkspaceStyle.PrimaryBorder, RoundedCornerShape(999.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -699,11 +677,11 @@ private fun ActiveFilterSummaryPill(
     ) {
         Text(
             text = label,
-            style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
-            color = CalendarWorkspaceStyle.FixedEventAccent,
+            style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+            color = CalendarWorkspaceStyle.PrimaryAccent,
             maxLines = 1,
         )
-        CalendarCloseGlyph(color = CalendarWorkspaceStyle.FixedEventAccent.copy(alpha = .78f), modifier = Modifier.size(7.dp))
+        CalendarCloseGlyph(color = CalendarWorkspaceStyle.PrimaryAccent.copy(alpha = .78f), modifier = Modifier.size(7.dp))
     }
 }
 
@@ -716,14 +694,19 @@ private fun DrawerTaskCard(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (hovered) 1.012f else 1f,
-        animationSpec = spring(dampingRatio = .80f, stiffness = 300f),
+        targetValue = when {
+            pressed -> .985f
+            hovered -> 1.014f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = .78f, stiffness = 340f),
         label = "task-hover-${task.id}",
     )
     val shape = RoundedCornerShape(16.dp)
     val borderColor by animateColorAsState(
-        targetValue = if (hovered) CalendarWorkspaceStyle.FixedEventAccent.copy(alpha = .30f) else CalendarWorkspaceStyle.CardBorderTop,
+        targetValue = if (hovered) CalendarWorkspaceStyle.PrimaryBorder else CalendarWorkspaceStyle.CardBorderTop,
         animationSpec = tween(140),
         label = "task-bd-${task.id}",
     )
@@ -736,11 +719,11 @@ private fun DrawerTaskCard(
                 scaleY = scale
             }
             .shadow(
-                elevation = if (hovered) 4.dp else 1.5.dp,
+                elevation = if (hovered) 4.5.dp else 1.5.dp,
                 shape = shape,
                 clip = false,
-                ambientColor = CalendarWorkspaceStyle.CardShadow.copy(alpha = .06f),
-                spotColor = CalendarWorkspaceStyle.CardShadow.copy(alpha = .10f),
+                ambientColor = CalendarWorkspaceStyle.PrimaryAccent.copy(alpha = if (hovered) .08f else .04f),
+                spotColor = CalendarWorkspaceStyle.PrimaryAccent.copy(alpha = if (hovered) .14f else .07f),
             )
             .hoverable(interaction)
             .clickable(
@@ -764,7 +747,7 @@ private fun DrawerTaskCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val checkBg by animateColorAsState(
-                targetValue = if (task.isCompleted) CalendarWorkspaceStyle.FixedEventAccent else Color.White,
+                targetValue = if (task.isCompleted) CalendarWorkspaceStyle.PrimaryAccent else Color.White,
                 animationSpec = tween(150),
                 label = "task-check-bg-${task.id}",
             )
@@ -776,7 +759,7 @@ private fun DrawerTaskCard(
                     .background(checkBg)
                     .border(
                         1.2.dp,
-                        if (task.isCompleted) CalendarWorkspaceStyle.FixedEventAccent else CalendarWorkspaceStyle.CardBorderBottom,
+                        if (task.isCompleted) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.CardBorderBottom,
                         RoundedCornerShape(6.dp),
                     )
                     .clickable(
@@ -861,8 +844,8 @@ private fun DrawerTaskCard(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(CalendarWorkspaceStyle.FixedEventTint)
-                                .border(.8.dp, CalendarWorkspaceStyle.FixedEventAccent.copy(alpha = .28f), RoundedCornerShape(999.dp))
+                                .background(CalendarWorkspaceStyle.PrimarySoft)
+                                .border(.8.dp, CalendarWorkspaceStyle.PrimaryBorder, RoundedCornerShape(999.dp))
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
@@ -875,7 +858,7 @@ private fun DrawerTaskCard(
                             Text(
                                 text = "排期",
                                 style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
-                                color = CalendarWorkspaceStyle.FixedEventAccent,
+                                color = CalendarWorkspaceStyle.PrimaryAccent,
                             )
                         }
                     }
@@ -903,7 +886,6 @@ private fun MiniTagPill(text: String, bg: Color, fg: Color) {
     }
 }
 
-/** 抽屉交互态：新建或查看/编辑任务、固定事件、个人工作时段。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InlineEditorContent(
@@ -963,8 +945,8 @@ private fun InlineEditorContent(
                     modifier = Modifier
                         .height(28.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(CalendarWorkspaceStyle.CardSurface)
-                        .border(1.dp, CalendarWorkspaceStyle.CardBorderTop, RoundedCornerShape(999.dp))
+                        .background(CalendarWorkspaceStyle.PrimarySoft)
+                        .border(1.dp, CalendarWorkspaceStyle.PrimaryBorder, RoundedCornerShape(999.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -979,11 +961,11 @@ private fun InlineEditorContent(
                     Text(
                         text = "完整详情",
                         style = CalendarWorkspaceStyle.SmallPillTextStyle,
-                        color = CalendarWorkspaceStyle.FixedEventAccent,
+                        color = CalendarWorkspaceStyle.PrimaryAccent,
                         fontWeight = FontWeight.SemiBold,
                     )
                     CalendarExternalArrowGlyph(
-                        color = CalendarWorkspaceStyle.FixedEventAccent,
+                        color = CalendarWorkspaceStyle.PrimaryAccent,
                         modifier = Modifier.size(10.dp),
                     )
                 }
@@ -993,53 +975,22 @@ private fun InlineEditorContent(
         Text(
             text = headerTitle,
             style = CalendarWorkspaceStyle.HeaderTitleStyle.copy(fontSize = 17.sp),
+            color = CalendarWorkspaceStyle.Text,
         )
 
         if (draft.isCreating) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(CalendarWorkspaceStyle.PillTrackBg)
-                    .border(1.dp, CalendarWorkspaceStyle.CardBorderTop, RoundedCornerShape(999.dp))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                for ((kind, label, tag) in listOf(
+            CalendarSlidingSegmentedPill(
+                options = listOf(
                     Triple(CalendarEditorKind.TASK, "任务", "schedule-editor-kind-task"),
                     Triple(CalendarEditorKind.FIXED_EVENT, "固定事件", "schedule-editor-kind-event"),
                     Triple(CalendarEditorKind.WORK_SESSION, "个人时段", "schedule-editor-kind-session"),
-                )) {
-                    val selected = draft.kind == kind
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) Color.White else Color.Transparent)
-                            .then(
-                                if (selected) Modifier.border(.8.dp, CalendarWorkspaceStyle.CardBorderBottom, RoundedCornerShape(999.dp))
-                                else Modifier,
-                            )
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                role = Role.Tab,
-                                onClick = { onDraftChange(draft.copy(kind = kind)) },
-                            )
-                            .testTag(tag),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            style = CalendarWorkspaceStyle.SmallPillTextStyle,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) CalendarWorkspaceStyle.Text else CalendarWorkspaceStyle.Muted,
-                        )
-                    }
-                }
-            }
+                ),
+                selected = draft.kind,
+                onSelect = { onDraftChange(draft.copy(kind = it)) },
+                modifier = Modifier.fillMaxWidth(),
+                height = 32.dp,
+                textStyle = CalendarWorkspaceStyle.SmallPillTextStyle,
+            )
         }
 
         Column(
@@ -1187,7 +1138,7 @@ private fun InlineEditorContent(
                                         onValueChange = { onDraftChange(draft.copy(startTimeText = it)) },
                                     )
                                 }
-                                Text("–", style = CalendarWorkspaceStyle.HeaderSubStyle)
+                                Text("–", style = CalendarWorkspaceStyle.HeaderSubStyle, color = CalendarWorkspaceStyle.Muted)
                                 Box(Modifier.weight(1f)) {
                                     EditorTextInput(
                                         value = draft.endTimeText,
@@ -1226,12 +1177,12 @@ private fun InlineEditorContent(
                                                     .size(30.dp)
                                                     .clip(CircleShape)
                                                     .background(
-                                                        if (chosen) CalendarWorkspaceStyle.FixedEventAccent
+                                                        if (chosen) CalendarWorkspaceStyle.PrimaryAccent
                                                         else CalendarWorkspaceStyle.CardSurface,
                                                     )
                                                     .border(
                                                         1.dp,
-                                                        if (chosen) CalendarWorkspaceStyle.FixedEventAccent else CalendarWorkspaceStyle.CardBorderTop,
+                                                        if (chosen) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.CardBorderTop,
                                                         CircleShape,
                                                     )
                                                     .clickable(
@@ -1291,6 +1242,10 @@ private fun InlineEditorContent(
             }
         }
 
+        val canSave = draft.title.isNotBlank() && draft.readOnlyHint == null
+        val primary = CalendarWorkspaceStyle.PrimaryAccent
+        val primaryDeep = CalendarWorkspaceStyle.PrimaryDeep
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1314,13 +1269,28 @@ private fun InlineEditorContent(
                 Text("取消", style = CalendarWorkspaceStyle.PillTextStyle, color = CalendarWorkspaceStyle.Muted)
             }
 
-            val canSave = draft.title.isNotBlank() && draft.readOnlyHint == null
             Box(
                 modifier = Modifier
                     .weight(1.4f)
                     .height(36.dp)
+                    .then(
+                        if (canSave) {
+                            Modifier.shadow(
+                                elevation = 3.5.dp,
+                                shape = RoundedCornerShape(999.dp),
+                                clip = false,
+                                ambientColor = primary.copy(alpha = .16f),
+                                spotColor = primary.copy(alpha = .26f),
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (canSave) CalendarWorkspaceStyle.FixedEventAccent else CalendarWorkspaceStyle.PillTrackBg)
+                    .background(
+                        if (canSave) Brush.verticalGradient(listOf(primary, primaryDeep))
+                        else Brush.verticalGradient(listOf(CalendarWorkspaceStyle.PillTrackBg, CalendarWorkspaceStyle.PillTrackBg)),
+                    )
                     .clickable(
                         enabled = canSave,
                         interactionSource = remember { MutableInteractionSource() },
@@ -1349,14 +1319,36 @@ private fun DrawerHeaderCircleButton(
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = when {
+            pressed -> .92f
+            hovered -> 1.07f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = .75f, stiffness = 420f),
+        label = "drawer-circle-scale-$tag",
+    )
+    val bg by animateColorAsState(
+        targetValue = if (hovered) CalendarWorkspaceStyle.PrimarySoft else CalendarWorkspaceStyle.CardSurface,
+        animationSpec = tween(130),
+        label = "drawer-circle-bg-$tag",
+    )
     Box(
         modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .size(28.dp)
             .clip(CircleShape)
-            .background(CalendarWorkspaceStyle.CardSurface)
-            .border(1.dp, CalendarWorkspaceStyle.CardBorderTop, CircleShape)
+            .background(bg)
+            .border(1.dp, if (hovered) CalendarWorkspaceStyle.PrimaryBorder else CalendarWorkspaceStyle.CardBorderTop, CircleShape)
+            .hoverable(interaction)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
@@ -1393,6 +1385,13 @@ private fun EditorTextInput(
     singleLine: Boolean = true,
     onValueChange: (String) -> Unit,
 ) {
+    val palette = currentKaiXuPalette
+    val inputStyle = TextStyle(
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.Medium,
+        color = palette.ink,
+        fontFeatureSettings = "tnum",
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1406,7 +1405,7 @@ private fun EditorTextInput(
         if (value.isEmpty()) {
             Text(
                 text = placeholder,
-                style = DrawerInputStyle,
+                style = inputStyle,
                 color = CalendarWorkspaceStyle.AxisText,
             )
         }
@@ -1414,8 +1413,8 @@ private fun EditorTextInput(
             value = value,
             onValueChange = onValueChange,
             singleLine = singleLine,
-            textStyle = DrawerInputStyle,
-            cursorBrush = SolidColor(CalendarWorkspaceStyle.FixedEventAccent),
+            textStyle = inputStyle,
+            cursorBrush = SolidColor(CalendarWorkspaceStyle.PrimaryAccent),
             modifier = Modifier.fillMaxWidth().testTag(tag),
         )
     }
@@ -1429,12 +1428,12 @@ private fun EditorChoicePill(
     onClick: () -> Unit,
 ) {
     val bg by animateColorAsState(
-        targetValue = if (selected) CalendarWorkspaceStyle.FixedEventAccent else CalendarWorkspaceStyle.CardSurface,
+        targetValue = if (selected) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.CardSurface,
         animationSpec = tween(140),
         label = "choice-bg-$label",
     )
     val border by animateColorAsState(
-        targetValue = if (selected) CalendarWorkspaceStyle.FixedEventAccent else CalendarWorkspaceStyle.CardBorderTop,
+        targetValue = if (selected) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.CardBorderTop,
         animationSpec = tween(140),
         label = "choice-bd-$label",
     )
@@ -1462,10 +1461,3 @@ private fun EditorChoicePill(
         )
     }
 }
-
-private val DrawerInputStyle = TextStyle(
-    fontSize = 12.5.sp,
-    fontWeight = FontWeight.Medium,
-    color = CalendarWorkspaceStyle.Text,
-    fontFeatureSettings = "tnum",
-)

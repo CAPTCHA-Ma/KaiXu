@@ -49,6 +49,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaixu.desktop.presentation.theme.DesktopChromeColors
+import com.kaixu.desktop.presentation.theme.KaiXuThemeStore
+import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.viewmodel.home.HomeQuickCreateOutcome
 import com.kaixu.desktop.presentation.viewmodel.home.HomeQuickCreateRequest
 import com.kaixu.desktop.presentation.viewmodel.home.HomeUiState
@@ -84,10 +86,12 @@ internal object HomeAgendaStyle {
     val CardInnerRefraction = Color(0xFFDCE0E8).copy(alpha = .22f)
     val CardShadow = Color(0xFF1E293B)
     val TitleFaded = Color(0xFF606875)
-    /** 尚未开始：松石墨青。 */
-    val Upcoming = Color(0xFF28555C)
-    /** 正在进行：朱砂。 */
-    val Ongoing = Color(0xFFC44B32)
+    /** 尚未开始：跟随全局激活主题的主强调色。 */
+    val Upcoming: Color
+        get() = KaiXuThemeStore.currentPalette.primary
+    /** 正在进行：跟随全局激活主题的实时信号色。 */
+    val Ongoing: Color
+        get() = KaiXuThemeStore.currentPalette.liveAccent
     /** 已经过去：冷灰雾银，文字用深一档保证可读。 */
     val Past = Color(0xFF9CA3AF)
     val PastText = Color(0xFF6B7280)
@@ -359,7 +363,14 @@ private fun HomeTodayHeader(
         7 -> "星期日"
         else -> ""
     }
-    val summary = rememberTodaySummary(state.agenda, today, state.now)
+    val palette = currentKaiXuPalette
+    val summary = rememberTodaySummary(
+        snapshot = state.agenda,
+        today = today,
+        now = state.now,
+        upcomingColor = palette.primary,
+        ongoingColor = palette.liveAccent,
+    )
 
     BoxWithConstraints(modifier = modifier) {
         val compactTabs = maxWidth < 480.dp
@@ -548,12 +559,13 @@ private fun HomeDayAnchorBar(
             enter = fadeIn(tween(180)) + expandHorizontally(tween(200), expandFrom = Alignment.Start),
             exit = fadeOut(tween(150)) + shrinkHorizontally(tween(180), shrinkTowards = Alignment.Start),
         ) {
+            val palette = currentKaiXuPalette
             Row(
                 modifier = Modifier
                     .height(28.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color.White)
-                    .border(1.dp, HomeAgendaStyle.Upcoming.copy(alpha = .28f), RoundedCornerShape(999.dp))
+                    .border(1.dp, palette.primary.copy(alpha = .28f), RoundedCornerShape(999.dp))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -566,12 +578,12 @@ private fun HomeDayAnchorBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                ReturnCurrentGlyph(color = HomeAgendaStyle.Upcoming, modifier = Modifier.size(12.dp))
+                ReturnCurrentGlyph(color = palette.primary, modifier = Modifier.size(12.dp))
                 if (jumpLabel != null) {
                     Text(
                         text = jumpLabel,
                         style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
-                        color = HomeAgendaStyle.Upcoming,
+                        color = palette.primary,
                         maxLines = 1,
                     )
                 }
@@ -613,6 +625,8 @@ private fun rememberTodaySummary(
     snapshot: AgendaSnapshot?,
     today: String,
     now: Long,
+    upcomingColor: Color,
+    ongoingColor: Color,
 ): TodaySummaryDisplay? {
     snapshot ?: return null
     val todayEntries = snapshot.entries.filter { ShanghaiTime.localDateOf(it.time) == today }
@@ -634,9 +648,9 @@ private fun rememberTodaySummary(
     }
 
     val dotColor = when {
-        ongoingCount > 0 -> HomeAgendaStyle.Ongoing
-        remainingCount > 0 -> HomeAgendaStyle.Upcoming
-        else -> HomeAgendaStyle.Ongoing.copy(alpha = .78f)
+        ongoingCount > 0 -> ongoingColor
+        remainingCount > 0 -> upcomingColor
+        else -> ongoingColor.copy(alpha = .78f)
     }
     val text = buildAnnotatedString {
         if (remainingCount > 0) {
@@ -650,7 +664,7 @@ private fun rememberTodaySummary(
             append("  ·  ")
             withStyle(
                 SpanStyle(
-                    color = if (ongoingCount > 0 || remainingCount == 0) HomeAgendaStyle.Ongoing else HomeAgendaStyle.Upcoming,
+                    color = if (ongoingCount > 0 || remainingCount == 0) ongoingColor else upcomingColor,
                 ),
             ) {
                 append("$pendingDeadlines 项截止")
