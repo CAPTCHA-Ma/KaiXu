@@ -250,36 +250,34 @@ private fun ReturnTodayCapsule(
     compact: Boolean,
     onClick: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = when {
-            pressed -> .96f
-            hovered -> 1.025f
-            else -> 1f
-        },
-        animationSpec = spring(dampingRatio = .75f, stiffness = 420f),
-        label = "return-today-scale",
-    )
+    val fx = rememberCalendarPointerFx()
+    val hovered = fx.isHovered
     val bg by animateColorAsState(
         targetValue = if (hovered) CalendarWorkspaceStyle.PrimarySoft else Color.White,
-        animationSpec = tween(140),
+        animationSpec = CalendarMotion.colorTween(180),
         label = "return-today-bg",
     )
+    val pillShape = RoundedCornerShape(999.dp)
     Row(
         modifier = Modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            .calendarLift(
+                fx = fx,
+                shape = pillShape,
+                shadowTint = CalendarWorkspaceStyle.PrimaryAccent,
+                lift = 1.dp,
+                hoverElevation = 6.dp,
+                pressScale = .95f,
+                hoverShadowAlpha = .22f,
+            )
             .height(28.dp)
-            .clip(RoundedCornerShape(999.dp))
+            .clip(pillShape)
             .background(bg)
-            .border(1.dp, CalendarWorkspaceStyle.PrimaryBorder, RoundedCornerShape(999.dp))
-            .hoverable(interaction)
+            .border(1.dp, CalendarWorkspaceStyle.PrimaryBorder, pillShape)
+            .pointerSpotlight(fx, glow = CalendarWorkspaceStyle.PrimaryAccent, cornerRadius = 14.dp, radius = 64.dp, glowAlpha = .08f, rimAlpha = .45f)
+            .trackPointer(fx)
+            .hoverable(fx.interaction)
             .clickable(
-                interactionSource = interaction,
+                interactionSource = fx.interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
@@ -292,7 +290,9 @@ private fun ReturnTodayCapsule(
     ) {
         CalendarReturnTodayGlyph(
             color = CalendarWorkspaceStyle.PrimaryAccent,
-            modifier = Modifier.size(12.dp),
+            modifier = Modifier
+                .size(12.dp)
+                .graphicsLayer { rotationZ = -34f * fx.hover - 18f * fx.press },
         )
         Text(
             text = if (compact) "今天" else "回到今天",
@@ -406,41 +406,32 @@ private fun CreateActionPill(
     compact: Boolean,
     onClick: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = when {
-            pressed -> .96f
-            hovered -> 1.028f
-            else -> 1f
-        },
-        animationSpec = spring(dampingRatio = .75f, stiffness = 420f),
-        label = "create-pill-scale",
-    )
+    val fx = rememberCalendarPointerFx()
     val primary = CalendarWorkspaceStyle.PrimaryAccent
     val primaryDeep = CalendarWorkspaceStyle.PrimaryDeep
     val shape = RoundedCornerShape(999.dp)
 
     Row(
         modifier = Modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .height(30.dp)
-            .shadow(
-                elevation = if (hovered) 5.dp else 2.5.dp,
+            .calendarLift(
+                fx = fx,
                 shape = shape,
-                clip = false,
-                ambientColor = primary.copy(alpha = .16f),
-                spotColor = primary.copy(alpha = .28f),
+                shadowTint = primary,
+                lift = 1.5.dp,
+                restElevation = 2.5.dp,
+                hoverElevation = 9.dp,
+                pressScale = .95f,
+                restShadowAlpha = .22f,
+                hoverShadowAlpha = .38f,
             )
+            .height(30.dp)
             .clip(shape)
             .background(Brush.verticalGradient(listOf(primary, primaryDeep)))
-            .hoverable(interaction)
+            .pointerSpotlight(fx, glow = Color.White, cornerRadius = 15.dp, radius = 64.dp, glowAlpha = .28f, rimAlpha = .40f)
+            .trackPointer(fx)
+            .hoverable(fx.interaction)
             .clickable(
-                interactionSource = interaction,
+                interactionSource = fx.interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
@@ -450,7 +441,12 @@ private fun CreateActionPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        CalendarPlusGlyph(color = Color.White, modifier = Modifier.size(11.dp))
+        CalendarPlusGlyph(
+            color = Color.White,
+            modifier = Modifier
+                .size(11.dp)
+                .graphicsLayer { rotationZ = 90f * fx.hover },
+        )
         Text(
             text = "新建",
             style = CalendarWorkspaceStyle.PillTextStyle,
@@ -468,18 +464,8 @@ private fun DrawerTogglePill(
     count: Int,
     onClick: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = when {
-            pressed -> .96f
-            hovered -> 1.02f
-            else -> 1f
-        },
-        animationSpec = spring(dampingRatio = .78f, stiffness = 400f),
-        label = "drawer-pill-scale",
-    )
+    val fx = rememberCalendarPointerFx()
+    val hovered = fx.isHovered
     val bg by animateColorAsState(
         targetValue = when {
             open && hovered -> CalendarWorkspaceStyle.PrimarySoft
@@ -487,32 +473,46 @@ private fun DrawerTogglePill(
             hovered -> Color.White
             else -> CalendarWorkspaceStyle.PillTrackBg
         },
-        animationSpec = tween(150),
+        animationSpec = CalendarMotion.colorTween(180),
         label = "drawer-toggle-bg",
     )
     val border by animateColorAsState(
-        targetValue = if (open) CalendarWorkspaceStyle.PrimaryBorder else CalendarWorkspaceStyle.CardBorderTop,
-        animationSpec = tween(150),
+        targetValue = when {
+            open -> CalendarWorkspaceStyle.PrimaryBorder
+            hovered -> CalendarWorkspaceStyle.CardBorderBottom
+            else -> CalendarWorkspaceStyle.CardBorderTop
+        },
+        animationSpec = CalendarMotion.colorTween(180),
         label = "drawer-toggle-border",
     )
     val fg by animateColorAsState(
-        targetValue = if (open) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.Muted,
-        animationSpec = tween(150),
+        targetValue = when {
+            open -> CalendarWorkspaceStyle.PrimaryAccent
+            hovered -> CalendarWorkspaceStyle.Text
+            else -> CalendarWorkspaceStyle.Muted
+        },
+        animationSpec = CalendarMotion.colorTween(180),
         label = "drawer-toggle-fg",
     )
+    val pillShape = RoundedCornerShape(999.dp)
     Row(
         modifier = Modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            .calendarLift(
+                fx = fx,
+                shape = pillShape,
+                shadowTint = CalendarWorkspaceStyle.PrimaryAccent,
+                lift = 1.dp,
+                hoverElevation = 5.dp,
+                pressScale = .95f,
+                hoverShadowAlpha = .18f,
+            )
             .height(30.dp)
-            .clip(RoundedCornerShape(999.dp))
+            .clip(pillShape)
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(999.dp))
-            .hoverable(interaction)
+            .border(1.dp, border, pillShape)
+            .hoverable(fx.interaction)
             .clickable(
-                interactionSource = interaction,
+                interactionSource = fx.interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
@@ -536,7 +536,7 @@ private fun DrawerTogglePill(
         if (count > 0) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(pillShape)
                     .background(if (open) CalendarWorkspaceStyle.PrimarySoft else Color.White)
                     .padding(horizontal = 5.dp, vertical = 1.dp),
                 contentAlignment = Alignment.Center,
@@ -565,25 +565,15 @@ private fun WorkspaceFilterPill(
     tag: String,
     onClick: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = when {
-            pressed -> .97f
-            hovered -> 1.02f
-            else -> 1f
-        },
-        animationSpec = spring(dampingRatio = .78f, stiffness = 400f),
-        label = "ws-pill-scale-$tag",
-    )
+    val fx = rememberCalendarPointerFx()
+    val hovered = fx.isHovered
     val bg by animateColorAsState(
         targetValue = when {
             selected -> CalendarWorkspaceStyle.PrimaryAccent
             hovered -> CalendarWorkspaceStyle.PrimarySoft
             else -> CalendarWorkspaceStyle.CardSurface
         },
-        animationSpec = tween(150),
+        animationSpec = CalendarMotion.colorTween(180),
         label = "ws-bg-$tag",
     )
     val border by animateColorAsState(
@@ -592,7 +582,7 @@ private fun WorkspaceFilterPill(
             hovered -> CalendarWorkspaceStyle.PrimaryBorder
             else -> CalendarWorkspaceStyle.CardBorderTop
         },
-        animationSpec = tween(150),
+        animationSpec = CalendarMotion.colorTween(180),
         label = "ws-border-$tag",
     )
     val fg by animateColorAsState(
@@ -601,22 +591,22 @@ private fun WorkspaceFilterPill(
             hovered -> CalendarWorkspaceStyle.PrimaryAccent
             else -> CalendarWorkspaceStyle.Muted
         },
-        animationSpec = tween(150),
+        animationSpec = CalendarMotion.colorTween(180),
         label = "ws-fg-$tag",
     )
+    val pillShape = RoundedCornerShape(999.dp)
     Box(
         modifier = Modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            .calendarPressBounce(fx, pressScale = .94f)
             .height(26.dp)
-            .clip(RoundedCornerShape(999.dp))
+            .clip(pillShape)
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(999.dp))
-            .hoverable(interaction)
+            .border(1.dp, border, pillShape)
+            .pointerSpotlight(fx, glow = Color.White, cornerRadius = 13.dp, radius = 56.dp, glowAlpha = if (selected) .24f else .65f, rimAlpha = 0f)
+            .trackPointer(fx)
+            .hoverable(fx.interaction)
             .clickable(
-                interactionSource = interaction,
+                interactionSource = fx.interaction,
                 indication = null,
                 role = Role.Tab,
                 onClick = onClick,

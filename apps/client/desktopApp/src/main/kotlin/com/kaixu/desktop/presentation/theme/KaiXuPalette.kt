@@ -11,11 +11,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import java.util.prefs.Preferences
 
 /**
  * 桌面端全局可选的高饱和、高对比精选配色方案。
- * 遵循「纯净冷白画廊基底 + 高饱和主强调色 + 同调谐波语义色」架构，醒目鲜明而克制不杂乱。
+ * 遵循「纯净冷白画廊基底 + 高饱和主强调色 + 三类时段三色相分立」架构：
+ * 固定事件 / 共享事件 / 个人时段三种卡片色在色相环上彼此间隔约 90°–150°，
+ * 并与实时信号（此刻线、逾期）的红色系保持距离，保证一眼可辨。
  */
 enum class KaiXuPaletteId(
     val displayName: String,
@@ -25,27 +28,27 @@ enum class KaiXuPaletteId(
     KLEIN_COBALT(
         displayName = "电光克莱因",
         englishTag = "Klein Cobalt",
-        description = "高饱和克莱因钴蓝配晴空青与鸢尾紫，通透锐利的现代旗舰工作台",
+        description = "克莱因钴蓝主控，琥珀金标记共享、翡翠绿标记个人时段，冷暖与明度三向拉开",
     ),
     OBSIDIAN_VERMILION(
         displayName = "曜石绯朱",
         englishTag = "Obsidian & Vermilion",
-        description = "纯粹曜石黑主控胶囊碰撞高饱和朱橙，干练克制的现代编辑部杂志感",
+        description = "曜石黑主控与固定事件，皇家蓝标记共享、绯朱橙标记个人时段，干练的杂志编辑感",
     ),
     ULTRAVIOLET_STUDIO(
         displayName = "极光紫罗兰",
         englishTag = "Ultraviolet Studio",
-        description = "浓郁极光紫搭配皇家亮蓝与品红，鲜明灵动的数字创作空间",
+        description = "极光紫主控，湖光青标记共享、琥珀金标记个人时段，鲜明灵动的数字创作空间",
     ),
     CRIMSON_EDITORIAL(
         displayName = "绯红丹霞",
         englishTag = "Crimson Editorial",
-        description = "高对比宝石绯红配深邃靛蓝与璀璨琥珀，张力十足的先锋暖调美学",
+        description = "宝石绯红主控，靛蓝固定、孔雀青共享、琥珀个人时段，张力十足的先锋暖调",
     ),
     SAPPHIRE_AMBER(
         displayName = "深海蓝珀",
         englishTag = "Sapphire & Amber",
-        description = "深海蓝宝石主色碰撞明快琥珀金，冷暖分明的经典仪器级质感",
+        description = "深海蓝宝石主控，洋红标记共享、琥珀金标记个人时段，冷暖分明的仪器级质感",
     ),
 }
 
@@ -61,13 +64,13 @@ data class KaiXuPalette(
     /** 主色浅描边 */
     val primaryBorder: Color,
     val onPrimary: Color = Color.White,
-    /** 日历三色谐波之一：本人固定事件 */
+    /** 时段色之一：本人固定事件 */
     val fixedAccent: Color,
     val fixedTint: Color,
-    /** 日历三色谐波之二：共享协作事件 */
+    /** 时段色之二：共享协作事件 */
     val sharedAccent: Color,
     val sharedTint: Color,
-    /** 日历三色谐波之三：个人工作时段（仅我） */
+    /** 时段色之三：个人工作时段（仅我） */
     val sessionAccent: Color,
     val sessionTint: Color,
     /** 实时信号色：此刻线、进行中进度、逾期截止警示 */
@@ -79,7 +82,20 @@ data class KaiXuPalette(
     val subtle: Color,
 )
 
+/** 以白色为底按比例晕染出卡片底色，保证三类时段底色与其强调色同色相且明度一致。 */
+private fun wash(accent: Color, amount: Float = .10f): Color = lerp(Color.White, accent, amount)
+
 object KaiXuPalettes {
+    private val Amber = Color(0xFFD97706)
+    private val Emerald = Color(0xFF059669)
+    private val RoyalBlue = Color(0xFF2563EB)
+    private val Vermilion = Color(0xFFEA580C)
+    private val Cyan = Color(0xFF0891B2)
+    private val Teal = Color(0xFF0D9488)
+    private val Indigo = Color(0xFF4338CA)
+    private val Fuchsia = Color(0xFFC026D3)
+    private val Rose = Color(0xFFE11D48)
+
     val KleinCobalt = KaiXuPalette(
         id = KaiXuPaletteId.KLEIN_COBALT,
         primary = Color(0xFF234AE8),
@@ -87,13 +103,13 @@ object KaiXuPalettes {
         primarySoft = Color(0xFFEEF2FF),
         primaryBorder = Color(0xFFC7D4FE),
         fixedAccent = Color(0xFF234AE8),
-        fixedTint = Color(0xFFF1F4FF),
-        sharedAccent = Color(0xFF7C3AED),
-        sharedTint = Color(0xFFF5F1FF),
-        sessionAccent = Color(0xFF0284C7),
-        sessionTint = Color(0xFFEFF8FF),
-        liveAccent = Color(0xFFE11D48),
-        liveTint = Color(0xFFFFF1F3),
+        fixedTint = wash(Color(0xFF234AE8), .085f),
+        sharedAccent = Amber,
+        sharedTint = wash(Amber, .11f),
+        sessionAccent = Emerald,
+        sessionTint = wash(Emerald, .095f),
+        liveAccent = Rose,
+        liveTint = wash(Rose, .08f),
         ink = Color(0xFF0F172A),
         muted = Color(0xFF5B6475),
         subtle = Color(0xFF94A3B8),
@@ -105,14 +121,14 @@ object KaiXuPalettes {
         primaryDeep = Color(0xFF090A0F),
         primarySoft = Color(0xFFF1F3F7),
         primaryBorder = Color(0xFFD3D8E2),
-        fixedAccent = Color(0xFF181B24),
-        fixedTint = Color(0xFFF3F4F7),
-        sharedAccent = Color(0xFF2563EB),
-        sharedTint = Color(0xFFEFF5FF),
-        sessionAccent = Color(0xFFEA580C),
-        sessionTint = Color(0xFFFFF4ED),
-        liveAccent = Color(0xFFE11D48),
-        liveTint = Color(0xFFFFF1F3),
+        fixedAccent = Color(0xFF262A36),
+        fixedTint = wash(Color(0xFF262A36), .065f),
+        sharedAccent = RoyalBlue,
+        sharedTint = wash(RoyalBlue, .085f),
+        sessionAccent = Vermilion,
+        sessionTint = wash(Vermilion, .095f),
+        liveAccent = Color(0xFFDB2777),
+        liveTint = wash(Color(0xFFDB2777), .08f),
         ink = Color(0xFF09090B),
         muted = Color(0xFF52525B),
         subtle = Color(0xFF9CA3AF),
@@ -125,13 +141,13 @@ object KaiXuPalettes {
         primarySoft = Color(0xFFF4F0FF),
         primaryBorder = Color(0xFFDDD0FE),
         fixedAccent = Color(0xFF6D28D9),
-        fixedTint = Color(0xFFF5F1FF),
-        sharedAccent = Color(0xFF2563EB),
-        sharedTint = Color(0xFFEFF5FF),
-        sessionAccent = Color(0xFFDB2777),
-        sessionTint = Color(0xFFFDF2F8),
-        liveAccent = Color(0xFFE11D48),
-        liveTint = Color(0xFFFFF1F2),
+        fixedTint = wash(Color(0xFF6D28D9), .085f),
+        sharedAccent = Cyan,
+        sharedTint = wash(Cyan, .095f),
+        sessionAccent = Amber,
+        sessionTint = wash(Amber, .11f),
+        liveAccent = Rose,
+        liveTint = wash(Rose, .08f),
         ink = Color(0xFF151026),
         muted = Color(0xFF5E5974),
         subtle = Color(0xFF9993B0),
@@ -143,14 +159,14 @@ object KaiXuPalettes {
         primaryDeep = Color(0xFF9B0E31),
         primarySoft = Color(0xFFFFF1F3),
         primaryBorder = Color(0xFFFECDD6),
-        fixedAccent = Color(0xFFBE123C),
-        fixedTint = Color(0xFFFFF2F4),
-        sharedAccent = Color(0xFF4338CA),
-        sharedTint = Color(0xFFEEF2FF),
-        sessionAccent = Color(0xFFD97706),
-        sessionTint = Color(0xFFFFF8EB),
-        liveAccent = Color(0xFFE11D48),
-        liveTint = Color(0xFFFFF1F2),
+        fixedAccent = Indigo,
+        fixedTint = wash(Indigo, .085f),
+        sharedAccent = Teal,
+        sharedTint = wash(Teal, .095f),
+        sessionAccent = Amber,
+        sessionTint = wash(Amber, .11f),
+        liveAccent = Rose,
+        liveTint = wash(Rose, .08f),
         ink = Color(0xFF1C1014),
         muted = Color(0xFF66575D),
         subtle = Color(0xFFA19298),
@@ -163,13 +179,13 @@ object KaiXuPalettes {
         primarySoft = Color(0xFFEEF4FF),
         primaryBorder = Color(0xFFC9DCFD),
         fixedAccent = Color(0xFF0F3D91),
-        fixedTint = Color(0xFFF0F5FF),
-        sharedAccent = Color(0xFF0284C7),
-        sharedTint = Color(0xFFEFF8FF),
-        sessionAccent = Color(0xFFD97706),
-        sessionTint = Color(0xFFFFF8EB),
+        fixedTint = wash(Color(0xFF0F3D91), .08f),
+        sharedAccent = Fuchsia,
+        sharedTint = wash(Fuchsia, .085f),
+        sessionAccent = Amber,
+        sessionTint = wash(Amber, .11f),
         liveAccent = Color(0xFFDC2626),
-        liveTint = Color(0xFFFEF2F2),
+        liveTint = wash(Color(0xFFDC2626), .08f),
         ink = Color(0xFF0F172A),
         muted = Color(0xFF566376),
         subtle = Color(0xFF94A3B8),

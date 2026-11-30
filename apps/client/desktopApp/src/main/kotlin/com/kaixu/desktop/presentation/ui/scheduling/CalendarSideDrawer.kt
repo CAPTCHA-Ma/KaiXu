@@ -201,8 +201,13 @@ private fun TaskDrawerListContent(
                 tag = "schedule-drawer-new-task",
                 description = "新建任务",
                 onClick = onStartCreateTask,
-            ) {
-                CalendarPlusGlyph(color = CalendarWorkspaceStyle.PrimaryAccent, modifier = Modifier.size(11.dp))
+            ) { fx ->
+                CalendarPlusGlyph(
+                    color = CalendarWorkspaceStyle.PrimaryAccent,
+                    modifier = Modifier
+                        .size(11.dp)
+                        .graphicsLayer { rotationZ = 90f * fx.hover },
+                )
             }
         }
 
@@ -272,17 +277,12 @@ private fun TaskDrawerListContent(
             )
 
             Box {
-                val filterInteraction = remember { MutableInteractionSource() }
-                val filterHovered by filterInteraction.collectIsHoveredAsState()
-                val filterPressed by filterInteraction.collectIsPressedAsState()
-                val filterScale by animateFloatAsState(
-                    targetValue = when {
-                        filterPressed -> .96f
-                        filterHovered -> 1.025f
-                        else -> 1f
-                    },
-                    animationSpec = spring(dampingRatio = .76f, stiffness = 400f),
-                    label = "filter-trigger-scale",
+                val filterFx = rememberCalendarPointerFx()
+                val filterHovered = filterFx.isHovered
+                val chevronAngle by animateFloatAsState(
+                    targetValue = if (filterMenuOpen) 180f else 0f,
+                    animationSpec = spring(dampingRatio = .82f, stiffness = 420f),
+                    label = "filter-chevron-rot",
                 )
                 val hasFilters = !filterCriteria.isDefault
                 val triggerBg by animateColorAsState(
@@ -290,7 +290,7 @@ private fun TaskDrawerListContent(
                         filterMenuOpen || hasFilters || filterHovered -> CalendarWorkspaceStyle.PrimarySoft
                         else -> CalendarWorkspaceStyle.CardSurface
                     },
-                    animationSpec = tween(150),
+                    animationSpec = CalendarMotion.colorTween(180),
                     label = "filter-trigger-bg",
                 )
                 val triggerBorder by animateColorAsState(
@@ -299,7 +299,7 @@ private fun TaskDrawerListContent(
                     } else {
                         CalendarWorkspaceStyle.CardBorderTop
                     },
-                    animationSpec = tween(150),
+                    animationSpec = CalendarMotion.colorTween(180),
                     label = "filter-trigger-bd",
                 )
                 val triggerFg by animateColorAsState(
@@ -308,23 +308,29 @@ private fun TaskDrawerListContent(
                     } else {
                         CalendarWorkspaceStyle.Muted
                     },
-                    animationSpec = tween(150),
+                    animationSpec = CalendarMotion.colorTween(180),
                     label = "filter-trigger-fg",
                 )
+                val triggerShape = RoundedCornerShape(999.dp)
 
                 Row(
                     modifier = Modifier
-                        .graphicsLayer {
-                            scaleX = filterScale
-                            scaleY = filterScale
-                        }
+                        .calendarLift(
+                            fx = filterFx,
+                            shape = triggerShape,
+                            shadowTint = CalendarWorkspaceStyle.PrimaryAccent,
+                            lift = 1.dp,
+                            hoverElevation = 5.dp,
+                            pressScale = .95f,
+                            hoverShadowAlpha = .20f,
+                        )
                         .height(30.dp)
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(triggerShape)
                         .background(triggerBg)
-                        .border(1.dp, triggerBorder, RoundedCornerShape(999.dp))
-                        .hoverable(filterInteraction)
+                        .border(1.dp, triggerBorder, triggerShape)
+                        .hoverable(filterFx.interaction)
                         .clickable(
-                            interactionSource = filterInteraction,
+                            interactionSource = filterFx.interaction,
                             indication = null,
                             role = Role.Button,
                             onClick = { filterMenuOpen = !filterMenuOpen },
@@ -344,7 +350,7 @@ private fun TaskDrawerListContent(
                     if (hasFilters) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(triggerShape)
                                 .background(CalendarWorkspaceStyle.PrimaryAccent)
                                 .padding(horizontal = 5.dp, vertical = 1.dp),
                             contentAlignment = Alignment.Center,
@@ -356,7 +362,12 @@ private fun TaskDrawerListContent(
                             )
                         }
                     }
-                    CalendarDownChevronGlyph(color = triggerFg, modifier = Modifier.size(10.dp))
+                    CalendarDownChevronGlyph(
+                        color = triggerFg,
+                        modifier = Modifier
+                            .size(10.dp)
+                            .graphicsLayer { rotationZ = chevronAngle },
+                    )
                 }
 
                 if (filterMenuOpen) {
@@ -581,24 +592,36 @@ private fun DropdownFilterPill(
     tag: String,
     onClick: () -> Unit,
 ) {
+    val fx = rememberCalendarPointerFx()
+    val hovered = fx.isHovered
     val bg by animateColorAsState(
-        targetValue = if (selected) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.CardSurface,
-        animationSpec = tween(130),
+        targetValue = when {
+            selected -> CalendarWorkspaceStyle.PrimaryAccent
+            hovered -> CalendarWorkspaceStyle.PrimarySoft
+            else -> CalendarWorkspaceStyle.CardSurface
+        },
+        animationSpec = CalendarMotion.colorTween(160),
         label = "dd-bg-$tag",
     )
     val border by animateColorAsState(
-        targetValue = if (selected) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.CardBorderTop,
-        animationSpec = tween(130),
+        targetValue = when {
+            selected -> CalendarWorkspaceStyle.PrimaryAccent
+            hovered -> CalendarWorkspaceStyle.PrimaryBorder
+            else -> CalendarWorkspaceStyle.CardBorderTop
+        },
+        animationSpec = CalendarMotion.colorTween(160),
         label = "dd-bd-$tag",
     )
     Box(
         modifier = Modifier
+            .calendarPressBounce(fx, pressScale = .94f)
             .height(26.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
             .border(1.dp, border, RoundedCornerShape(999.dp))
+            .hoverable(fx.interaction)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = fx.interaction,
                 indication = null,
                 role = Role.Tab,
                 onClick = onClick,
@@ -611,7 +634,11 @@ private fun DropdownFilterPill(
             text = label,
             style = CalendarWorkspaceStyle.SmallPillTextStyle,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) Color.White else CalendarWorkspaceStyle.Muted,
+            color = when {
+                selected -> Color.White
+                hovered -> CalendarWorkspaceStyle.PrimaryAccent
+                else -> CalendarWorkspaceStyle.Muted
+            },
             maxLines = 1,
         )
     }
@@ -692,78 +719,80 @@ private fun DrawerTaskCard(
     onClick: () -> Unit,
     onSchedule: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = when {
-            pressed -> .985f
-            hovered -> 1.014f
-            else -> 1f
-        },
-        animationSpec = spring(dampingRatio = .78f, stiffness = 340f),
-        label = "task-hover-${task.id}",
-    )
-    val shape = RoundedCornerShape(16.dp)
-    val borderColor by animateColorAsState(
-        targetValue = if (hovered) CalendarWorkspaceStyle.PrimaryBorder else CalendarWorkspaceStyle.CardBorderTop,
-        animationSpec = tween(140),
-        label = "task-bd-${task.id}",
-    )
+    val fx = rememberCalendarPointerFx()
+    val hovered = fx.isHovered
+    val cornerRadius = 15.dp
+    val shape = RoundedCornerShape(cornerRadius)
+    val accent = CalendarWorkspaceStyle.PrimaryAccent
 
-    Surface(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .shadow(
-                elevation = if (hovered) 4.5.dp else 1.5.dp,
+            .calendarLift(
+                fx = fx,
                 shape = shape,
-                clip = false,
-                ambientColor = CalendarWorkspaceStyle.PrimaryAccent.copy(alpha = if (hovered) .08f else .04f),
-                spotColor = CalendarWorkspaceStyle.PrimaryAccent.copy(alpha = if (hovered) .14f else .07f),
+                shadowTint = accent,
+                lift = 1.5.dp,
+                restElevation = 1.dp,
+                hoverElevation = 8.dp,
+                pressScale = .986f,
+                restShadowAlpha = .06f,
+                hoverShadowAlpha = .20f,
             )
-            .hoverable(interaction)
+            .clip(shape)
+            .calendarPorcelainSurface(
+                fx = fx,
+                restBorder = CalendarWorkspaceStyle.CardBorderTop,
+                hoverBorder = CalendarWorkspaceStyle.PrimaryBorder,
+                cornerRadius = cornerRadius,
+            )
+            .pointerSpotlight(fx, glow = accent, cornerRadius = cornerRadius, radius = 140.dp, glowAlpha = .06f, rimAlpha = .42f)
+            .trackPointer(fx)
+            .hoverable(fx.interaction)
             .clickable(
-                interactionSource = interaction,
+                interactionSource = fx.interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
             )
             .testTag("schedule-task-${task.id}"),
-        shape = shape,
-        color = CalendarWorkspaceStyle.CardSurface,
-        border = BorderStroke(1.dp, borderColor),
     ) {
-        val cornerPx = with(LocalDensity.current) { 16.dp.toPx() }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawBehind { drawFrostedCardSurface(cornerRadiusPx = cornerPx) }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            val checkFx = rememberCalendarPointerFx()
             val checkBg by animateColorAsState(
-                targetValue = if (task.isCompleted) CalendarWorkspaceStyle.PrimaryAccent else Color.White,
-                animationSpec = tween(150),
+                targetValue = when {
+                    task.isCompleted -> accent
+                    checkFx.isHovered -> CalendarWorkspaceStyle.PrimarySoft
+                    else -> Color.White
+                },
+                animationSpec = CalendarMotion.colorTween(160),
                 label = "task-check-bg-${task.id}",
+            )
+            val checkBorder by animateColorAsState(
+                targetValue = when {
+                    task.isCompleted || checkFx.isHovered -> accent
+                    else -> CalendarWorkspaceStyle.CardBorderBottom
+                },
+                animationSpec = CalendarMotion.colorTween(160),
+                label = "task-check-bd-${task.id}",
             )
             Box(
                 modifier = Modifier
                     .padding(top = 1.dp)
+                    .calendarPressBounce(checkFx, pressScale = .84f)
                     .size(18.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(checkBg)
-                    .border(
-                        1.2.dp,
-                        if (task.isCompleted) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.CardBorderBottom,
-                        RoundedCornerShape(6.dp),
-                    )
+                    .border(1.2.dp, checkBorder, RoundedCornerShape(6.dp))
+                    .hoverable(checkFx.interaction)
                     .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
+                        interactionSource = checkFx.interaction,
                         indication = null,
                         role = Role.Checkbox,
                         onClick = onToggleComplete,
@@ -816,7 +845,7 @@ private fun DrawerTaskCard(
                         task.workspaceName?.let { ws ->
                             MiniTagPill(
                                 text = ws,
-                                bg = Color.White,
+                                bg = CalendarWorkspaceStyle.PillTrackBg.copy(alpha = .75f),
                                 fg = CalendarWorkspaceStyle.Muted,
                             )
                         }
@@ -838,16 +867,29 @@ private fun DrawerTaskCard(
 
                     AnimatedVisibility(
                         visible = !task.isCompleted && (hovered || !task.isScheduled),
-                        enter = fadeIn(tween(120)),
+                        enter = fadeIn(tween(140)),
                         exit = fadeOut(tween(120)),
                     ) {
+                        val schedFx = rememberCalendarPointerFx()
+                        val schedBg by animateColorAsState(
+                            targetValue = if (schedFx.isHovered) accent else CalendarWorkspaceStyle.PrimarySoft,
+                            animationSpec = CalendarMotion.colorTween(160),
+                            label = "task-sched-bg-${task.id}",
+                        )
+                        val schedFg by animateColorAsState(
+                            targetValue = if (schedFx.isHovered) Color.White else accent,
+                            animationSpec = CalendarMotion.colorTween(160),
+                            label = "task-sched-fg-${task.id}",
+                        )
                         Box(
                             modifier = Modifier
+                                .calendarPressBounce(schedFx, pressScale = .92f)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(CalendarWorkspaceStyle.PrimarySoft)
-                                .border(.8.dp, CalendarWorkspaceStyle.PrimaryBorder, RoundedCornerShape(999.dp))
+                                .background(schedBg)
+                                .border(.8.dp, if (schedFx.isHovered) accent else CalendarWorkspaceStyle.PrimaryBorder, RoundedCornerShape(999.dp))
+                                .hoverable(schedFx.interaction)
                                 .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
+                                    interactionSource = schedFx.interaction,
                                     indication = null,
                                     role = Role.Button,
                                     onClick = onSchedule,
@@ -858,7 +900,7 @@ private fun DrawerTaskCard(
                             Text(
                                 text = "排期",
                                 style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
-                                color = CalendarWorkspaceStyle.PrimaryAccent,
+                                color = schedFg,
                             )
                         }
                     }
@@ -916,13 +958,26 @@ private fun InlineEditorContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
+            val backFx = rememberCalendarPointerFx()
+            val backBg by animateColorAsState(
+                targetValue = if (backFx.isHovered) CalendarWorkspaceStyle.PrimarySoft else CalendarWorkspaceStyle.PillTrackBg,
+                animationSpec = CalendarMotion.colorTween(160),
+                label = "editor-back-bg",
+            )
+            val backFg by animateColorAsState(
+                targetValue = if (backFx.isHovered) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.Muted,
+                animationSpec = CalendarMotion.colorTween(160),
+                label = "editor-back-fg",
+            )
             Row(
                 modifier = Modifier
+                    .calendarPressBounce(backFx, pressScale = .94f)
                     .height(28.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(CalendarWorkspaceStyle.PillTrackBg)
+                    .background(backBg)
+                    .hoverable(backFx.interaction)
                     .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
+                        interactionSource = backFx.interaction,
                         indication = null,
                         role = Role.Button,
                         onClick = onBack,
@@ -932,23 +987,32 @@ private fun InlineEditorContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                CalendarArrowGlyph(forward = false, color = CalendarWorkspaceStyle.Muted, modifier = Modifier.size(11.dp))
+                CalendarArrowGlyph(
+                    forward = false,
+                    color = backFg,
+                    modifier = Modifier
+                        .size(11.dp)
+                        .graphicsLayer { translationX = -2.dp.toPx() * backFx.hover },
+                )
                 Text(
                     text = "任务列表",
                     style = CalendarWorkspaceStyle.SmallPillTextStyle,
-                    color = CalendarWorkspaceStyle.Muted,
+                    color = backFg,
                 )
             }
 
             if (canOpenFullRecord && !draft.isCreating) {
+                val openFx = rememberCalendarPointerFx()
                 Row(
                     modifier = Modifier
+                        .calendarPressBounce(openFx, pressScale = .94f)
                         .height(28.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(CalendarWorkspaceStyle.PrimarySoft)
                         .border(1.dp, CalendarWorkspaceStyle.PrimaryBorder, RoundedCornerShape(999.dp))
+                        .hoverable(openFx.interaction)
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                            interactionSource = openFx.interaction,
                             indication = null,
                             role = Role.Button,
                             onClick = onOpenFullRecord,
@@ -966,7 +1030,12 @@ private fun InlineEditorContent(
                     )
                     CalendarExternalArrowGlyph(
                         color = CalendarWorkspaceStyle.PrimaryAccent,
-                        modifier = Modifier.size(10.dp),
+                        modifier = Modifier
+                            .size(10.dp)
+                            .graphicsLayer {
+                                translationX = 1.5.dp.toPx() * openFx.hover
+                                translationY = -1.5.dp.toPx() * openFx.hover
+                            },
                     )
                 }
             }
@@ -1250,15 +1319,27 @@ private fun InlineEditorContent(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val cancelFx = rememberCalendarPointerFx()
+            val cancelBg by animateColorAsState(
+                targetValue = if (cancelFx.isHovered) Color.White else CalendarWorkspaceStyle.PillTrackBg,
+                animationSpec = CalendarMotion.colorTween(160),
+                label = "editor-cancel-bg",
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
+                    .calendarPressBounce(cancelFx, pressScale = .96f)
                     .height(36.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(CalendarWorkspaceStyle.PillTrackBg)
-                    .border(1.dp, CalendarWorkspaceStyle.CardBorderTop, RoundedCornerShape(999.dp))
+                    .background(cancelBg)
+                    .border(
+                        1.dp,
+                        if (cancelFx.isHovered) CalendarWorkspaceStyle.CardBorderBottom else CalendarWorkspaceStyle.CardBorderTop,
+                        RoundedCornerShape(999.dp),
+                    )
+                    .hoverable(cancelFx.interaction)
                     .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
+                        interactionSource = cancelFx.interaction,
                         indication = null,
                         role = Role.Button,
                         onClick = onBack,
@@ -1266,34 +1347,54 @@ private fun InlineEditorContent(
                     .testTag("schedule-editor-cancel"),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("取消", style = CalendarWorkspaceStyle.PillTextStyle, color = CalendarWorkspaceStyle.Muted)
+                Text(
+                    "取消",
+                    style = CalendarWorkspaceStyle.PillTextStyle,
+                    color = if (cancelFx.isHovered) CalendarWorkspaceStyle.Text else CalendarWorkspaceStyle.Muted,
+                )
             }
 
+            val saveFx = rememberCalendarPointerFx()
+            val saveShape = RoundedCornerShape(999.dp)
             Box(
                 modifier = Modifier
                     .weight(1.4f)
-                    .height(36.dp)
                     .then(
                         if (canSave) {
-                            Modifier.shadow(
-                                elevation = 3.5.dp,
-                                shape = RoundedCornerShape(999.dp),
-                                clip = false,
-                                ambientColor = primary.copy(alpha = .16f),
-                                spotColor = primary.copy(alpha = .26f),
+                            Modifier.calendarLift(
+                                fx = saveFx,
+                                shape = saveShape,
+                                shadowTint = primary,
+                                lift = 1.5.dp,
+                                restElevation = 3.dp,
+                                hoverElevation = 9.dp,
+                                pressScale = .96f,
+                                restShadowAlpha = .20f,
+                                hoverShadowAlpha = .36f,
                             )
                         } else {
                             Modifier
                         },
                     )
-                    .clip(RoundedCornerShape(999.dp))
+                    .height(36.dp)
+                    .clip(saveShape)
                     .background(
                         if (canSave) Brush.verticalGradient(listOf(primary, primaryDeep))
                         else Brush.verticalGradient(listOf(CalendarWorkspaceStyle.PillTrackBg, CalendarWorkspaceStyle.PillTrackBg)),
                     )
+                    .then(
+                        if (canSave) {
+                            Modifier
+                                .pointerSpotlight(saveFx, glow = Color.White, cornerRadius = 18.dp, radius = 90.dp, glowAlpha = .25f, rimAlpha = .36f)
+                                .trackPointer(saveFx)
+                                .hoverable(saveFx.interaction)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clickable(
                         enabled = canSave,
-                        interactionSource = remember { MutableInteractionSource() },
+                        interactionSource = saveFx.interaction,
                         indication = null,
                         role = Role.Button,
                         onClick = onSave,
@@ -1317,38 +1418,38 @@ private fun DrawerHeaderCircleButton(
     tag: String,
     description: String,
     onClick: () -> Unit,
-    content: @Composable () -> Unit,
+    content: @Composable (CalendarPointerFx) -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = when {
-            pressed -> .92f
-            hovered -> 1.07f
-            else -> 1f
-        },
-        animationSpec = spring(dampingRatio = .75f, stiffness = 420f),
-        label = "drawer-circle-scale-$tag",
-    )
+    val fx = rememberCalendarPointerFx()
+    val hovered = fx.isHovered
     val bg by animateColorAsState(
         targetValue = if (hovered) CalendarWorkspaceStyle.PrimarySoft else CalendarWorkspaceStyle.CardSurface,
-        animationSpec = tween(130),
+        animationSpec = CalendarMotion.colorTween(180),
         label = "drawer-circle-bg-$tag",
+    )
+    val border by animateColorAsState(
+        targetValue = if (hovered) CalendarWorkspaceStyle.PrimaryBorder else CalendarWorkspaceStyle.CardBorderTop,
+        animationSpec = CalendarMotion.colorTween(180),
+        label = "drawer-circle-bd-$tag",
     )
     Box(
         modifier = Modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            .calendarLift(
+                fx = fx,
+                shape = CircleShape,
+                shadowTint = CalendarWorkspaceStyle.PrimaryAccent,
+                lift = 1.dp,
+                hoverElevation = 5.dp,
+                pressScale = .88f,
+                hoverShadowAlpha = .22f,
+            )
             .size(28.dp)
             .clip(CircleShape)
             .background(bg)
-            .border(1.dp, if (hovered) CalendarWorkspaceStyle.PrimaryBorder else CalendarWorkspaceStyle.CardBorderTop, CircleShape)
-            .hoverable(interaction)
+            .border(1.dp, border, CircleShape)
+            .hoverable(fx.interaction)
             .clickable(
-                interactionSource = interaction,
+                interactionSource = fx.interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
@@ -1357,7 +1458,7 @@ private fun DrawerHeaderCircleButton(
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        content()
+        content(fx)
     }
 }
 
@@ -1427,24 +1528,36 @@ private fun EditorChoicePill(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val fx = rememberCalendarPointerFx()
+    val hovered = fx.isHovered
     val bg by animateColorAsState(
-        targetValue = if (selected) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.CardSurface,
-        animationSpec = tween(140),
+        targetValue = when {
+            selected -> CalendarWorkspaceStyle.PrimaryAccent
+            hovered -> CalendarWorkspaceStyle.PrimarySoft
+            else -> CalendarWorkspaceStyle.CardSurface
+        },
+        animationSpec = CalendarMotion.colorTween(160),
         label = "choice-bg-$label",
     )
     val border by animateColorAsState(
-        targetValue = if (selected) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.CardBorderTop,
-        animationSpec = tween(140),
+        targetValue = when {
+            selected -> CalendarWorkspaceStyle.PrimaryAccent
+            hovered -> CalendarWorkspaceStyle.PrimaryBorder
+            else -> CalendarWorkspaceStyle.CardBorderTop
+        },
+        animationSpec = CalendarMotion.colorTween(160),
         label = "choice-bd-$label",
     )
     Box(
         modifier = modifier
+            .calendarPressBounce(fx, pressScale = .94f)
             .height(28.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
             .border(1.dp, border, RoundedCornerShape(999.dp))
+            .hoverable(fx.interaction)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = fx.interaction,
                 indication = null,
                 role = Role.Tab,
                 onClick = onClick,
@@ -1456,7 +1569,11 @@ private fun EditorChoicePill(
             text = label,
             style = CalendarWorkspaceStyle.SmallPillTextStyle,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) Color.White else CalendarWorkspaceStyle.Muted,
+            color = when {
+                selected -> Color.White
+                hovered -> CalendarWorkspaceStyle.PrimaryAccent
+                else -> CalendarWorkspaceStyle.Muted
+            },
             maxLines = 1,
         )
     }

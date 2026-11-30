@@ -9,6 +9,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -179,7 +180,7 @@ internal fun <T> CalendarSlidingSegmentedPill(
     val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     val animatedIndex by animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
-        animationSpec = spring(dampingRatio = .80f, stiffness = 380f),
+        animationSpec = spring(dampingRatio = .78f, stiffness = 440f),
         label = "sliding-seg-idx",
     )
     val pad = 3.dp
@@ -203,7 +204,7 @@ internal fun <T> CalendarSlidingSegmentedPill(
                     .width(fixedTabWidth)
                     .fillMaxHeight()
                     .shadow(
-                        elevation = 2.dp,
+                        elevation = 2.5.dp,
                         shape = RoundedCornerShape(999.dp),
                         clip = false,
                         ambientColor = CalendarWorkspaceStyle.CardShadow.copy(alpha = .06f),
@@ -217,18 +218,31 @@ internal fun <T> CalendarSlidingSegmentedPill(
             Row(Modifier.fillMaxSize()) {
                 for ((value, label, tag) in options) {
                     val isSelected = value == selected
+                    val fx = rememberCalendarPointerFx()
                     val fg by animateColorAsState(
-                        targetValue = if (isSelected) palette.ink else palette.muted,
-                        animationSpec = tween(150),
+                        targetValue = when {
+                            isSelected -> palette.ink
+                            fx.isHovered -> palette.ink.copy(alpha = .86f)
+                            else -> palette.muted
+                        },
+                        animationSpec = CalendarMotion.colorTween(160),
                         label = "seg-fg-$tag",
+                    )
+                    val hoverGhostBg by animateColorAsState(
+                        targetValue = if (!isSelected && fx.isHovered) Color.White.copy(alpha = .45f) else Color.White.copy(alpha = 0f),
+                        animationSpec = CalendarMotion.colorTween(160),
+                        label = "seg-ghost-$tag",
                     )
                     Box(
                         modifier = Modifier
                             .width(fixedTabWidth)
                             .fillMaxHeight()
+                            .calendarPressBounce(fx, pressScale = .93f)
                             .clip(RoundedCornerShape(999.dp))
+                            .background(hoverGhostBg)
+                            .hoverable(fx.interaction)
                             .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
+                                interactionSource = fx.interaction,
                                 indication = null,
                                 role = Role.Tab,
                                 onClick = { onSelect(value) },
@@ -263,7 +277,7 @@ internal fun <T> CalendarSlidingSegmentedPill(
                     .width(tabWidth)
                     .fillMaxHeight()
                     .shadow(
-                        elevation = 2.dp,
+                        elevation = 2.5.dp,
                         shape = RoundedCornerShape(999.dp),
                         clip = false,
                         ambientColor = CalendarWorkspaceStyle.CardShadow.copy(alpha = .06f),
@@ -277,18 +291,31 @@ internal fun <T> CalendarSlidingSegmentedPill(
             Row(Modifier.fillMaxSize()) {
                 for ((value, label, tag) in options) {
                     val isSelected = value == selected
+                    val fx = rememberCalendarPointerFx()
                     val fg by animateColorAsState(
-                        targetValue = if (isSelected) palette.ink else palette.muted,
-                        animationSpec = tween(150),
+                        targetValue = when {
+                            isSelected -> palette.ink
+                            fx.isHovered -> palette.ink.copy(alpha = .86f)
+                            else -> palette.muted
+                        },
+                        animationSpec = CalendarMotion.colorTween(160),
                         label = "seg-flex-fg-$tag",
+                    )
+                    val hoverGhostBg by animateColorAsState(
+                        targetValue = if (!isSelected && fx.isHovered) Color.White.copy(alpha = .45f) else Color.White.copy(alpha = 0f),
+                        animationSpec = CalendarMotion.colorTween(160),
+                        label = "seg-flex-ghost-$tag",
                     )
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .calendarPressBounce(fx, pressScale = .94f)
                             .clip(RoundedCornerShape(999.dp))
+                            .background(hoverGhostBg)
+                            .hoverable(fx.interaction)
                             .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
+                                interactionSource = fx.interaction,
                                 indication = null,
                                 role = Role.Tab,
                                 onClick = { onSelect(value) },
@@ -331,48 +358,6 @@ internal fun CalendarPanelSurface(
     ) {
         Box(Modifier.fillMaxSize(), content = content)
     }
-}
-
-internal fun DrawScope.drawFrostedCardSurface(
-    cornerRadiusPx: Float,
-    baseTint: Color = CalendarWorkspaceStyle.CardSurface,
-    topTint: Color = CalendarWorkspaceStyle.CardGlassTop,
-    bottomTint: Color = CalendarWorkspaceStyle.CardGlassBottom,
-) {
-    drawRect(
-        brush = Brush.verticalGradient(
-            0f to topTint,
-            .50f to baseTint,
-            1f to bottomTint,
-        ),
-    )
-    drawRect(
-        brush = Brush.linearGradient(
-            colorStops = arrayOf(
-                0f to Color.White.copy(alpha = .36f),
-                .36f to Color.White.copy(alpha = .09f),
-                .75f to Color.White.copy(alpha = 0f),
-            ),
-            start = Offset.Zero,
-            end = Offset(size.width * .62f, size.height * .85f),
-        ),
-    )
-    val bevelInset = 1.2.dp.toPx()
-    val innerRadius = (cornerRadiusPx - bevelInset).coerceAtLeast(0f)
-    drawRoundRect(
-        brush = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = .95f),
-            .45f to Color.White.copy(alpha = .40f),
-            1f to CalendarWorkspaceStyle.CardInnerRefraction,
-        ),
-        topLeft = Offset(bevelInset, bevelInset),
-        size = Size(
-            (size.width - bevelInset * 2f).coerceAtLeast(0f),
-            (size.height - bevelInset * 2f).coerceAtLeast(0f),
-        ),
-        cornerRadius = CornerRadius(innerRadius, innerRadius),
-        style = Stroke(width = 1.dp.toPx()),
-    )
 }
 
 internal enum class CalendarGlyphType { EVENT_DOT, SESSION_PILL, DEADLINE_DIAMOND }

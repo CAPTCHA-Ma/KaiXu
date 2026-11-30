@@ -207,46 +207,33 @@ private fun WeekStepCircleButton(
     tag: String,
     onClick: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = when {
-            pressed -> .92f
-            hovered -> 1.06f
-            else -> 1f
-        },
-        animationSpec = spring(dampingRatio = .74f, stiffness = 420f),
-        label = "week-step-scale-$tag",
-    )
+    val fx = rememberCalendarPointerFx()
+    val hovered = fx.isHovered
     val bg by animateColorAsState(
         targetValue = if (hovered) CalendarWorkspaceStyle.PrimarySoft else CalendarWorkspaceStyle.CardSurface,
-        animationSpec = tween(130),
+        animationSpec = CalendarMotion.colorTween(180),
         label = "week-step-bg-$tag",
     )
     val border by animateColorAsState(
         targetValue = if (hovered) CalendarWorkspaceStyle.PrimaryBorder else CalendarWorkspaceStyle.CardBorderTop,
-        animationSpec = tween(130),
+        animationSpec = CalendarMotion.colorTween(180),
         label = "week-step-bd-$tag",
     )
     val fg by animateColorAsState(
         targetValue = if (hovered) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.Muted,
-        animationSpec = tween(130),
+        animationSpec = CalendarMotion.colorTween(180),
         label = "week-step-fg-$tag",
     )
     Box(
         modifier = Modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            .calendarPressBounce(fx, pressScale = .88f)
             .size(26.dp)
             .clip(CircleShape)
             .background(bg)
             .border(1.dp, border, CircleShape)
-            .hoverable(interaction)
+            .hoverable(fx.interaction)
             .clickable(
-                interactionSource = interaction,
+                interactionSource = fx.interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
@@ -255,7 +242,17 @@ private fun WeekStepCircleButton(
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        CalendarChevronGlyph(forward = forward, color = fg, modifier = Modifier.size(12.dp))
+        // 悬停时箭头朝前进方向轻推 1.5dp，按下时再多推一点，暗示「翻页」的方向感
+        CalendarChevronGlyph(
+            forward = forward,
+            color = fg,
+            modifier = Modifier
+                .size(12.dp)
+                .graphicsLayer {
+                    val dir = if (forward) 1f else -1f
+                    translationX = dir * (1.5.dp.toPx() * fx.hover + 1.5.dp.toPx() * fx.press)
+                },
+        )
     }
 }
 
@@ -290,28 +287,18 @@ private fun DayQuickStrip(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             for (date in weekDates) {
-                val interaction = remember { MutableInteractionSource() }
-                val hovered by interaction.collectIsHoveredAsState()
-                val pressed by interaction.collectIsPressedAsState()
+                val fx = rememberCalendarPointerFx()
+                val hovered = fx.isHovered
                 val selected = date == anchorDate
                 val isToday = date == today
                 val dayNum = date.substring(8, 10).toIntOrNull() ?: 1
-                val scale by animateFloatAsState(
-                    targetValue = when {
-                        pressed -> .97f
-                        hovered -> 1.02f
-                        else -> 1f
-                    },
-                    animationSpec = spring(dampingRatio = .78f, stiffness = 400f),
-                    label = "day-strip-scale-$date",
-                )
                 val bg by animateColorAsState(
                     targetValue = when {
                         selected -> CalendarWorkspaceStyle.PrimaryAccent
                         isToday || hovered -> CalendarWorkspaceStyle.PrimarySoft
                         else -> CalendarWorkspaceStyle.CardSurface
                     },
-                    animationSpec = tween(150),
+                    animationSpec = CalendarMotion.colorTween(200),
                     label = "day-strip-bg-$date",
                 )
                 val border by animateColorAsState(
@@ -320,23 +307,33 @@ private fun DayQuickStrip(
                         isToday || hovered -> CalendarWorkspaceStyle.PrimaryBorder
                         else -> CalendarWorkspaceStyle.CardBorderTop
                     },
-                    animationSpec = tween(150),
+                    animationSpec = CalendarMotion.colorTween(200),
                     label = "day-strip-bd-$date",
                 )
+                val pillShape = RoundedCornerShape(999.dp)
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                        }
+                        .calendarLift(
+                            fx = fx,
+                            shape = pillShape,
+                            shadowTint = CalendarWorkspaceStyle.PrimaryAccent,
+                            lift = 1.dp,
+                            restElevation = if (selected) 3.dp else 0.dp,
+                            hoverElevation = 6.dp,
+                            pressScale = .95f,
+                            restShadowAlpha = if (selected) .22f else 0f,
+                            hoverShadowAlpha = .22f,
+                        )
                         .height(30.dp)
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(pillShape)
                         .background(bg)
-                        .border(1.dp, border, RoundedCornerShape(999.dp))
-                        .hoverable(interaction)
+                        .border(1.dp, border, pillShape)
+                        .pointerSpotlight(fx, glow = Color.White, cornerRadius = 15.dp, radius = 60.dp, glowAlpha = if (selected) .28f else .7f, rimAlpha = 0f)
+                        .trackPointer(fx)
+                        .hoverable(fx.interaction)
                         .clickable(
-                            interactionSource = interaction,
+                            interactionSource = fx.interaction,
                             indication = null,
                             role = Role.Tab,
                             onClick = { onSelectDate(date) },
@@ -404,22 +401,23 @@ private fun CalendarColumnsHeader(
             for (column in columns) {
                 val isToday = column.date == today
                 val dayNum = column.date.substring(8, 10).toIntOrNull() ?: 1
-                val interaction = remember { MutableInteractionSource() }
-                val hovered by interaction.collectIsHoveredAsState()
+                val fx = rememberCalendarPointerFx()
+                val hovered = fx.isHovered
                 val headerBg by animateColorAsState(
                     targetValue = if (hovered && !isToday) CalendarWorkspaceStyle.PrimarySoft else CalendarWorkspaceStyle.PrimarySoft.copy(alpha = 0f),
-                    animationSpec = tween(130),
+                    animationSpec = CalendarMotion.colorTween(180),
                     label = "col-header-bg-${column.date}",
                 )
                 Row(
                     modifier = Modifier
                         .weight(1f)
+                        .calendarPressBounce(fx, pressScale = .95f)
                         .padding(horizontal = 3.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(headerBg)
-                        .hoverable(interaction)
+                        .hoverable(fx.interaction)
                         .clickable(
-                            interactionSource = interaction,
+                            interactionSource = fx.interaction,
                             indication = null,
                             onClick = { onSelectDate(column.date) },
                         )
@@ -431,12 +429,13 @@ private fun CalendarColumnsHeader(
                     Text(
                         text = shortWeekdayLabel(column.date),
                         style = CalendarWorkspaceStyle.SmallPillTextStyle,
-                        color = if (isToday) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.Muted,
+                        color = if (isToday || hovered) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.Muted,
                         fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Medium,
                     )
                     Spacer(Modifier.width(6.dp))
                     Box(
                         modifier = Modifier
+                            .graphicsLayer { translationY = -1.dp.toPx() * fx.hover }
                             .size(26.dp)
                             .then(
                                 if (isToday) {
@@ -557,38 +556,51 @@ private fun DeadlineChipPill(
     deadline: CalendarDeadlineChipModel,
     onClick: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (hovered) 1.015f else 1f,
-        animationSpec = spring(dampingRatio = .80f, stiffness = 360f),
-        label = "dl-scale-${deadline.key}",
+    val fx = rememberCalendarPointerFx()
+    val hovered = fx.isHovered
+    val accent = if (deadline.isOverdue) CalendarWorkspaceStyle.HighlightOngoing else CalendarWorkspaceStyle.PrimaryAccent
+    val bg by animateColorAsState(
+        targetValue = when {
+            deadline.isOverdue -> CalendarWorkspaceStyle.HighlightOngoingTint
+            hovered -> Color.White
+            else -> CalendarWorkspaceStyle.DeadlineTint
+        },
+        animationSpec = CalendarMotion.colorTween(200),
+        label = "dl-bg-${deadline.key}",
     )
-    val bg = when {
-        deadline.isOverdue -> CalendarWorkspaceStyle.HighlightOngoingTint
-        hovered -> CalendarWorkspaceStyle.PrimarySoft
-        else -> CalendarWorkspaceStyle.DeadlineTint
-    }
-    val border = when {
-        deadline.isOverdue -> CalendarWorkspaceStyle.HighlightOngoing.copy(alpha = .32f)
-        hovered -> CalendarWorkspaceStyle.PrimaryBorder
-        else -> CalendarWorkspaceStyle.CardBorderTop
-    }
-    val glyphColor = if (deadline.isOverdue) CalendarWorkspaceStyle.HighlightOngoing else CalendarWorkspaceStyle.PrimaryAccent
+    val border by animateColorAsState(
+        targetValue = when {
+            deadline.isOverdue -> accent.copy(alpha = if (hovered) .5f else .30f)
+            hovered -> CalendarWorkspaceStyle.PrimaryBorder
+            else -> CalendarWorkspaceStyle.CardBorderTop
+        },
+        animationSpec = CalendarMotion.colorTween(200),
+        label = "dl-border-${deadline.key}",
+    )
+    val glyphColor = accent
+    val pillShape = RoundedCornerShape(999.dp)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(999.dp))
+            .zIndex(if (hovered) 2f else 0f)
+            .calendarLift(
+                fx = fx,
+                shape = pillShape,
+                shadowTint = accent,
+                lift = 1.dp,
+                hoverElevation = 6.dp,
+                pressScale = .96f,
+                hoverShadowAlpha = .22f,
+            )
+            .clip(pillShape)
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(999.dp))
-            .hoverable(interaction)
+            .border(1.dp, border, pillShape)
+            .pointerSpotlight(fx, glow = accent, cornerRadius = 12.dp, radius = 70.dp, glowAlpha = .07f, rimAlpha = .45f)
+            .trackPointer(fx)
+            .hoverable(fx.interaction)
             .clickable(
-                interactionSource = interaction,
+                interactionSource = fx.interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
@@ -598,10 +610,18 @@ private fun DeadlineChipPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+        // 菱形标记悬停时旋转半圈并放大，作为轻巧的「可点击」暗示
         CalendarKindGlyph(
             type = CalendarGlyphType.DEADLINE_DIAMOND,
             color = glyphColor,
-            modifier = Modifier.size(6.dp),
+            modifier = Modifier
+                .size(6.dp)
+                .graphicsLayer {
+                    rotationZ = 90f * fx.hover
+                    val s = 1f + .3f * fx.hover
+                    scaleX = s
+                    scaleY = s
+                },
         )
         Text(
             text = deadline.title,
@@ -799,33 +819,45 @@ private fun EmptyHourSlot(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
+    val fx = rememberCalendarPointerFx()
     val hoverTint = CalendarWorkspaceStyle.HoverSlotBg
-    val slotBg by animateColorAsState(
-        targetValue = if (hovered) hoverTint.copy(alpha = .75f) else hoverTint.copy(alpha = 0f),
-        animationSpec = tween(120),
-        label = "slot-hover-$date-$hour",
-    )
+    val accent = CalendarWorkspaceStyle.PrimaryAccent
     Box(
         modifier = modifier
             .padding(horizontal = 3.dp, vertical = 1.dp)
+            .calendarPressBounce(fx, pressScale = .985f)
             .clip(RoundedCornerShape(10.dp))
-            .background(slotBg)
-            .hoverable(interaction)
+            .drawBehind {
+                val h = fx.hover
+                if (h > .005f) {
+                    drawRoundRect(
+                        color = hoverTint.copy(alpha = .72f * h),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()),
+                    )
+                }
+            }
+            .pointerSpotlight(fx, glow = accent, cornerRadius = 10.dp, radius = 90.dp, glowAlpha = .06f, rimAlpha = .28f)
+            .trackPointer(fx)
+            .hoverable(fx.interaction)
             .clickable(
-                interactionSource = interaction,
+                interactionSource = fx.interaction,
                 indication = null,
                 onClick = onClick,
             )
             .testTag("schedule-slot-$date-$hour"),
     ) {
-        if (hovered) {
+        if (fx.hover > .02f) {
             Text(
                 text = "+ ${hour.toString().padStart(2, '0')}:00",
                 style = TextStyleNow,
-                color = CalendarWorkspaceStyle.PrimaryAccent.copy(alpha = .78f),
-                modifier = Modifier.align(Alignment.TopStart).padding(horizontal = 8.dp, vertical = 5.dp),
+                color = accent.copy(alpha = .78f),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                    .graphicsLayer {
+                        alpha = fx.hover
+                        translationY = (1f - fx.hover) * 3.dp.toPx()
+                    },
             )
         }
     }
@@ -840,9 +872,7 @@ private fun CalendarBlockCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val pressed by interaction.collectIsPressedAsState()
+    val fx = rememberCalendarPointerFx()
 
     val isNarrow = cardWidth < 110.dp
     val isCompact = cardWidth < 96.dp
@@ -860,32 +890,8 @@ private fun CalendarBlockCard(
         slice.kind == CalendarBlockKindUi.SHARED_EVENT -> CalendarWorkspaceStyle.SharedEventTint
         else -> CalendarWorkspaceStyle.WorkSessionTint
     }
-    val cornerRadius = if (cardHeight < 44.dp || isUltraNarrow) 10.dp else 14.dp
+    val cornerRadius = if (cardHeight < 44.dp || isUltraNarrow) 9.dp else 12.dp
     val shape = RoundedCornerShape(cornerRadius)
-
-    val hoverScale by animateFloatAsState(
-        targetValue = when {
-            pressed -> .985f
-            hovered -> 1.018f
-            else -> 1f
-        },
-        animationSpec = spring(dampingRatio = .76f, stiffness = 320f),
-        label = "block-scale-${slice.key}",
-    )
-    val shadowDp by animateDpAsState(
-        targetValue = if (hovered || selected) 6.5.dp else 2.dp,
-        animationSpec = spring(dampingRatio = .82f, stiffness = 300f),
-        label = "block-shadow-${slice.key}",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            selected -> accent
-            hovered -> accent.copy(alpha = .55f)
-            else -> accent.copy(alpha = .24f)
-        },
-        animationSpec = tween(140),
-        label = "block-border-${slice.key}",
-    )
 
     val glyphType = when (slice.kind) {
         CalendarBlockKindUi.FIXED_EVENT, CalendarBlockKindUi.SHARED_EVENT -> CalendarGlyphType.EVENT_DOT
@@ -901,47 +907,41 @@ private fun CalendarBlockCard(
         if (slice.continuesToNextDay) append(" 续次日")
     }
 
-    Surface(
+    Box(
         modifier = modifier
-            .zIndex(if (hovered || selected) 4f else 1f)
-            .graphicsLayer {
-                scaleX = hoverScale
-                scaleY = hoverScale
-            }
-            .shadow(
-                elevation = shadowDp,
+            .zIndex(if (fx.isHovered || selected) 4f else 1f)
+            .calendarLift(
+                fx = fx,
                 shape = shape,
-                clip = false,
-                ambientColor = accent.copy(alpha = if (hovered || selected) .12f else .04f),
-                spotColor = accent.copy(alpha = if (hovered || selected) .20f else .08f),
+                shadowTint = accent,
+                lift = 2.dp,
+                restElevation = if (selected) 6.dp else 0.dp,
+                hoverElevation = 12.dp,
+                restShadowAlpha = if (selected) .22f else .0f,
+                hoverShadowAlpha = .30f,
             )
-            .hoverable(interaction)
+            .clip(shape)
+            .calendarCardSurface(fx, tint, accent, cornerRadius, selected = selected)
+            .pointerSpotlight(fx, glow = Color.White, cornerRadius = cornerRadius, radius = 110.dp, glowAlpha = .55f, rimAlpha = 0f)
+            .pointerSpotlight(fx, glow = accent, cornerRadius = cornerRadius, radius = 140.dp, glowAlpha = .07f, rimAlpha = .60f)
+            .trackPointer(fx)
+            .hoverable(fx.interaction)
             .clickable(
-                interactionSource = interaction,
+                interactionSource = fx.interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
             )
             .testTag("schedule-entry-${slice.recordId}"),
-        shape = shape,
-        color = tint,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
     ) {
-        val cornerPx = with(LocalDensity.current) { cornerRadius.toPx() }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .drawBehind {
-                    drawFrostedCardSurface(
-                        cornerRadiusPx = cornerPx,
-                        baseTint = tint,
-                        topTint = Color.White.copy(alpha = .76f),
-                        bottomTint = tint,
-                    )
-                }
                 .padding(
-                    horizontal = if (isNarrow) 6.dp else 8.dp,
-                    vertical = if (cardHeight < 42.dp) 4.dp else 7.dp,
+                    start = if (isNarrow) 4.dp else 5.dp,
+                    end = if (isNarrow) 6.dp else 8.dp,
+                    top = if (cardHeight < 42.dp) 4.dp else 6.dp,
+                    bottom = if (cardHeight < 42.dp) 4.dp else 6.dp,
                 ),
         ) {
             Row(
@@ -950,10 +950,9 @@ private fun CalendarBlockCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(if (isNarrow) 2.8.dp else 3.2.dp)
+                        .width(if (isNarrow) 4.dp else 5.dp)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(accent),
+                        .calendarAccentBar(fx, accent, restWidth = if (isNarrow) 2.6.dp else 3.dp),
                 )
 
                 Column(
@@ -1178,21 +1177,48 @@ private fun StreamDeadlinePill(
     deadline: CalendarDeadlineChipModel,
     onClick: () -> Unit,
 ) {
-    val bg = if (deadline.isOverdue) CalendarWorkspaceStyle.HighlightOngoingTint else CalendarWorkspaceStyle.DeadlineTint
-    val border = if (deadline.isOverdue) {
-        CalendarWorkspaceStyle.HighlightOngoing.copy(alpha = .28f)
-    } else {
-        CalendarWorkspaceStyle.CardBorderTop
-    }
-    val glyphColor = if (deadline.isOverdue) CalendarWorkspaceStyle.HighlightOngoing else CalendarWorkspaceStyle.PrimaryAccent
+    val fx = rememberCalendarPointerFx()
+    val hovered = fx.isHovered
+    val accent = if (deadline.isOverdue) CalendarWorkspaceStyle.HighlightOngoing else CalendarWorkspaceStyle.PrimaryAccent
+    val bg by animateColorAsState(
+        targetValue = when {
+            deadline.isOverdue -> CalendarWorkspaceStyle.HighlightOngoingTint
+            hovered -> Color.White
+            else -> CalendarWorkspaceStyle.DeadlineTint
+        },
+        animationSpec = CalendarMotion.colorTween(200),
+        label = "stream-dl-bg-${deadline.key}",
+    )
+    val border by animateColorAsState(
+        targetValue = when {
+            deadline.isOverdue -> accent.copy(alpha = if (hovered) .50f else .28f)
+            hovered -> CalendarWorkspaceStyle.PrimaryBorder
+            else -> CalendarWorkspaceStyle.CardBorderTop
+        },
+        animationSpec = CalendarMotion.colorTween(200),
+        label = "stream-dl-bd-${deadline.key}",
+    )
+    val pillShape = RoundedCornerShape(999.dp)
 
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .calendarLift(
+                fx = fx,
+                shape = pillShape,
+                shadowTint = accent,
+                lift = 1.dp,
+                hoverElevation = 6.dp,
+                pressScale = .96f,
+                hoverShadowAlpha = .20f,
+            )
+            .clip(pillShape)
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(999.dp))
+            .border(1.dp, border, pillShape)
+            .pointerSpotlight(fx, glow = accent, cornerRadius = 14.dp, radius = 80.dp, glowAlpha = .07f, rimAlpha = .40f)
+            .trackPointer(fx)
+            .hoverable(fx.interaction)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = fx.interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
@@ -1204,8 +1230,15 @@ private fun StreamDeadlinePill(
     ) {
         CalendarKindGlyph(
             type = CalendarGlyphType.DEADLINE_DIAMOND,
-            color = glyphColor,
-            modifier = Modifier.size(6.dp),
+            color = accent,
+            modifier = Modifier
+                .size(6.dp)
+                .graphicsLayer {
+                    rotationZ = 90f * fx.hover
+                    val s = 1f + .28f * fx.hover
+                    scaleX = s
+                    scaleY = s
+                },
         )
         Text(
             text = "${deadline.title} · ${deadline.timeLabel}",
@@ -1223,73 +1256,66 @@ private fun StreamBlockRowCard(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (hovered) 1.008f else 1f,
-        animationSpec = spring(dampingRatio = .80f, stiffness = 320f),
-        label = "stream-card-scale-${slice.key}",
-    )
+    val fx = rememberCalendarPointerFx()
     val accent = when {
         slice.isOngoing -> CalendarWorkspaceStyle.HighlightOngoing
         slice.kind == CalendarBlockKindUi.FIXED_EVENT -> CalendarWorkspaceStyle.FixedEventAccent
         slice.kind == CalendarBlockKindUi.SHARED_EVENT -> CalendarWorkspaceStyle.SharedEventAccent
         else -> CalendarWorkspaceStyle.WorkSessionAccent
     }
+    val tint = when {
+        slice.isOngoing -> CalendarWorkspaceStyle.HighlightOngoingTint
+        slice.kind == CalendarBlockKindUi.FIXED_EVENT -> CalendarWorkspaceStyle.FixedEventTint
+        slice.kind == CalendarBlockKindUi.SHARED_EVENT -> CalendarWorkspaceStyle.SharedEventTint
+        else -> CalendarWorkspaceStyle.WorkSessionTint
+    }
     val kindLabel = when (slice.kind) {
         CalendarBlockKindUi.FIXED_EVENT -> "固定事件"
         CalendarBlockKindUi.SHARED_EVENT -> "共享事件"
         CalendarBlockKindUi.WORK_SESSION -> "个人时段 · 仅我"
     }
-    val shape = RoundedCornerShape(18.dp)
-    Surface(
+    val cornerRadius = 16.dp
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .shadow(
-                elevation = if (selected || hovered) 5.dp else 2.dp,
+            .calendarLift(
+                fx = fx,
                 shape = shape,
-                clip = false,
-                ambientColor = accent.copy(alpha = if (hovered) .10f else .04f),
-                spotColor = accent.copy(alpha = if (hovered) .16f else .08f),
+                shadowTint = accent,
+                lift = 2.dp,
+                restElevation = if (selected) 5.dp else 0.dp,
+                hoverElevation = 10.dp,
+                pressScale = .988f,
+                restShadowAlpha = if (selected) .20f else 0f,
+                hoverShadowAlpha = .24f,
             )
-            .hoverable(interaction)
+            .clip(shape)
+            .calendarCardSurface(fx, tint, accent, cornerRadius, hoverDeepen = .045f, selected = selected)
+            .pointerSpotlight(fx, glow = Color.White, cornerRadius = cornerRadius, radius = 160.dp, glowAlpha = .55f, rimAlpha = 0f)
+            .pointerSpotlight(fx, glow = accent, cornerRadius = cornerRadius, radius = 200.dp, glowAlpha = .06f, rimAlpha = .50f)
+            .trackPointer(fx)
+            .hoverable(fx.interaction)
             .clickable(
-                interactionSource = interaction,
+                interactionSource = fx.interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
             )
             .testTag("schedule-entry-${slice.recordId}"),
-        shape = shape,
-        color = CalendarWorkspaceStyle.CardSurface,
-        border = BorderStroke(
-            width = if (selected) 1.4.dp else 1.dp,
-            color = when {
-                selected -> accent
-                hovered -> accent.copy(alpha = .40f)
-                else -> CalendarWorkspaceStyle.CardBorderTop
-            },
-        ),
     ) {
-        val cornerPx = with(LocalDensity.current) { 18.dp.toPx() }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawBehind { drawFrostedCardSurface(cornerRadiusPx = cornerPx) }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .width(3.dp)
+                    .width(5.dp)
                     .height(34.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(accent),
+                    .calendarAccentBar(fx, accent, restWidth = 3.2.dp, hoverWidth = 4.6.dp),
             )
             Column(Modifier.width(86.dp)) {
                 Text(
@@ -1303,7 +1329,7 @@ private fun StreamBlockRowCard(
                     color = CalendarWorkspaceStyle.Muted,
                 )
             }
-            Box(Modifier.width(1.dp).height(26.dp).background(CalendarWorkspaceStyle.SubtleDivider))
+            Box(Modifier.width(1.dp).height(26.dp).background(accent.copy(alpha = .16f)))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = slice.title,

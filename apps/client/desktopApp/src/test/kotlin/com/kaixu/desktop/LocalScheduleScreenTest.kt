@@ -386,6 +386,17 @@ class LocalScheduleScreenTest {
             clickTag("titlebar-settings")
             awaitTag("settings-screen")
         }
+
+        // 切回默认克莱因蓝并截取指针悬停在日程卡片上的柔光上浮态
+        clickTag("settings-palette-${KaiXuPaletteId.KLEIN_COBALT.name}", scroll = true)
+        clickTag("settings-back-btn")
+        awaitTag("schedule-drawer-task-list")
+        compose.onAllNodes(hasText("操作系统实验", substring = true)).onFirst().performMouseInput {
+            enter(center)
+            moveTo(center)
+        }
+        compose.waitForIdle()
+        screenshot("palette-07-hover-spotlight")
     }
 }
 

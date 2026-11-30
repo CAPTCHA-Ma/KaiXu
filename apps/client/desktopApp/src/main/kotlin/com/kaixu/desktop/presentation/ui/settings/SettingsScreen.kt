@@ -183,30 +183,32 @@ private fun SettingsBackPill(
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = when {
-            pressed -> .97f
-            hovered -> 1.02f
-            else -> 1f
-        },
-        animationSpec = spring(dampingRatio = .76f, stiffness = 400f),
-        label = "settings-back-scale",
+    val hoverFrac by animateFloatAsState(
+        targetValue = if (hovered) 1f else 0f,
+        animationSpec = spring(dampingRatio = .90f, stiffness = 420f),
+        label = "settings-back-hover",
+    )
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) .95f else 1f,
+        animationSpec = spring(dampingRatio = .62f, stiffness = 850f),
+        label = "settings-back-press",
     )
     val bg by animateColorAsState(
         targetValue = if (hovered) palette.primarySoft else Color(0xFFF3F5F9),
-        animationSpec = tween(140),
+        animationSpec = tween(160),
         label = "settings-back-bg",
     )
     val border by animateColorAsState(
         targetValue = if (hovered) palette.primaryBorder else Color(0xFFE3E7EF),
-        animationSpec = tween(140),
+        animationSpec = tween(160),
         label = "settings-back-border",
     )
     Row(
         modifier = Modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                translationY = -1.2.dp.toPx() * hoverFrac
+                scaleX = pressScale
+                scaleY = pressScale
             }
             .height(34.dp)
             .clip(RoundedCornerShape(999.dp))
@@ -227,6 +229,7 @@ private fun SettingsBackPill(
         Text(
             text = "←",
             style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.primary),
+            modifier = Modifier.graphicsLayer { translationX = -2.dp.toPx() * hoverFrac },
         )
         Text(
             text = label,
@@ -409,31 +412,33 @@ private fun PaletteOptionCard(
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
 
-    val scale by animateFloatAsState(
-        targetValue = when {
-            pressed -> .985f
-            hovered -> 1.014f
-            else -> 1f
-        },
-        animationSpec = spring(dampingRatio = .78f, stiffness = 360f),
-        label = "palette-card-scale-${candidate.id.name}",
+    val hoverFrac by animateFloatAsState(
+        targetValue = if (hovered) 1f else 0f,
+        animationSpec = spring(dampingRatio = .90f, stiffness = 400f),
+        label = "palette-card-hover-${candidate.id.name}",
+    )
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) .982f else 1f,
+        animationSpec = spring(dampingRatio = .62f, stiffness = 850f),
+        label = "palette-card-press-${candidate.id.name}",
     )
     val shadowDp by animateDpAsState(
         targetValue = when {
+            selected && hovered -> 11.dp
             selected -> 7.dp
-            hovered -> 5.dp
+            hovered -> 9.dp
             else -> 1.5.dp
         },
-        animationSpec = spring(dampingRatio = .82f, stiffness = 300f),
+        animationSpec = spring(dampingRatio = .86f, stiffness = 340f),
         label = "palette-card-shadow-${candidate.id.name}",
     )
     val borderColor by animateColorAsState(
         targetValue = when {
             selected -> candidate.primary
-            hovered -> candidate.primary.copy(alpha = .42f)
+            hovered -> candidate.primary.copy(alpha = .45f)
             else -> Color(0xFFE4E7EF)
         },
-        animationSpec = tween(160),
+        animationSpec = tween(180),
         label = "palette-card-border-${candidate.id.name}",
     )
     val shape = RoundedCornerShape(18.dp)
@@ -441,8 +446,9 @@ private fun PaletteOptionCard(
     Surface(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                translationY = -2.dp.toPx() * hoverFrac
+                scaleX = pressScale
+                scaleY = pressScale
             }
             .shadow(
                 elevation = shadowDp,
@@ -476,10 +482,10 @@ private fun PaletteOptionCard(
                 Row(horizontalArrangement = Arrangement.spacedBy((-5).dp)) {
                     for (swatch in listOf(
                         candidate.primary,
+                        candidate.fixedAccent,
                         candidate.sharedAccent,
                         candidate.sessionAccent,
-                        candidate.liveAccent,
-                    )) {
+                    ).distinct()) {
                         Box(
                             modifier = Modifier
                                 .size(24.dp)
@@ -538,18 +544,18 @@ private fun PaletteOptionCard(
                 )
             }
 
-            // 第三行：微缩按钮与色卡预演条
+            // 第三行：主按钮 + 三类时段色卡预演条（固定 / 共享 / 个人时段）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .height(22.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(candidate.primary)
-                        .padding(horizontal = 9.dp),
+                        .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -557,46 +563,25 @@ private fun PaletteOptionCard(
                         style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White),
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(22.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(candidate.fixedTint)
-                        .border(.8.dp, candidate.fixedAccent.copy(alpha = .25f), RoundedCornerShape(7.dp))
-                        .padding(horizontal = 7.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
+                for ((label, accent, tint) in listOf(
+                    Triple("固定", candidate.fixedAccent, candidate.fixedTint),
+                    Triple("共享", candidate.sharedAccent, candidate.sharedTint),
+                    Triple("个人", candidate.sessionAccent, candidate.sessionTint),
+                )) {
                     Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(22.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(tint)
+                            .padding(start = 3.dp, end = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Box(Modifier.size(5.dp).clip(CircleShape).background(candidate.fixedAccent))
+                        Box(Modifier.width(3.dp).height(14.dp).clip(RoundedCornerShape(999.dp)).background(accent))
                         Text(
-                            text = "固定课程",
-                            style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Medium, color = candidate.ink),
-                            maxLines = 1,
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(22.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(candidate.sessionTint)
-                        .border(.8.dp, candidate.sessionAccent.copy(alpha = .25f), RoundedCornerShape(7.dp))
-                        .padding(horizontal = 7.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Box(Modifier.size(7.dp, 4.dp).clip(RoundedCornerShape(999.dp)).background(candidate.sessionAccent))
-                        Text(
-                            text = "个人时段",
-                            style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Medium, color = candidate.ink),
+                            text = label,
+                            style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = accent),
                             maxLines = 1,
                         )
                     }
