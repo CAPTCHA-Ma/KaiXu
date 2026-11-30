@@ -1,0 +1,351 @@
+package com.kaixu.desktop.presentation.ui.scheduling
+
+import com.kaixu.core.platform.CalendarDate
+import com.kaixu.domain.model.scheduling.CalendarBlockKind
+import com.kaixu.domain.model.scheduling.CalendarDaySlice
+import com.kaixu.domain.model.scheduling.CalendarDeadlineItem
+import com.kaixu.domain.model.scheduling.CalendarViewMode
+import com.kaixu.domain.model.scheduling.CalendarWindowSnapshot
+import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.domain.model.tasks.TaskDeadline
+import com.kaixu.domain.model.tasks.TaskDeadlineFilter
+import com.kaixu.domain.model.tasks.TaskListItem
+import com.kaixu.domain.model.tasks.TaskPriority
+import com.kaixu.domain.model.tasks.TaskStatus
+import com.kaixu.domain.model.tasks.TaskWorkspaceFilter
+import com.kaixu.domain.model.tasks.deadline
+import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceKind
+import com.kaixu.domain.model.workspaces.WorkspaceStatus
+import com.kaixu.domain.validation.scheduling.ShanghaiTime
+
+/** 范围分类维度：与日历网格、平铺视图共用。 */
+internal enum class CalendarScopeMode {
+    DAY,
+    WEEK,
+    ;
+
+    fun toDomainMode(): CalendarViewMode = when (this) {
+        DAY -> CalendarViewMode.DAY
+        WEEK -> CalendarViewMode.WEEK
+    }
+}
+
+/** 视图呈现维度：日历网格 vs 自上而下按日平铺。 */
+internal enum class CalendarPresentationMode {
+    CALENDAR,
+    STREAM,
+}
+
+/** 右侧工作抽屉状态：常态展示任务清单，交互态原地切换为新建/编辑面板。 */
+internal enum class CalendarDrawerMode {
+    TASK_LIST,
+    EDITOR,
+}
+
+internal enum class CalendarEditorKind {
+    TASK,
+    FIXED_EVENT,
+    WORK_SESSION,
+}
+
+/** 任务清单主分类：未完成 / 已完成。 */
+internal enum class CalendarTaskBucket {
+    INCOMPLETE,
+    COMPLETED,
+    ;
+
+    fun toDomainStatuses(): Set<TaskStatus> = when (this) {
+        INCOMPLETE -> setOf(TaskStatus.TODO, TaskStatus.IN_PROGRESS)
+        COMPLETED -> setOf(TaskStatus.COMPLETED)
+    }
+}
+
+/** 任务清单下拉筛选：截止日期维度。 */
+internal enum class CalendarTaskDeadlineOption(val label: String) {
+    ALL("全部截止"),
+    TODAY("今天截止"),
+    UPCOMING_SEVEN_DAYS("近 7 天"),
+    OVERDUE("已逾期"),
+    NO_DEADLINE("无截止"),
+    ;
+
+    fun toDomainFilter(): TaskDeadlineFilter = when (this) {
+        ALL -> TaskDeadlineFilter.All
+        TODAY -> TaskDeadlineFilter.Today
+        UPCOMING_SEVEN_DAYS -> TaskDeadlineFilter.UpcomingSevenDays
+        OVERDUE -> TaskDeadlineFilter.Overdue
+        NO_DEADLINE -> TaskDeadlineFilter.NoDeadline
+    }
+}
+
+/** 任务清单下拉筛选：排期状态维度。 */
+internal enum class CalendarTaskScheduleOption(val label: String) {
+    ALL("全部排期"),
+    UNSCHEDULED("仅未排期"),
+    SCHEDULED("已排时段"),
+}
+
+/** 任务清单下拉筛选组合条件（叠加在 未完成 / 已完成 主分类之上，独立于左侧日历工作区筛选）。 */
+internal data class CalendarTaskFilterCriteria(
+    val workspaceFilter: TaskWorkspaceFilter = TaskWorkspaceFilter.All,
+    val deadlineOption: CalendarTaskDeadlineOption = CalendarTaskDeadlineOption.ALL,
+    val scheduleOption: CalendarTaskScheduleOption = CalendarTaskScheduleOption.ALL,
+) {
+    val activeCount: Int
+        get() = (if (workspaceFilter != TaskWorkspaceFilter.All) 1 else 0) +
+            (if (deadlineOption != CalendarTaskDeadlineOption.ALL) 1 else 0) +
+            (if (scheduleOption != CalendarTaskScheduleOption.ALL) 1 else 0)
+
+    val isDefault: Boolean get() = activeCount == 0
+}
+
+internal enum class CalendarBlockKindUi {
+    FIXED_EVENT,
+    SHARED_EVENT,
+    WORK_SESSION,
+}
+
+internal data class CalendarWorkspaceChipModel(
+    val id: String,
+    val name: String,
+    val isArchived: Boolean = false,
+    val isCourse: Boolean = false,
+)
+
+internal data class CalendarBlockCardModel(
+    val key: String,
+    val recordId: String,
+    val kind: CalendarBlockKindUi,
+    val title: String,
+    val description: String? = null,
+    val date: String,
+    val sliceStartMillis: Long,
+    val sliceEndMillis: Long,
+    val startMinuteOfDay: Int,
+    val endMinuteOfDay: Int,
+    val columnIndex: Int = 0,
+    val columnCount: Int = 1,
+    val continuesFromPreviousDay: Boolean = false,
+    val continuesToNextDay: Boolean = false,
+    val workspaceId: String? = null,
+    val workspaceName: String? = null,
+    val workspaceArchived: Boolean = false,
+    val isRecurring: Boolean = false,
+    val taskId: String? = null,
+    val isOngoing: Boolean = false,
+    val isCompleted: Boolean = false,
+)
+
+internal data class CalendarDeadlineChipModel(
+    val key: String,
+    val taskId: String,
+    val title: String,
+    val date: String,
+    val timeLabel: String,
+    val isOverdue: Boolean = false,
+    val priority: TaskPriority = TaskPriority.NORMAL,
+    val workspaceId: String? = null,
+    val workspaceName: String? = null,
+    val workspaceArchived: Boolean = false,
+)
+
+internal data class CalendarDayUiColumn(
+    val date: String,
+    val dayStartMillis: Long,
+    val dayEndMillis: Long,
+    val slices: List<CalendarBlockCardModel>,
+    val deadlines: List<CalendarDeadlineChipModel>,
+)
+
+internal data class CalendarTaskCardModel(
+    val id: String,
+    val title: String,
+    val description: String? = null,
+    val workspaceId: String? = null,
+    val workspaceName: String? = null,
+    val workspaceArchived: Boolean = false,
+    val priority: TaskPriority = TaskPriority.NORMAL,
+    val status: TaskStatus = TaskStatus.TODO,
+    val deadlineDate: String? = null,
+    val deadlineLabel: String = "无截止",
+    val isOverdue: Boolean = false,
+    val estimatedMinutes: Int? = null,
+    val activeSessionCount: Int = 0,
+    val isScheduled: Boolean = false,
+) {
+    val isCompleted: Boolean get() = status == TaskStatus.COMPLETED
+}
+
+internal data class CalendarSlotSelection(
+    val date: String,
+    val startMinuteOfDay: Int,
+    val endMinuteOfDay: Int,
+)
+
+internal data class CalendarEditorDraft(
+    val isCreating: Boolean = true,
+    val editingRecordId: String? = null,
+    val editingRecordType: String? = null, // "TASK" | "EVENT" | "SESSION"
+    val kind: CalendarEditorKind = CalendarEditorKind.TASK,
+    val title: String = "",
+    val description: String = "",
+    val date: String = "",
+    val startTimeText: String = "14:00",
+    val endTimeText: String = "15:00",
+    val deadlineDateText: String = "",
+    val deadlineTimeText: String = "",
+    val estimatedMinutes: Int? = 60,
+    val workspaceId: String? = null,
+    val priority: TaskPriority = TaskPriority.NORMAL,
+    val repeatEnabled: Boolean = false,
+    val repeatWeekdays: Set<Int> = setOf(1, 3),
+    val linkedTaskId: String? = null,
+    val linkedTaskTitle: String? = null,
+    val readOnlyHint: String? = null,
+)
+
+internal data class CalendarSnapshotUiModel(
+    val dates: List<String>,
+    val columns: List<CalendarDayUiColumn>,
+)
+
+internal fun CalendarWindowSnapshot.toUiModel(nowMillis: Long): CalendarSnapshotUiModel {
+    val mappedColumns = days.map { day ->
+        CalendarDayUiColumn(
+            date = day.date,
+            dayStartMillis = day.dayStartMillis,
+            dayEndMillis = day.dayEndMillis,
+            slices = day.slices.map { it.toUiModel(nowMillis) },
+            deadlines = day.deadlines.map { it.toUiModel() },
+        )
+    }
+    return CalendarSnapshotUiModel(
+        dates = spec.dates,
+        columns = mappedColumns,
+    )
+}
+
+internal fun CalendarDaySlice.toUiModel(nowMillis: Long): CalendarBlockCardModel {
+    val mappedKind = when (block.kind) {
+        CalendarBlockKind.FIXED_EVENT -> CalendarBlockKindUi.FIXED_EVENT
+        CalendarBlockKind.SHARED_EVENT -> CalendarBlockKindUi.SHARED_EVENT
+        CalendarBlockKind.WORK_SESSION -> CalendarBlockKindUi.WORK_SESSION
+    }
+    val completed = block.workSessionStatus == WorkSessionStatus.COMPLETED
+    val ongoing = !completed && nowMillis in block.startsAt until block.endsAt
+    return CalendarBlockCardModel(
+        key = sliceKey,
+        recordId = block.recordId,
+        kind = mappedKind,
+        title = block.title,
+        description = block.description,
+        date = date,
+        sliceStartMillis = sliceStartMillis,
+        sliceEndMillis = sliceEndMillis,
+        startMinuteOfDay = startMinuteOfDay,
+        endMinuteOfDay = endMinuteOfDay,
+        columnIndex = columnIndex,
+        columnCount = columnCount,
+        continuesFromPreviousDay = continuesFromPreviousDay,
+        continuesToNextDay = continuesToNextDay,
+        workspaceId = block.workspaceId,
+        workspaceName = block.workspaceName,
+        workspaceArchived = block.workspaceArchived,
+        isRecurring = block.isRecurring,
+        taskId = block.taskId,
+        isOngoing = ongoing,
+        isCompleted = completed,
+    )
+}
+
+internal fun CalendarDeadlineItem.toUiModel(): CalendarDeadlineChipModel {
+    val label = when (val dl = deadline) {
+        is TaskDeadline.DateOnly -> "当天截止"
+        is TaskDeadline.ExactTime -> "${ShanghaiTime.format(dl.epochMillis).substring(11)} 截止"
+        TaskDeadline.None -> "无截止"
+    }
+    return CalendarDeadlineChipModel(
+        key = key,
+        taskId = taskId,
+        title = title,
+        date = date,
+        timeLabel = label,
+        isOverdue = isOverdue,
+        priority = priority,
+        workspaceId = workspaceId,
+        workspaceName = workspaceName,
+        workspaceArchived = workspaceArchived,
+    )
+}
+
+internal fun TaskListItem.toUiModel(): CalendarTaskCardModel {
+    val dl = task.deadline
+    val dlDate = when (dl) {
+        is TaskDeadline.DateOnly -> dl.date
+        is TaskDeadline.ExactTime -> ShanghaiTime.localDateOf(dl.epochMillis)
+        TaskDeadline.None -> null
+    }
+    val dlLabel = when (dl) {
+        TaskDeadline.None -> "无截止"
+        is TaskDeadline.DateOnly -> "${dl.date.substring(5).replace('-', '/')} 截止"
+        is TaskDeadline.ExactTime -> {
+            val formatted = ShanghaiTime.format(dl.epochMillis)
+            "${formatted.substring(5, 10).replace('-', '/')} ${formatted.substring(11)}"
+        }
+    }
+    return CalendarTaskCardModel(
+        id = task.id,
+        title = task.title,
+        description = task.description,
+        workspaceId = task.workspaceId,
+        workspaceName = workspaceName,
+        workspaceArchived = workspaceArchived,
+        priority = task.priority,
+        status = task.status,
+        deadlineDate = dlDate,
+        deadlineLabel = dlLabel,
+        isOverdue = isOverdue,
+        estimatedMinutes = task.estimatedMinutes,
+        activeSessionCount = activeSessionCount,
+        isScheduled = activeSessionCount > 0,
+    )
+}
+
+internal fun Workspace.toChipModel(): CalendarWorkspaceChipModel = CalendarWorkspaceChipModel(
+    id = id,
+    name = name,
+    isArchived = status == WorkspaceStatus.ARCHIVED,
+    isCourse = kind == WorkspaceKind.COURSE,
+)
+
+internal fun minuteToClock(minuteOfDay: Int): String {
+    val clamped = minuteOfDay.coerceIn(0, 24 * 60 - 1)
+    val h = (clamped / 60).toString().padStart(2, '0')
+    val m = (clamped % 60).toString().padStart(2, '0')
+    return "$h:$m"
+}
+
+internal fun millisToClock(millis: Long): String = ShanghaiTime.format(millis).substring(11)
+
+internal fun shortWeekdayLabel(date: String): String = when (CalendarDate.isoWeekday(date)) {
+    1 -> "周一"
+    2 -> "周二"
+    3 -> "周三"
+    4 -> "周四"
+    5 -> "周五"
+    6 -> "周六"
+    7 -> "周日"
+    else -> ""
+}
+
+internal fun fullWeekdayLabel(date: String): String = when (CalendarDate.isoWeekday(date)) {
+    1 -> "星期一"
+    2 -> "星期二"
+    3 -> "星期三"
+    4 -> "星期四"
+    5 -> "星期五"
+    6 -> "星期六"
+    7 -> "星期日"
+    else -> ""
+}

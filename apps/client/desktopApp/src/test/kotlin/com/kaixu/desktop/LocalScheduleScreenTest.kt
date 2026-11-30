@@ -2,12 +2,16 @@ package com.kaixu.desktop
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -21,16 +25,21 @@ import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.datasource.local.entity.newLocalId
 import com.kaixu.desktop.app.DesktopApp
+import com.kaixu.desktop.preview.seedDesktopCalendarShowcase
 import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.tasks.Task
+import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import java.io.File
 import java.nio.file.Files
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.skia.Image
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -59,10 +68,12 @@ class LocalScheduleScreenTest {
         val node = compose.onNodeWithTag(tag)
         if (scroll) node.performScrollTo()
         node.performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.waitForIdle()
     }
 
     private fun click(text: String) {
         compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.waitForIdle()
     }
 
     private fun awaitTag(tag: String) {
@@ -71,11 +82,22 @@ class LocalScheduleScreenTest {
         }
     }
 
-    private fun startApp() {
+    private fun awaitTagGone(tag: String) {
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    private fun startApp(fixedDesktopSize: Boolean = false) {
         compose.setContent {
             if (visible.value) {
                 CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {
-                    Box(Modifier.fillMaxSize()) {
+                    val modifier = if (fixedDesktopSize) {
+                        Modifier.width(1180.dp).height(800.dp)
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
+                    Box(modifier) {
                         DesktopApp(AppGraph(sources), localDataSources = sources)
                     }
                 }
@@ -83,18 +105,36 @@ class LocalScheduleScreenTest {
         }
     }
 
+    private fun screenshot(name: String) {
+        val dir = System.getProperty("kaixu.screenshotDir")
+            ?: System.getenv("KAIXU_SCREENSHOT_DIR")
+            ?: return
+        val bitmap = compose.onAllNodes(isRoot()).onFirst().captureToImage().asSkiaBitmap()
+        val output = File(dir, "calendar-$name.png")
+        output.parentFile.mkdirs()
+        Image.makeFromBitmap(bitmap).use { output.writeBytes(requireNotNull(it.encodeToData()).bytes) }
+    }
+
     private fun at(hour: Int): Long =
         LocalDate.now(zone).atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
 
     @Test
     fun scheduleAggregatesTypesFiltersByWorkspaceAndOpensDetails() {
+        val today = LocalDate.now(zone)
         val fixture = runBlocking {
             val active = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "进行中项目")
             val archived = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "归档课程")
             sources.workspaces.archiveWorkspace(archived.id)
             val deadlineTask = sources.tasks.createTask(Task(
                 newLocalId(), "本周报告", workspaceId = active.id,
-                deadlineDate = LocalDate.now(zone).toString(),
+                deadlineDate = today.toString(),
+            ))
+            val noDeadlineTask = sources.tasks.createTask(Task(
+                newLocalId(), "无截止构想", workspaceId = null,
+            ))
+            val completedTask = sources.tasks.createTask(Task(
+                newLocalId(), "已完成回顾", workspaceId = active.id,
+                status = TaskStatus.COMPLETED, completedAt = at(8),
             ))
             val ownEvent = sources.fixedEvents.createEvent(FixedEvent(
                 newLocalId(), "我的课程", at(9), at(10), workspaceId = active.id,
@@ -108,28 +148,100 @@ class LocalScheduleScreenTest {
             val session = sources.workSessions.createWorkSession(WorkSession(
                 newLocalId(), deadlineTask.id, at(12), at(13), ownerUserId = LOCAL_ACTOR_ID, note = "专注复习",
             ))
-            ScheduleFixture(active.id, archived.id, deadlineTask, ownEvent, sharedEvent, archivedEvent, session)
+            ScheduleFixture(
+                active.id, archived.id, deadlineTask, noDeadlineTask, completedTask,
+                ownEvent, sharedEvent, archivedEvent, session,
+            )
         }
 
         startApp()
         clickTag("nav-schedule")
         awaitTag("schedule-create")
+        awaitTag("schedule-drawer-task-list")
 
-        compose.onNodeWithTag("schedule-entry-${fixture.ownEvent.id}").assertTextContains("固定事件", substring = true)
-        compose.onNodeWithTag("schedule-entry-${fixture.sharedEvent.id}").assertTextContains("共享事件", substring = true)
+        // 确认示例预览入口及重复控件已移除
+        compose.onNodeWithTag("schedule-preview-toggle").assertDoesNotExist()
+        compose.onNodeWithTag("schedule-drawer-close").assertDoesNotExist()
+        compose.onNodeWithTag("schedule-task-quick-input").assertDoesNotExist()
+
+        // 处于本周时，顶栏「回到今天」不显示；点击下方按周切换按钮后浮现，点击返回本周后消失
+        compose.onNodeWithTag("schedule-today").assertDoesNotExist()
+        val weekSubLeft = compose.onNodeWithTag("schedule-header-sub-date").fetchSemanticsNode().boundsInRoot.left
+        clickTag("schedule-next-week")
+        awaitTag("schedule-today")
+        val nextWeekSubLeft = compose.onNodeWithTag("schedule-header-sub-date").fetchSemanticsNode().boundsInRoot.left
+        assertEquals("切换周次后副日期左边界应保持固定", weekSubLeft, nextWeekSubLeft, .5f)
+        clickTag("schedule-today")
+        awaitTagGone("schedule-today")
+
+        // 周视图主画布与右侧任务抽屉渲染验证
+        compose.onNodeWithTag("schedule-entry-${fixture.ownEvent.id}").assertExists()
+        compose.onNodeWithTag("schedule-entry-${fixture.sharedEvent.id}")
+            .assertTextContains("共享", substring = true)
         compose.onNodeWithTag("schedule-entry-${fixture.session.id}")
-            .assertTextContains("我的工作时段（仅我）", substring = true)
-        compose.onNodeWithTag("schedule-deadline-${fixture.deadlineTask.id}")
-            .assertTextContains("截止要求", substring = true)
-        compose.onNodeWithText("截止要求（不进入执行时间）").assertExists()
+            .assertTextContains("仅我", substring = true)
+        compose.onNodeWithTag("schedule-deadline-${fixture.deadlineTask.id}").assertExists()
+        compose.onNodeWithTag("schedule-task-${fixture.deadlineTask.id}").assertExists()
+        compose.onNodeWithTag("schedule-task-${fixture.completedTask.id}").assertDoesNotExist()
 
-        clickTag("schedule-mode-week")
-        awaitTag("schedule-day-${LocalDate.now(zone)}")
+        // 范围切换：按日 ↔ 按周，且顶栏副日期槽位左边界保持一致
+        clickTag("schedule-mode-day")
+        awaitTag("schedule-quick-day-$today")
+        val daySubLeft = compose.onNodeWithTag("schedule-header-sub-date").fetchSemanticsNode().boundsInRoot.left
+        assertEquals("日周切换时副日期左边界应保持固定", weekSubLeft, daySubLeft, .5f)
         compose.onNodeWithTag("schedule-entry-${fixture.ownEvent.id}").assertExists()
         compose.onNodeWithTag("schedule-deadline-${fixture.deadlineTask.id}").assertExists()
-        clickTag("schedule-mode-day")
-        awaitTag("schedule-entry-${fixture.ownEvent.id}")
 
+        // 按日模式下依然支持按周步进，并触发「回到今天」
+        clickTag("schedule-next-week")
+        awaitTag("schedule-today")
+        clickTag("schedule-today")
+        awaitTagGone("schedule-today")
+        clickTag("schedule-mode-week")
+        awaitTag("schedule-day-$today")
+
+        // 右侧任务清单：未完成 / 已完成 + 筛选下拉菜单叠加筛选
+        clickTag("schedule-task-bucket-completed")
+        awaitTag("schedule-task-${fixture.completedTask.id}")
+        compose.onNodeWithTag("schedule-task-${fixture.deadlineTask.id}").assertDoesNotExist()
+        clickTag("schedule-task-bucket-incomplete")
+        awaitTag("schedule-task-${fixture.deadlineTask.id}")
+
+        clickTag("schedule-task-filter-trigger")
+        awaitTag("schedule-task-filter-popup")
+        clickTag("schedule-task-due-no_deadline")
+        clickTag("schedule-task-filter-done")
+        awaitTag("schedule-task-${fixture.noDeadlineTask.id}")
+        compose.onNodeWithTag("schedule-task-${fixture.deadlineTask.id}").assertDoesNotExist()
+
+        clickTag("schedule-task-filter-trigger")
+        awaitTag("schedule-task-filter-popup")
+        clickTag("schedule-task-filter-reset")
+        clickTag("schedule-task-filter-done")
+        awaitTag("schedule-task-${fixture.deadlineTask.id}")
+
+        // 呈现切换：日历 ↔ 平铺（切到平铺时右侧窄抽屉自动收起）
+        clickTag("schedule-view-stream")
+        awaitTag("schedule-stream-view")
+        awaitTagGone("schedule-side-drawer")
+        compose.onNodeWithTag("schedule-entry-${fixture.ownEvent.id}").assertExists()
+        clickTag("schedule-view-calendar")
+        awaitTag("schedule-drawer-task-list")
+
+        // 抽屉折叠/展开
+        clickTag("schedule-drawer-toggle")
+        awaitTagGone("schedule-side-drawer")
+        clickTag("schedule-drawer-toggle")
+        awaitTag("schedule-drawer-task-list")
+
+        // 新建切换为抽屉内联交互态，取消后回到任务列表
+        clickTag("schedule-create")
+        awaitTag("schedule-drawer-editor")
+        compose.onNodeWithTag("schedule-editor-close").assertDoesNotExist()
+        clickTag("schedule-editor-cancel")
+        awaitTag("schedule-drawer-task-list")
+
+        // 左侧日历工作区筛选
         clickTag("schedule-filter-${fixture.activeWorkspaceId}")
         awaitTag("schedule-entry-${fixture.ownEvent.id}")
         compose.onNodeWithTag("schedule-entry-${fixture.sharedEvent.id}").assertExists()
@@ -138,32 +250,94 @@ class LocalScheduleScreenTest {
 
         clickTag("schedule-filter-${fixture.archivedWorkspaceId}")
         awaitTag("schedule-entry-${fixture.archivedEvent.id}")
-        compose.onNodeWithTag("schedule-entry-${fixture.archivedEvent.id}").assertTextContains("已归档", substring = true)
         compose.onNodeWithTag("schedule-entry-${fixture.ownEvent.id}").assertDoesNotExist()
         compose.onNodeWithTag("schedule-deadline-${fixture.deadlineTask.id}").assertDoesNotExist()
 
         clickTag("schedule-filter-all")
         awaitTag("schedule-entry-${fixture.ownEvent.id}")
 
+        // 点击日程块/截止项进入抽屉详情，并可从完整详情跳转原记录页返回
         clickTag("schedule-entry-${fixture.ownEvent.id}")
+        awaitTag("schedule-drawer-editor")
+        clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals("我的课程")
-        compose.onNodeWithText("记录类型").assertExists()
-        compose.onNodeWithText("执行时间").assertExists()
         click("← 返回列表")
+        awaitTag("schedule-create")
 
         clickTag("schedule-deadline-${fixture.deadlineTask.id}")
+        awaitTag("schedule-drawer-editor")
+        clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals("本周报告")
-        compose.onNodeWithText("截止要求").assertExists()
         click("← 返回列表")
+        awaitTag("schedule-create")
 
         clickTag("schedule-entry-${fixture.session.id}")
+        awaitTag("schedule-drawer-editor")
+        clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals("我的工作时段")
-        compose.onNodeWithText("执行时间").assertExists()
-        compose.onNodeWithText("截止要求").assertExists()
-        compose.onNodeWithText("本周报告").assertExists()
+    }
+
+    @Test
+    fun seededShowcaseSupportsWheelFilterScrollAndCapturesUpdatedUiStates() {
+        runBlocking { seedDesktopCalendarShowcase(sources, System.currentTimeMillis()) }
+        startApp(fixedDesktopSize = true)
+        clickTag("nav-schedule")
+        awaitTag("schedule-drawer-task-list")
+        compose.waitForIdle()
+
+        // 验证较多工作区时鼠标滚轮可横向滚动工作区筛选栏
+        val beforeLeft = compose.onNodeWithTag("schedule-filter-all").fetchSemanticsNode().boundsInRoot.left
+        compose.onNodeWithTag("schedule-workspace-filter-strip").performMouseInput {
+            moveTo(center)
+            scroll(2f)
+        }
+        compose.waitForIdle()
+        val afterLeft = compose.onNodeWithTag("schedule-filter-all").fetchSemanticsNode().boundsInRoot.left
+        assertTrue("滚轮滚动后工作区胶囊栏应向左平移：before=$beforeLeft after=$afterLeft", afterLeft < beforeLeft)
+
+        // 滚回起点以截取默认态
+        compose.onNodeWithTag("schedule-workspace-filter-strip").performMouseInput {
+            moveTo(center)
+            scroll(-4f)
+        }
+        compose.waitForIdle()
+        screenshot("v2-01-week-today-with-drawer")
+
+        // 切换至下一周：观察顶部固定槽位浮现「回到今天」胶囊
+        clickTag("schedule-next-week")
+        awaitTag("schedule-today")
+        compose.waitForIdle()
+        screenshot("v2-02-week-next-return-today")
+        clickTag("schedule-today")
+        awaitTagGone("schedule-today")
+
+        // 按日视图 + 展开右侧任务「筛选」下拉菜单
+        clickTag("schedule-mode-day")
+        awaitTag("schedule-quick-day-${LocalDate.now(zone)}")
+        clickTag("schedule-task-filter-trigger")
+        awaitTag("schedule-task-filter-popup")
+        compose.waitForIdle()
+        screenshot("v2-03-day-with-filter-dropdown")
+        clickTag("schedule-task-filter-done")
+
+        // 按日视图 + 抽屉新建态
+        clickTag("schedule-create")
+        awaitTag("schedule-drawer-editor")
+        compose.waitForIdle()
+        screenshot("v2-04-day-with-editor")
+        clickTag("schedule-editor-cancel")
+        awaitTag("schedule-drawer-task-list")
+
+        // 平铺视图
+        clickTag("schedule-mode-week")
+        clickTag("schedule-view-stream")
+        awaitTag("schedule-stream-view")
+        awaitTagGone("schedule-side-drawer")
+        compose.waitForIdle()
+        screenshot("v2-05-stream-view")
     }
 }
 
@@ -171,6 +345,8 @@ private data class ScheduleFixture(
     val activeWorkspaceId: String,
     val archivedWorkspaceId: String,
     val deadlineTask: Task,
+    val noDeadlineTask: Task,
+    val completedTask: Task,
     val ownEvent: FixedEvent,
     val sharedEvent: FixedEvent,
     val archivedEvent: FixedEvent,

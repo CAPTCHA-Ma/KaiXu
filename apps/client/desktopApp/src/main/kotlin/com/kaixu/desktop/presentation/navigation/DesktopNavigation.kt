@@ -167,6 +167,7 @@ fun DesktopNavigation(
                         sources = sources,
                         onOpenRecord = openRecord,
                         fixedEventUseCases = graph.fixedEventUseCases,
+                        taskUseCases = graph.taskUseCases,
                     )
                 }
                 composable(DesktopDestination.RESOURCE) { entry ->

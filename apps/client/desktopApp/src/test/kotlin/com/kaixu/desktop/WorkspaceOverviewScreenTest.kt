@@ -257,6 +257,8 @@ class WorkspaceOverviewScreenTest {
         clickTag("nav-schedule")
         awaitEnabled("已更新数据库研讨")
         clickTag("schedule-entry-${fixture.event.id}")
+        awaitTag("schedule-drawer-editor")
+        clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals("已更新数据库研讨")
         clickTag("edit-record")

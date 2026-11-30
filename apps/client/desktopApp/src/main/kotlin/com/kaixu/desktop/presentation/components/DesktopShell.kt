@@ -47,13 +47,14 @@ fun DesktopShell(
             onForward = onForward,
             onPreview = onPreview,
         )
-        val isHome = currentDestination == DesktopDestination.Home
+        val usesSplitBackdrop = currentDestination == DesktopDestination.Home ||
+            currentDestination == DesktopDestination.Schedule
         Row(Modifier.weight(1f).fillMaxWidth().padding(end = Colors.ContentInset, bottom = Colors.ContentInset)) {
             sidebar()
             Surface(
                 modifier = Modifier.weight(1f).fillMaxSize()
                     .then(
-                        if (isHome) Modifier else Modifier.shadow(
+                        if (usesSplitBackdrop) Modifier else Modifier.shadow(
                             elevation = Colors.ContentElevation,
                             shape = panelShape,
                             clip = false,
@@ -63,8 +64,8 @@ fun DesktopShell(
                     )
                     .testTag("desktop-content-panel"),
                 shape = panelShape,
-                color = if (isHome) Colors.Color0 else Colors.ContentBackground,
-                border = if (isHome) null else BorderStroke(1.dp, Colors.ContentBorder),
+                color = if (usesSplitBackdrop) Colors.Color0 else Colors.ContentBackground,
+                border = if (usesSplitBackdrop) null else BorderStroke(1.dp, Colors.ContentBorder),
             ) { content() }
         }
     }
