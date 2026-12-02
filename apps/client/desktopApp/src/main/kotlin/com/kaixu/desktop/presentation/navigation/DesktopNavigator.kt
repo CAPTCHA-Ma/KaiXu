@@ -16,7 +16,7 @@ internal data class DesktopLocation(
 @Stable
 internal class DesktopHistory {
     private val entries = mutableStateListOf(
-        DesktopLocation(DesktopDestination.Home, null)
+        DesktopLocation(DesktopDestination.Home, DesktopDestination.Home)
     )
     var index by mutableIntStateOf(0)
         private set
@@ -45,7 +45,7 @@ internal class DesktopNavigator(private val controller: NavHostController) {
     fun open(destination: DesktopDestination) {
         val section = when (destination) {
             is DesktopDestination.Section -> destination
-            DesktopDestination.Home, DesktopDestination.Settings -> null
+            DesktopDestination.Settings -> null
             else -> history.current.section
         }
         val location = DesktopLocation(destination, section)
@@ -67,11 +67,11 @@ internal class DesktopNavigator(private val controller: NavHostController) {
     }
 
     private fun show(target: DesktopLocation) {
-        // 首页作为稳定根条目；任务、工作区、日程保存条目和 ViewModel，保留草稿与筛选。
+        // 首页作为稳定根条目；工作区、日程保存条目和 ViewModel，保留草稿与筛选。
         // 带 ID 的记录详情重新读取，不按目的地类型恢复，避免不同记录共用旧参数。
         val currentRoute = controller.currentDestination?.route
-        val retainCurrent = currentRoute == DesktopDestination.TASK_EDITOR ||
-            currentRoute == DesktopDestination.WORKSPACES || currentRoute == DesktopDestination.SCHEDULE
+        val retainCurrent = currentRoute == DesktopDestination.WORKSPACES ||
+            currentRoute == DesktopDestination.SCHEDULE
         if (target.destination == DesktopDestination.Home) {
             controller.popBackStack(DesktopDestination.HOME, inclusive = false, saveState = retainCurrent)
         } else {

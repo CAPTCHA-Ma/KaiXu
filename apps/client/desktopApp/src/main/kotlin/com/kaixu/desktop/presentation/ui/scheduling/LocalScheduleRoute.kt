@@ -6,6 +6,7 @@ import com.kaixu.core.platform.CalendarDate
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
+import com.kaixu.data.repository.DefaultFixedEventRepository
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.desktop.presentation.ui.records.localTaskUseCases
@@ -25,6 +26,18 @@ import kotlinx.coroutines.CancellationException
 
 private val ScheduleZone = ZoneId.of("Asia/Shanghai")
 private val ScheduleLocalZone = LocalZone.of("Asia/Shanghai")
+
+internal fun localFixedEventUseCases(sources: LocalDataSources): FixedEventUseCases = FixedEventUseCases(
+    DefaultFixedEventRepository(
+        source = sources.fixedEvents,
+        workspaces = sources.workspaces,
+        workSessions = sources.workSessions,
+        tasks = sources.tasks,
+        ownerUserId = LOCAL_ACTOR_ID,
+        transaction = sources.transaction,
+    ),
+    defaultZone = ScheduleLocalZone,
+)
 
 /**
  * 桌面统一日历工作台路由：

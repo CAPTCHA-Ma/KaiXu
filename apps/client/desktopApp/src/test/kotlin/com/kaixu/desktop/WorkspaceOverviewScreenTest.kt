@@ -23,7 +23,6 @@ import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.datasource.local.entity.newLocalId
 import com.kaixu.desktop.app.DesktopApp
-import com.kaixu.desktop.presentation.ui.scheduling.formatEventEditTime
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.WorkSession
@@ -159,9 +158,11 @@ class WorkspaceOverviewScreenTest {
             )
         }
         startApp()
-        clickTag("nav-task-editor")
-        awaitEnabled(fixture.task.title)
-        click(fixture.task.title)
+        clickTag("nav-schedule")
+        awaitTag("schedule-task-${fixture.task.id}")
+        clickTag("schedule-task-${fixture.task.id}")
+        awaitTag("schedule-drawer-editor")
+        clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals(fixture.task.title)
         compose.onNodeWithText("原记录说明").assertExists()
@@ -203,18 +204,7 @@ class WorkspaceOverviewScreenTest {
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals("数据库研讨")
         compose.onNodeWithText("教室 A").assertExists()
-        clickTag("edit-record")
-        compose.onNodeWithTag("event-editor-title").performTextReplacement("已更新数据库研讨")
-        compose.onNodeWithTag("event-editor-end").performTextReplacement(formatEventEditTime(fixture.event.startsAt))
-        click("保存")
-        awaitTag("event-editor-error")
-        assertEquals(fixture.event, runBlocking { sources.fixedEvents.findEventById(fixture.event.id) })
-        compose.onNodeWithTag("event-editor-end").performTextReplacement(formatEventEditTime(fixture.event.endsAt))
-        click("保存")
-        awaitTag("event-conflict-dialog")
-        assertEquals(fixture.event, runBlocking { sources.fixedEvents.findEventById(fixture.event.id) })
-        click("仍然保存")
-        awaitTagText("record-title", "已更新数据库研讨")
+        compose.onNodeWithTag("edit-record").assertDoesNotExist()
         click("← 返回列表")
         awaitTag("overview-session-${fixture.ownSession.id}")
         awaitEnabled("刷新概览")
@@ -241,10 +231,12 @@ class WorkspaceOverviewScreenTest {
         compose.onNodeWithTag("overview-deadline-NO_DEADLINE").assertIsSelected()
         click("← 返回工作区")
         compose.onNodeWithTag("workspace-search").assertTextContains("数据库")
-        clickTag("nav-task-editor")
-        awaitEnabled("已更新同一任务")
+        clickTag("nav-schedule")
+        awaitTag("schedule-task-${fixture.task.id}")
         compose.onNodeWithText(fixture.task.title).assertDoesNotExist()
-        click("已更新同一任务")
+        clickTag("schedule-task-${fixture.task.id}")
+        awaitTag("schedule-drawer-editor")
+        clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals("已更新同一任务")
         compose.onNodeWithText("更新后的原记录说明").assertExists()
@@ -254,22 +246,18 @@ class WorkspaceOverviewScreenTest {
         assertEquals("已更新同一任务", runBlocking { sources.tasks.findTaskById(fixture.task.id)?.title })
         assertEquals(null, runBlocking { sources.tasks.findTaskById(fixture.independentTaskId)?.workspaceId })
         click("← 返回列表")
-        clickTag("nav-schedule")
-        awaitEnabled("已更新数据库研讨")
+        awaitEnabled("数据库研讨")
         clickTag("schedule-entry-${fixture.event.id}")
         awaitTag("schedule-drawer-editor")
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
-        compose.onNodeWithTag("record-title").assertTextEquals("已更新数据库研讨")
-        clickTag("edit-record")
-        awaitTag("event-editor-dialog")
-        compose.onNodeWithTag("event-editor-title").assertTextContains("已更新数据库研讨")
-        click("取消")
+        compose.onNodeWithTag("record-title").assertTextEquals("数据库研讨")
+        compose.onNodeWithTag("edit-record").assertDoesNotExist()
         val reopened = openDesktopDatabase(directory.resolve("test.db"))
         try {
             val persisted = LocalDataSources(reopened)
             assertEquals(
-                fixture.event.copy(title = "已更新数据库研讨"),
+                fixture.event,
                 runBlocking { persisted.fixedEvents.findEventById(fixture.event.id) },
             )
             assertEquals(

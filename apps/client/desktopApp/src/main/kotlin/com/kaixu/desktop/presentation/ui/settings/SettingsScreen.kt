@@ -58,7 +58,7 @@ import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, backLabel: String = "返回任务") {
+fun SettingsScreen(onBack: () -> Unit, backLabel: String = "返回首页") {
     val activePalette = currentKaiXuPalette
     val selectedId = KaiXuThemeStore.selectedId
 

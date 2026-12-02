@@ -31,7 +31,7 @@ class DesktopNavigationButtonTest {
     @Test
     fun previewAndNavigationUseTheDestinationEvenWhenTheButtonHasADifferentLabel() {
         val current = mutableStateOf<DesktopDestination>(DesktopDestination.Settings)
-        val target = mutableStateOf<DesktopDestination>(DesktopDestination.Tasks)
+        val target = mutableStateOf<DesktopDestination>(DesktopDestination.Schedule)
         val preview = mutableStateOf<Pair<String, DesktopDestination>?>(null)
         val onPreview: (String, DesktopDestination?) -> Unit = { source, destination ->
             if (destination != null) preview.value = source to destination
@@ -64,8 +64,7 @@ class DesktopNavigationButtonTest {
             }
         }
         val destinations = listOf(
-            DesktopDestination.Home,
-            DesktopDestination.Tasks, DesktopDestination.Schedule, DesktopDestination.Workspaces,
+            DesktopDestination.Home, DesktopDestination.Schedule, DesktopDestination.Workspaces,
             DesktopDestination.Settings, DesktopDestination.TaskRecord("task-42"),
             DesktopDestination.EventRecord("event-42"), DesktopDestination.SessionRecord("session-42"),
             DesktopDestination.ResourceRecord("resource-42"),

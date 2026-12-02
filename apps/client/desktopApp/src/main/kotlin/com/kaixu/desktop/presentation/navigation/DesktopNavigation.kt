@@ -19,8 +19,6 @@ import com.kaixu.desktop.presentation.ui.settings.SettingsScreen
 import com.kaixu.desktop.presentation.ui.home.HomeScreen
 import com.kaixu.desktop.presentation.ui.home.HomeRoute
 import com.kaixu.desktop.presentation.viewmodel.home.HomeViewModel
-import com.kaixu.desktop.presentation.ui.tasks.TaskEditorRoute
-import com.kaixu.presentation.viewmodel.tasks.TaskEditorViewModel
 import com.kaixu.presentation.viewmodel.workspaces.WorkspaceViewModel
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceRoute
@@ -108,17 +106,6 @@ fun DesktopNavigation(
                     HomeRoute(home, onOpenRecord = openRecord,
                         onOpenSchedule = { navigator.open(DesktopDestination.Schedule) })
                 }
-            }
-            composable(DesktopDestination.TASK_EDITOR) { entry ->
-                // entry 是 NavBackStackEntry：同一条目重组时复用 VM，出栈时清理。
-                val editor = viewModel<TaskEditorViewModel>(viewModelStoreOwner = entry) {
-                    TaskEditorViewModel(graph.taskUseCases)
-                }
-                TaskEditorRoute(
-                    viewModel = editor,
-                    onOpenTask = if (sources == null) null else { id -> openRecord(LocalRecordTarget(RecordKind.TASK, id)) },
-                    onOpenSettings = { navigator.open(DesktopDestination.Settings) },
-                )
             }
             composable(DesktopDestination.SETTINGS) {
                 // 纯说明页没有业务状态，不需要空壳 ViewModel。

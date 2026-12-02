@@ -46,7 +46,7 @@ fun DesktopSidebar(
 ) {
     val palette = currentKaiXuPalette
     val sections = buildList {
-        add(DesktopDestination.Tasks)
+        add(DesktopDestination.Home)
         if (showSchedule) add(DesktopDestination.Schedule)
         if (showWorkspaces) add(DesktopDestination.Workspaces)
     }
@@ -107,20 +107,21 @@ private fun SidebarIcon(destination: DesktopDestination.Section, foreground: Col
             drawLine(foreground, Offset(x1 * unit, y1 * unit), Offset(x2 * unit, y2 * unit), stroke.width, StrokeCap.Round)
         }
         when (destination) {
-            DesktopDestination.Tasks -> {
-                drawRoundRect(
-                    foreground, Offset(3f * unit, 3f * unit), Size(18f * unit, 18f * unit),
-                    CornerRadius(2f * unit), style = stroke,
-                )
-                for (y in listOf(9f, 15f)) {
-                    val check = Path().apply {
-                        moveTo(6f * unit, y * unit)
-                        lineTo(8f * unit, (y + 2f) * unit)
-                        lineTo(11f * unit, (y - 2f) * unit)
-                    }
-                    drawPath(check, foreground, style = stroke)
-                    line(14f, y, 18f, y)
+            DesktopDestination.Home -> {
+                val house = Path().apply {
+                    moveTo(3f * unit, 10f * unit)
+                    lineTo(12f * unit, 3f * unit)
+                    lineTo(21f * unit, 10f * unit)
+                    moveTo(5f * unit, 9f * unit)
+                    lineTo(5f * unit, 21f * unit)
+                    lineTo(10f * unit, 21f * unit)
+                    lineTo(10f * unit, 14f * unit)
+                    lineTo(14f * unit, 14f * unit)
+                    lineTo(14f * unit, 21f * unit)
+                    lineTo(19f * unit, 21f * unit)
+                    lineTo(19f * unit, 9f * unit)
                 }
+                drawPath(house, foreground, style = stroke)
             }
             DesktopDestination.Schedule -> {
                 drawRoundRect(

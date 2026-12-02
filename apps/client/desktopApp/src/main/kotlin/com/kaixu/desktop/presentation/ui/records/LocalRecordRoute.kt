@@ -14,11 +14,8 @@ import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.repository.DefaultWorkSessionRepository
 import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.tasks.Task
-import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.FixedEventTarget
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
-import com.kaixu.desktop.presentation.ui.scheduling.EventEditorTarget
-import com.kaixu.desktop.presentation.ui.scheduling.FixedEventEditorDialog
 import com.kaixu.desktop.presentation.ui.scheduling.localFixedEventUseCases
 import com.kaixu.desktop.presentation.ui.workspaces.localMoment
 import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
@@ -45,7 +42,6 @@ private data class RecordDetails(
     val title: String,
     val fields: List<Pair<String, String>>,
     val editableTask: Task? = null,
-    val editableEvent: FixedEvent? = null,
 )
 private data class RecordState(val loading: Boolean = true, val details: RecordDetails? = null, val error: String? = null)
 
@@ -108,9 +104,7 @@ fun LocalRecordRoute(
                         },
                         event.reminderOffsetMinutes?.let { "站内提醒" to "提前 $it 分钟" },
                         detail.workspaceArchived.takeIf { it }?.let { "工作区状态" to "已归档，事件只读" },
-                    ), editableEvent = event.takeIf {
-                        detail.canEdit && !detail.supportsScopeSelection && !event.isOccurrenceOverride
-                    })
+                    ))
                 }
                 RecordKind.SESSION -> activeWorkSessionUseCases.getDetail(target.id)?.let { detail ->
                     val session = detail.session
@@ -158,9 +152,9 @@ fun LocalRecordRoute(
             state.details == null -> Text("记录已不可用，请返回列表刷新。")
             else -> state.details?.let { details ->
                 Text(details.title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.testTag("record-title"))
-                if (details.editableTask != null || details.editableEvent != null) {
+                if (details.editableTask != null) {
                     OutlinedButton(onClick = { editing = true }, modifier = Modifier.testTag("edit-record")) {
-                        Text(if (details.editableTask != null) "编辑任务" else "编辑固定事件")
+                        Text("编辑任务")
                     }
                 }
                 details.fields.forEach { (label, value) ->
@@ -174,15 +168,5 @@ fun LocalRecordRoute(
         val onSaved: () -> Unit = { editing = false; retry++ }
         val onDismiss: () -> Unit = { editing = false }
         state.details?.editableTask?.let { TaskRecordEditor(it, sources, onDismiss, onSaved, taskUseCases = activeTaskUseCases) }
-        state.details?.editableEvent?.let { event ->
-            FixedEventEditorDialog(
-                sources = sources,
-                target = EventEditorTarget(event, event.startsAt, event.endsAt),
-                onDismiss = onDismiss,
-                onSaved = onSaved,
-                onDeleted = onSaved,
-                fixedEventUseCases = activeFixedEventUseCases,
-            )
-        }
     }
 }
