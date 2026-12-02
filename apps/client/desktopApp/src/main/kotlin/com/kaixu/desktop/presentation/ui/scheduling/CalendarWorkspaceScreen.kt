@@ -60,6 +60,8 @@ internal fun CalendarWorkspaceScreen(
     onStepWeek: (Int) -> Unit,
     onJumpToToday: () -> Unit,
     onSelectDate: (String) -> Unit,
+    onScrollFocusDate: (String) -> Unit = {},
+    dateFocusSeq: Int = 0,
     onWorkspaceFilterChange: (CalendarWorkspaceFilter) -> Unit,
     onCreateClick: () -> Unit,
     onToggleDrawer: () -> Unit,
@@ -191,6 +193,8 @@ internal fun CalendarWorkspaceScreen(
                                         onSelectDate = onSelectDate,
                                         onClickBlock = onClickBlock,
                                         onClickDeadline = onClickDeadline,
+                                        focusRequestSeq = dateFocusSeq,
+                                        onScrollFocusDate = onScrollFocusDate,
                                     )
                                 }
                             }

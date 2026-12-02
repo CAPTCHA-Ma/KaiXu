@@ -43,10 +43,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.kaixu.core.platform.CalendarDate
 import com.kaixu.domain.validation.scheduling.ShanghaiTime
+import kotlinx.coroutines.launch
 
 /** 右侧留出与按周步进按钮一致的边距，保证日期列头、截止带与下方 24h 时间列严格对齐。 */
 private val RightGutterWidth = 36.dp
@@ -338,6 +341,7 @@ private fun DayQuickStrip(
                             role = Role.Tab,
                             onClick = { onSelectDate(date) },
                         )
+                        .semantics { this.selected = selected }
                         .testTag("schedule-quick-day-$date"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
@@ -1046,8 +1050,110 @@ internal fun CalendarStreamPreview(
     onClickBlock: (CalendarBlockCardModel) -> Unit,
     onClickDeadline: (CalendarDeadlineChipModel) -> Unit,
     modifier: Modifier = Modifier,
+    focusRequestSeq: Int = 0,
+    onScrollFocusDate: (String) -> Unit = {},
 ) {
-    val listState = rememberLazyListState()
+    val initialIndex = remember {
+        columns.indexOfFirst { it.date == anchorDate }.coerceAtLeast(0)
+    }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+    val density = LocalDensity.current
+
+    var programmaticScrollActive by remember { mutableStateOf(false) }
+    var lastObservedPos by remember {
+        mutableStateOf(listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset)
+    }
+
+    val windowKey = remember(scopeMode, columns) {
+        "${scopeMode.name}:${columns.firstOrNull()?.date.orEmpty()}:${columns.size}"
+    }
+    var settledWindowKey by remember { mutableStateOf(windowKey) }
+    var handledFocusSeq by remember { mutableIntStateOf(focusRequestSeq) }
+
+    var pulseTargetDate by remember { mutableStateOf<String?>(null) }
+    val arrivalPulse = remember { Animatable(0f) }
+
+    // 切换日/周范围或切换周次时，直接对齐至当前锚点日期
+    LaunchedEffect(windowKey) {
+        if (settledWindowKey != windowKey) {
+            val targetIndex = columns.indexOfFirst { it.date == anchorDate }.coerceAtLeast(0)
+            programmaticScrollActive = true
+            try {
+                listState.scrollToItem(targetIndex)
+            } finally {
+                lastObservedPos = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                settledWindowKey = windowKey
+                programmaticScrollActive = false
+            }
+        }
+    }
+
+    // 点击上方日期胶囊或「回到今天」时，在按周平铺下平滑滚动定位到该日并触发到达脉冲反馈
+    LaunchedEffect(focusRequestSeq, columns, scopeMode) {
+        if (focusRequestSeq == handledFocusSeq) return@LaunchedEffect
+        if (scopeMode != CalendarScopeMode.WEEK) {
+            handledFocusSeq = focusRequestSeq
+            return@LaunchedEffect
+        }
+        val targetIndex = columns.indexOfFirst { it.date == anchorDate }
+        if (targetIndex < 0) return@LaunchedEffect
+        handledFocusSeq = focusRequestSeq
+
+        pulseTargetDate = anchorDate
+        launch {
+            arrivalPulse.snapTo(0f)
+            arrivalPulse.animateTo(1f, tween(150, easing = CalendarMotion.EmphasizedDecelerate))
+            arrivalPulse.animateTo(0f, spring(dampingRatio = .82f, stiffness = 300f))
+        }
+
+        programmaticScrollActive = true
+        try {
+            listState.animateScrollToItem(targetIndex)
+        } finally {
+            lastObservedPos = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+            programmaticScrollActive = false
+        }
+    }
+
+    // 手动滚动列表时，反向将视口主导的日期分区同步至上方日期胶囊（Scroll-Spy）
+    val latestScopeMode by rememberUpdatedState(scopeMode)
+    val latestColumns by rememberUpdatedState(columns)
+    val latestWindowKey by rememberUpdatedState(windowKey)
+    val latestFocusRequestSeq by rememberUpdatedState(focusRequestSeq)
+    val latestAnchorDate by rememberUpdatedState(anchorDate)
+    val latestOnScrollFocusDate by rememberUpdatedState(onScrollFocusDate)
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val pendingWindowSync = settledWindowKey != latestWindowKey
+            val pendingFocusJump = latestScopeMode == CalendarScopeMode.WEEK &&
+                handledFocusSeq != latestFocusRequestSeq &&
+                latestColumns.any { it.date == latestAnchorDate }
+            Triple(
+                programmaticScrollActive || pendingWindowSync || pendingFocusJump,
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+            )
+        }.collect { (locked, firstIndex, firstOffset) ->
+            val currentPos = firstIndex to firstOffset
+            if (locked || latestScopeMode != CalendarScopeMode.WEEK || latestColumns.size <= 1) {
+                lastObservedPos = currentPos
+                return@collect
+            }
+            if (currentPos == lastObservedPos) return@collect
+            lastObservedPos = currentPos
+
+            val visibleItems = listState.layoutInfo.visibleItemsInfo
+            if (visibleItems.isEmpty()) return@collect
+            val readingLinePx = with(density) { 44.dp.roundToPx() }
+            val activeItem = when {
+                !listState.canScrollBackward -> visibleItems.first()
+                else -> visibleItems.lastOrNull { it.offset <= readingLinePx } ?: visibleItems.first()
+            }
+            val targetDate = latestColumns.getOrNull(activeItem.index)?.date ?: return@collect
+            latestOnScrollFocusDate(targetDate)
+        }
+    }
+
     Column(modifier = modifier.fillMaxSize().testTag("schedule-stream-view")) {
         DayQuickStrip(
             anchorDate = anchorDate,
@@ -1064,14 +1170,21 @@ internal fun CalendarStreamPreview(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
-                contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp, end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp)
+                    .testTag("schedule-stream-list"),
+                contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp, end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(columns, key = { it.date }) { column ->
+                    val isFocused = scopeMode == CalendarScopeMode.WEEK && column.date == anchorDate
+                    val pulse = if (isFocused && pulseTargetDate == column.date) arrivalPulse.value else 0f
                     StreamDaySection(
                         column = column,
                         isToday = column.date == today,
+                        isFocused = isFocused,
+                        arrivalPulse = pulse,
                         selectedBlockKey = selectedBlockKey,
                         onClickBlock = onClickBlock,
                         onClickDeadline = onClickDeadline,
@@ -1099,48 +1212,138 @@ internal fun CalendarStreamPreview(
 private fun StreamDaySection(
     column: CalendarDayUiColumn,
     isToday: Boolean,
+    isFocused: Boolean,
+    arrivalPulse: Float,
     selectedBlockKey: String?,
     onClickBlock: (CalendarBlockCardModel) -> Unit,
     onClickDeadline: (CalendarDeadlineChipModel) -> Unit,
 ) {
     val month = column.date.substring(5, 7).toIntOrNull() ?: 1
     val day = column.date.substring(8, 10).toIntOrNull() ?: 1
+    val focusProgress by animateFloatAsState(
+        targetValue = if (isFocused) 1f else 0f,
+        animationSpec = spring(dampingRatio = .86f, stiffness = 380f),
+        label = "stream-day-focus-${column.date}",
+    )
+    val accent = CalendarWorkspaceStyle.PrimaryAccent
+    val softTint = CalendarWorkspaceStyle.PrimarySoft
+    val focusBorder = CalendarWorkspaceStyle.PrimaryBorder
+    val dividerColor by animateColorAsState(
+        targetValue = if (isFocused) focusBorder else CalendarWorkspaceStyle.SubtleDivider,
+        animationSpec = CalendarMotion.colorTween(200),
+        label = "stream-day-div-${column.date}",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (isToday || isFocused) accent else CalendarWorkspaceStyle.Text,
+        animationSpec = CalendarMotion.colorTween(180),
+        label = "stream-day-title-${column.date}",
+    )
+    val sectionCorner = 18.dp
+    val indicatorWidth by animateDpAsState(
+        targetValue = when {
+            isFocused -> 3.5.dp
+            isToday -> 7.dp
+            else -> 0.dp
+        },
+        animationSpec = spring(dampingRatio = .84f, stiffness = 420f),
+        label = "stream-day-ind-w-${column.date}",
+    )
+    val indicatorHeight by animateDpAsState(
+        targetValue = when {
+            isFocused -> 15.dp
+            isToday -> 7.dp
+            else -> 7.dp
+        },
+        animationSpec = spring(dampingRatio = .84f, stiffness = 420f),
+        label = "stream-day-ind-h-${column.date}",
+    )
+
     Column(
-        modifier = Modifier.fillMaxWidth().testTag("schedule-day-${column.date}"),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                val p = arrivalPulse
+                if (p > .001f) {
+                    val s = 1f + .005f * p
+                    scaleX = s
+                    scaleY = s
+                }
+            }
+            .clip(RoundedCornerShape(sectionCorner))
+            .drawBehind {
+                val f = focusProgress
+                val p = arrivalPulse
+                if (f > .005f || p > .005f) {
+                    val cornerPx = sectionCorner.toPx()
+                    val fillAlpha = (.34f * f + .32f * p).coerceIn(0f, .78f)
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            0f to lerp(Color.White, softTint, fillAlpha * .82f),
+                            1f to softTint.copy(alpha = fillAlpha),
+                        ),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx),
+                    )
+                    val strokePx = (1.dp.toPx() + .45.dp.toPx() * p)
+                    val inset = strokePx / 2f
+                    val borderColor = lerp(focusBorder, accent, (.55f * p).coerceIn(0f, 1f))
+                        .copy(alpha = (.82f * f + .18f * p).coerceIn(0f, 1f))
+                    drawRoundRect(
+                        color = borderColor,
+                        topLeft = Offset(inset, inset),
+                        size = androidx.compose.ui.geometry.Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius((cornerPx - inset).coerceAtLeast(0f)),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx),
+                    )
+                }
+            }
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .semantics { selected = isFocused }
+            .testTag("schedule-day-${column.date}"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (isToday) {
+            if (indicatorWidth > .2.dp) {
                 Box(
                     Modifier
-                        .size(7.dp)
-                        .background(CalendarWorkspaceStyle.PrimaryAccent, CircleShape),
+                        .size(width = indicatorWidth, height = indicatorHeight)
+                        .background(
+                            color = accent.copy(alpha = if (isFocused || isToday) 1f else focusProgress),
+                            shape = RoundedCornerShape(999.dp),
+                        ),
                 )
             }
             Text(
                 text = "${month}月${day}日 · ${fullWeekdayLabel(column.date)}",
-                style = CalendarWorkspaceStyle.CardTitleStyle.copy(fontSize = 14.sp),
-                color = if (isToday) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.Text,
+                style = CalendarWorkspaceStyle.CardTitleStyle.copy(
+                    fontSize = 14.sp,
+                    fontWeight = if (isFocused || isToday) FontWeight.Bold else FontWeight.SemiBold,
+                ),
+                color = titleColor,
             )
             if (isToday) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(CalendarWorkspaceStyle.PrimarySoft)
+                        .background(if (isFocused) Color.White.copy(alpha = .92f) else softTint)
+                        .border(
+                            width = if (isFocused) .8.dp else 0.dp,
+                            color = if (isFocused) focusBorder else Color.Transparent,
+                            shape = RoundedCornerShape(999.dp),
+                        )
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
                         text = "今天",
                         style = CalendarWorkspaceStyle.SmallPillTextStyle,
-                        color = CalendarWorkspaceStyle.PrimaryAccent,
+                        color = accent,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
-            Box(Modifier.weight(1f).height(1.dp).background(CalendarWorkspaceStyle.SubtleDivider))
+            Box(Modifier.weight(1f).height(1.dp).background(dividerColor))
         }
 
         if (column.slices.isEmpty() && column.deadlines.isEmpty()) {

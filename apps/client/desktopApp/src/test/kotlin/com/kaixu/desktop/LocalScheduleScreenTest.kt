@@ -398,6 +398,81 @@ class LocalScheduleScreenTest {
         compose.waitForIdle()
         screenshot("palette-07-hover-spotlight")
     }
+
+    @Test
+    fun streamWeekViewFocusesClickedDayStaysInWeekModeAndSyncsOnManualScroll() {
+        val today = LocalDate.now(zone)
+        val monday = today.minusDays((today.dayOfWeek.value - 1).toLong())
+        val sunday = monday.plusDays(6)
+
+        runBlocking {
+            // 为周一至周日填充多条日程，使按周平铺列表形成可滚动的纵向多日流
+            for (dayOffset in 0L..6L) {
+                val date = monday.plusDays(dayOffset)
+                for (slot in 0..2) {
+                    val startMs = date.atTime(9 + slot * 2, 0).atZone(zone).toInstant().toEpochMilli()
+                    val endMs = date.atTime(10 + slot * 2, 0).atZone(zone).toInstant().toEpochMilli()
+                    sources.fixedEvents.createEvent(
+                        FixedEvent(
+                            id = newLocalId(),
+                            title = "安排-$dayOffset-$slot",
+                            startsAt = startMs,
+                            endsAt = endMs,
+                        ),
+                    )
+                }
+            }
+        }
+
+        startApp(fixedDesktopSize = true)
+        clickTag("nav-schedule")
+        awaitTag("schedule-create")
+        clickTag("schedule-view-stream")
+        awaitTag("schedule-stream-view")
+
+        // 默认聚焦今天：上方今天胶囊与今天分区同时选中
+        compose.onNodeWithTag("schedule-quick-day-$today").assertIsSelected()
+        compose.onNodeWithTag("schedule-day-$today").assertIsSelected()
+
+        // 点击周日胶囊：平滑滚动至周日并聚焦周日分区，且仍保持按周模式（再次点击已聚焦胶囊同样保持按周模式）
+        clickTag("schedule-quick-day-$sunday")
+        awaitTag("schedule-day-$sunday")
+        compose.onNodeWithTag("schedule-quick-day-$sunday").assertIsSelected()
+        compose.onNodeWithTag("schedule-day-$sunday").assertIsSelected()
+        compose.onNodeWithTag("schedule-day-${sunday.minusDays(1)}").assertIsNotSelected()
+        if (today != sunday) {
+            compose.onNodeWithTag("schedule-quick-day-$today").assertIsNotSelected()
+        }
+
+        clickTag("schedule-quick-day-$sunday")
+        compose.onNodeWithTag("schedule-quick-day-$sunday").assertIsSelected()
+        compose.onNodeWithTag("schedule-day-$sunday").assertIsSelected()
+
+        // 点击周一胶囊：列表滚回顶部，周一成为聚焦日，同时保持周视图（周二分区仍在列表中）
+        clickTag("schedule-quick-day-$monday")
+        awaitTag("schedule-day-$monday")
+        compose.onNodeWithTag("schedule-quick-day-$monday").assertIsSelected()
+        compose.onNodeWithTag("schedule-day-$monday").assertIsSelected()
+        compose.onNodeWithTag("schedule-day-${monday.plusDays(1)}").assertExists()
+
+        // 手动向下滚动平铺列表：上方日期胶囊与聚焦分区跟随视口反向更新（Scroll-Spy）
+        compose.onNodeWithTag("schedule-stream-list").performMouseInput {
+            moveTo(center)
+            scroll(12f)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("schedule-quick-day-$monday").assertIsNotSelected()
+        val focusedFollowUp = (1L..6L).map { monday.plusDays(it) }.first { date ->
+            compose.onAllNodesWithTag("schedule-quick-day-$date").fetchSemanticsNodes().isNotEmpty() &&
+                runCatching { compose.onNodeWithTag("schedule-quick-day-$date").assertIsSelected() }.isSuccess
+        }
+        compose.onNodeWithTag("schedule-day-$focusedFollowUp").assertIsSelected()
+
+        // 点击「新建」默认填入当前聚焦日期
+        clickTag("schedule-create")
+        awaitTag("schedule-drawer-editor")
+        compose.onNodeWithTag("schedule-editor-date").assertTextEquals(focusedFollowUp.toString())
+    }
 }
 
 private data class ScheduleFixture(

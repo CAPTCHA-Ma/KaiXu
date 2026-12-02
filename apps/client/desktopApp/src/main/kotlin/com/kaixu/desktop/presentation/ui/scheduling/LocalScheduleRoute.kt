@@ -2,6 +2,7 @@ package com.kaixu.desktop.presentation.ui.scheduling
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import com.kaixu.core.platform.CalendarDate
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
@@ -51,6 +52,7 @@ internal fun LocalScheduleRoute(
     var scopeMode by remember { mutableStateOf(initialScopeMode) }
     var presentationMode by remember { mutableStateOf(initialPresentationMode) }
     var anchorDate by remember { mutableStateOf(today) }
+    var dateFocusSeq by remember { mutableIntStateOf(0) }
     var workspaceFilter by remember { mutableStateOf<CalendarWorkspaceFilter>(CalendarWorkspaceFilter.All) }
     var reload by remember { mutableIntStateOf(0) }
 
@@ -75,8 +77,15 @@ internal fun LocalScheduleRoute(
         }
     }
 
+    val queryAnchorDate = remember(scopeMode, anchorDate) {
+        when (scopeMode) {
+            CalendarScopeMode.DAY -> anchorDate
+            CalendarScopeMode.WEEK -> CalendarDate.weekStartMonday(anchorDate)
+        }
+    }
+
     val calendarResult by produceState<Result<CalendarWindowSnapshot>?>(
-        null, scopeMode, anchorDate, workspaceFilter, reload, eventRevision, taskRevision, activeFixedEventUseCases,
+        null, scopeMode, queryAnchorDate, workspaceFilter, reload, eventRevision, taskRevision, activeFixedEventUseCases,
     ) {
         value = null
         value = try {
@@ -84,7 +93,7 @@ internal fun LocalScheduleRoute(
                 activeFixedEventUseCases.queryCalendar(
                     query = CalendarQuery(
                         mode = scopeMode.toDomainMode(),
-                        anchorDate = anchorDate,
+                        anchorDate = queryAnchorDate,
                         workspaceFilter = workspaceFilter,
                     ),
                     nowMillis = System.currentTimeMillis(),
@@ -203,10 +212,20 @@ internal fun LocalScheduleRoute(
         onStepWeek = { dir ->
             anchorDate = LocalDate.parse(anchorDate).plusWeeks(dir.toLong()).toString()
         },
-        onJumpToToday = { anchorDate = today },
+        onJumpToToday = {
+            anchorDate = today
+            dateFocusSeq++
+        },
         onSelectDate = { clickedDate ->
             anchorDate = clickedDate
+            dateFocusSeq++
         },
+        onScrollFocusDate = { scrolledDate ->
+            if (anchorDate != scrolledDate) {
+                anchorDate = scrolledDate
+            }
+        },
+        dateFocusSeq = dateFocusSeq,
         onWorkspaceFilterChange = { workspaceFilter = it },
         onCreateClick = {
             selectedBlockKey = null
