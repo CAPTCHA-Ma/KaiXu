@@ -16,6 +16,8 @@ internal fun <D : DesktopDestination> DesktopNavigationButton(
     label: String = destination.title,
     selected: Boolean = false,
     enabled: Boolean = true,
+    activeBackground: Color? = null,
+    selectedForeground: Color? = null,
     content: @Composable (foreground: Color) -> Unit,
 ) {
     DesktopChromeButton(
@@ -25,6 +27,8 @@ internal fun <D : DesktopDestination> DesktopNavigationButton(
         modifier = modifier,
         selected = selected,
         enabled = enabled,
+        activeBackground = activeBackground,
+        selectedForeground = selectedForeground,
         previewDestination = destination,
         onPreview = onPreview,
         content = content,

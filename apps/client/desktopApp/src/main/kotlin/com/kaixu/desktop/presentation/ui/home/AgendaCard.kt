@@ -40,6 +40,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.domain.usecase.scheduling.AgendaEntry
 import com.kaixu.domain.usecase.scheduling.AgendaKind
 import com.kaixu.domain.validation.scheduling.ShanghaiTime
@@ -59,6 +60,7 @@ private val MetaStyle = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medi
  */
 @Composable
 internal fun AgendaCard(entry: AgendaEntry, now: Long, today: String, onOpen: (AgendaEntry) -> Unit, modifier: Modifier = Modifier) {
+    val palette = currentKaiXuPalette
     val phase = when {
         entry.isOngoing(now) -> AgendaPhase.ONGOING
         entry.completed || (entry.endsAt ?: entry.time) <= now -> AgendaPhase.PAST
@@ -66,8 +68,12 @@ internal fun AgendaCard(entry: AgendaEntry, now: Long, today: String, onOpen: (A
     }
     val accent = when (phase) {
         AgendaPhase.PAST -> HomeAgendaStyle.Past
-        AgendaPhase.ONGOING -> HomeAgendaStyle.Ongoing
-        AgendaPhase.UPCOMING -> HomeAgendaStyle.Upcoming
+        AgendaPhase.ONGOING -> palette.liveAccent
+        AgendaPhase.UPCOMING -> when (entry.kind) {
+            AgendaKind.FIXED_EVENT -> palette.fixedAccent
+            AgendaKind.WORK_SESSION -> palette.sessionAccent
+            AgendaKind.TASK_DEADLINE -> palette.primary
+        }
     }
     val progress = entry.endsAt?.takeIf { phase == AgendaPhase.ONGOING }
         ?.let { ((now - entry.time).toFloat() / (it - entry.time).coerceAtLeast(1)).coerceIn(0f, 1f) } ?: 0f
@@ -91,8 +97,8 @@ internal fun AgendaCard(entry: AgendaEntry, now: Long, today: String, onOpen: (A
     }
     val statusColor = when {
         entry.completed -> HomeAgendaStyle.PastText
-        phase == AgendaPhase.ONGOING -> HomeAgendaStyle.Ongoing
-        else -> HomeAgendaStyle.Ongoing.copy(alpha = .78f)
+        phase == AgendaPhase.ONGOING -> palette.liveAccent
+        else -> palette.liveAccent.copy(alpha = .78f)
     }
     val startLabel = if (entry.dateOnly) "全天" else ShanghaiTime.format(entry.time).substring(11)
     val endLabel = when {
@@ -104,8 +110,8 @@ internal fun AgendaCard(entry: AgendaEntry, now: Long, today: String, onOpen: (A
     val outerBorderBrush = if (phase == AgendaPhase.ONGOING) {
         Brush.verticalGradient(
             listOf(
-                lerp(HomeAgendaStyle.CardBorderTop, HomeAgendaStyle.Ongoing, .24f),
-                lerp(HomeAgendaStyle.CardBorderBottom, HomeAgendaStyle.Ongoing, .16f),
+                lerp(HomeAgendaStyle.CardBorderTop, palette.liveAccent, .26f),
+                lerp(HomeAgendaStyle.CardBorderBottom, palette.liveAccent, .18f),
             ),
         )
     } else {

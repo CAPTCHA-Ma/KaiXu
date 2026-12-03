@@ -74,3 +74,13 @@ tasks.register<JavaExec>("seedHomeAgendaPreview") {
     providers.gradleProperty("previewDatabase").orNull?.let { args(it) }
 }
 
+tasks.register<JavaExec>("seedCalendarShowcase") {
+    group = "development"
+    description = "清空混杂旧数据并向本地数据库写入一套完整的日历与任务正式示例数据。"
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.kaixu.desktop.preview.DesktopCalendarShowcaseDataKt")
+    executable = desktopJavaExecutable.absolutePath
+    providers.gradleProperty("previewDatabase").orNull?.let { args(it) }
+}
+

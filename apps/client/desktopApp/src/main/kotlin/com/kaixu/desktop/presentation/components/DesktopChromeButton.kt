@@ -36,6 +36,8 @@ internal fun DesktopChromeButton(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     enabled: Boolean = true,
+    activeBackground: Color? = null,
+    selectedForeground: Color? = null,
     previewDestination: DesktopDestination? = null,
     onPreview: (source: String, destination: DesktopDestination?) -> Unit = { _, _ -> },
     content: @Composable (foreground: Color) -> Unit,
@@ -52,11 +54,16 @@ internal fun DesktopChromeButton(
         onDispose { if (showingPreview) previewCallback(tag, null) }
     }
     val active = enabled && (selected || hovered || pressed)
-    val foreground = (if (enabled && selected) Colors.Color3 else Colors.Color2)
+    val foreground = (if (enabled && selected) (selectedForeground ?: Colors.Color3) else Colors.Color2)
         .copy(alpha = if (enabled) 1f else .35f)
+    val resolvedBg = when {
+        enabled && selected && activeBackground != null -> activeBackground
+        active -> Colors.Color1
+        else -> Colors.Color0
+    }
     Box(
         modifier.clip(RoundedCornerShape(Colors.ButtonCornerRadius))
-            .background(if (active) Colors.Color1 else Colors.Color0)
+            .background(resolvedBg)
             .testTag(tag)
             .semantics { contentDescription = label; this.selected = selected }
             .hoverable(interactions, enabled)

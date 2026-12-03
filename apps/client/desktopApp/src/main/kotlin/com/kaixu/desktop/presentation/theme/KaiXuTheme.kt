@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.FontFamily
@@ -33,19 +34,30 @@ private val desktopTypography = Typography().let { base ->
     )
 }
 
-/** 本端主题入口；颜色、字体和控件样式可在本模块独立演进。 */
+/** 本端主题入口：注入平滑过渡的全局高对比配色方案并同步驱动 Material3 组件语义色。 */
 @Composable
 fun KaiXuTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        typography = desktopTypography,
-        colorScheme = lightColorScheme(
-            primary = Color(0xFF3157C8),
-            background = Color.White,
-            surface = Color.White,
-            onSurface = Color(0xFF19243B),
-            secondaryContainer = Color(0xFFEAF0FF),
-            onSecondaryContainer = Color(0xFF3157C8),
-        ),
-        content = content,
-    )
+    val targetPalette = KaiXuPalettes.of(KaiXuThemeStore.selectedId)
+    val palette = rememberAnimatedKaiXuPalette(targetPalette)
+    CompositionLocalProvider(LocalKaiXuPalette provides palette) {
+        MaterialTheme(
+            typography = desktopTypography,
+            colorScheme = lightColorScheme(
+                primary = palette.primary,
+                onPrimary = palette.onPrimary,
+                primaryContainer = palette.primarySoft,
+                onPrimaryContainer = palette.primaryDeep,
+                background = Color.White,
+                surface = Color.White,
+                onSurface = palette.ink,
+                onSurfaceVariant = palette.muted,
+                surfaceVariant = Color(0xFFF1F3F8),
+                secondaryContainer = palette.primarySoft,
+                onSecondaryContainer = palette.primary,
+                error = palette.liveAccent,
+                errorContainer = palette.liveTint,
+            ),
+            content = content,
+        )
+    }
 }

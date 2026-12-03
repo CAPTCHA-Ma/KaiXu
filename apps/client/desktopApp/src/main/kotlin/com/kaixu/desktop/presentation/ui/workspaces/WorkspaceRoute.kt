@@ -18,14 +18,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.presentation.state.workspaces.WorkspaceUiState
 import com.kaixu.presentation.viewmodel.workspaces.WorkspaceViewModel
 
-private val WorkspaceBlue = Color(0xFF3157C8)
-private val WorkspaceBackground = Color(0xFFF5F7FB)
+private val WorkspaceBackground = Color(0xFFF6F7FB)
 private val WorkspaceNameFont = if (System.getProperty("os.name").startsWith("Windows")) null else FontFamily.Serif
 
 @Composable
@@ -34,15 +34,21 @@ fun WorkspaceRoute(
     overviewContent: (@Composable (Workspace) -> Unit)? = null,
     resourcesContent: (@Composable (Workspace, Boolean, () -> Unit) -> Unit)? = null,
 ) {
+    val palette = currentKaiXuPalette
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
     MaterialTheme(
         colorScheme = lightColorScheme(
-            primary = WorkspaceBlue, background = WorkspaceBackground,
-            surface = Color.White, onSurface = Color(0xFF19243B),
-            surfaceVariant = Color(0xFFE8ECF3),
-            secondaryContainer = Color(0xFFEAF0FF),
-            onSecondaryContainer = WorkspaceBlue,
+            primary = palette.primary,
+            onPrimary = palette.onPrimary,
+            background = WorkspaceBackground,
+            surface = Color.White,
+            onSurface = palette.ink,
+            surfaceVariant = Color(0xFFEAEEF5),
+            secondaryContainer = palette.primarySoft,
+            onSecondaryContainer = palette.primary,
+            error = palette.liveAccent,
+            errorContainer = palette.liveTint,
         ),
     ) {
         Column(
@@ -160,23 +166,24 @@ private fun WorkspaceDirectory(
 
 @Composable
 private fun WorkspaceCard(space: Workspace, onOpen: () -> Unit) {
+    val accent = currentKaiXuPalette.primary
     Surface(
         modifier = Modifier.fillMaxWidth().testTag("workspace-card-${space.id}").clickable(onClick = onOpen),
         shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color(0xFFE6EAF1)),
     ) {
         Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(5.dp).fillMaxHeight().background(
-                if (space.status == WorkspaceStatus.ARCHIVED) Color(0xFFBEC5D6) else WorkspaceBlue))
+                if (space.status == WorkspaceStatus.ARCHIVED) Color(0xFFBEC5D6) else accent))
             Column(Modifier.weight(1f).padding(20.dp).heightIn(min = 150.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("${kindLabel(space.kind)} · ${statusLabel(space.status)}", color = WorkspaceBlue,
+                Text("${kindLabel(space.kind)} · ${statusLabel(space.status)}", color = accent,
                     style = MaterialTheme.typography.labelMedium)
                 Text(space.name, style = MaterialTheme.typography.titleLarge, fontFamily = WorkspaceNameFont)
                 if (space.kind == WorkspaceKind.PROJECT && !space.description.isNullOrBlank()) {
                     Text(space.description.orEmpty(), maxLines = 3, style = MaterialTheme.typography.bodyMedium)
                 }
                 Spacer(Modifier.weight(1f))
-                Text("进入概览 →", color = WorkspaceBlue, modifier = Modifier.align(Alignment.End))
+                Text("进入概览 →", color = accent, modifier = Modifier.align(Alignment.End))
             }
         }
     }
@@ -188,6 +195,7 @@ private fun WorkspaceDetail(
     overviewContent: (@Composable (Workspace) -> Unit)?,
     resourcesContent: (@Composable (Workspace, Boolean, () -> Unit) -> Unit)?,
 ) {
+    val accent = currentKaiXuPalette.primary
     var tab by rememberSaveable(space.id, state.detailNavigationRevision) { mutableStateOf("概览") }
     val tabs = buildList {
         add("概览")
@@ -198,7 +206,7 @@ private fun WorkspaceDetail(
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = vm::backToDirectory, enabled = !state.isSaving) { Text("← 返回工作区") }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${kindLabel(space.kind)} · ${statusLabel(space.status)}", color = WorkspaceBlue)
+            Text("${kindLabel(space.kind)} · ${statusLabel(space.status)}", color = accent)
             Spacer(Modifier.weight(1f))
             Text("仅自己可见", style = MaterialTheme.typography.bodySmall)
         }
