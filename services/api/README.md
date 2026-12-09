@@ -19,3 +19,5 @@ src/kaixu_api/
 
 每个模块按需增加 `router.py`、`schemas.py`、`models.py`、`repository.py`、`service.py`、`policy.py`。依赖方向是路由→应用服务→权限/存储；应用服务管理事务，存储方法不能各自commit。后续在本目录新增 `pyproject.toml`、迁移配置和测试；当前不会自动部署空服务。
 
+
+服务端的模块归属、同步协议取舍、首条跨端链路及分期验收见[服务端架构实施方案](../../docs/03-design/system-design/07-server-implementation-plan.md)。

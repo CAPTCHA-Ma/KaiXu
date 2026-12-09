@@ -1,0 +1,863 @@
+openapi: 3.1.0
+info:
+  title: KaiXu 首轮联调接口
+  version: 0.1.0
+  description: 待评审的设计契约。实际实现由 FastAPI 导出 OpenAPI 后逐项核对。
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+paths:
+  /healthz:
+    get:
+      operationId: getLiveness
+      security: []
+      responses:
+        '200':
+          description: API 进程存活
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service, env, timezone]
+                properties:
+                  status: {const: ok}
+                  service: {const: kaixu-api}
+                  env: {type: string}
+                  timezone: {const: Asia/Shanghai}
+  /readyz:
+    get:
+      operationId: getReadiness
+      security: []
+      responses:
+        '200':
+          description: 当前部署的数据库和 Redis 均就绪
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, checks]
+                properties:
+                  status: {const: ready}
+                  checks:
+                    type: object
+                    required: [database, redis]
+                    properties:
+                      database: {const: ok}
+                      redis: {const: ok}
+        '503': {$ref: '#/components/responses/Problem'}
+  /auth/register:
+    post:
+      operationId: register
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Register'}
+      responses:
+        '201':
+          description: 注册并建立会话
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuthTokens'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /auth/login:
+    post:
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Login'}
+      responses:
+        '200': {$ref: '#/components/responses/Tokens'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /auth/refresh:
+    post:
+      operationId: refreshSession
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [refreshToken]
+              properties:
+                refreshToken: {type: string, minLength: 1, writeOnly: true}
+      responses:
+        '200': {$ref: '#/components/responses/Tokens'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /auth/logout:
+    post:
+      operationId: logout
+      responses:
+        '204': {description: 当前会话已撤销}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /me:
+    get:
+      operationId: getMe
+      responses:
+        '200':
+          description: 当前会话绑定的账号
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Account'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /workspaces:
+    get:
+      operationId: listWorkspaces
+      parameters:
+        - {name: kind, in: query, schema: {$ref: '#/components/schemas/WorkspaceKind'}}
+        - {name: status, in: query, schema: {$ref: '#/components/schemas/WorkspaceStatus'}}
+        - {name: q, in: query, schema: {type: string, minLength: 1, maxLength: 120}}
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 当前账号有权读取的工作区；省略 status 时只返回 ACTIVE
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Workspace'}}
+                  nextCursor: {$ref: '#/components/schemas/NextCursor'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createWorkspace
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkspaceCreate'}
+      responses:
+        '201': {$ref: '#/components/responses/Workspace'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /workspaces/{workspaceId}:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+    get:
+      operationId: getWorkspace
+      responses:
+        '200': {$ref: '#/components/responses/Workspace'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+    patch:
+      operationId: updateWorkspace
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkspaceUpdate'}
+      responses:
+        '200': {$ref: '#/components/responses/Workspace'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /workspaces/{workspaceId}:archive:
+    post:
+      operationId: archiveWorkspace
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody: {$ref: '#/components/requestBodies/Version'}
+      responses:
+        '200': {$ref: '#/components/responses/Workspace'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /workspaces/{workspaceId}:restore:
+    post:
+      operationId: restoreWorkspace
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody: {$ref: '#/components/requestBodies/Version'}
+      responses:
+        '200': {$ref: '#/components/responses/Workspace'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /tasks:
+    get:
+      operationId: listTasks
+      parameters:
+        - {name: workspaceId, in: query, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {name: status, in: query, schema: {$ref: '#/components/schemas/TaskStatus'}}
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 有权读取的任务；省略 workspaceId 时返回全局授权结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Task'}}
+                  nextCursor: {$ref: '#/components/schemas/NextCursor'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createTask
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TaskCreate'}
+      responses:
+        '201': {$ref: '#/components/responses/Task'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /tasks/{taskId}:
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    get:
+      operationId: getTask
+      responses:
+        '200': {$ref: '#/components/responses/Task'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /sync/scopes:
+    post:
+      operationId: reconcileSyncScopes
+      description: 在回执查询和补传前对账。只对该账号历史确曾拥有访问权且当前失权的已知范围返回 REVOKED。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [knownScopeKeys]
+              properties:
+                knownScopeKeys:
+                  type: array
+                  uniqueItems: true
+                  items: {$ref: '#/components/schemas/ScopeKey'}
+      responses:
+        '200':
+          description: 全部当前授权范围、版本以及显式撤权项；目录缺项本身无清理含义
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scopes, revokedScopeKeys]
+                properties:
+                  scopes:
+                    type: array
+                    items:
+                      type: object
+                      required: [scopeKey, revision]
+                      properties:
+                        scopeKey: {$ref: '#/components/schemas/ScopeKey'}
+                        revision: {$ref: '#/components/schemas/Revision'}
+                  revokedScopeKeys:
+                    type: array
+                    uniqueItems: true
+                    items: {$ref: '#/components/schemas/WorkspaceScopeKey'}
+              examples:
+                revoked:
+                  summary: 本人范围有效，一个原有项目明确撤权
+                  value:
+                    scopes: [{scopeKey: me, revision: '12'}]
+                    revokedScopeKeys: ['workspace:49041be1-29ea-4ebb-9b4d-65acefb2dbac']
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /sync/push:
+    post:
+      operationId: pushOperations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operations]
+              properties:
+                operations:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: {$ref: '#/components/schemas/SyncOperation'}
+            examples:
+              createTask:
+                value:
+                  operations:
+                    - operationId: 71cd8145-3f19-4b9b-b8a6-5a7e1941f6d9
+                      type: TASK_CREATE
+                      entityId: b7b6e6c5-6081-4b4c-b939-89164b8e1a02
+                      payload: {title: 准备项目汇报}
+      responses:
+        '200':
+          description: 每条命令的结果按请求顺序排列；单项失败可与其他项成功并存
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results: {type: array, items: {$ref: '#/components/schemas/OperationResult'}}
+              examples:
+                applied:
+                  summary: 首次提交和同内容重试均返回同一确认版本
+                  value:
+                    results:
+                      - operationId: 71cd8145-3f19-4b9b-b8a6-5a7e1941f6d9
+                        status: APPLIED
+                        entityId: b7b6e6c5-6081-4b4c-b939-89164b8e1a02
+                        entityVersion: 1
+                conflict:
+                  value:
+                    results:
+                      - operationId: 027a4860-a8ed-4063-9fc9-0b943b0f5e50
+                        status: CONFLICT
+                        code: VERSION_CONFLICT
+                        currentVersion: 3
+                rejected:
+                  value:
+                    results:
+                      - operationId: 71cd8145-3f19-4b9b-b8a6-5a7e1941f6d9
+                        status: REJECTED
+                        code: VALIDATION_FAILED
+                        errors: [{field: payload.title, message: 请输入标题}]
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /sync/operations/{operationId}:
+    get:
+      operationId: getOperationReceipt
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Uuid'}
+      responses:
+        '200':
+          description: 当前仍有权查看的终态回执
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FinalOperationResult'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /sync/pull:
+    get:
+      operationId: pullScopeSnapshot
+      parameters:
+        - {name: scopeKey, in: query, required: true, schema: {$ref: '#/components/schemas/ScopeKey'}}
+        - name: revision
+          in: query
+          required: true
+          description: 对账返回的目标版本
+          schema: {$ref: '#/components/schemas/Revision'}
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 同一授权范围和版本的快照页
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SnapshotPage'}
+              examples:
+                lastPage:
+                  value:
+                    scopeKey: me
+                    revision: '12'
+                    complete: true
+                    nextCursor: null
+                    items:
+                      - entityType: TASK
+                        record:
+                          id: b7b6e6c5-6081-4b4c-b939-89164b8e1a02
+                          title: 准备项目汇报
+                          workspaceId: null
+                          description: null
+                          status: TODO
+                          priority: MEDIUM
+                          deadlineDate: null
+                          deadlineAt: null
+                          version: 1
+                          createdAt: '2026-12-09T11:00:00+08:00'
+                          updatedAt: '2026-12-09T11:00:00+08:00'
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/MembershipRevoked'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/SnapshotChanged'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Problem'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer}
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {$ref: '#/components/schemas/Uuid'}
+    WorkspaceId:
+      name: workspaceId
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Uuid'}
+    Cursor:
+      name: cursor
+      in: query
+      schema: {type: string, minLength: 1}
+      description: 服务端签发的分页位置；继续同一查询时原样传回
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+  requestBodies:
+    Version:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [baseVersion]
+            properties:
+              baseVersion: {$ref: '#/components/schemas/Version'}
+  responses:
+    Problem:
+      description: 结构化错误
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Unauthorized:
+      description: 凭据缺失、失效或无效
+      headers:
+        WWW-Authenticate: {schema: {type: string, example: Bearer}}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: https://kaixu.example/errors/unauthenticated
+            title: Unauthenticated
+            status: 401
+            code: UNAUTHENTICATED
+            detail: 会话无效或已过期。
+            instance: /api/v1/me
+            requestId: req_bcaed011
+    MembershipRevoked:
+      description: 当前账号对此已知范围的访问权已撤销
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: https://kaixu.example/errors/membership-revoked
+            title: Membership revoked
+            status: 403
+            code: MEMBERSHIP_REVOKED
+            detail: 当前账号已失去该工作区的访问权限。
+            instance: /api/v1/sync/pull
+            requestId: req_1a7c903b
+            scopeKey: 'workspace:49041be1-29ea-4ebb-9b4d-65acefb2dbac'
+    SnapshotChanged:
+      description: 目标版本已变化，重新对账并从第一页开始
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: https://kaixu.example/errors/snapshot-changed
+            title: Snapshot changed
+            status: 409
+            code: SNAPSHOT_CHANGED
+            detail: 范围内容已变化，请重新取得版本。
+            instance: /api/v1/sync/pull
+            requestId: req_3ccbd102
+            scopeKey: me
+    RateLimited:
+      description: 请求过于频繁
+      headers:
+        Retry-After: {schema: {type: integer, minimum: 1}, description: 重试前等待的秒数}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Tokens:
+      description: 账号与会话凭据
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/AuthTokens'}
+    Workspace:
+      description: 当前授权的工作区投影
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Workspace'}
+    Task:
+      description: 当前授权的任务投影
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Task'}
+  schemas:
+    Uuid: {type: string, format: uuid}
+    NullableUuid: {type: [string, 'null'], format: uuid}
+    Version: {type: integer, minimum: 1, maximum: 9007199254740991}
+    Revision:
+      type: string
+      pattern: '^(0|[1-9][0-9]*)$'
+      description: 范围版本，客户端按字符串做相等比较
+    ScopeKey:
+      type: string
+      pattern: '^(me|workspace:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'
+      description: me 为当前账号本人范围，workspace 后缀为小写工作区 UUID
+    WorkspaceScopeKey:
+      type: string
+      pattern: '^workspace:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    NextCursor: {type: [string, 'null'], minLength: 1}
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field: {type: string}
+        message: {type: string}
+    Problem:
+      type: object
+      required: [type, title, status, code, detail, instance, requestId]
+      properties:
+        type: {type: string, format: uri}
+        title: {type: string}
+        status: {type: integer, minimum: 400, maximum: 599}
+        code: {type: string}
+        detail: {type: string}
+        instance: {type: string, format: uri-reference}
+        requestId: {type: string}
+        scopeKey: {$ref: '#/components/schemas/ScopeKey'}
+        currentVersion: {$ref: '#/components/schemas/Version'}
+        errors: {type: array, items: {$ref: '#/components/schemas/FieldError'}}
+    Register:
+      type: object
+      additionalProperties: false
+      required: [email, password, displayName, deviceId]
+      properties:
+        email: {type: string, format: email, maxLength: 254}
+        password: {type: string, minLength: 8, maxLength: 128, writeOnly: true}
+        displayName: {type: string, minLength: 1, maxLength: 80}
+        deviceId: {$ref: '#/components/schemas/Uuid'}
+    Login:
+      type: object
+      additionalProperties: false
+      required: [email, password, deviceId]
+      properties:
+        email: {type: string, format: email, maxLength: 254}
+        password: {type: string, minLength: 1, maxLength: 128, writeOnly: true}
+        deviceId: {$ref: '#/components/schemas/Uuid'}
+    Account:
+      type: object
+      required: [id, email, displayName]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        email: {type: string, format: email}
+        displayName: {type: string}
+    AuthTokens:
+      type: object
+      required: [user, accessToken, refreshToken, expiresIn]
+      properties:
+        user: {$ref: '#/components/schemas/Account'}
+        accessToken: {type: string, minLength: 1}
+        refreshToken: {type: string, minLength: 1}
+        expiresIn: {type: integer, minimum: 1, description: accessToken 过期前的秒数}
+    WorkspaceKind: {type: string, enum: [COURSE, PROJECT]}
+    WorkspaceStatus: {type: string, enum: [ACTIVE, ARCHIVED]}
+    WorkspaceFields:
+      type: object
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: [string, 'null']}
+    WorkspaceCreateFields:
+      allOf:
+        - $ref: '#/components/schemas/WorkspaceFields'
+        - type: object
+          required: [kind, name]
+          properties:
+            kind: {$ref: '#/components/schemas/WorkspaceKind'}
+            linkedCourseId: {$ref: '#/components/schemas/NullableUuid'}
+    WorkspaceCreate:
+      allOf:
+        - $ref: '#/components/schemas/WorkspaceCreateFields'
+        - type: object
+          required: [id]
+          properties:
+            id: {$ref: '#/components/schemas/Uuid'}
+      unevaluatedProperties: false
+    CourseRelationWrite:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: {enum: [KEEP, CLEAR]}
+        - type: object
+          additionalProperties: false
+          required: [action, courseId]
+          properties:
+            action: {const: SET}
+            courseId: {$ref: '#/components/schemas/Uuid'}
+    WorkspacePatchFields:
+      allOf:
+        - $ref: '#/components/schemas/WorkspaceFields'
+        - type: object
+          anyOf:
+            - required: [name]
+            - required: [description]
+            - required: [courseRelation]
+          properties:
+            courseRelation: {$ref: '#/components/schemas/CourseRelationWrite'}
+    WorkspaceUpdate:
+      allOf:
+        - $ref: '#/components/schemas/WorkspacePatchFields'
+        - type: object
+          required: [baseVersion]
+          properties:
+            baseVersion: {$ref: '#/components/schemas/Version'}
+      unevaluatedProperties: false
+    CourseRelation:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [state]
+          properties:
+            state: {const: NONE}
+        - type: object
+          additionalProperties: false
+          required: [state, label]
+          properties:
+            state: {const: PRIVATE}
+            label: {const: 私人课程}
+        - type: object
+          additionalProperties: false
+          required: [state, courseId, name, status]
+          properties:
+            state: {const: ACCESSIBLE}
+            courseId: {$ref: '#/components/schemas/Uuid'}
+            name: {type: string}
+            status: {$ref: '#/components/schemas/WorkspaceStatus'}
+    Workspace:
+      type: object
+      required: [id, ownerUserId, kind, name, description, status, visibility, courseRelation, allowedActions, version, createdAt, updatedAt, archivedAt]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        ownerUserId: {$ref: '#/components/schemas/Uuid'}
+        kind: {$ref: '#/components/schemas/WorkspaceKind'}
+        name: {type: string}
+        description: {type: [string, 'null']}
+        status: {$ref: '#/components/schemas/WorkspaceStatus'}
+        visibility: {type: string, enum: [PERSONAL, SHARED]}
+        courseRelation: {$ref: '#/components/schemas/CourseRelation'}
+        allowedActions:
+          type: array
+          uniqueItems: true
+          items: {type: string}
+        version: {$ref: '#/components/schemas/Version'}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        archivedAt: {type: [string, 'null'], format: date-time}
+    TaskStatus: {type: string, enum: [TODO, IN_PROGRESS, COMPLETED]}
+    TaskPriority: {type: string, enum: [LOW, MEDIUM, HIGH, URGENT]}
+    TaskDates:
+      type: object
+      properties:
+        deadlineDate: {type: [string, 'null'], format: date}
+        deadlineAt: {type: [string, 'null'], format: date-time}
+      not:
+        required: [deadlineDate, deadlineAt]
+        properties:
+          deadlineDate: {type: string}
+          deadlineAt: {type: string}
+    TaskCreateFields:
+      allOf:
+        - $ref: '#/components/schemas/TaskDates'
+        - type: object
+          required: [title]
+          properties:
+            title: {type: string, minLength: 1, description: 去首尾空白后按共享规则校验 1 到 120 个字符}
+            workspaceId: {$ref: '#/components/schemas/NullableUuid'}
+            description: {type: [string, 'null']}
+            priority: {$ref: '#/components/schemas/TaskPriority', default: MEDIUM}
+    TaskCreate:
+      allOf:
+        - $ref: '#/components/schemas/TaskCreateFields'
+        - type: object
+          required: [id]
+          properties:
+            id: {$ref: '#/components/schemas/Uuid'}
+      unevaluatedProperties: false
+    Task:
+      allOf:
+        - $ref: '#/components/schemas/TaskDates'
+        - type: object
+          required: [id, title, description, workspaceId, status, priority, deadlineDate, deadlineAt, version, createdAt, updatedAt]
+          properties:
+            id: {$ref: '#/components/schemas/Uuid'}
+            title: {type: string}
+            description: {type: [string, 'null']}
+            workspaceId: {$ref: '#/components/schemas/NullableUuid'}
+            status: {$ref: '#/components/schemas/TaskStatus'}
+            priority: {$ref: '#/components/schemas/TaskPriority'}
+            version: {$ref: '#/components/schemas/Version'}
+            createdAt: {type: string, format: date-time}
+            updatedAt: {type: string, format: date-time}
+      unevaluatedProperties: false
+    SyncOperation:
+      type: object
+      additionalProperties: false
+      required: [operationId, type, entityId, payload]
+      properties:
+        operationId: {$ref: '#/components/schemas/Uuid'}
+        type: {enum: [WORKSPACE_CREATE, WORKSPACE_UPDATE, WORKSPACE_ARCHIVE, WORKSPACE_RESTORE, TASK_CREATE]}
+        entityId: {$ref: '#/components/schemas/Uuid'}
+        baseVersion: {$ref: '#/components/schemas/Version'}
+        dependsOn:
+          type: array
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/Uuid'}
+        payload: {type: object}
+      oneOf:
+        - properties:
+            type: {const: WORKSPACE_CREATE}
+            payload:
+              $ref: '#/components/schemas/WorkspaceCreateFields'
+              unevaluatedProperties: false
+          not: {required: [baseVersion]}
+        - properties:
+            type: {const: WORKSPACE_UPDATE}
+            payload:
+              $ref: '#/components/schemas/WorkspacePatchFields'
+              unevaluatedProperties: false
+          required: [baseVersion]
+        - properties:
+            type: {enum: [WORKSPACE_ARCHIVE, WORKSPACE_RESTORE]}
+            payload: {maxProperties: 0}
+          required: [baseVersion]
+        - properties:
+            type: {const: TASK_CREATE}
+            payload:
+              $ref: '#/components/schemas/TaskCreateFields'
+              unevaluatedProperties: false
+          not: {required: [baseVersion]}
+    Applied:
+      type: object
+      additionalProperties: false
+      required: [operationId, status, entityId, entityVersion]
+      properties:
+        operationId: {$ref: '#/components/schemas/Uuid'}
+        status: {const: APPLIED}
+        entityId: {$ref: '#/components/schemas/Uuid'}
+        entityVersion: {$ref: '#/components/schemas/Version'}
+    OperationError:
+      type: object
+      required: [operationId, status, code]
+      properties:
+        operationId: {$ref: '#/components/schemas/Uuid'}
+        status: {enum: [CONFLICT, REJECTED, SKIPPED, RETRYABLE]}
+        code: {type: string}
+        scopeKey: {$ref: '#/components/schemas/ScopeKey'}
+        currentVersion: {$ref: '#/components/schemas/Version'}
+        errors: {type: array, items: {$ref: '#/components/schemas/FieldError'}}
+    FinalOperationResult:
+      oneOf:
+        - $ref: '#/components/schemas/Applied'
+        - allOf:
+            - $ref: '#/components/schemas/OperationError'
+            - properties:
+                status: {enum: [CONFLICT, REJECTED]}
+          unevaluatedProperties: false
+    OperationResult:
+      oneOf:
+        - $ref: '#/components/schemas/FinalOperationResult'
+        - allOf:
+            - $ref: '#/components/schemas/OperationError'
+            - properties:
+                status: {enum: [SKIPPED, RETRYABLE]}
+          unevaluatedProperties: false
+    SnapshotPage:
+      type: object
+      required: [scopeKey, revision, items, complete, nextCursor]
+      properties:
+        scopeKey: {$ref: '#/components/schemas/ScopeKey'}
+        revision: {$ref: '#/components/schemas/Revision'}
+        complete: {type: boolean}
+        nextCursor: {$ref: '#/components/schemas/NextCursor'}
+        items:
+          type: array
+          items:
+            required: [entityType, record]
+            type: object
+            additionalProperties: false
+            properties:
+              entityType: {enum: [WORKSPACE, TASK]}
+              record: {type: object}
+            oneOf:
+              - properties:
+                  entityType: {const: WORKSPACE}
+                  record: {$ref: '#/components/schemas/Workspace'}
+              - properties:
+                  entityType: {const: TASK}
+                  record: {$ref: '#/components/schemas/Task'}
+      if:
+        properties:
+          complete: {const: true}
+      then:
+        properties:
+          nextCursor: {type: 'null'}
+      else:
+        properties:
+          nextCursor: {type: string, minLength: 1}

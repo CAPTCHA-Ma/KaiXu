@@ -1,0 +1,152 @@
+"""RFC 9457 统一错误模型与全局异常处理器（见 03-api-design.md §2.6）。"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from kaixu_api.core.logging import get_request_id
+
+logger = logging.getLogger(__name__)
+
+ERROR_TYPE_BASE = "https://kaixu.example/errors"
+
+
+class AppError(Exception):
+    """领域与接口层的可预期业务异常。"""
+
+    def __init__(
+        self,
+        *,
+        status_code: int,
+        code: str,
+        title: str,
+        detail: str,
+        slug: str | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+        self.code = code
+        self.title = title
+        self.detail = detail
+        self.slug = slug or code.lower().replace("_", "-")
+        self.extra = extra or {}
+
+
+def build_problem_body(
+    *,
+    request: Request,
+    status_code: int,
+    code: str,
+    title: str,
+    detail: str,
+    slug: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    error_slug = slug or code.lower().replace("_", "-")
+    body: dict[str, Any] = {
+        "type": f"{ERROR_TYPE_BASE}/{error_slug}",
+        "title": title,
+        "status": status_code,
+        "code": code,
+        "detail": detail,
+        "instance": str(request.url.path),
+        "requestId": get_request_id(),
+    }
+    if extra:
+        body.update(extra)
+    return body
+
+
+def register_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(AppError)
+    async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
+        body = build_problem_body(
+            request=request,
+            status_code=exc.status_code,
+            code=exc.code,
+            title=exc.title,
+            detail=exc.detail,
+            slug=exc.slug,
+            extra=exc.extra,
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=body,
+            media_type="application/problem+json",
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(
+        request: Request,
+        exc: RequestValidationError,
+    ) -> JSONResponse:
+        fields = [
+            {
+                "field": ".".join(str(part) for part in err.get("loc", ())),
+                "message": err.get("msg", "Invalid value"),
+            }
+            for err in exc.errors()
+        ]
+        body = build_problem_body(
+            request=request,
+            status_code=400,
+            code="VALIDATION_FAILED",
+            title="Validation failed",
+            detail="请求参数校验未通过，请检查字段格式。",
+            extra={"errors": fields},
+        )
+        return JSONResponse(
+            status_code=400,
+            content=body,
+            media_type="application/problem+json",
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def handle_http_exception(
+        request: Request,
+        exc: StarletteHTTPException,
+    ) -> JSONResponse:
+        code_map = {
+            401: ("UNAUTHENTICATED", "Unauthenticated"),
+            403: ("FORBIDDEN", "Forbidden"),
+            404: ("NOT_FOUND", "Not found"),
+            405: ("METHOD_NOT_ALLOWED", "Method not allowed"),
+            429: ("RATE_LIMITED", "Rate limited"),
+        }
+        code, title = code_map.get(exc.status_code, ("HTTP_ERROR", "HTTP error"))
+        detail = exc.detail if isinstance(exc.detail, str) else title
+        body = build_problem_body(
+            request=request,
+            status_code=exc.status_code,
+            code=code,
+            title=title,
+            detail=detail,
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=body,
+            media_type="application/problem+json",
+        )
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("Unhandled server exception", extra={"path": str(request.url.path)})
+        body = build_problem_body(
+            request=request,
+            status_code=500,
+            code="INTERNAL_ERROR",
+            title="Internal server error",
+            detail="服务内部出现未预期错误，请保留 requestId 以便排查。",
+        )
+        return JSONResponse(
+            status_code=500,
+            content=body,
+            media_type="application/problem+json",
+        )
