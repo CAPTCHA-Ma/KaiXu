@@ -49,16 +49,16 @@ def _client_meta(
 
 
 @router.post(
-    "/auth/register",
-    response_model=AuthTokensResponse,
-    status_code=status.HTTP_201_CREATED,
+    "/auth/register",  # ← 对应请求行：方法 POST + 路径
+    response_model=AuthTokensResponse,  # ← 约束响应体 JSON 结构
+    status_code=status.HTTP_201_CREATED,  # ← 对应响应状态行：201 Created
     summary="注册账号",
 )
 async def register(
-    req: RegisterRequest,
-    request: Request,
-    db_session: DbSessionDep,
-    x_device_id: DeviceIdHeader = None,
+    req: RegisterRequest,  # ← 自动解析并校验 HTTP 请求体（Body）
+    request: Request,  # ← 原始请求对象（取 client.host、User-Agent、app.state）
+    db_session: DbSessionDep,  # ← 依赖注入（非 HTTP 内容，由服务端内部提供）
+    x_device_id: DeviceIdHeader = None,  # ← 自动提取 HTTP 请求头 X-Device-Id
 ) -> AuthTokensResponse:
     service = _build_service(request, db_session)
     meta = _client_meta(
@@ -70,13 +70,13 @@ async def register(
 
 
 @router.post(
-    "/auth/login",                          # ← 对应请求行：方法 POST + 路径
-    response_model=AuthTokensResponse,      # ← 约束响应体 JSON 结构
+    "/auth/login",
+    response_model=AuthTokensResponse,
     status_code=status.HTTP_200_OK,
     summary="账号登录",
 )
 async def login(
-    req: LoginRequest, 
+    req: LoginRequest,
     request: Request,
     db_session: DbSessionDep,
     x_device_id: DeviceIdHeader = None,
