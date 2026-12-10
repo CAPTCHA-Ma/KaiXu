@@ -27,7 +27,7 @@ CurrentActorDep = Annotated[ActorContext, Depends(get_current_actor)]
 DeviceIdHeader = Annotated[str | None, Header(alias="X-Device-Id")]
 
 
-def _build_service(request: Request, db_session: AsyncSession) -> IdentityService:
+def _build_service(request: Request, db_session: AsyncSession) -> IdentityService: # 返回身份服务
     return IdentityService(
         db_session=db_session,
         settings=request.app.state.settings,
@@ -60,7 +60,7 @@ async def register(
     db_session: DbSessionDep,  # ← 依赖注入（非 HTTP 内容，由服务端内部提供）
     x_device_id: DeviceIdHeader = None,  # ← 自动提取 HTTP 请求头 X-Device-Id
 ) -> AuthTokensResponse:
-    service = _build_service(request, db_session)
+    service = _build_service(request, db_session) # 构建服务
     meta = _client_meta(
         request,
         header_device_id=x_device_id,

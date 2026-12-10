@@ -32,9 +32,9 @@ from kaixu_api.modules.identity.schemas import (
 
 @dataclass(frozen=True, slots=True)
 class ClientMeta:
-    device_id: str | None = None
-    ip: str | None = None
-    user_agent: str = ""
+    device_id: str | None = None  # 设备 ID（区分哪台电脑/手机）
+    ip: str | None = None         # 客户端源 IP
+    user_agent: str = ""          # 客户端名称与版本（来自 User-Agent 头）
 
 
 class IdentityService:
@@ -53,7 +53,7 @@ class IdentityService:
         self._jwt = jwt_service
 
     async def register(self, req: RegisterRequest, meta: ClientMeta) -> AuthTokensResponse:
-        existing = await self._repo.find_user_by_email(req.email)
+        existing = await self._repo.find_user_by_email(req.email) 
         if existing is not None:
             raise AppError(
                 status_code=409,
@@ -63,6 +63,7 @@ class IdentityService:
             )
 
         now = datetime.now(UTC)
+        #初始化用户信息
         user = AppUser(
             id=generate_uuid7(),
             email=req.email,

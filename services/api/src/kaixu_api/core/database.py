@@ -1,4 +1,11 @@
-"""SQLAlchemy 2.0 异步数据库基类、连接池生命周期与请求级会话依赖。"""
+"""SQLAlchemy 2.0 异步数据库基类、连接池生命周期与请求级会话依赖。
+
+服务启动时，database.py 只创建一个全局的 AsyncEngine（数据库连接池）。
+每当有一个 HTTP 请求进来，FastAPI 通过依赖注入 get_db_session
+从连接池里为这一次请求单独分配一个 db_session。
+请求处理结束时自动关闭，底层连接归还连接池；如果中途抛未捕获异常，自动 rollback()。
+每个请求相互隔离，不会串数据。
+"""
 
 from __future__ import annotations
 
