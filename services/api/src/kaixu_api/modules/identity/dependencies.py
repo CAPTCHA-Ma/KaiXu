@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, Header, Request
+from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kaixu_api.core.database import get_db_session
@@ -25,32 +26,23 @@ class ActorContext:
     jti: UUID
 
 
-def _extract_bearer_token(authorization: str | None) -> str:
-    if not authorization:
+bearer_auth = HTTPBearer(auto_error=False, scheme_name="bearerAuth")
+
+
+async def get_current_actor(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_auth)],
+    db_session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> ActorContext:
+    """校验访问令牌并实时核对数据库会话状态，保证退出/撤销后凭据立即失效。"""
+    if credentials is None or not credentials.credentials.strip():
         raise AppError(
             status_code=401,
             code="UNAUTHENTICATED",
             title="Unauthenticated",
             detail="缺少认证凭据，请先登录。",
         )
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
-        raise AppError(
-            status_code=401,
-            code="UNAUTHENTICATED",
-            title="Unauthenticated",
-            detail="认证头格式无效，需使用 Bearer 令牌。",
-        )
-    return token.strip()
-
-
-async def get_current_actor(
-    request: Request,
-    db_session: Annotated[AsyncSession, Depends(get_db_session)],
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
-) -> ActorContext:
-    """校验访问令牌并实时核对数据库会话状态，保证退出/撤销后凭据立即失效。"""
-    raw_token = _extract_bearer_token(authorization)
+    raw_token = credentials.credentials.strip()
     jwt_service: JwtService = request.app.state.jwt
     try:
         claims = jwt_service.verify_access_token(raw_token)

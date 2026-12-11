@@ -1,70 +1,48 @@
-"""阶段 1 身份与会话端到端测试：注册、登录、令牌旋转、重放撤销家族、退出立即失效与 /me。"""
+"""身份与会话端到端测试（对齐 contracts/openapi-first-integration.yaml）。"""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
-import pytest
-from sqlalchemy.ext.asyncio import create_async_engine
-
-from kaixu_api.core.config import Settings
-from kaixu_api.core.database import Base
-from kaixu_api.main import create_app
 
 
-@pytest.fixture
-async def api_client(tmp_path: Path) -> AsyncIterator[httpx.AsyncClient]:
-    db_file = tmp_path / "identity_test.db"
-    db_url = f"sqlite+aiosqlite:///{db_file}"
-
-    setup_engine = create_async_engine(db_url)
-    async with setup_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    await setup_engine.dispose()
-
-    settings = Settings(
-        env="test",
-        database_url=db_url,
-        redis_url=None,
-        argon2_time_cost=1,
-        argon2_memory_cost=8192,
-        argon2_parallelism=1,
-    )
-    app = create_app(settings)
-
-    async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            yield client
-
-
-async def test_register_me_update_and_duplicate_email(api_client: httpx.AsyncClient) -> None:
+async def test_register_me_and_duplicate_email(api_client: httpx.AsyncClient) -> None:
+    device_id = str(uuid4())
     reg = await api_client.post(
         "/api/v1/auth/register",
-        headers={"X-Device-Id": "dev-win-001"},
         json={
             "email": "Alice@Example.com",
             "password": "StrongPassword123!",
             "displayName": "  陈楠  ",
+            "deviceId": device_id,
         },
     )
     assert reg.status_code == 201
+    assert reg.headers.get("cache-control") == "no-store"
     body = reg.json()
     assert set(body.keys()) == {"accessToken", "refreshToken", "expiresIn", "user"}
     assert body["expiresIn"] == 900
-    assert body["user"]["email"] == "alice@example.com"
-    assert body["user"]["displayName"] == "陈楠"
-    assert body["user"]["settings"] == {
-        "timezone": "Asia/Shanghai",
-        "weekStartsOn": 1,
-        "defaultFocusMinutes": 25,
+    assert body["user"] == {
+        "id": body["user"]["id"],
+        "email": "alice@example.com",
+        "displayName": "陈楠",
     }
-    assert "password" not in body["user"]
-    assert "passwordHash" not in body["user"]
     assert UUID(body["user"]["id"]).version == 7
+
+    # 未知字段应被拒绝（additionalProperties: false）
+    extra_field = await api_client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "extra@example.com",
+            "password": "StrongPassword123!",
+            "displayName": "Extra",
+            "deviceId": device_id,
+            "unknown": 1,
+        },
+    )
+    assert extra_field.status_code == 400
+    assert extra_field.json()["code"] == "VALIDATION_FAILED"
 
     # 大小写不同视为同一邮箱，返回 409
     dup = await api_client.post(
@@ -73,17 +51,20 @@ async def test_register_me_update_and_duplicate_email(api_client: httpx.AsyncCli
             "email": "alice@example.com",
             "password": "AnotherPassword123!",
             "displayName": "另一个用户",
+            "deviceId": device_id,
         },
     )
     assert dup.status_code == 409
     assert dup.json()["code"] == "EMAIL_ALREADY_REGISTERED"
 
-    # 使用 accessToken 读取并更新 /me
+    # GET /me 返回 Account（id / email / displayName）
     auth_headers = {"Authorization": f"Bearer {body['accessToken']}"}
     me = await api_client.get("/api/v1/me", headers=auth_headers)
     assert me.status_code == 200
-    assert me.json()["id"] == body["user"]["id"]
+    assert me.headers.get("cache-control") == "no-store"
+    assert me.json() == body["user"]
 
+    # PATCH /me 扩展接口仍可正常工作
     updated = await api_client.patch(
         "/api/v1/me",
         headers=auth_headers,
@@ -95,15 +76,17 @@ async def test_register_me_update_and_duplicate_email(api_client: httpx.AsyncCli
     assert updated.json()["settings"]["defaultFocusMinutes"] == 45
 
 
-async def test_login_unified_error_for_unknown_email_and_wrong_password(
+async def test_login_unified_error_and_www_authenticate_header(
     api_client: httpx.AsyncClient,
 ) -> None:
+    device_id = str(uuid4())
     await api_client.post(
         "/api/v1/auth/register",
         json={
             "email": "bob@example.com",
             "password": "ValidPassword123!",
             "displayName": "Bob",
+            "deviceId": device_id,
         },
     )
 
@@ -112,7 +95,7 @@ async def test_login_unified_error_for_unknown_email_and_wrong_password(
         json={
             "email": "BOB@example.com",
             "password": "ValidPassword123!",
-            "device": {"platform": "ANDROID", "name": "Pixel", "deviceId": "dev-android-1"},
+            "deviceId": str(uuid4()),
         },
     )
     assert ok.status_code == 200
@@ -120,14 +103,23 @@ async def test_login_unified_error_for_unknown_email_and_wrong_password(
 
     wrong_pw = await api_client.post(
         "/api/v1/auth/login",
-        json={"email": "bob@example.com", "password": "WrongPassword!"},
+        json={
+            "email": "bob@example.com",
+            "password": "WrongPassword!",
+            "deviceId": device_id,
+        },
     )
     unknown_email = await api_client.post(
         "/api/v1/auth/login",
-        json={"email": "nobody@example.com", "password": "ValidPassword123!"},
+        json={
+            "email": "nobody@example.com",
+            "password": "ValidPassword123!",
+            "deviceId": device_id,
+        },
     )
     assert wrong_pw.status_code == 401
     assert unknown_email.status_code == 401
+    assert wrong_pw.headers.get("www-authenticate") == "Bearer"
     assert wrong_pw.json()["code"] == "INVALID_CREDENTIALS"
     assert unknown_email.json()["code"] == "INVALID_CREDENTIALS"
     assert wrong_pw.json()["detail"] == unknown_email.json()["detail"]
@@ -142,6 +134,7 @@ async def test_logout_immediately_invalidates_access_and_refresh_tokens(
             "email": "logout@example.com",
             "password": "ValidPassword123!",
             "displayName": "Logout User",
+            "deviceId": str(uuid4()),
         },
     )
     tokens = reg.json()
@@ -149,16 +142,14 @@ async def test_logout_immediately_invalidates_access_and_refresh_tokens(
 
     assert (await api_client.get("/api/v1/me", headers=headers)).status_code == 200
 
-    out = await api_client.post(
-        "/api/v1/auth/logout",
-        headers=headers,
-        json={"refreshToken": tokens["refreshToken"]},
-    )
+    # 契约允许无请求体调用 /auth/logout
+    out = await api_client.post("/api/v1/auth/logout", headers=headers)
     assert out.status_code == 204
 
-    # 阶段 1 核心验收：退出后的凭据不能继续读取账号数据
+    # 退出后的凭据立即失效
     me_after = await api_client.get("/api/v1/me", headers=headers)
     assert me_after.status_code == 401
+    assert me_after.headers.get("www-authenticate") == "Bearer"
     assert me_after.json()["code"] == "UNAUTHENTICATED"
 
     refresh_after = await api_client.post(
@@ -177,6 +168,7 @@ async def test_refresh_rotation_and_replay_revokes_entire_family(
             "email": "rotate@example.com",
             "password": "ValidPassword123!",
             "displayName": "Rotate User",
+            "deviceId": str(uuid4()),
         },
     )
     t1 = reg.json()
@@ -214,7 +206,12 @@ async def test_refresh_rotation_and_replay_revokes_entire_family(
 async def test_register_validation_errors_follow_rfc9457(api_client: httpx.AsyncClient) -> None:
     resp = await api_client.post(
         "/api/v1/auth/register",
-        json={"email": "not-an-email", "password": "short", "displayName": "   "},
+        json={
+            "email": "not-an-email",
+            "password": "short",
+            "displayName": "   ",
+            "deviceId": str(uuid4()),
+        },
     )
     assert resp.status_code == 400
     body = resp.json()

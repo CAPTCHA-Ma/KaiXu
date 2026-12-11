@@ -13,10 +13,13 @@ from redis.asyncio import Redis
 
 from kaixu_api.core.config import Settings, get_settings
 from kaixu_api.core.database import DatabaseManager
-from kaixu_api.core.errors import build_problem_body, register_exception_handlers
+from kaixu_api.core.errors import build_problem_body, problem_responses, register_exception_handlers
 from kaixu_api.core.logging import RequestContextMiddleware, configure_logging
 from kaixu_api.core.security import JwtService, PasswordService
 from kaixu_api.modules.identity.router import router as identity_router
+from kaixu_api.modules.sync.router import router as sync_router
+from kaixu_api.modules.tasks.router import router as tasks_router
+from kaixu_api.modules.workspaces.router import router as workspaces_router
 
 logger = logging.getLogger("kaixu_api.main")
 
@@ -42,6 +45,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             redis_client = Redis.from_url(
                 active_settings.redis_url,
                 decode_responses=True,
+                socket_connect_timeout=2,
+                socket_timeout=2,
             )
         app.state.redis = redis_client
 
@@ -68,8 +73,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     prefix = active_settings.api_prefix.rstrip("/")
     app.include_router(identity_router, prefix=prefix)
+    app.include_router(workspaces_router, prefix=prefix)
+    app.include_router(tasks_router, prefix=prefix)
+    app.include_router(sync_router, prefix=prefix)
 
-    @app.get(f"{prefix}/healthz", tags=["ops"], summary="存活检查（Liveness）")
+    @app.get(
+        f"{prefix}/healthz",
+        operation_id="getLiveness",
+        tags=["ops"],
+        summary="存活检查（Liveness）",
+    )
     async def healthz() -> dict[str, Any]:
         return {
             "status": "ok",
@@ -78,7 +91,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "timezone": active_settings.tz,
         }
 
-    @app.get(f"{prefix}/readyz", tags=["ops"], summary="就绪检查（Readiness）")
+    @app.get(
+        f"{prefix}/readyz",
+        operation_id="getReadiness",
+        tags=["ops"],
+        summary="就绪检查（Readiness）",
+        responses=problem_responses(503),
+    )
     async def readyz(request: Request) -> JSONResponse:
         checks: dict[str, str] = {}
 
@@ -120,6 +139,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             media_type="application/problem+json",
         )
 
+    generate_openapi = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        schema = generate_openapi()
+        for path in schema["paths"].values():
+            for operation in path.values():
+                responses = operation.get("responses", {})
+                if "400" in responses:
+                    # FastAPI generates 422 by default; the validation handler returns 400.
+                    responses.pop("422", None)
+        return schema
+
+    app.openapi = openapi
     return app
 
 

@@ -12,7 +12,10 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from kaixu_api.core.config import get_settings
 from kaixu_api.core.database import Base
+from kaixu_api.modules.collaboration import models as _collaboration_models  # noqa: F401
 from kaixu_api.modules.identity import models as _identity_models  # noqa: F401
+from kaixu_api.modules.sync import models as _sync_models  # noqa: F401
+from kaixu_api.modules.tasks import models as _task_models  # noqa: F401
 from kaixu_api.modules.workspaces import models as _workspace_models  # noqa: F401
 
 config = context.config

@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from kaixu_api.core.logging import get_request_id
@@ -29,6 +30,7 @@ class AppError(Exception):
         detail: str,
         slug: str | None = None,
         extra: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(detail)
         self.status_code = status_code
@@ -37,6 +39,53 @@ class AppError(Exception):
         self.detail = detail
         self.slug = slug or code.lower().replace("_", "-")
         self.extra = extra or {}
+        self.headers = dict(headers) if headers else {}
+
+
+def service_unavailable(detail: str) -> AppError:
+    return AppError(
+        status_code=503,
+        code="SERVICE_UNAVAILABLE",
+        title="Service unavailable",
+        detail=detail,
+    )
+
+
+class FieldError(BaseModel):
+    field: str
+    message: str
+
+
+class Problem(BaseModel):
+    type: str
+    title: str
+    status: int
+    code: str
+    detail: str
+    instance: str
+    requestId: str
+    scopeKey: str | None = None
+    currentVersion: int | None = None
+    errors: list[FieldError] | None = None
+
+
+def problem_responses(*codes: int) -> dict[int, dict[str, Any]]:
+    # Inline nested definitions so that references remain valid in the exported OpenAPI.
+    schema = Problem.model_json_schema()
+    field_error = schema.pop("$defs")["FieldError"]
+    schema["properties"]["errors"]["anyOf"][0]["items"] = field_error
+    # Optional problem extensions are omitted on the wire.
+    for field in ("scopeKey", "currentVersion", "errors"):
+        schema["properties"][field] = schema["properties"][field]["anyOf"][0]
+    responses = {
+        code: {"content": {"application/problem+json": {"schema": schema}}}
+        for code in codes
+    }
+    if 401 in responses:
+        responses[401]["headers"] = {"WWW-Authenticate": {"schema": {"type": "string"}}}
+    if 429 in responses:
+        responses[429]["headers"] = {"Retry-After": {"schema": {"type": "integer", "minimum": 1}}}
+    return responses
 
 
 def build_problem_body(
@@ -76,9 +125,13 @@ def register_exception_handlers(app: FastAPI) -> None:
             slug=exc.slug,
             extra=exc.extra,
         )
+        headers = dict(exc.headers)
+        if exc.status_code == 401:
+            headers.setdefault("WWW-Authenticate", "Bearer")
         return JSONResponse(
             status_code=exc.status_code,
             content=body,
+            headers=headers or None,
             media_type="application/problem+json",
         )
 
@@ -129,9 +182,13 @@ def register_exception_handlers(app: FastAPI) -> None:
             title=title,
             detail=detail,
         )
+        headers = dict(exc.headers) if exc.headers else {}
+        if exc.status_code == 401:
+            headers.setdefault("WWW-Authenticate", "Bearer")
         return JSONResponse(
             status_code=exc.status_code,
             content=body,
+            headers=headers or None,
             media_type="application/problem+json",
         )
 

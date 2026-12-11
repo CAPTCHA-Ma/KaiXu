@@ -36,10 +36,13 @@ class IdentityRepository:
         )
         return result.scalar_one_or_none()
 
-    async def find_session_by_token_hash(self, token_hash: bytes) -> RefreshSession | None:
-        result = await self._session.execute(
-            select(RefreshSession).where(RefreshSession.token_hash == token_hash)
-        )
+    async def find_session_by_token_hash(
+        self, token_hash: bytes, *, for_update: bool = False
+    ) -> RefreshSession | None:
+        query = select(RefreshSession).where(RefreshSession.token_hash == token_hash)
+        if for_update:
+            query = query.with_for_update()
+        result = await self._session.execute(query)
         return result.scalar_one_or_none()
 
     async def add_refresh_session(self, refresh_session: RefreshSession) -> RefreshSession:

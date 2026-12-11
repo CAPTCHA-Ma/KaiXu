@@ -1,23 +1,34 @@
-# FastAPI 服务端预留目录
+# KaiXu FastAPI 服务端
 
-当前新增任务示例使用客户端内存数据源，此处尚未实现服务或数据库。后续按下面职责增加 `.py` 与迁移文件，不将空目录视为已交付功能。
+首轮联调的 20 个接口已接入 FastAPI，覆盖健康检查、账号与会话、工作区、任务创建和读取，以及离线同步。接口定义见 [首轮 OpenAPI 契约](../../contracts/openapi-first-integration.yaml)。
 
-```text
-src/kaixu_api/
-├── core/                  配置、数据库会话、安全、日志、错误
-├── modules/
-│   ├── identity/          账号与本系统会话
-│   ├── workspaces/        课程、项目和归档
-│   ├── tasks/             任务、状态与完成流程
-│   ├── scheduling/        固定事件和个人时段
-│   ├── collaboration/     成员、邀请、所有权与权限
-│   ├── resources/         文本、链接与关联
-│   └── intake/            来源候选与确认
-├── integrations/          GitHub、Canvas外部适配
-└── jobs/                  后续异步检索任务
+| 模块 | 首轮支持 |
+| --- | --- |
+| 健康检查 | 存活探针和 PostgreSQL、Redis 就绪探针 |
+| 账号与会话 | 注册、登录、刷新、退出和当前账号查询 |
+| 工作区 | 课程和项目列表、详情、新建、更新、归档和恢复 |
+| 任务 | 新建、列表、详情。支持私人任务和工作区任务 |
+| 同步 | 范围对账、批量命令、终态回执、按范围版本分页拉取 |
+
+项目成员关系已用于权限和撤权判断。成员邀请、日程、任务编辑和完成等后续业务见[服务端接口联调设计](../../docs/03-design/system-design/08-server-api-contract.md)。
+
+## 本地运行
+
+在仓库根目录配置 `infra/.env`，变量可参考 [env.example](../../infra/env.example)。设置 PostgreSQL 容器的账号密码参数，并填写 `KAIXU_DATABASE_URL` 和 `KAIXU_REDIS_URL`。连接串须与容器的数据库名、用户和端口一致。
+
+```sh
+docker compose -f infra/compose.dev.yml --env-file infra/.env up -d
+cd services/api
+uv sync
+uv run alembic upgrade head
+uv run uvicorn kaixu_api.main:app --reload
 ```
 
-每个模块按需增加 `router.py`、`schemas.py`、`models.py`、`repository.py`、`service.py`、`policy.py`。依赖方向是路由→应用服务→权限/存储；应用服务管理事务，存储方法不能各自commit。后续在本目录新增 `pyproject.toml`、迁移配置和测试；当前不会自动部署空服务。
+Swagger UI 位于 `/docs`，服务端导出的 OpenAPI 位于 `/api/v1/openapi.json`。运行 `uv run pytest` 和 `uv run ruff check .` 检查服务端。
 
+## 联调行为
 
-服务端的模块归属、同步协议取舍、首条跨端链路及分期验收见[服务端架构实施方案](../../docs/03-design/system-design/07-server-implementation-plan.md)。
+- REST 写接口的 `Idempotency-Key` 与同步命令的 `operationId` 按账号共用回执。同一命令重试返回原确认版本，工作区的权限和课程可见性按请求时的授权重新计算。旧日志若只保存了版本号，回执仍保留原版本，REST 重试沿用当前记录。
+- `POST /sync/push` 每批最多 100 条，原始请求体上限 1 MiB。批次合法时逐项返回结果。领取快照页期间范围版本发生变化时，返回 `409 SNAPSHOT_CHANGED`。
+- 配置 Redis 后，注册和登录按 IP 共享每分钟 10 次配额，登录另按归一化邮箱每 5 分钟限 5 次。刷新按账号每小时限 60 次，范围对账按账号每分钟限 120 次，推送和拉取按账号与设备共享每分钟 120 次配额。达到配额上限后返回 `429 RATE_LIMITED` 和 `Retry-After`。
+- 生产环境的限流端点需要 Redis。开发和测试环境可省略 Redis 进行业务测试，就绪探针仍会报告 Redis 未就绪。

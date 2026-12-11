@@ -88,6 +88,8 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         try:
             response = await call_next(request)
             response.headers["X-Request-Id"] = request_id
+            if not request.url.path.endswith(("/healthz", "/readyz")):
+                response.headers.setdefault("Cache-Control", "no-store")
             duration_ms = round((time.perf_counter() - start) * 1000, 2)
             logger.info(
                 "http_request",

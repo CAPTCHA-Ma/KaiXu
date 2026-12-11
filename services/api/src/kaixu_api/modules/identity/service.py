@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kaixu_api.core.config import Settings
 from kaixu_api.core.errors import AppError
 from kaixu_api.core.ids import generate_uuid7
+from kaixu_api.core.rate_limit import RateLimiter
 from kaixu_api.core.security import (
     JwtService,
     PasswordService,
@@ -22,6 +23,7 @@ from kaixu_api.modules.identity.models import AppUser, RefreshSession
 from kaixu_api.modules.identity.policy import as_utc, ensure_active_user
 from kaixu_api.modules.identity.repository import IdentityRepository
 from kaixu_api.modules.identity.schemas import (
+    AccountResponse,
     AuthTokensResponse,
     LoginRequest,
     RegisterRequest,
@@ -112,10 +114,12 @@ class IdentityService:
         await self._db.commit()
         return tokens
 
-    async def refresh(self, raw_refresh_token: str, meta: ClientMeta) -> AuthTokensResponse:
+    async def refresh(
+        self, raw_refresh_token: str, meta: ClientMeta, limiter: RateLimiter
+    ) -> AuthTokensResponse:
         now = datetime.now(UTC)
         token_hash = hash_token_bytes(raw_refresh_token)
-        existing = await self._repo.find_session_by_token_hash(token_hash)
+        existing = await self._repo.find_session_by_token_hash(token_hash, for_update=True)
 
         if existing is None:
             raise AppError(
@@ -147,6 +151,7 @@ class IdentityService:
             )
 
         user = ensure_active_user(await self._repo.find_user_by_id(existing.user_id))
+        await limiter.check("refresh-user", str(user.id), 60, 3600)
 
         # 原子旋转：旧会话标记已撤销，签发同 family 新会话
         existing.revoked_at = now
@@ -166,29 +171,14 @@ class IdentityService:
         await self._db.commit()
         return tokens
 
-    async def logout(
-        self,
-        *,
-        session_id: UUID | None,
-        raw_refresh_token: str | None,
-    ) -> None:
-        """幂等退出：撤销当前会话（按 Bearer sid 与可选 body refreshToken）。"""
-        now = datetime.now(UTC)
-        if session_id is not None:
-            await self._repo.revoke_session(session_id, revoked_at=now)
-
-        if raw_refresh_token:
-            target = await self._repo.find_session_by_token_hash(
-                hash_token_bytes(raw_refresh_token)
-            )
-            if target is not None:
-                await self._repo.revoke_session(target.id, revoked_at=now)
-
+    async def logout(self, session_id: UUID) -> None:
+        """撤销 Bearer 凭据绑定的当前会话。"""
+        await self._repo.revoke_session(session_id, revoked_at=datetime.now(UTC))
         await self._db.commit()
 
-    async def get_me(self, user_id: UUID) -> UserResponse:
+    async def get_me(self, user_id: UUID) -> AccountResponse:
         user = ensure_active_user(await self._repo.find_user_by_id(user_id))
-        return UserResponse.from_model(user)
+        return AccountResponse.from_model(user)
 
     async def update_me(self, user_id: UUID, req: UpdateMeRequest) -> UserResponse:
         user = ensure_active_user(await self._repo.find_user_by_id(user_id))
@@ -238,5 +228,5 @@ class IdentityService:
             access_token=access_token,
             refresh_token=raw_refresh,
             expires_in=self._jwt.ttl_seconds,
-            user=UserResponse.from_model(user),
+            user=AccountResponse.from_model(user),
         )

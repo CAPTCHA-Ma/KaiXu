@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator
 
 from fastapi import Request
 from sqlalchemy import MetaData, text
+from sqlalchemy.exc import DBAPIError, OperationalError, TimeoutError
 from sqlalchemy.ext.asyncio import (
     AsyncAttrs,
     AsyncEngine,
@@ -21,6 +22,8 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.orm import DeclarativeBase
+
+from kaixu_api.core.errors import service_unavailable
 
 NAMING_CONVENTION: dict[str, str] = {
     "ix": "ix_%(column_0_label)s",
@@ -56,6 +59,7 @@ class DatabaseManager:
         self._engine = create_async_engine(
             self._database_url,
             echo=self._echo,
+            hide_parameters=True,
             pool_pre_ping=True,
         )
         self._session_factory = async_sessionmaker(
@@ -87,9 +91,19 @@ class DatabaseManager:
 async def get_db_session(request: Request) -> AsyncIterator[AsyncSession]:
     """FastAPI 依赖：为单次请求提供未自动提交的 AsyncSession。"""
     db_manager: DatabaseManager = request.app.state.db
+    if not db_manager.configured:
+        raise service_unavailable("数据库尚未配置。")
     async with db_manager.session_factory()() as session:
         try:
             yield session
+        except (DBAPIError, TimeoutError, OSError) as exc:
+            await session.rollback()
+            if (
+                isinstance(exc, (OperationalError, TimeoutError, OSError))
+                or (isinstance(exc, DBAPIError) and exc.connection_invalidated)
+            ):
+                raise service_unavailable("数据库暂不可用，请稍后重试。") from exc
+            raise
         except Exception:
             await session.rollback()
             raise
