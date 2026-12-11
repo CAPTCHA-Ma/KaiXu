@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kaixu_api.core.database import get_db_session
@@ -15,7 +15,6 @@ from kaixu_api.modules.identity.schemas import (
     AccountResponse,
     AuthTokensResponse,
     LoginRequest,
-    LogoutRequest,
     RefreshRequest,
     RegisterRequest,
     UpdateMeRequest,
@@ -108,14 +107,13 @@ async def refresh(
     "/auth/logout",
     operation_id="logout",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses=problem_responses(400, 401),
+    responses=problem_responses(401),
     summary="退出并撤销当前会话",
 )
 async def logout(
     request: Request,
     actor: CurrentActorDep,
     db_session: DbSessionDep,
-    legacy_body: Annotated[LogoutRequest | None, Body()] = None,
 ) -> Response:
     service = _build_service(request, db_session)
     await service.logout(actor.session_id)
