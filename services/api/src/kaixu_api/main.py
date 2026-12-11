@@ -11,11 +11,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 
+from kaixu_api.core import audit as _audit_models  # noqa: F401
 from kaixu_api.core.config import Settings, get_settings
 from kaixu_api.core.database import DatabaseManager
 from kaixu_api.core.errors import build_problem_body, problem_responses, register_exception_handlers
 from kaixu_api.core.logging import RequestContextMiddleware, configure_logging
 from kaixu_api.core.security import JwtService, PasswordService
+from kaixu_api.modules.collaboration.router import router as collaboration_router
 from kaixu_api.modules.identity.router import router as identity_router
 from kaixu_api.modules.sync.router import router as sync_router
 from kaixu_api.modules.tasks.router import router as tasks_router
@@ -74,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     prefix = active_settings.api_prefix.rstrip("/")
     app.include_router(identity_router, prefix=prefix)
     app.include_router(workspaces_router, prefix=prefix)
+    app.include_router(collaboration_router, prefix=prefix)
     app.include_router(tasks_router, prefix=prefix)
     app.include_router(sync_router, prefix=prefix)
 

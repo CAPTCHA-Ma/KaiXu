@@ -10,6 +10,7 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+from kaixu_api.core import audit as _audit_models  # noqa: F401
 from kaixu_api.core.config import get_settings
 from kaixu_api.core.database import Base
 from kaixu_api.modules.collaboration import models as _collaboration_models  # noqa: F401
