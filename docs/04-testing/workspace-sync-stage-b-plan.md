@@ -1,6 +1,6 @@
 # #11 阶段 B 自动化契约测试计划
 
-**8 项真实联调均待执行。** 本文与[增量 OpenAPI](../../contracts/openapi-stage-b.yaml)、[字段差异及待决策问题](../../contracts/workspace-stage-b.md)配套。按[原始矩阵 §7](../03-design/workspace-account-integration.md)和[分期决定](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7642285194)评审。共用前缀 `/api/v1`，P 代表 `/workspaces/{workspaceId}`，S 代表 `workspace:{小写项目 UUID}`。下面的 “夹具” 仅说明现有证据边界，“Then” 包含仍需实现和验证的目标。
+**8 项真实联调均待执行。** 本文与[增量 OpenAPI](../../contracts/openapi-stage-b.yaml)、[权限与读取契约](../../contracts/workspace-stage-b.md)配套。按[原始矩阵 §7](../03-design/workspace-account-integration.md)、[分期决定](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7642285194)、[ADR-011](../adr/ADR-011-workspace-stage-b-collaboration.md) 和 [#45](https://github.com/CAPTCHA-Ma/KaiXu/issues/45) 验收。共用前缀 `/api/v1`，P 代表 `/workspaces/{workspaceId}`，S 代表 `workspace:{小写项目 UUID}`。夹具仅说明现有证据边界，Then 包含仍需实现和验证的目标。
 
 | 合成账号 | 角色与隔离 |
 | --- | --- |
@@ -13,20 +13,29 @@
 ### W11-08 私人课程与普通编辑
 
 - **Given** A 拥有 K 和 P，B 已接受 P 的邀请，能 UPDATE，不能读取 K。
-- **When** B 调用 `GET /workspaces`、`GET P`、`GET /sync/pull` 读取 S。只改说明，分别以 `PATCH P` 省略 courseRelation 和 `POST /sync/push` 的 WORKSPACE_UPDATE 传 KEEP。A 重读。
-- **Then** 各投影 200，B 的 courseRelation 恰为 `{"state":"PRIVATE","label":"私人课程"}`，整个响应无 K 的 UUID、真名、状态或跳转。直连 200，批内 APPLIED，A 仍见 ACCESSIBLE 与原 courseId。B 直接读 K 得 404 NOT_FOUND。Room 中 PRIVATE 与空外键同时成立，普通编辑不能产生 CLEAR。
+- **When** B 调用 `GET /workspaces`、`GET P`、`GET /sync/pull` 读取 S。只改说明，对 `PATCH P` 和 `POST /sync/push` 的 WORKSPACE_UPDATE 各测省略 courseRelation 与显式 KEEP，另测 K 已归档。A 重读。
+- **Then** 各投影 200，B 的 courseRelation 恰为 `{"state":"PRIVATE","label":"私人课程"}`，整个响应无 K 的 UUID、真名、状态或跳转。直连 200，批内 APPLIED，说明更新，A 仍见 ACCESSIBLE 与原 courseId。B 直接读 K 得 404 NOT_FOUND。Room 中 PRIVATE 与空外键同时成立，普通编辑不能产生 CLEAR 或 SET。
 - **夹具** [阶段 A 08/09](../../contracts/examples/workspace-sync/w11-08-09-course-privacy.json)覆盖 B 详情、改名、KEEP、A 重读。补测 S 首页也只含 PRIVATE。未覆盖交接。
 - **自动化** pytest 比对序列化字段集合与课程标记，Kotlin mapper、Room 外键检查及桌面编辑回归，再以 A/B 双会话复读。
-- **依赖与未验** UC14 真实邀请、交接，Room v7、账号同步与编辑 UI。交接 API 不在本批八个操作内。另验交接后原关联仍在。无课程权限的新 OWNER 只见 PRIVATE，原课程所有者若仍有项目权限则仍见原 ID。
+- **依赖与未验** UC14 真实邀请、交接，Room v7、账号同步与编辑 UI。交接 API 不在本批八个操作内。另验 A 交接给 B 后原关联仍在。无课程权限的新 OWNER B 和成员 C 均只见上述 PRIVATE 两个字段，无 K 的 ID 或真名。A 若仍有项目权限则仍见原 ID。
 
-### W11-09 目标课程不可用和保留既有关系
+### W11-09 关联写权限与目标课程不可用
 
-- **Given** A 的 P 已关联 K，B 看不到 K。另一轮由 A 在选择可见 K 后将 K 归档，P 保持 ACTIVE。准备已保存与尚未保存两份独立草稿。
-- **When** 在正确 baseVersion 下分别直连 `PATCH P` 与批量 `POST /sync/push` 提交 SET，随后用 KEEP 修改说明。另用投影替身模拟仅课程访问失效。
-- **Then** 对 B 不可见的 K 直连 404 NOT_FOUND，批次 200，项 REJECTED / NOT_FOUND。A 可见但已归档的 K 直连 400 VALIDATION_FAILED，批次 200，项 REJECTED / VALIDATION_FAILED，errors 字段路径为 courseRelation.courseId。失败不变更原关联及业务版本，KEEP 仍成功，A 见 K 的 ARCHIVED，B 见 PRIVATE。新目标归档与 P 自身归档错误码不同。
-- **夹具** 阶段 A 已有不可见直连、归档批内拒绝及原关联 KEEP。临时补测核对上述两种 SET 各自的直连与批内响应。当前课程只归所有者，无真实课程撤权动作。
-- **自动化** pytest 参数化目标权限 × 传输方式。桌面测试分三例。① 保存前已知不可用则本地拒绝，保留草稿，业务和队列均不写。② 离线已保存后服务拒绝，保留有权内容，显示失败与修正入口，修正另用新 operationId。③ 明确课程失权后事务内先将相关项目降级 PRIVATE 并置空外键，再清受限课程，核对外键和项目仍在。
-- **依赖与未验** Room、队列、编辑器、权限变更来源及 UC14 交接。第三例不能仅由 SET 的 404 触发。交接 API 不在本批八个操作内。授权重读得到 PRIVATE 时立即降级项目投影，不得由此删除课程范围。仅课程自身范围明确撤权时才清理相应副本，交接与课程失权流程待真实联调。
+- **Given** ACTIVE 共享项目 P 关联 A 的私人课程 K。A 是 OWNER，B 是 ACTIVE MEMBER。两人各有另一门自己可读的 ACTIVE 课程。另备 A 可读的已归档课程、已保存和未保存的两份草稿。
+- **When** 每例重置初态，记录 P 的关联、version 和 S 的 revision。以正确 baseVersion 和独立新键分别调用 `PATCH P` 和 `POST /sync/push` 的 WORKSPACE_UPDATE。按下表测试后由 A 重读项目和范围，再由 B 修改说明并传 KEEP。
+- **Then** 按 #45 核对下表。拒绝时原关联、业务 `version`、范围 `revision` 三者均不变。B 的 KEEP 仍可成功。B 仍有项目访问权，客户端不得把 FORBIDDEN 当作撤权或清理草稿、队列和副本。
+
+| #45 目标用例 | 直连 HTTP 与 Problem | 批内 HTTP 200 的单项结果 | 额外断言 |
+| --- | --- | --- | --- |
+| B 显式 CLEAR | 403 FORBIDDEN，无 scopeKey | REJECTED / FORBIDDEN | A 仍见 K，B 只见 PRIVATE |
+| B 显式 SET，分别指向 B 自己的活动课程和不可见的 K | 403 FORBIDDEN，无 scopeKey | REJECTED / FORBIDDEN | 禁止通过错误区分目标课程可见性 |
+| A 显式 CLEAR 或 SET 到自己另一门活动课程 | 200 | APPLIED | 分别为 NONE 或新关联，version、revision 随实际变更推进 |
+| A 显式 SET 到自己不可读的课程 | 404 NOT_FOUND | REJECTED / NOT_FOUND | 仅对有改绑权的角色检查目标 |
+| A 显式 SET 到自己可读的已归档课程 | 400 VALIDATION_FAILED | REJECTED / VALIDATION_FAILED | errors 字段路径为 courseRelation.courseId，区别于项目归档 |
+
+- **夹具** 冻结的 [#41（7a50b674）](https://github.com/CAPTCHA-Ma/KaiXu/tree/7a50b6741c8b48a73d8facbb2fdf0e5ad7fb83bd) 允许 B 显式 CLEAR 或 SET 到自己的活动课程，B 对不可见 K 的 SET 会进入目标校验，得到 NOT_FOUND。阶段 A 样例及临时补测只记录该旧行为、归档目标拒绝与 KEEP。#45 由独立 PR 实施并复验，不能以旧测试通过判定新权限生效。
+- **自动化** pytest 参数化角色、动作、目标与传输方式，逐项比对写前写后读数。桌面仅 OWNER 有解除或改绑入口。① 保存前已知不可用则本地拒绝，保留草稿，业务和队列均不写。② 离线已保存后服务拒绝，保留有权内容，显示失败与修正入口，修正另用新 operationId。③ 明确课程失权后事务内先将相关项目降级 PRIVATE 并置空外键，再清受限课程，核对外键和项目仍在。
+- **依赖与未验** #45 的独立实现、Room、队列、编辑器、权限变更来源及 UC14 交接。用投影替身模拟仅课程失权。授权重读得到 PRIVATE 时立即降级项目投影，只有课程自身范围明确撤权才清理其副本。SET 的 404 或 403 FORBIDDEN 均不够。
 
 ### W11-10 成员撤权、通知与重连
 
@@ -37,7 +46,7 @@
 - **自动化** pytest 校验同步、读写、回执以及成员变化和写入的两种提交顺序。桌面重启并记录认证→对账→局部清理→有权操作恢复的调用顺序。移动端断言旧轮次结果不回填，重复通知处理幂等。
 - **依赖与未验** UC14 两条真实撤权路径、通知与重新加入，UC20 桌面队列，资料模块元数据和附件下载逐次授权，日程 UC17.3 / BR12 脱链与计时净化，Android 和真实双端证据。
 
-**W11-10 权限矩阵。** 使用当前会话、正确业务版本、有效请求与独立新键。B 代表曾获权现已移除者，C 从未获权，O 为 B 在撤权前已成功的操作。S 必须同时匹配账号和目标工作区。下表中 403 撤权均指 MEMBERSHIP_REVOKED，普通 404 均指 NOT_FOUND。标为“拟新增”的行只在草案和合成样例中核对。
+**W11-10 权限矩阵。** 使用当前会话、正确业务版本、有效请求与独立新键。B 代表曾获权现已移除者，C 从未获权，O 为 B 在撤权前已成功的操作。S 必须同时匹配账号和目标工作区。下表中 403 撤权均指 MEMBERSHIP_REVOKED，普通 404 均指 NOT_FOUND。标为“拟新增”的行只在契约和合成样例中核对。
 
 | 请求 | B 的响应 | C 的响应 |
 | --- | --- | --- |
@@ -50,7 +59,7 @@
 | `GET /sync/operations/{operationId}` 查 O | 403 撤权，scopeKey=S，无原回执正文 | 404 OPERATION_NOT_FOUND，无 scopeKey |
 | `POST /sync/push` 的合法 WORKSPACE_UPDATE | 200，项 REJECTED / MEMBERSHIP_REVOKED，含 operationId 和 scopeKey=S | 200，项 REJECTED / NOT_FOUND，无 scopeKey |
 
-仍为活跃 MEMBER 时读取成员列表可得 200，读取邀请列表、归档或恢复则为 403 FORBIDDEN，无 scopeKey。成员与邀请列表是新提案。附件元数据与下载须由资料模块独立复核，当前没有冻结的下载端点。
+仍为活跃 MEMBER 时读取成员列表可得 200，读取邀请列表、归档或恢复则为 403 FORBIDDEN，无 scopeKey。成员与邀请列表待实现。附件元数据与下载须由资料模块独立复核，当前没有冻结的下载端点。
 
 1. 失效提示只触发重读。仅鉴权成功的 revokedScopeKeys 明列 S 或同步拉取、回执的 403 撤权且 scopeKey=S 才按当前账号清理。核对 Problem.requestId 与 X-Request-Id 一致。其他账号、其他范围、旧 generation 与迟到回调均不能触发清理。
 2. 直连业务写拒绝或 push 的 HTTP 200 项级撤权只暂停该范围并立即重新对账，不能据此直接删除草稿。401 UNAUTHENTICATED、超时、断网、503 SERVICE_UNAVAILABLE、普通 403/404 或目录缺项均不得清空范围。恢复认证后先对账，再按原 operationId 查回执或重试。
@@ -99,7 +108,7 @@
 - **Then** A 的两个范围各有对应 WORKSPACE 与直属 TASK，me 首轮只有无工作区的本人任务。未来事件和资料跟随所在范围，个人执行记录只进本人范围。B 自己的空目录为 200，指定私人工作区的详情与拉取为 404 NOT_FOUND，既无正文也无 scopeKey，revokedScopeKeys 为空。B 不能因“从未授权”收到 403 MEMBERSHIP_REVOKED。
 - **夹具** [阶段 A 18](../../contracts/examples/workspace-sync/w11-18-private-scopes.json)已覆盖两个私人范围、直属任务、B 的拒绝与空列表。[双页样例](../../contracts/examples/workspace-sync/snapshot-pages.json)仅验证分页。不能证明未实现的个人执行类型。
 - **自动化** 两账号 API 分页比对记录集合、工作区 ID 与 me 范围，数据库落库断言、桌面重启及 Android 独立会话复读。
-- **依赖与未验** 事件、资料、工作时段、剩余估时与计时的服务端同步模型，UC20 客户端合并和 UC12 实际读取。扩展 SnapshotPage 前需完成 D3 决策。
+- **依赖与未验** 事件、资料、工作时段、剩余估时与计时的服务端同步模型，UC20 客户端合并和 UC12 实际读取。按 D3 保持 SnapshotPage 仅有 WORKSPACE 和 TASK，扩展另行评审。
 
 ## UC14 新契约的共用前置测试
 
@@ -108,13 +117,21 @@
 | 场景 | 操作与断言 |
 | --- | --- |
 | 确认范围 | A 取消则仍为 PERSONAL，完整预览后 revision 不一致返回 409 SNAPSHOT_CHANGED。仅 baseVersion 过期返回 409 VERSION_CONFLICT。重新确认得到 SHARED，B 接受前仍为 404。 |
-| 邀请 | B 无管理权时为 403 FORBIDDEN。A 签发指定角色返回 400 VALIDATION_FAILED。首次 201 必含 token，原键同参重放 200 仅含 invitationId、expiresAt，token 键缺席，null 也不接受。服务端只存摘要，遗失撤销后换键重发。默认七天，1 到 30 天为建议。同键异参 409 OPERATION_ID_REUSED。 |
+| 邀请 | B 无管理权时为 403 FORBIDDEN。A 签发指定角色返回 400 VALIDATION_FAILED。首次 201 必含 token，原键同参重放 200 仅含 invitationId、expiresAt，token 键缺席，null 也不接受。服务端只存摘要，遗失撤销后换键重发。默认 7 日，`1..30` 天仅为候选范围。同键异参 409 OPERATION_ID_REUSED。 |
 | 接受资格 | B 接受 200 后只有一条 ACTIVE MEMBER。重复接受不增加成员数。C 使用已用邀请 409 INVITATION_USED，过期 409 INVITATION_EXPIRED，撤邀后 409 INVITATION_REVOKED。 |
-| 令牌位置待选 | A 案路径须核验入口至应用全链路脱敏，错误 instance 候选为 `/api/v1/invitations/redacted:accept`。B 案 `POST /invitations:accept` 只允许非空 writeOnly token 请求体，缺失、空串、额外角色或用户返回 400。两案均不向日志及接受响应写入令牌。 |
+| 接受请求 | 仅 `POST /invitations:accept`，必填 JSON 对象只允许非空字符串 token（writeOnly）。缺请求体、缺字段、空串、错误类型、额外 role、userId 或其他字段均为 400 VALIDATION_FAILED。确认 URL、查询和请求头均不携带邀请令牌。 |
+| 令牌保护 | 用合成标记检查成功、过期、已用、撤销、归档、校验失败和异常路径。客户端、入口、代理、应用日志、追踪、分析及重放记录均不得含原始令牌。接受响应及 Problem 全部字段（含 detail、errors）不得回显。接受失败的 instance 固定为 `/api/v1/invitations:accept`。 |
 | 归档权限 | 对归档项目签发或接受有效邀请均为 409 WORKSPACE_ARCHIVED。已签邀请不得被本次失败消耗。有权者仍可撤邀、移除或本人退出，各为 204。 |
 | 并发与重新加入 | 接受与撤邀同时执行只允许一方改变状态。移除或退出后用旧邀请不能恢复访问。新邀请加入获得新 membershipId，旧资格的延迟撤权不能移除新资格，预期 409 MEMBERSHIP_CHANGED。 |
 
 ## 执行证据
+
+2026-12-12（纽约），按 ADR-011 修订后，在 #44 本地工作分支复验。两份契约和同步修订的早期 OpenAPI 草案均通过 openapi-spec-validator 0.7.2。离线校验脚本通过，含 9 个非法 JSON 正文负例。另在内存中复制样例交给 `WireContract._check_operation`，3 个正常对照通过，以下 15 个错误交换全部被拒绝。
+
+- 接受请求 11 例，分别删除正文、删除幂等头，或替换正文为 null、空对象、裸字符串、空串 token、null token、数值 token、附加 role、附加 userId、附加其他字段。其中 9 种正文与脚本负例重叠。
+- 首次签发 201 缺少 token 或返回空串，重放 200 带 token 键且值为 null 或占位字符串，共 4 例。
+
+脚本和服务端 Ruff 检查通过。服务端专项 14 项、全套 37 项通过，仍有 1 条 Starlette TestClient 弃用提示。服务端按冻结行为测试，未执行 #45 新权限、真实 UC14、生产链路日志脱敏或双端验收。
 
 2026-12-11（纽约），Windows、Python 3.13.5。在 #41 固定基线上复跑服务端 14 项专项通过，服务端完整套件 37 项通过，1 条 Starlette TestClient 弃用提示。另用一次性本地 ASGI / SQLite 检查复用 [grant_member、revoke_member 和 wire](../../services/api/tests/test_workspace_sync_contract.py)，首轮 32 次 HTTP 交换覆盖课程、双会话、归档与撤权。复阅时另跑三账号 32 次交换，核对 W11-10 表中既有列表、详情、业务写、对账、快照与回执，包含页间撤权。补测批内拒绝另用 4 次交换，确认 B 的结果含 S，C 的结果不含 scopeKey。临时检查没有加入常规套件，复验时按相应 Given / When / Then 重建。阶段 B 的静态检查通过只能证明契约和示例一致。
 
@@ -123,9 +140,12 @@
 ```powershell
 uvx --from openapi-spec-validator==0.7.2 openapi-spec-validator contracts/openapi-first-integration.yaml
 uvx --from openapi-spec-validator==0.7.2 openapi-spec-validator contracts/openapi-stage-b.yaml
+uvx --from openapi-spec-validator==0.7.2 openapi-spec-validator docs/03-design/system-design/openapi.yaml
 uv run --project services/api --locked python scripts/check_stage_b_contract.py
 uv run --project services/api --locked ruff check --config services/api/pyproject.toml scripts/check_stage_b_contract.py
+uv run --directory services/api --locked ruff check .
 uv run --project services/api --locked pytest -q services/api/tests/test_workspace_sync_contract.py
+uv run --project services/api --locked pytest -q services/api/tests
 git diff --check
 ```
 

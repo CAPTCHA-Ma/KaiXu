@@ -1,6 +1,6 @@
 {
   "source": "synthetic draft / no live service",
-  "setup": "A 为项目所有者，B 为受邀者。接收邀请用路径候选 A 演示，REDACTED 均为占位值。独立分支分别重置初态。",
+  "setup": "A 为项目所有者，B 为受邀者。首次签发响应与接受请求中的 token 均为脱敏占位值。独立分支分别重置初态。",
   "exchanges": [
     {
       "case": "已查看完整公开范围，确认首次共享",
@@ -261,13 +261,17 @@
       "case": "乙确认第二份邀请，得到自身项目投影",
       "actor": "B",
       "operationId": "acceptProjectInvitation",
-      "template": "/api/v1/invitations/{token}:accept",
+      "template": "/api/v1/invitations:accept",
       "request": {
         "method": "POST",
-        "path": "/api/v1/invitations/REDACTED:accept",
+        "path": "/api/v1/invitations:accept",
         "headers": {
           "authorization": "Bearer [REDACTED]",
-          "idempotency-key": "11000000-0000-4000-8000-000000000106"
+          "idempotency-key": "11000000-0000-4000-8000-000000000106",
+          "content-type": "application/json"
+        },
+        "json": {
+          "token": "REDACTED"
         }
       },
       "response": {
@@ -303,13 +307,17 @@
       "case": "成员资格仍有效，原键确认保持同一资格",
       "actor": "B",
       "operationId": "acceptProjectInvitation",
-      "template": "/api/v1/invitations/{token}:accept",
+      "template": "/api/v1/invitations:accept",
       "request": {
         "method": "POST",
-        "path": "/api/v1/invitations/REDACTED:accept",
+        "path": "/api/v1/invitations:accept",
         "headers": {
           "authorization": "Bearer [REDACTED]",
-          "idempotency-key": "11000000-0000-4000-8000-000000000106"
+          "idempotency-key": "11000000-0000-4000-8000-000000000106",
+          "content-type": "application/json"
+        },
+        "json": {
+          "token": "REDACTED"
         }
       },
       "response": {
@@ -499,13 +507,17 @@
       "case": "旧邀请不能恢复原资格",
       "actor": "B",
       "operationId": "acceptProjectInvitation",
-      "template": "/api/v1/invitations/{token}:accept",
+      "template": "/api/v1/invitations:accept",
       "request": {
         "method": "POST",
-        "path": "/api/v1/invitations/REDACTED:accept",
+        "path": "/api/v1/invitations:accept",
         "headers": {
           "authorization": "Bearer [REDACTED]",
-          "idempotency-key": "11000000-0000-4000-8000-000000000106"
+          "idempotency-key": "11000000-0000-4000-8000-000000000106",
+          "content-type": "application/json"
+        },
+        "json": {
+          "token": "REDACTED"
         }
       },
       "response": {
@@ -520,7 +532,7 @@
           "status": 409,
           "code": "INVITATION_USED",
           "detail": "邀请已使用。",
-          "instance": "/api/v1/invitations/redacted:accept",
+          "instance": "/api/v1/invitations:accept",
           "requestId": "req_sample_14"
         }
       }
@@ -586,13 +598,17 @@
       "case": "独立分支，签发有效邀请后项目归档，B 不能接受",
       "actor": "B",
       "operationId": "acceptProjectInvitation",
-      "template": "/api/v1/invitations/{token}:accept",
+      "template": "/api/v1/invitations:accept",
       "request": {
         "method": "POST",
-        "path": "/api/v1/invitations/REDACTED:accept",
+        "path": "/api/v1/invitations:accept",
         "headers": {
           "authorization": "Bearer [REDACTED]",
-          "idempotency-key": "11000000-0000-4000-8000-000000000235"
+          "idempotency-key": "11000000-0000-4000-8000-000000000235",
+          "content-type": "application/json"
+        },
+        "json": {
+          "token": "REDACTED"
         }
       },
       "response": {
@@ -607,7 +623,7 @@
           "status": 409,
           "code": "WORKSPACE_ARCHIVED",
           "detail": "工作区已归档，请先恢复后再操作。",
-          "instance": "/api/v1/invitations/redacted:accept",
+          "instance": "/api/v1/invitations:accept",
           "requestId": "req_sample_35"
         }
       }

@@ -1,12 +1,12 @@
-# #11 阶段 B 协作授权和 Android 在线读取提案
+# #11 阶段 B 协作授权和 Android 在线读取契约
 
-**评阅稿，未批准，未交付新接口。** [#11 分期决定](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7642285194)由 CNnx686 负责，正式 Milestone 按项目负责人决定暂缓。此批仅 Refs #11。以 [#41 的 7a50b674](https://github.com/CAPTCHA-Ma/KaiXu/tree/7a50b6741c8b48a73d8facbb2fdf0e5ad7fb83bd) 评审，保留 [#40 冻结的 v0.1](openapi-first-integration.yaml) 和[首轮接口文档](kaixu-first-integration-api-doc.md)。
+**[ADR-011](../docs/adr/ADR-011-workspace-stage-b-collaboration.md) 已于 2026-12-12 [获批](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7646944631)，新增接口待实现。** [#11 分期决定](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7642285194)由 CNnx686 负责，正式 Milestone 按项目负责人决定暂缓。Refs #11、Refs #45。以 [#41 的 7a50b674](https://github.com/CAPTCHA-Ma/KaiXu/tree/7a50b6741c8b48a73d8facbb2fdf0e5ad7fb83bd) 评审，保留 [#40 冻结的 v0.1](openapi-first-integration.yaml) 和[首轮接口文档](kaixu-first-integration-api-doc.md)。[#45](https://github.com/CAPTCHA-Ma/KaiXu/issues/45) 的新权限由独立 PR 实现。
 
 [OpenAPI 3.1 增量](openapi-stage-b.yaml)列出 8 个拟新增的 UC14 操作，另将原有 4 个 GET 标为 UC12，方便客户端独立查看。导入时保持两个 YAML 同目录。合并规格时仅追加 UC14 路径及其依赖组件，冻结的 20 个操作保持原样。[逐项自动化计划](../docs/04-testing/workspace-sync-stage-b-plan.md)区分现有夹具证据与待执行验收。
 
 ### 前端样例入口
 
-三个 JSON 都是按提案构造的合成数据，按 `exchanges` 顺序取 `request` 和 `response`，遇到 `event=OFFLINE` 只切换客户端状态，`case` 是测试步骤。每个文件独立初始化，凭据只留占位。样例中无响应体的 204 省略 `json`，断网没有 HTTP 状态码。已有实测交换另见[阶段 A 索引](examples/workspace-sync/README.md)。
+三个 JSON 都是按契约构造的合成数据，按 `exchanges` 顺序取 `request` 和 `response`，遇到 `event=OFFLINE` 只切换客户端状态，`case` 是测试步骤。每个文件独立初始化，凭据只留占位。样例中无响应体的 204 省略 `json`，断网没有 HTTP 状态码。已有实测交换另见[阶段 A 索引](examples/workspace-sync/README.md)。
 
 | 文件 | 页面或契约断言 |
 | --- | --- |
@@ -31,34 +31,43 @@
 | OWNER `POST P/invitations`，传 `{}` 或 `{"expiresInDays":7}` | 首次 201 必含 invitationId、token、expiresAt，单次邀请固定为 MEMBER | 服务端只存令牌摘要。原键同参重放 200，仅含原 ID 与到期时间，token 键必须缺席。令牌遗失须撤销并用新键签发。 |
 | OWNER `GET P/invitations`，可选 cursor、limit | 200，items 仅含待接受邀请的 invitationId、expiresAt，另有 nextCursor | 不含令牌、摘要或已处理邀请。 |
 | OWNER `DELETE P/invitations/{invitationId}`，无体 | 204，撤销未用邀请 | 已接受返回 409 INVITATION_USED，撤销邀请不撤销成员资格。 |
-| 登录用户确认接受，令牌位置见下方 A / B 候选 | 明示角色并确认后 200 Workspace，按接受者权限重新投影。有效邀请至多建立一个 MEMBER | 无效 404 NOT_FOUND。过期、已撤、已用分别 409 INVITATION_EXPIRED、INVITATION_REVOKED、INVITATION_USED。原接受者仍持有**同一次**资格才可重复成功。 |
+| 登录用户 `POST /invitations:accept`，传 `{"token":"REDACTED"}` | 明示角色并确认后 200 Workspace，按接受者权限重新投影。有效邀请至多建立一个 MEMBER | 无效 404 NOT_FOUND。过期、已撤、已用分别 409 INVITATION_EXPIRED、INVITATION_REVOKED、INVITATION_USED。原接受者仍持有**同一次**资格才可重复成功。 |
 | OWNER / MEMBER `GET P/members`，可选 cursor、limit | 200，items 含 membershipId、userId、displayName、role、status=ACTIVE、joinedAt，另有 nextCursor | 仅列活跃资格，每次翻页复核。成员变更提示到达后废弃旧页。 |
 | OWNER `DELETE P/members/{userId}?membershipId=…`，无体 | 204，目标 MEMBER 变 REMOVED，立即撤销后续访问，保留项目历史 | 禁止移除 OWNER。项目与用户、该次资格须一致，重新加入后的旧请求返回 409 MEMBERSHIP_CHANGED。 |
 | MEMBER `POST P:leave?membershipId=…`，无体 | 204，本人变 LEFT，关闭受限界面并立即对账 | OWNER 须先交接。不能代表其他成员退出，资格已换时同上。 |
 
-**邀请有效期与接受方式。** 默认七天，1 到 30 天仅为产品建议，不能据此宣称已冻结上限。以下两案互斥，均须认证、使用幂等键、明确确认角色，禁止在响应、日志、错误和追踪中泄露原始 token。产品向项目负责人确认后只保留一种。OpenAPI 暂借旧稿路径表达同一个操作，另以 `x-token-placement` 标注未决以及 B 案请求体，不能同时注册两条路由。
+**邀请有效期与令牌。** 默认 7 日，`1..30` 天仅为候选范围。只有首次签发的 201 响应返回非空令牌。接受请求必须使用 `application/json`，对象仅含非空字符串 `token`（`writeOnly: true`）。缺少请求体或字段、空串、类型错误、额外字段（含 userId、role）均返回 400 VALIDATION_FAILED。不得在 URL、查询或请求头中传递邀请令牌。
 
-| 候选 | 请求 | 验收条件 |
-| --- | --- | --- |
-| A 沿用路径 | `POST /invitations/{token}:accept`，无体 | 入口、反向代理、应用和追踪按模板脱敏。Problem.instance 候选固定为 `/api/v1/invitations/redacted:accept`。检查成功、过期、已用、撤销和异常路径，均不得回显原始路径。 |
-| B 改用正文 | `POST /invitations:accept`，JSON 仅含必填非空 `token`，标记 writeOnly | 缺失、空串或额外 userId、role 为 400 VALIDATION_FAILED。验证请求体不入日志，错误实例仅有固定路径，响应无 token。 |
+入口、代理、应用和客户端均不得记录原始令牌或接受请求正文。禁入日志、分析、追踪、审计和幂等重放记录。接受响应不回显令牌，任何 Problem 字段（含 detail、errors）均不得含令牌值。接受失败的 `Problem.instance` 固定为 `/api/v1/invitations:accept`。
 
 **共同规则。** 拟新增写操作都要求 UUID `Idempotency-Key`，不进桌面离线队列。绑定账号、动作、路径目标、查询与正文摘要。相同键不同输入返回 409 OPERATION_ID_REUSED。当前权限优先于重放。相同撤销或移除原键仅确认原动作，重试本人退出后已失权则返回带该范围的 403 MEMBERSHIP_REVOKED，不能作用于新资格。有效邀请遇到已有活跃成员时不重复建行或改角色，拟返回当前项目并消耗该邀请。旧邀请即使用户后来用新邀请加入也不能重新生效。接受和撤销并发时只允许先提交的一方改变邀请状态。
 
-错误体为 `application/problem+json`，沿用 type、title、status、code、detail、instance、requestId，`X-Request-Id` 与 requestId 一致。输入无效 400 VALIDATION_FAILED，认证失败 401 UNAUTHENTICATED，角色不足 403 FORBIDDEN，未知或从未授权的对象 404 NOT_FOUND，状态不符 409 INVALID_STATE，限流 429 按 Retry-After 等待，依赖不可用 503 SERVICE_UNAVAILABLE。接受路径中的 token 不得进入访问日志、错误实例、追踪或重放记录，须在入口脱敏。过期判断依据服务端时间。
+错误体为 `application/problem+json`，沿用 type、title、status、code、detail、instance、requestId，`X-Request-Id` 与 requestId 一致。输入无效 400 VALIDATION_FAILED，认证失败 401 UNAUTHENTICATED，角色不足 403 FORBIDDEN，未知或从未授权的对象 404 NOT_FOUND，状态不符 409 INVALID_STATE，限流 429 按 Retry-After 等待，依赖不可用 503 SERVICE_UNAVAILABLE。过期判断依据服务端时间。
 
 **事务与可见性。** 共享确认只包括获准公开的任务和来源、共同事件及项目资料。私人课程、个人执行记录和凭据不进入共享内容。完整预览依赖各模块提供清单并纳入同一 revision，不能只从首轮快照推断内容齐全。若无法确认完整性则暂停确认。成员变更与共享写入串行校验，原子更新资格、相关范围 revision、审计及必要的本人脱链结果。成员变化即使不改项目业务 version 也必须使旧快照失效。撤权先提交则拒绝后续写，不改变原业务版本。反序则保留已提交历史，禁止失权后回放正文。
 
-## 2. 冻结的权限和读取边界
+## 2. 权限和读取边界
 
-| 对象或状态 | 已冻结或在 #41 已核对 | 客户端约束 |
+| 对象或状态 | 首轮行为 | 客户端约束与阶段 B 增量 |
 | --- | --- | --- |
 | ACTIVE 工作区 | OWNER 的 allowedActions 为 ARCHIVE、CREATE_TASK、UPDATE。共享 MEMBER 为 CREATE_TASK、UPDATE。 | 动作仅供显示。协作管理另按角色判定，不向冻结枚举擅加值。 |
 | ARCHIVED 工作区 | 默认 `GET /workspaces` 只列 ACTIVE。显式 `status=ARCHIVED` 和按 ID 仍可读。OWNER 仅 RESTORE，MEMBER 为空。 | 桌面 OWNER 对 P 发送 `POST :archive` 或 `:restore`，携带 Idempotency-Key 和 baseVersion。保持 id、createdAt、历史关联。恢复清空 archivedAt，不重建已取消时段。 |
 | 归档写入 | MEMBER 归档或恢复返回 403 FORBIDDEN。按当前版本改归档项目、在其下建任务为 409 WORKSPACE_ARCHIVED。旧版本冲突 409 VERSION_CONFLICT 含 currentVersion。 | Android 不提供管理入口。归档时签发或接受有效邀请均返回 409 WORKSPACE_ARCHIVED，不消耗邀请。允许撤邀、移除和本人退出。 |
 | 课程关系 | NONE 仅 state，隐藏行。ACCESSIBLE 仅 state、courseId、name、status。PRIVATE 严格为 `{"state":"PRIVATE","label":"私人课程"}`。 | 列表、详情、快照、写回与重放一致。PRIVATE 无课程 ID、真名、状态、描述、链接或跳转，项目自身 id、状态及 ownerUserId 按 Workspace 保留。加载失败不可转为 NONE。 |
-| 关联写入 | `PATCH P` 传 baseVersion、变更字段及可选 courseRelation。省略或 `{"action":"KEEP"}` 均保留原关系，包括已归档的课程。CLEAR 显式解除，SET 必须带 courseId 且目标是操作者可读的 ACTIVE 课程。 | 普通说明编辑发 KEEP。description 省略保留，null 清空。Room 的 PRIVATE 设 course_relation_state=PRIVATE、linked_course_id=null。先降级依赖项目再清受限课程，同事务满足外键。 |
+| 关联写入 | `PATCH P` 传 baseVersion、变更字段及可选 courseRelation。#41 的 UPDATE 允许 ACTIVE MEMBER 显式 CLEAR 或 SET，#45 将其收紧，见下表。 | 普通说明编辑发 KEEP 或省略关联字段。description 省略保留，null 清空。Room 的 PRIVATE 设 course_relation_state=PRIVATE、linked_course_id=null。先降级依赖项目再清受限课程，同事务满足外键。 |
 | 命名 | 同一 owner_user_id、kind、name 唯一，去首尾空白、区分大小写，含归档名称。冲突 409 WORKSPACE_NAME_CONFLICT。 | 不同所有者同名合法。按 ID 落库、导航和同步，不能以名称去重。 |
+
+### #45 共享项目关联写权限（已批准，另行实现）
+
+以下均以 ACTIVE 共享项目、当前成员资格、合法输入和正确 baseVersion 为前提。桌面只向 OWNER 开放改绑或解除入口。MEMBER 的 UPDATE 动作仍允许改名和改说明。服务端对两条写入路径独立核验角色。
+
+| 操作者与动作 | 直连 `PATCH P` | `POST /sync/push` 的 WORKSPACE_UPDATE（HTTP 200） | 结果 |
+| --- | --- | --- | --- |
+| MEMBER 省略 courseRelation 或传 `{"action":"KEEP"}` | 200 | APPLIED | 更新普通字段，保留原关联，包括已归档或对成员不可见的私人课程。 |
+| MEMBER 显式 CLEAR 或 SET，即使目标是其自己的 ACTIVE 课程 | 403，`Problem.code = FORBIDDEN`，无 `scopeKey` | `status = REJECTED`、`code = FORBIDDEN` | 原关联、项目 `version` 和范围 `revision` 均不变。保留项目访问和草稿，不触发撤权清理。 |
+| OWNER 显式 CLEAR 或 SET(courseId) | 200 | APPLIED | 解除原关联或改绑到操作者可读的 ACTIVE 课程，实际变更推进项目版本与范围版本。 |
+
+所有权交接保留原私人课程关联。无课程权限的新 OWNER 与其他成员仅见 `{"state":"PRIVATE","label":"私人课程"}`，不泄露课程 ID 或真名。交接接口在本批八个操作之外。
 
 ### 授权变化、通知和对账
 
@@ -93,15 +102,15 @@
 
 任务快速录入、改状态、改期与番茄钟不在本次读契约内。
 
-## 4. 评阅结论和待确认项
+## 4. ADR-011 决策与后续验证
 
 产品、测试与前端对 [5b2610a](https://github.com/CAPTCHA-Ma/KaiXu/commit/5b2610ae0e84038b7263d54edf904e0070d60875) 的意见已纳入本次修订。以下为阶段 B 设计结论，正式非作者审核另由 PR 留痕。
 
 | 决策 | 已确认的处理 | 后续事项 |
 | --- | --- | --- |
 | D1 失权 | 详情保留 404。范围清理只认对账命中或同步拉取、回执 403 MEMBERSHIP_REVOKED 且范围相符。push HTTP 200 内的单项拒绝只暂停并立即对账。 | Android 的范围级鉴权信号尚未接入，见第 3 节。 |
-| D2 课程关联 | 普通编辑省略或 KEEP。所有权交接后保留原私人课程关联，失权者只能见 PRIVATE。交接 API 不在八个新增操作内。 | 显式 CLEAR / SET 是否收紧至 OWNER 由项目负责人决定。暂保 #41 的 MEMBER 兼容语义。 |
+| D2 课程关联 | 普通编辑省略或 KEEP，显式 CLEAR / SET 仅限 OWNER。交接后保留原关联，无课程权限者只见 PRIVATE。 | 依 #45 在独立 PR 复验两种写入及拒绝时的关联与版本。交接另验。 |
 | D3 读取字段 | 保留冻结 Task 及 WORKSPACE、TASK 两类快照。Android 仅在当前获准的上下文中展示共享标记。 | 未接入的日程、资料、私人执行数据与后续字段设计另行评审。 |
-| D4 新增协作 | 完整预览与 revision 校验、首次 201 和重放 200 区分令牌、按 membershipId 区分重新加入、归档只允许收回权限、七天默认值、提示后重读。 | 产品向项目负责人确认令牌位置。1 到 30 天仅为建议。完整预览与通知传输依赖各模块实现。 |
+| D4 新增协作 | 完整预览与 revision 校验、首次 201 和重放 200 区分令牌、接受请求只在正文传 token、按 membershipId 区分重新加入、归档可收回权限、提示后重读。 | 默认 7 日，`1..30` 天仅为候选。完整预览、日志脱敏与通知传输待实际验证。 |
 
-涉及已批准基线的调整由产品先建 `type:change`，取得组内确认并协调文档、测试与追溯。新增设计由产品在 #11 关联 ADR。本 PR 不修改冻结接口，不替代非作者批准，也不关闭 #11。
+[#11 的 ADR 原文](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7646944631)与 [type:change #45](https://github.com/CAPTCHA-Ma/KaiXu/issues/45)记录了确认结论。[PR #44](https://github.com/CAPTCHA-Ma/KaiXu/pull/44) 仅交付契约、合成样例与验证材料，#11 和 #45 继续开启。

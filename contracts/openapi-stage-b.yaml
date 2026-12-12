@@ -1,11 +1,12 @@
 openapi: 3.1.0
 info:
-  title: KaiXu 阶段 B 协作与 Android 在线读取评阅稿
-  version: 0.2.0-draft.2
+  title: KaiXu 阶段 B 协作与 Android 在线读取契约
+  version: 0.2.0-draft.3
   description: |
-    Refs #11。仅 UC14 标记的操作拟新增，尚未实现。UC12 为冻结 v0.1 的四个 GET 视图，
+    Refs #11、#45。ADR-011 已批准，UC14 新增操作尚未实现。UC12 为冻结 v0.1 的四个 GET 视图，
     保留原 operationId、参数和响应。构建完整契约时只追加 UC14 路径及所需组件。
-    示例、重放规则、撤权对账与待决策项见同目录 workspace-stage-b.md。
+    共享项目的 PATCH 和同步 WORKSPACE_UPDATE 按 #45 仅 OWNER 可显式 CLEAR / SET。
+    该变更另行实施，冻结实现与新规则的差异见同目录 workspace-stage-b.md。
 servers:
   - url: /api/v1
 security:
@@ -52,7 +53,7 @@ paths:
       tags: [UC14]
       operationId: createProjectInvitation
       summary: OWNER 为 ACTIVE 共享项目签发一次性 MEMBER 邀请
-      description: 首次 201 必含 token。原键同参重放 200，不含 token 键。归档后禁止签发，返回 409 WORKSPACE_ARCHIVED。
+      description: 首次 201 必含 token，禁止记录原始令牌。原键同参重放 200，不含 token 键。归档后禁止签发，返回 409 WORKSPACE_ARCHIVED。
       parameters:
         - {$ref: './openapi-first-integration.yaml#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -67,7 +68,7 @@ paths:
                   type: integer
                   minimum: 1
                   default: 7
-                  description: 省略时为七天。1 到 30 天仅为候选范围，边界待产品确认。
+                  description: 省略时为七天。1..30 天仅为候选范围，未确定上限。
                   x-proposed-range: [1, 30]
       responses:
         '200':
@@ -135,34 +136,25 @@ paths:
         '409': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
         '429': {$ref: './openapi-first-integration.yaml#/components/responses/RateLimited'}
         '503': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
-  /invitations/{token}:accept:
+  /invitations:accept:
     post:
       tags: [UC14]
       operationId: acceptProjectInvitation
-      summary: 登录用户确认以 MEMBER 加入 ACTIVE 共享项目（令牌位置待定）
-      x-token-placement:
-        status: undecided
-        pathCandidateInstance: /api/v1/invitations/redacted:accept
-        alternative:
-          method: POST
-          path: /invitations:accept
-          requestBody:
-            required: true
-            content:
-              application/json:
-                schema: {$ref: '#/components/schemas/AcceptInvitationBody'}
+      summary: 登录用户确认以 MEMBER 加入 ACTIVE 共享项目
       description: |
-        不接受外部指定的 userId 或 role。只有接受者本人且原成员资格仍有效才可重放成功。
+        接受请求仅在 JSON 正文中传入非空字符串 token。缺失、空串、类型错误或多余字段均为 400 VALIDATION_FAILED。
+        只有接受者本人且原成员资格仍有效才可重放成功。
         过期、已用、已撤销分别为 409 INVITATION_EXPIRED、INVITATION_USED、INVITATION_REVOKED。
         有效邀请遇到归档项目返回 409 WORKSPACE_ARCHIVED，不消耗邀请。
-        路径仅为沿用旧设计的候选 A。候选 B 用 writeOnly 请求体替代路径参数，两案互斥，尚未选定。
-        原始 token 禁入日志、Problem.instance、分析或追踪数据。
+        原始 token 不得进入 URL、日志、追踪、分析、重放记录、接受响应或 Problem 的任何字段。
+        Problem.instance 固定为 /api/v1/invitations:accept。
       parameters:
-        - name: token
-          in: path
-          required: true
-          schema: {type: string, minLength: 1}
         - {$ref: './openapi-first-integration.yaml#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AcceptInvitationBody'}
       responses:
         '200': {$ref: './openapi-first-integration.yaml#/components/responses/Workspace'}
         '400': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}

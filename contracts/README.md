@@ -1,6 +1,6 @@
 # 共同契约
 
-#11 阶段 B 的[协作和 Android 在线读取提案](workspace-stage-b.md)附 [OpenAPI 增量草案](openapi-stage-b.yaml)、[脱敏时序样例](examples/stage-b/)与[八项自动化计划](../docs/04-testing/workspace-sync-stage-b-plan.md)。新增操作待评审和实现。
+#11 阶段 B 的[协作和 Android 在线读取契约](workspace-stage-b.md)附 [OpenAPI 增量](openapi-stage-b.yaml)、[合成时序样例](examples/stage-b/)与[八项自动化计划](../docs/04-testing/workspace-sync-stage-b-plan.md)。[ADR-011](../docs/adr/ADR-011-workspace-stage-b-collaboration.md) 已批准。UC14 新操作待实现，[#45](https://github.com/CAPTCHA-Ma/KaiXu/issues/45) 的关联写权限另交独立 PR，首轮样例仍对应冻结实现。
 
 #11 阶段 A 的 20 个端点、七组验收和兼容扩展见[脱敏 HTTP 样例索引](examples/workspace-sync/README.md)。[服务端验收记录](../docs/04-testing/workspace-sync-server-stage-a.md)给出本机验证结果、启动命令和待验收项目。
 
