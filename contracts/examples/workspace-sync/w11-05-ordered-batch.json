@@ -1,0 +1,151 @@
+{
+  "source": "local ASGI / SQLite",
+  "setup": "A 同批创建课程与关联项目，依赖引用课程操作 ID，关联引用客户端课程实体 ID。",
+  "exchanges": [
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "cf2b26df-161b-454f-97e3-e0ff26baf103",
+              "entityId": "9b3ad084-7348-4220-9022-857363bd33c1",
+              "type": "WORKSPACE_CREATE",
+              "payload": {
+                "kind": "COURSE",
+                "name": "合成课程"
+              }
+            },
+            {
+              "operationId": "9c4df11d-166c-4c17-b716-614258d2b26c",
+              "entityId": "232fdf39-c7cf-4cc8-9476-1727b6301ef2",
+              "type": "WORKSPACE_CREATE",
+              "payload": {
+                "kind": "PROJECT",
+                "name": "合成项目",
+                "linkedCourseId": "9b3ad084-7348-4220-9022-857363bd33c1"
+              },
+              "dependsOn": [
+                "cf2b26df-161b-454f-97e3-e0ff26baf103"
+              ]
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_165b060d17494571"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "cf2b26df-161b-454f-97e3-e0ff26baf103",
+              "status": "APPLIED",
+              "entityId": "9b3ad084-7348-4220-9022-857363bd33c1",
+              "entityVersion": 1
+            },
+            {
+              "operationId": "9c4df11d-166c-4c17-b716-614258d2b26c",
+              "status": "APPLIED",
+              "entityId": "232fdf39-c7cf-4cc8-9476-1727b6301ef2",
+              "entityVersion": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/9b3ad084-7348-4220-9022-857363bd33c1",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_908a7cd396104132"
+        },
+        "json": {
+          "id": "9b3ad084-7348-4220-9022-857363bd33c1",
+          "ownerUserId": "01a26820-5474-7c93-b47b-4392dac094e6",
+          "kind": "COURSE",
+          "name": "合成课程",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:19.143140+08:00",
+          "updatedAt": "2026-12-12T10:41:19.143140+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/232fdf39-c7cf-4cc8-9476-1727b6301ef2",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_1d7ad80cc6424427"
+        },
+        "json": {
+          "id": "232fdf39-c7cf-4cc8-9476-1727b6301ef2",
+          "ownerUserId": "01a26820-5474-7c93-b47b-4392dac094e6",
+          "kind": "PROJECT",
+          "name": "合成项目",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "ACCESSIBLE",
+            "courseId": "9b3ad084-7348-4220-9022-857363bd33c1",
+            "name": "合成课程",
+            "status": "ACTIVE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:19.210863+08:00",
+          "updatedAt": "2026-12-12T10:41:19.210863+08:00",
+          "archivedAt": null
+        }
+      }
+    }
+  ]
+}

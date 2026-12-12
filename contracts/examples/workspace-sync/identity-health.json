@@ -1,0 +1,314 @@
+{
+  "source": "local ASGI / SQLite",
+  "setup": "账号会话与探针。就绪 200 使用 Redis ping 夹具，503 使用未配置 Redis。",
+  "exchanges": [
+    {
+      "operationId": "getLiveness",
+      "template": "/api/v1/healthz",
+      "actor": "anonymous",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/healthz",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_cc19848335c14ed6"
+        },
+        "json": {
+          "status": "ok",
+          "service": "kaixu-api",
+          "env": "test",
+          "timezone": "Asia/Shanghai"
+        }
+      }
+    },
+    {
+      "operationId": "getReadiness",
+      "template": "/api/v1/readyz",
+      "actor": "anonymous",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/readyz",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_d1369af6a081429b"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/service-unavailable",
+          "title": "Service not ready",
+          "status": 503,
+          "code": "SERVICE_UNAVAILABLE",
+          "detail": "数据库或 Redis 尚未就绪，请检查配置与容器状态。",
+          "instance": "/api/v1/readyz",
+          "requestId": "req_d1369af6a081429b",
+          "checks": {
+            "database": "ok",
+            "redis": "unconfigured"
+          }
+        }
+      }
+    },
+    {
+      "operationId": "getReadiness",
+      "template": "/api/v1/readyz",
+      "actor": "anonymous",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/readyz",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_efacbf233486425e"
+        },
+        "json": {
+          "status": "ready",
+          "checks": {
+            "database": "ok",
+            "redis": "ok"
+          }
+        }
+      },
+      "case": "Redis ping 夹具"
+    },
+    {
+      "operationId": "register",
+      "template": "/api/v1/auth/register",
+      "actor": "anonymous",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/register",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "json": {
+          "email": "identity@example.test",
+          "password": "[REDACTED]",
+          "deviceId": "eb1b5912-52fa-470f-8dce-08b347e94e16",
+          "displayName": "账号 A"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_eda9c6a6c0964a0a"
+        },
+        "json": {
+          "accessToken": "[REDACTED]",
+          "refreshToken": "[REDACTED]",
+          "expiresIn": 900,
+          "user": {
+            "id": "01a26820-50eb-7c46-be68-aff4b9b42fd9",
+            "email": "identity@example.test",
+            "displayName": "账号 A"
+          }
+        }
+      }
+    },
+    {
+      "operationId": "login",
+      "template": "/api/v1/auth/login",
+      "actor": "anonymous",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/login",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "json": {
+          "email": "identity@example.test",
+          "password": "[REDACTED]",
+          "deviceId": "eb1b5912-52fa-470f-8dce-08b347e94e16"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_1c02f6dd8ef34b27"
+        },
+        "json": {
+          "accessToken": "[REDACTED]",
+          "refreshToken": "[REDACTED]",
+          "expiresIn": 900,
+          "user": {
+            "id": "01a26820-50eb-7c46-be68-aff4b9b42fd9",
+            "email": "identity@example.test",
+            "displayName": "账号 A"
+          }
+        }
+      }
+    },
+    {
+      "operationId": "refreshSession",
+      "template": "/api/v1/auth/refresh",
+      "actor": "anonymous",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/refresh",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "json": {
+          "refreshToken": "[REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_1af8a49fb6414ff6"
+        },
+        "json": {
+          "accessToken": "[REDACTED]",
+          "refreshToken": "[REDACTED]",
+          "expiresIn": 900,
+          "user": {
+            "id": "01a26820-50eb-7c46-be68-aff4b9b42fd9",
+            "email": "identity@example.test",
+            "displayName": "账号 A"
+          }
+        }
+      }
+    },
+    {
+      "operationId": "getMe",
+      "template": "/api/v1/me",
+      "actor": "identity@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/me",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_2d438ffc9f00458d"
+        },
+        "json": {
+          "id": "01a26820-50eb-7c46-be68-aff4b9b42fd9",
+          "email": "identity@example.test",
+          "displayName": "账号 A"
+        }
+      }
+    },
+    {
+      "operationId": "update_me_api_v1_me_patch",
+      "template": "/api/v1/me",
+      "actor": "identity@example.test",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/me",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "weekStartsOn": 2
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_f08f437aaad54ec2"
+        },
+        "json": {
+          "id": "01a26820-50eb-7c46-be68-aff4b9b42fd9",
+          "email": "identity@example.test",
+          "displayName": "账号 A",
+          "locale": "zh-CN",
+          "settings": {
+            "timezone": "Asia/Shanghai",
+            "weekStartsOn": 2,
+            "defaultFocusMinutes": 25
+          }
+        }
+      },
+      "contract": "service-extension"
+    },
+    {
+      "operationId": "logout",
+      "template": "/api/v1/auth/logout",
+      "actor": "identity@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/logout",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "x-request-id": "req_79f0f45bb2fc407f"
+        }
+      }
+    },
+    {
+      "operationId": "getMe",
+      "template": "/api/v1/me",
+      "actor": "identity@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/me",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": "Bearer",
+          "content-type": "application/problem+json",
+          "x-request-id": "req_7cbb81a27a8c4902"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/unauthenticated",
+          "title": "Unauthenticated",
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "detail": "会话已失效或已退出，请重新登录。",
+          "instance": "/api/v1/me",
+          "requestId": "req_7cbb81a27a8c4902"
+        }
+      }
+    },
+    {
+      "operationId": "logout",
+      "template": "/api/v1/auth/logout",
+      "actor": "identity@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/logout",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "refreshToken": "[REDACTED]"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "x-request-id": "req_7821542a60044e59"
+        }
+      },
+      "contract": "service-extension"
+    }
+  ]
+}

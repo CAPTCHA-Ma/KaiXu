@@ -1,0 +1,630 @@
+{
+  "source": "local ASGI / SQLite",
+  "setup": "A 持有私人课程、私人项目及其任务。B 只有自己的账号范围。",
+  "exchanges": [
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "ba8e45f1-29d3-4c60-b6cd-09282e9b2f46",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "54e0a9a6-804a-4488-8545-0f84a21199e5",
+          "name": "私人工作区",
+          "kind": "COURSE"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_0a44989bc34d4ecd"
+        },
+        "json": {
+          "id": "54e0a9a6-804a-4488-8545-0f84a21199e5",
+          "ownerUserId": "01a26820-7421-7641-a654-227e17b3ca23",
+          "kind": "COURSE",
+          "name": "私人工作区",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:27.327583+08:00",
+          "updatedAt": "2026-12-12T10:41:27.327583+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "createTask",
+      "template": "/api/v1/tasks",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/tasks",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "d7a04ea4-5e26-4927-b147-c9e343ee3b2a",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "8420c50f-fd8b-4e66-9744-3687ed22f2ca",
+          "title": "私人任务",
+          "workspaceId": "54e0a9a6-804a-4488-8545-0f84a21199e5"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_5c5b49cb008c43a1"
+        },
+        "json": {
+          "id": "8420c50f-fd8b-4e66-9744-3687ed22f2ca",
+          "title": "私人任务",
+          "description": null,
+          "workspaceId": "54e0a9a6-804a-4488-8545-0f84a21199e5",
+          "status": "TODO",
+          "priority": "MEDIUM",
+          "deadlineDate": null,
+          "deadlineAt": null,
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:27.453738+08:00",
+          "updatedAt": "2026-12-12T10:41:27.453738+08:00"
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_0b0d766924ee4230"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:54e0a9a6-804a-4488-8545-0f84a21199e5",
+              "revision": "2"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:54e0a9a6-804a-4488-8545-0f84a21199e5",
+          "revision": "2"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_3c1d0325129e4888"
+        },
+        "json": {
+          "scopeKey": "workspace:54e0a9a6-804a-4488-8545-0f84a21199e5",
+          "revision": "2",
+          "complete": true,
+          "nextCursor": null,
+          "items": [
+            {
+              "entityType": "WORKSPACE",
+              "record": {
+                "id": "54e0a9a6-804a-4488-8545-0f84a21199e5",
+                "ownerUserId": "01a26820-7421-7641-a654-227e17b3ca23",
+                "kind": "COURSE",
+                "name": "私人工作区",
+                "description": null,
+                "status": "ACTIVE",
+                "visibility": "PERSONAL",
+                "courseRelation": {
+                  "state": "NONE"
+                },
+                "allowedActions": [
+                  "ARCHIVE",
+                  "CREATE_TASK",
+                  "UPDATE"
+                ],
+                "version": 1,
+                "createdAt": "2026-12-12T10:41:27.327583+08:00",
+                "updatedAt": "2026-12-12T10:41:27.327583+08:00",
+                "archivedAt": null
+              }
+            },
+            {
+              "entityType": "TASK",
+              "record": {
+                "id": "8420c50f-fd8b-4e66-9744-3687ed22f2ca",
+                "title": "私人任务",
+                "description": null,
+                "workspaceId": "54e0a9a6-804a-4488-8545-0f84a21199e5",
+                "status": "TODO",
+                "priority": "MEDIUM",
+                "deadlineDate": null,
+                "deadlineAt": null,
+                "version": 1,
+                "createdAt": "2026-12-12T10:41:27.453738+08:00",
+                "updatedAt": "2026-12-12T10:41:27.453738+08:00"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/54e0a9a6-804a-4488-8545-0f84a21199e5",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_eba190da63fe4861"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/not-found",
+          "title": "Not found",
+          "status": 404,
+          "code": "NOT_FOUND",
+          "detail": "工作区不存在或当前账号无权访问。",
+          "instance": "/api/v1/workspaces/54e0a9a6-804a-4488-8545-0f84a21199e5",
+          "requestId": "req_eba190da63fe4861"
+        }
+      }
+    },
+    {
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:54e0a9a6-804a-4488-8545-0f84a21199e5",
+          "revision": "2"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_bf59d9c54e5a4d62"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/not-found",
+          "title": "Not found",
+          "status": 404,
+          "code": "NOT_FOUND",
+          "detail": "工作区不存在或当前账号无权访问。",
+          "instance": "/api/v1/sync/pull",
+          "requestId": "req_bf59d9c54e5a4d62"
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": [
+            "workspace:54e0a9a6-804a-4488-8545-0f84a21199e5"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_8cb9455d34014281"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "20414e66-047b-4c25-a1c7-ac817061c60e",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "7d860b3b-32dc-42c8-8daa-28ed76441ef7",
+          "name": "私人工作区",
+          "kind": "PROJECT"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_405c3a617f97448a"
+        },
+        "json": {
+          "id": "7d860b3b-32dc-42c8-8daa-28ed76441ef7",
+          "ownerUserId": "01a26820-7421-7641-a654-227e17b3ca23",
+          "kind": "PROJECT",
+          "name": "私人工作区",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:27.814354+08:00",
+          "updatedAt": "2026-12-12T10:41:27.814354+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "createTask",
+      "template": "/api/v1/tasks",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/tasks",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "7bc8465a-5fa5-4dad-9960-8ca18a378ae5",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "500b288d-f9a1-4e0b-8cd9-270696d96a57",
+          "title": "私人任务",
+          "workspaceId": "7d860b3b-32dc-42c8-8daa-28ed76441ef7"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_710fc8de947a4fb1"
+        },
+        "json": {
+          "id": "500b288d-f9a1-4e0b-8cd9-270696d96a57",
+          "title": "私人任务",
+          "description": null,
+          "workspaceId": "7d860b3b-32dc-42c8-8daa-28ed76441ef7",
+          "status": "TODO",
+          "priority": "MEDIUM",
+          "deadlineDate": null,
+          "deadlineAt": null,
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:27.926891+08:00",
+          "updatedAt": "2026-12-12T10:41:27.926891+08:00"
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_9f8a0637c4a548f3"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:54e0a9a6-804a-4488-8545-0f84a21199e5",
+              "revision": "2"
+            },
+            {
+              "scopeKey": "workspace:7d860b3b-32dc-42c8-8daa-28ed76441ef7",
+              "revision": "2"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:7d860b3b-32dc-42c8-8daa-28ed76441ef7",
+          "revision": "2"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_be4cd545c46b4b05"
+        },
+        "json": {
+          "scopeKey": "workspace:7d860b3b-32dc-42c8-8daa-28ed76441ef7",
+          "revision": "2",
+          "complete": true,
+          "nextCursor": null,
+          "items": [
+            {
+              "entityType": "WORKSPACE",
+              "record": {
+                "id": "7d860b3b-32dc-42c8-8daa-28ed76441ef7",
+                "ownerUserId": "01a26820-7421-7641-a654-227e17b3ca23",
+                "kind": "PROJECT",
+                "name": "私人工作区",
+                "description": null,
+                "status": "ACTIVE",
+                "visibility": "PERSONAL",
+                "courseRelation": {
+                  "state": "NONE"
+                },
+                "allowedActions": [
+                  "ARCHIVE",
+                  "CREATE_TASK",
+                  "UPDATE"
+                ],
+                "version": 1,
+                "createdAt": "2026-12-12T10:41:27.814354+08:00",
+                "updatedAt": "2026-12-12T10:41:27.814354+08:00",
+                "archivedAt": null
+              }
+            },
+            {
+              "entityType": "TASK",
+              "record": {
+                "id": "500b288d-f9a1-4e0b-8cd9-270696d96a57",
+                "title": "私人任务",
+                "description": null,
+                "workspaceId": "7d860b3b-32dc-42c8-8daa-28ed76441ef7",
+                "status": "TODO",
+                "priority": "MEDIUM",
+                "deadlineDate": null,
+                "deadlineAt": null,
+                "version": 1,
+                "createdAt": "2026-12-12T10:41:27.926891+08:00",
+                "updatedAt": "2026-12-12T10:41:27.926891+08:00"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/7d860b3b-32dc-42c8-8daa-28ed76441ef7",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_ddd8b4eb9f2c44bf"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/not-found",
+          "title": "Not found",
+          "status": 404,
+          "code": "NOT_FOUND",
+          "detail": "工作区不存在或当前账号无权访问。",
+          "instance": "/api/v1/workspaces/7d860b3b-32dc-42c8-8daa-28ed76441ef7",
+          "requestId": "req_ddd8b4eb9f2c44bf"
+        }
+      }
+    },
+    {
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:7d860b3b-32dc-42c8-8daa-28ed76441ef7",
+          "revision": "2"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_5201859a470241cd"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/not-found",
+          "title": "Not found",
+          "status": 404,
+          "code": "NOT_FOUND",
+          "detail": "工作区不存在或当前账号无权访问。",
+          "instance": "/api/v1/sync/pull",
+          "requestId": "req_5201859a470241cd"
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": [
+            "workspace:7d860b3b-32dc-42c8-8daa-28ed76441ef7"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_08c38e95692647aa"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "listWorkspaces",
+      "template": "/api/v1/workspaces",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_09dcdc70b61947f6"
+        },
+        "json": {
+          "items": [],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "operationId": "listTasks",
+      "template": "/api/v1/tasks",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/tasks",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_8a1025273def428d"
+        },
+        "json": {
+          "items": [],
+          "nextCursor": null
+        }
+      }
+    }
+  ]
+}
