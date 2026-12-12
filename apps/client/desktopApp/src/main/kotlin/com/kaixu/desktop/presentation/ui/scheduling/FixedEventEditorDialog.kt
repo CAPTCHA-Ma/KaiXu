@@ -27,6 +27,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 private val EventTimeZone = ZoneId.of("Asia/Shanghai")
@@ -124,7 +125,7 @@ internal fun FixedEventEditorDialog(
         }
         saving = true
         error = null
-        scopeOwner.launch {
+        scopeOwner.launch(Dispatchers.Main.immediate) {
             try {
                 val result = useCases.update(detail.target, draft, scope, confirmed, LocalZone.of("Asia/Shanghai"))
                 when (result) {
@@ -146,7 +147,7 @@ internal fun FixedEventEditorDialog(
         if (saving || deleting) return
         deleting = true
         error = null
-        scopeOwner.launch {
+        scopeOwner.launch(Dispatchers.Main.immediate) {
             try {
                 if (useCases.delete(detail.target, scope, LocalZone.of("Asia/Shanghai"))) onDeleted()
                 else error = "课次已不可用，请返回列表刷新。"
