@@ -1,6 +1,6 @@
 # #11 阶段 B 契约评阅稿 AI 使用报告
 
-- 2026-12-11（纽约），负责人 CNnx686。[Issue #11](https://github.com/CAPTCHA-Ma/KaiXu/issues/11) 分批评阅，工作分支 `CNnx686/docs-11-stage-b-contract`，基于 [#41](https://github.com/CAPTCHA-Ma/KaiXu/pull/41) 的 7a50b674。
+- 2026-12-11（纽约），负责人 CNnx686。[Issue #11](https://github.com/CAPTCHA-Ma/KaiXu/issues/11) 分批评阅，[PR #44](https://github.com/CAPTCHA-Ma/KaiXu/pull/44)，工作分支 `CNnx686/docs-11-stage-b-contract`，基于 [#41](https://github.com/CAPTCHA-Ma/KaiXu/pull/41) 的 7a50b674。
 - Codex 读取仓库资料、公开的需求版本和 #11 产品结论，对照现有 OpenAPI、授权策略、成员模型和 W11 验收矩阵。采用范围为[阶段 B 设计提案](../../contracts/workspace-stage-b.md)、[增量 OpenAPI](../../contracts/openapi-stage-b.yaml)、三份合成 HTTP 时序、[自动化契约测试计划](../04-testing/workspace-sync-stage-b-plan.md)及离线校验脚本。
 - 仅使用合成账号和占位凭据。样例没有复制真实会话、个人信息或测试环境密钥。未改动服务端、客户端、冻结稿或 CI 配置。
 - 已按前端与测试评阅建议区分冻结 DTO 和待定字段、普通 404 和明确撤权、直连与批内拒绝、夹具与真实端到端。产品已冻结阶段 A 和分期范围，尚无本稿的人工批准或人工修订记录。
