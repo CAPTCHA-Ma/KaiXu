@@ -10,7 +10,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.local.LocalDataSources
-import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.repository.DefaultWorkSessionRepository
 import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.tasks.Task
@@ -31,7 +30,7 @@ internal fun localWorkSessionUseCases(sources: LocalDataSources): WorkSessionUse
         tasks = sources.tasks,
         events = sources.fixedEvents,
         workspaces = sources.workspaces,
-        ownerUserId = LOCAL_ACTOR_ID,
+        ownerUserId = sources.actorId,
         transaction = sources.transaction,
         focus = sources.focus,
     ),

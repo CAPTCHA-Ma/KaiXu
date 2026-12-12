@@ -2,7 +2,6 @@ package com.kaixu.app.di
 
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.local.LocalDataSources
-import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.repository.DefaultFocusRepository
 import com.kaixu.data.repository.DefaultWorkSessionRepository
 import com.kaixu.domain.repository.*
@@ -11,7 +10,7 @@ import com.kaixu.domain.usecase.scheduling.*
 /** 本地排期兼容组合根：统一委托至基于 [LocalZone] 与 [LocalDataRevision] 的新版仓储与用例门面。 */
 class LocalSchedulingGraph(
     sources: LocalDataSources,
-    ownerUserId: String = LOCAL_ACTOR_ID,
+    ownerUserId: String = sources.actorId,
     defaultZone: LocalZone = LocalZone.systemDefault(),
     val localRevision: LocalDataRevision = LocalDataRevisionTracker(),
 ) {

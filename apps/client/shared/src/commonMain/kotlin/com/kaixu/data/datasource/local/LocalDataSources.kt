@@ -2,6 +2,8 @@ package com.kaixu.data.datasource.local
 
 import androidx.room.immediateTransaction
 import androidx.room.useWriterConnection
+import com.kaixu.core.session.SpaceContext
+import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.datasource.TaskDataSource
 import com.kaixu.data.datasource.FixedEventDataSource
 import com.kaixu.data.datasource.WorkSessionDataSource
@@ -12,18 +14,32 @@ import com.kaixu.data.datasource.local.database.KaiXuDatabase
 import com.kaixu.domain.repository.LocalTransaction
 
 /** 本地数据源共享数据库；实例的打开和关闭由宿主管理。 */
-class LocalDataSources(private val database: KaiXuDatabase) {
-    val resources: ResourceDataSource = RoomResourceDataSource(database.resourceDao())
-    val workspaces: WorkspaceDataSource = RoomWorkspaceDataSource(database.workspaceDao())
-    val tasks: TaskDataSource = RoomTaskDataSource(database.taskDao())
-    val fixedEvents: FixedEventDataSource = RoomFixedEventDataSource(database.fixedEventDao())
-    val workSessions: WorkSessionDataSource = RoomWorkSessionDataSource(database.workSessionDao())
-    val focus: FocusDataSource = RoomFocusDataSource(database.focusSessionDao(), database.focusSegmentDao())
+class LocalDataSources(
+    private val database: KaiXuDatabase,
+    val context: SpaceContext = SpaceContext.local(0),
+) {
+    private val access = SpaceAccess()
+    val actorId = context.accountId ?: LOCAL_ACTOR_ID
+    val resources: ResourceDataSource = RoomResourceDataSource(database.resourceDao(), access)
+    val workspaces: WorkspaceDataSource = RoomWorkspaceDataSource(database.workspaceDao(), actorId, access)
+    val tasks: TaskDataSource = RoomTaskDataSource(database.taskDao(), access, actorId)
+    val fixedEvents: FixedEventDataSource = RoomFixedEventDataSource(database.fixedEventDao(), access)
+    val workSessions: WorkSessionDataSource = RoomWorkSessionDataSource(database.workSessionDao(), access)
+    val focus: FocusDataSource = RoomFocusDataSource(database.focusSessionDao(), database.focusSegmentDao(), access)
 
     val transaction: LocalTransaction = object : LocalTransaction {
         override suspend fun <T> run(block: suspend () -> T): T = writeTransaction(block)
     }
 
-    suspend fun <T> writeTransaction(block: suspend () -> T): T =
+    suspend fun <T> writeTransaction(block: suspend () -> T): T = access.write {
         database.useWriterConnection { it.immediateTransaction { block() } }
+    }
+
+    fun invalidate() = access.invalidate()
+
+    suspend fun close() {
+        invalidate()
+        access.awaitIdle()
+        database.close()
+    }
 }
