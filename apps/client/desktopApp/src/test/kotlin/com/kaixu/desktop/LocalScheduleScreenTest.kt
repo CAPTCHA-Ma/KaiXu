@@ -25,6 +25,7 @@ import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.datasource.local.entity.newLocalId
 import com.kaixu.desktop.app.DesktopApp
+import com.kaixu.desktop.presentation.ui.scheduling.formatEventEditTime
 import com.kaixu.desktop.presentation.theme.KaiXuPaletteId
 import com.kaixu.desktop.presentation.theme.KaiXuThemeStore
 import com.kaixu.desktop.preview.seedDesktopCalendarShowcase
@@ -41,6 +42,7 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Image
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -126,6 +128,133 @@ class LocalScheduleScreenTest {
 
     private fun at(hour: Int): Long =
         LocalDate.now(zone).atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+
+    private fun openOccurrenceEditor(captureDrawer: Boolean = false) {
+        awaitTag("schedule-drawer-editor")
+        if (captureDrawer) screenshot("recurring-drawer")
+        clickTag("schedule-editor-open-record")
+        awaitTag("edit-occurrence")
+        clickTag("edit-occurrence")
+    }
+
+    @Test
+    fun recurringOccurrenceEditsItsSelectedDateAndPreservesExceptionFields() {
+        val today = LocalDate.now(zone)
+        val first = today.minusWeeks(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val (series, exception) = runBlocking {
+            val workspace = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "课程")
+            val event = sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "系列课程", first, first + 3_600_000L,
+                workspaceId = workspace.id, reminderOffsetMinutes = 5,
+                repeatWeekdays = setOf(today.dayOfWeek.value), repeatUntil = today.plusWeeks(1).toString(),
+            ))
+            val override = sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "本次课程", at(10), at(11), description = "本次说明",
+                workspaceId = workspace.id, reminderOffsetMinutes = 30,
+                seriesId = event.id, originalDate = today.toString(), isOverride = true,
+            ))
+            event to override
+        }
+        startApp()
+        clickTag("nav-schedule")
+        val occurrenceTag = "schedule-entry-${exception.id}"
+        awaitTag(occurrenceTag)
+        clickTag(occurrenceTag)
+        openOccurrenceEditor(captureDrawer = true)
+        awaitTag("event-editor-title")
+        compose.onNodeWithTag("event-editor-title").assertTextContains("本次课程")
+        compose.onNodeWithTag("event-editor-description").assertTextContains("本次说明")
+        compose.onNodeWithTag("event-editor-start").assertTextContains(formatEventEditTime(at(10)))
+        compose.onNodeWithTag("event-editor-reminder").assertTextEquals("站内提醒：提前 30 分钟")
+        compose.onNodeWithTag("event-editor-title").performTextReplacement("更新本次课程")
+        clickTag("event-editor-save")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.fixedEvents.findEventById(exception.id)?.title == "更新本次课程" }
+        }
+        val saved = runBlocking { sources.fixedEvents.findEventById(exception.id) }
+        assertEquals("本次说明", saved?.description)
+        assertEquals(30, saved?.reminderOffsetMinutes)
+        assertEquals("系列课程", runBlocking { sources.fixedEvents.findEventById(series.id)?.title })
+    }
+
+    @Test
+    fun cancellingRecurringOccurrenceKeepsSeriesAndOtherDates() {
+        val today = LocalDate.now(zone)
+        val first = today.minusWeeks(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val series = runBlocking {
+            sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "周课程", first, first + 3_600_000L,
+                repeatWeekdays = setOf(today.dayOfWeek.value), repeatUntil = today.plusWeeks(1).toString(),
+            ))
+        }
+        startApp()
+        clickTag("nav-schedule")
+        val tag = "schedule-entry-${series.id}"
+        awaitTag(tag)
+        clickTag("schedule-next-week")
+        val following = today.plusWeeks(1)
+        awaitTag("schedule-day-$following")
+        awaitTag(tag)
+        clickTag(tag)
+        openOccurrenceEditor()
+        awaitTag("event-editor-start")
+        compose.onNodeWithTag("event-editor-start").assertTextContains("$following 09:00")
+        compose.onNodeWithText("修改范围").assertExists()
+        clickTag("event-editor-delete")
+        awaitTag("event-delete-dialog")
+        click("确认删除")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.fixedEvents.listOverridesIncludingDeleted().any {
+                it.seriesId == series.id && it.originalDate == following.toString() && it.isCancelled
+            } }
+        }
+        assertNotNull(runBlocking { sources.fixedEvents.findEventById(series.id) })
+        awaitTag("schedule-create")
+        awaitTag("schedule-day-$following")
+        awaitTagGone(tag)
+        clickTag("schedule-today")
+        awaitTag(tag)
+    }
+
+    @Test
+    fun archivedAndSharedRecurringOccurrencesRemainReadOnly() {
+        val today = LocalDate.now(zone)
+        val (archived, shared) = runBlocking {
+            val workspace = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "只读课程")
+            val archivedEvent = sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "归档重复课程", at(9), at(10), workspaceId = workspace.id,
+                description = "课程地点：教室 A", reminderOffsetMinutes = 15,
+                repeatWeekdays = setOf(today.dayOfWeek.value), repeatUntil = today.plusWeeks(1).toString(),
+            ))
+            sources.workspaces.archiveWorkspace(workspace.id)
+            val active = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "共享项目")
+            val sharedEvent = sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "共享重复课程", at(10), at(11), workspaceId = active.id, createdBy = "bob",
+                repeatWeekdays = setOf(today.dayOfWeek.value), repeatUntil = today.plusWeeks(1).toString(),
+            ))
+            archivedEvent to sharedEvent
+        }
+        startApp()
+        clickTag("nav-schedule")
+        val archivedTag = "schedule-entry-${archived.id}"
+        awaitTag(archivedTag)
+        clickTag(archivedTag)
+        clickTag("schedule-editor-open-record")
+        awaitTag("record-title")
+        compose.onNodeWithText("已归档，事件只读").assertExists()
+        compose.onNodeWithText("课程地点：教室 A").assertExists()
+        compose.onNodeWithText("只读课程").assertExists()
+        compose.onNodeWithText("提前 15 分钟").assertExists()
+        compose.onNodeWithTag("edit-occurrence").assertDoesNotExist()
+        click("← 返回列表")
+        val sharedTag = "schedule-entry-${shared.id}"
+        awaitTag(sharedTag)
+        clickTag(sharedTag)
+        clickTag("schedule-editor-open-record")
+        awaitTag("record-title")
+        compose.onNodeWithText("共享事件（只读）").assertExists()
+        compose.onNodeWithTag("edit-occurrence").assertDoesNotExist()
+    }
 
     @Test
     fun scheduleAggregatesTypesFiltersByWorkspaceAndOpensDetails() {

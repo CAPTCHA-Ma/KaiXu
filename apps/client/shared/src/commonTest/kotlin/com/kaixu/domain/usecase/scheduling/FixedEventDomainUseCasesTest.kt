@@ -164,6 +164,15 @@ class FixedEventDomainUseCasesTest {
         assertFalse(sharedDetail.canEdit)
         assertFalse(sharedDetail.canDelete)
 
+        val sharedSeries = series.copy(id = "shared-series", createdBy = "bob")
+        repository.putEvent(sharedSeries)
+        repository.putEvent(override.copy(id = "moved-private", seriesId = sharedSeries.id,
+            createdBy = "bob", workspaceId = foreignSpace.id))
+        val movedPrivate = FixedEventTarget.Occurrence(sharedSeries.id, requireNotNull(override.originalDate))
+        assertNull(useCases.getDetail(movedPrivate))
+        val week = useCases.queryCalendar(CalendarQuery(CalendarViewMode.WEEK, "2026-11-02"), nowMillis = single.startsAt)
+        assertFalse(week.blocks.any { it.recordId == "moved-private" })
+
         val archivedDetail = assertNotNull(useCases.getDetail(FixedEventTarget.SingleOrSeries(archivedEvent.id)))
         assertTrue(archivedDetail.workspaceArchived)
         assertFalse(archivedDetail.canEdit)
@@ -284,22 +293,24 @@ class FixedEventDomainUseCasesTest {
         ).event
         assertEquals(editedOcc.id, reEditedOcc.id)
 
-        // 从首次课次执行 THIS_AND_FUTURE 编辑：旧序列应被软删除，而不是留下 repeatUntil < startsAt 的坏记录
+        // 已改期的后续课次不能随拆分丢失。
+        val replacement = FixedEventDraft(
+            title = "整段替换序列",
+            startsAt = at("2026-11-02", 19), endsAt = at("2026-11-02", 20),
+            workspaceId = activeSpace.id, repeatWeekdays = setOf(1), repeatUntil = "2026-11-23",
+        )
+        assertFailsWith<IllegalArgumentException> {
+            useCases.update(FixedEventTarget.Occurrence(series.id, "2026-11-02"), replacement, EditScope.THIS_AND_FUTURE)
+        }
+        assertEquals(reEditedOcc, repository.findById(reEditedOcc.id))
+
+        // 无后续例外时，首课次批量编辑仍能替换序列，再验证仅本次取消和后续截断。
+        val fresh = assertIs<FixedEventSaveResult.Saved>(useCases.create(replacement)).event
         val replacedSeries = assertIs<FixedEventSaveResult.Saved>(
-            useCases.update(
-                target = FixedEventTarget.Occurrence(series.id, "2026-11-02"),
-                draft = FixedEventDraft(
-                    title = "整段替换序列",
-                    startsAt = at("2026-11-02", 19),
-                    endsAt = at("2026-11-02", 20),
-                    workspaceId = activeSpace.id,
-                    repeatWeekdays = setOf(1),
-                    repeatUntil = "2026-11-23",
-                ),
-                scope = EditScope.THIS_AND_FUTURE,
-            ),
+            useCases.update(FixedEventTarget.Occurrence(fresh.id, "2026-11-02"),
+                replacement.copy(title = "新例会"), EditScope.THIS_AND_FUTURE),
         ).event
-        assertNull(repository.findById(series.id))
+        assertNull(repository.findById(fresh.id))
 
         // 删除“仅本次”幂等且不影响后续；删除“本次及后续”截断序列
         assertTrue(useCases.delete(FixedEventTarget.Occurrence(replacedSeries.id, "2026-11-09"), EditScope.THIS_OCCURRENCE))
@@ -307,7 +318,8 @@ class FixedEventDomainUseCasesTest {
         assertTrue(useCases.delete(FixedEventTarget.Occurrence(replacedSeries.id, "2026-11-16"), EditScope.THIS_AND_FUTURE))
         assertEquals(
             listOf("2026-11-02"),
-            useCases.occurrences(at("2026-11-01", 0), at("2026-11-30", 0)).map { it.originalDate },
+            useCases.occurrences(at("2026-11-01", 0), at("2026-11-30", 0))
+                .filter { it.seriesId == replacedSeries.id }.map { it.originalDate },
         )
     }
 

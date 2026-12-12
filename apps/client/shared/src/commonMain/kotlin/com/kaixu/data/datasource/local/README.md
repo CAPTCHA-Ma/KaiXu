@@ -1,7 +1,7 @@
 # 本地持久化数据源
 
-桌面与 Android 共用 Room 数据库定义。版本 5 包含 tasks、fixed_events、work_sessions、workspaces、resources、focus_sessions 和 focus_segments 七张表。
-桌面工作区数据源用于未登录用户的本地课程和个人项目。
+桌面与 Android 共用 Room 数据库定义。版本 7 含七张业务表和两张同步预留表。
+桌面工作区数据源按 [SpaceContext](../../../core/session/README.md) 固定绑定一次挂载。
 
 ## 表与字段
 
@@ -10,7 +10,9 @@
 | TaskEntity | UUID、标题说明、工作区、创建者与负责人、状态、优先级、日期或时刻截止、总估时、阻碍、完成时间、确认后的来源摘录与链接 |
 | FixedEventEntity | UUID、工作区、创建者、标题说明、起止、提醒提前量，以及周期规则与例外预留字段 |
 | WorkSessionEntity | UUID、所有者、任务与可选阶段、计划起止、本人说明、状态、锁定与重叠确认、脱链信息、个人计时目标 |
-| WorkspaceEntity | UUID、本地所有者、类型、名称、说明、可选关联课程、归档状态与归档时间 |
+| WorkspaceEntity | UUID、所有者、类型、名称、说明、课程关系投影与可见课程 ID、归档状态与归档时间 |
+| SyncOutboxEntity | operation_id、范围、实体、操作、基准版本、本地修订、依赖、正文、尝试次数、错误与冲突快照 |
+| SyncScopeStateEntity | 当前库内的 scope_key、完整合并的 revision 字符串与更新时间 |
 | ResourceEntity | 工作区、创建者、名称、说明及链接或文本资料 |
 | FocusSessionEntity | 计划时段外键、所有者、实际开始与结束、运行或暂停或结束或中断状态、个人反馈 |
 | FocusSegmentEntity | 会话外键、稳定提交标识、有效开始与结束、前台或后台类型 |
@@ -20,7 +22,7 @@
 UUID 存 TEXT；精确时刻存 UTC 毫秒 Long；日期存 YYYY-MM-DD，不转换为午夜时间戳。
 TaskPriority 暂定 LOW/NORMAL/HIGH；对接服务端前需确认统一枚举。
 新增记录默认 LOCAL_ONLY；预留同步字段不代表已实现同步。
-独立本地模式暂使用保留身份 LOCAL_ACTOR_ID；local_meta/账号接入时应替换为空间身份，不能作为权限凭据。
+独立本地模式使用保留身份 LOCAL_ACTOR_ID。账号库的工作区写入和仓储使用绑定的账号 UUID。客户端身份不能作为权限凭据。
 
 ## 分层与 DAO
 
@@ -55,13 +57,14 @@ workspaces.linked_course_id 引用同表课程 ID。任务和事件沿用 v2 的
 
 默认文件为 LOCALAPPDATA/KaiXu/local/kaixu.db；无 LOCALAPPDATA 时使用
 用户目录下 .local/share/KaiXu/local/kaixu.db。Android 使用应用私有 databases/kaixu.db。
-测试显式使用独立临时文件。
+账号库为同一 KaiXu 根目录的 accounts/<服务端 UUID>/kaixu.db。测试显式使用独立临时文件。
 
 shared/schemas/ 保留各版本的 Room 结构快照。
 Migration1To2 将旧整数任务主键转换为 UUID，保留标题并创建另外两表及索引。
 旧版没有创建时间，迁移时补入迁移时刻并按旧 ID 顺序补入毫秒偏移以保留列表顺序，不代表真实创建时间。
 版本 1 不存在其他关联表，因此无需重映射外部引用；旧整数 ID 不再保留。
-DatabaseFactory 注册 v1 到 v2 的迁移。KaiXuDatabase 声明的 Room 自动迁移从 v2 升至 v3 新增工作区，v3 至 v4 新增资料，v4 至 v5 新增实际计时会话和有效片段并删除计划冻结窗口两列。首次新建使用版本 5。
+DatabaseFactory 注册 v1 到 v2 和 v6 到 v7 的手写迁移。KaiXuDatabase 声明 v2 到 v6 的自动迁移。首次新建使用版本 7。
+v7 按所有者、类型、名称唯一，归档继续占用名称。PRIVATE 仅保留关联事实，ACCESSIBLE 才允许保存可访问课程 ID。新建与迁移都安装投影检查触发器。
 后续修改需升版本并新增迁移，不能改写已交付历史迁移或通过删库代替迁移。
 
 ## 简单调用

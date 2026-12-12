@@ -24,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.kaixu.data.datasource.local.LocalDataSources
-import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.repository.DefaultTaskRepository
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.tasks.TaskStatus
@@ -169,7 +168,7 @@ internal fun localTaskUseCases(sources: LocalDataSources): TaskUseCases = TaskUs
         source = sources.tasks,
         workspaces = sources.workspaces,
         workSessions = sources.workSessions,
-        ownerUserId = LOCAL_ACTOR_ID,
+        ownerUserId = sources.actorId,
         transaction = sources.transaction,
     ),
 )

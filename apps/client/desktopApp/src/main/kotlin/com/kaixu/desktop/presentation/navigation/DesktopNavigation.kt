@@ -9,12 +9,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.savedstate.read
 import com.kaixu.app.di.AppGraph
 import com.kaixu.core.platform.LocalZone
+import com.kaixu.core.session.SpaceMode
 import com.kaixu.desktop.presentation.ui.settings.SettingsScreen
 import com.kaixu.desktop.presentation.ui.home.HomeScreen
 import com.kaixu.desktop.presentation.ui.home.HomeRoute
@@ -31,7 +34,6 @@ import com.kaixu.desktop.presentation.ui.resources.ResourceRecordRoute
 import com.kaixu.desktop.presentation.ui.resources.WorkspaceResourcesSection
 import com.kaixu.desktop.presentation.ui.scheduling.LocalScheduleRoute
 import com.kaixu.data.datasource.local.LocalDataSources
-import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.domain.usecase.workspaces.WorkspaceOverviewUseCase
 import com.kaixu.presentation.viewmodel.workspaces.WorkspaceOverviewViewModel
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +64,7 @@ fun DesktopNavigation(
     val openRecord: (LocalRecordTarget) -> Unit = { target ->
         navigator.open(when (target.kind) {
             RecordKind.TASK -> DesktopDestination.TaskRecord(target.id)
-            RecordKind.EVENT -> DesktopDestination.EventRecord(target.id)
+            RecordKind.EVENT -> DesktopDestination.EventRecord(target.id, target.originalDate)
             RecordKind.SESSION -> DesktopDestination.SessionRecord(target.id)
         })
     }
@@ -122,17 +124,18 @@ fun DesktopNavigation(
                     val overviewViewModel = if (sources != null) {
                         viewModel<WorkspaceOverviewViewModel>(viewModelStoreOwner = entry) {
                             WorkspaceOverviewViewModel(
-                                WorkspaceOverviewUseCase(sources.tasks, sources.fixedEvents, sources.workSessions),
-                                LOCAL_ACTOR_ID, ::currentWorkspaceWindow,
+                                WorkspaceOverviewUseCase(sources.tasks, sources.fixedEvents, sources.workSessions, sources.workspaces),
+                                sources.actorId, ::currentWorkspaceWindow,
                             )
                         }
                     } else null
                     WorkspaceRoute(
                         workspaceViewModel,
-                        overviewContent = overviewViewModel?.let { overview ->
-                            { space -> WorkspaceOverviewRoute(space, overview, openRecord) }
-                        },
-                        resourcesContent = sources?.let { localSources ->
+                        accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,
+                        overviewContent = if (overviewViewModel != null) {
+                            { space -> WorkspaceOverviewRoute(space, overviewViewModel, workspaces, graph.fixedEventUseCases, openRecord) }
+                        } else null,
+                        resourcesContent = sources?.takeIf { it.context.mode == SpaceMode.LOCAL }?.let { localSources ->
                             { space, summary, openAll ->
                                 WorkspaceResourcesSection(
                                     space, localSources,
@@ -161,9 +164,16 @@ fun DesktopNavigation(
                     val id = requireNotNull(entry.arguments).read { getString("id") }
                     ResourceRecordRoute(id, sources, onBack = navigator::back)
                 }
-                composable(DesktopDestination.RECORD) { entry ->
+                composable(
+                    DesktopDestination.RECORD,
+                    arguments = listOf(navArgument("originalDate") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }),
+                ) { entry ->
                     val target = requireNotNull(entry.arguments).read {
-                        LocalRecordTarget(RecordKind.valueOf(getString("kind")), getString("id"))
+                        LocalRecordTarget(RecordKind.valueOf(getString("kind")), getString("id"), getStringOrNull("originalDate"))
                     }
                     LocalRecordRoute(
                         target = target,

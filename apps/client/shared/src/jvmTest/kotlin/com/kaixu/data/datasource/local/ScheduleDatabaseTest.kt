@@ -1,5 +1,7 @@
 package com.kaixu.data.datasource.local
 
+import androidx.room.execSQL
+import androidx.room.useWriterConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import com.kaixu.data.datasource.local.database.KaiXuDatabase
@@ -115,7 +117,7 @@ class ScheduleDatabaseTest {
                 val session = WorkSessionEntity(taskId = task.id, startsAt = 1, endsAt = 2)
                 db.workSessionDao().insert(session)
                 // 在脱链之后的任务写入处制造失败，验证整个事务都回滚。
-                BundledSQLiteDriver().open(file.absolutePath).use {
+                db.useWriterConnection {
                     it.execSQL("""CREATE TRIGGER fail_task_delete BEFORE UPDATE OF deleted_at ON tasks
                         BEGIN SELECT RAISE(ABORT, 'test failure'); END""")
                 }

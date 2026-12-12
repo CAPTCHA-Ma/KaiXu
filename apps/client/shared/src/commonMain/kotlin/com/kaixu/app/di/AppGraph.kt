@@ -74,7 +74,7 @@ class AppGraph(
 ) {
     constructor(
         sources: LocalDataSources,
-        ownerUserId: String = LOCAL_ACTOR_ID,
+        ownerUserId: String = sources.actorId,
         localRevision: LocalDataRevision = LocalDataRevisionTracker(),
     ) : this(
         source = sources.tasks,

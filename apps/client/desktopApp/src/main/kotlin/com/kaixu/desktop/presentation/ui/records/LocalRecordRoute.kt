@@ -10,10 +10,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.local.LocalDataSources
-import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.repository.DefaultWorkSessionRepository
 import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.tasks.Task
+import com.kaixu.desktop.presentation.ui.scheduling.FixedEventEditorDialog
+import com.kaixu.domain.model.scheduling.FixedEventDetail
 import com.kaixu.domain.model.scheduling.FixedEventTarget
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.desktop.presentation.ui.scheduling.localFixedEventUseCases
@@ -29,7 +30,7 @@ internal fun localWorkSessionUseCases(sources: LocalDataSources): WorkSessionUse
         tasks = sources.tasks,
         events = sources.fixedEvents,
         workspaces = sources.workspaces,
-        ownerUserId = LOCAL_ACTOR_ID,
+        ownerUserId = sources.actorId,
         transaction = sources.transaction,
         focus = sources.focus,
     ),
@@ -37,11 +38,12 @@ internal fun localWorkSessionUseCases(sources: LocalDataSources): WorkSessionUse
 )
 
 enum class RecordKind { TASK, EVENT, SESSION }
-data class LocalRecordTarget(val kind: RecordKind, val id: String)
+data class LocalRecordTarget(val kind: RecordKind, val id: String, val originalDate: String? = null)
 private data class RecordDetails(
     val title: String,
     val fields: List<Pair<String, String>>,
     val editableTask: Task? = null,
+    val editableOccurrence: FixedEventDetail? = null,
 )
 private data class RecordState(val loading: Boolean = true, val details: RecordDetails? = null, val error: String? = null)
 
@@ -86,7 +88,8 @@ fun LocalRecordRoute(
                     ), editableTask = task.takeIf { detail.canEdit })
                 }
                 RecordKind.EVENT -> activeFixedEventUseCases.getDetail(
-                    FixedEventTarget.SingleOrSeries(target.id),
+                    target.originalDate?.let { FixedEventTarget.Occurrence(target.id, it) }
+                        ?: FixedEventTarget.SingleOrSeries(target.id),
                     zone = LocalZone.of("Asia/Shanghai"),
                 )?.let { detail ->
                     val event = detail.record
@@ -104,7 +107,7 @@ fun LocalRecordRoute(
                         },
                         event.reminderOffsetMinutes?.let { "站内提醒" to "提前 $it 分钟" },
                         detail.workspaceArchived.takeIf { it }?.let { "工作区状态" to "已归档，事件只读" },
-                    ))
+                    ), editableOccurrence = detail.takeIf { it.canEdit && it.supportsScopeSelection })
                 }
                 RecordKind.SESSION -> activeWorkSessionUseCases.getDetail(target.id)?.let { detail ->
                     val session = detail.session
@@ -157,6 +160,11 @@ fun LocalRecordRoute(
                         Text("编辑任务")
                     }
                 }
+                if (details.editableOccurrence != null) {
+                    OutlinedButton(onClick = { editing = true }, modifier = Modifier.testTag("edit-occurrence")) {
+                        Text("编辑课次")
+                    }
+                }
                 details.fields.forEach { (label, value) ->
                     Text(label, style = MaterialTheme.typography.labelLarge)
                     Text(value)
@@ -167,6 +175,9 @@ fun LocalRecordRoute(
     if (editing) {
         val onSaved: () -> Unit = { editing = false; retry++ }
         val onDismiss: () -> Unit = { editing = false }
+        state.details?.editableOccurrence?.let { detail ->
+            FixedEventEditorDialog(detail, sources.workspaces, activeFixedEventUseCases, onDismiss, onSaved, onDeleted = onBack)
+        }
         state.details?.editableTask?.let { TaskRecordEditor(it, sources, onDismiss, onSaved, taskUseCases = activeTaskUseCases) }
     }
 }
