@@ -16,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filterIsInstance
@@ -198,6 +199,41 @@ class DesktopSpaceTest {
             }
         } finally {
             db.close()
+        }
+    }
+
+    @Test fun shutdownDuringDrainDiscardsQueuedLoginAndWaitsForTheWriter() = runBlocking {
+        withTimeout(30_000) {
+            val a = switch(ACCOUNT_A)
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val writer = a.scope.launch(Dispatchers.Default) {
+                a.sources.writeTransaction {
+                    entered.complete(Unit)
+                    release.await()
+                    a.sources.workspaces.createWorkspace(PROJECT, "关闭时保存")
+                }
+            }
+            try {
+                entered.await()
+                events.send(ACCOUNT_B)
+                host.state.first { it == DesktopSpaceState.Switching }
+                val close = async { host.shutdown() }
+                host.state.first { it == DesktopSpaceState.Closed }
+                assertFalse(close.isCompleted)
+                release.complete(Unit)
+                close.await()
+            } finally {
+                release.complete(Unit)
+            }
+            writer.join()
+            assertFalse(root.resolve("accounts/$ACCOUNT_B/kaixu.db").exists())
+            val db = openDesktopDatabase(root.resolve("accounts/$ACCOUNT_A/kaixu.db"))
+            try {
+                assertEquals("关闭时保存", db.workspaceDao().list(null).single().name)
+            } finally {
+                db.close()
+            }
         }
     }
 
