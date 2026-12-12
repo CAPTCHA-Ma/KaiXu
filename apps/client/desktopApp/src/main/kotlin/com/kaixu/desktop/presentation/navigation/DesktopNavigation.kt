@@ -9,6 +9,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -62,7 +64,7 @@ fun DesktopNavigation(
     val openRecord: (LocalRecordTarget) -> Unit = { target ->
         navigator.open(when (target.kind) {
             RecordKind.TASK -> DesktopDestination.TaskRecord(target.id)
-            RecordKind.EVENT -> DesktopDestination.EventRecord(target.id)
+            RecordKind.EVENT -> DesktopDestination.EventRecord(target.id, target.originalDate)
             RecordKind.SESSION -> DesktopDestination.SessionRecord(target.id)
         })
     }
@@ -122,16 +124,16 @@ fun DesktopNavigation(
                     val overviewViewModel = if (sources != null) {
                         viewModel<WorkspaceOverviewViewModel>(viewModelStoreOwner = entry) {
                             WorkspaceOverviewViewModel(
-                                WorkspaceOverviewUseCase(sources.tasks, sources.fixedEvents, sources.workSessions),
+                                WorkspaceOverviewUseCase(sources.tasks, sources.fixedEvents, sources.workSessions, sources.workspaces),
                                 LOCAL_ACTOR_ID, ::currentWorkspaceWindow,
                             )
                         }
                     } else null
                     WorkspaceRoute(
                         workspaceViewModel,
-                        overviewContent = overviewViewModel?.let { overview ->
-                            { space -> WorkspaceOverviewRoute(space, overview, openRecord) }
-                        },
+                        overviewContent = if (overviewViewModel != null) {
+                            { space -> WorkspaceOverviewRoute(space, overviewViewModel, workspaces, graph.fixedEventUseCases, openRecord) }
+                        } else null,
                         resourcesContent = sources?.let { localSources ->
                             { space, summary, openAll ->
                                 WorkspaceResourcesSection(
@@ -161,9 +163,16 @@ fun DesktopNavigation(
                     val id = requireNotNull(entry.arguments).read { getString("id") }
                     ResourceRecordRoute(id, sources, onBack = navigator::back)
                 }
-                composable(DesktopDestination.RECORD) { entry ->
+                composable(
+                    DesktopDestination.RECORD,
+                    arguments = listOf(navArgument("originalDate") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }),
+                ) { entry ->
                     val target = requireNotNull(entry.arguments).read {
-                        LocalRecordTarget(RecordKind.valueOf(getString("kind")), getString("id"))
+                        LocalRecordTarget(RecordKind.valueOf(getString("kind")), getString("id"), getStringOrNull("originalDate"))
                     }
                     LocalRecordRoute(
                         target = target,

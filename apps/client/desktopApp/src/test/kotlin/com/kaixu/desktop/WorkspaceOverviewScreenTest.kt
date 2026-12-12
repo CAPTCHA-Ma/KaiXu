@@ -10,6 +10,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.room.execSQL
+import androidx.room.useWriterConnection
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -18,11 +20,14 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.kaixu.app.di.AppGraph
+import com.kaixu.core.platform.LocalZone
+import com.kaixu.domain.model.scheduling.FixedEventTarget
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.datasource.local.entity.newLocalId
 import com.kaixu.desktop.app.DesktopApp
+import com.kaixu.desktop.presentation.ui.scheduling.formatEventEditTime
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.WorkSession
@@ -43,22 +48,26 @@ import java.time.ZoneId
 
 class WorkspaceOverviewScreenTest {
     @get:Rule val compose = createComposeRule()
-    private val owner = OverviewTestOwner()
+    private var owner = OverviewTestOwner()
     private val visible = mutableStateOf(true)
     private val directory = Files.createTempDirectory("kaixu-overview-ui").toFile()
-    private val database = openDesktopDatabase(directory.resolve("test.db"))
-    private val sources = LocalDataSources(database)
+    private var database = openDesktopDatabase(directory.resolve("test.db"))
+    private var sources = LocalDataSources(database)
 
     @After
     fun close() {
+        stopApp()
+        database.close()
+        directory.deleteRecursively()
+    }
+
+    private fun stopApp() {
         compose.runOnUiThread {
             visible.value = false
             owner.lifecycle.currentState = Lifecycle.State.DESTROYED
             owner.viewModelStore.clear()
         }
         compose.waitForIdle()
-        database.close()
-        directory.deleteRecursively()
     }
 
     private fun click(text: String) {
@@ -112,6 +121,250 @@ class WorkspaceOverviewScreenTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun weeklyOccurrencesMoveAndCancelOnTheSelectedDateAndSurviveReopeningRoom() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val today = LocalDate.now(zone)
+        val first = today.minusWeeks(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val expected = today.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val (course, project, series) = runBlocking {
+            val course = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "示例课程")
+            val project = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "示例项目")
+            val weekly = FixedEvent(
+                newLocalId(), "每周研讨", first, first + 3_600_000L, workspaceId = course.id,
+                repeatWeekdays = setOf(today.dayOfWeek.value), repeatUntil = today.plusWeeks(1).toString(),
+            )
+            val moved = sources.fixedEvents.createEvent(weekly)
+            val cancelled = sources.fixedEvents.createEvent(weekly.copy(
+                id = newLocalId(), title = "每周讨论", startsAt = first + 7_200_000L, endsAt = first + 10_800_000L,
+            ))
+            Triple(course, project, moved to cancelled)
+        }
+        val movedTag = "overview-event-${series.first.id}@$today"
+        val cancelledTag = "overview-event-${series.second.id}@$today"
+        fun openWorkspace(id: String) {
+            awaitTag("workspace-card-$id")
+            clickTag("workspace-card-$id")
+            awaitEnabled("刷新概览")
+        }
+
+        startApp()
+        clickTag("nav-workspaces")
+        openWorkspace(course.id)
+        awaitTag(movedTag)
+        compose.onNodeWithTag(movedTag).performScrollTo()
+        screenshot("recurring-week")
+        clickTag(movedTag)
+        awaitTag("event-editor-start")
+        compose.onNodeWithTag("event-editor-start").assertTextContains(formatEventEditTime(expected))
+        compose.onNodeWithTag("event-editor-scope-this").assertIsSelected()
+        compose.onNodeWithTag("event-editor-title").performTextReplacement("本次联合研讨")
+        clickTag("event-editor-workspace")
+        click("示例项目（项目）")
+        clickTag("event-editor-save")
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(movedTag).fetchSemanticsNodes().isEmpty() }
+        awaitTag(cancelledTag)
+        clickTag(cancelledTag, scroll = true)
+        awaitTag("event-editor-delete")
+        clickTag("event-editor-delete")
+        click("确认删除")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("暂无相关日程").fetchSemanticsNodes().isNotEmpty() }
+
+        stopApp()
+        database.close()
+        database = openDesktopDatabase(directory.resolve("test.db"))
+        sources = LocalDataSources(database)
+        owner = OverviewTestOwner()
+        compose.runOnUiThread { visible.value = true }
+        awaitTag("nav-workspaces")
+        clickTag("nav-workspaces")
+        openWorkspace(course.id)
+        compose.onNodeWithText("暂无相关日程").assertExists()
+        click("← 返回工作区")
+        openWorkspace(project.id)
+        awaitTag(movedTag)
+        compose.onNodeWithTag(movedTag).assertTextContains("本次联合研讨", substring = true).performScrollTo()
+        screenshot("recurring-moved-after-reopen")
+
+        val following = today.plusWeeks(1).toString()
+        runBlocking {
+            val events = AppGraph(sources).fixedEventUseCases
+            for (original in listOf(series.first, series.second)) {
+                val next = requireNotNull(events.getDetail(FixedEventTarget.Occurrence(original.id, following),
+                    LocalZone.of("Asia/Shanghai")))
+                assertEquals(original.title, next.record.title)
+                assertEquals(course.id, next.record.workspaceId)
+            }
+        }
+    }
+
+    @Test
+    fun emptyOverviewRetriesAFailedRoomReadAndDisplaysThePersistedEvent() {
+        val workspace = runBlocking { sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "读取复验") }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${workspace.id}")
+        clickTag("workspace-card-${workspace.id}")
+        awaitEnabled("刷新概览")
+        compose.onNodeWithText("暂无相关日程").assertExists()
+
+        // 仅在本测试的临时 Room 文件中使事件表暂时不可读。
+        runBlocking { database.useWriterConnection { it.execSQL("ALTER TABLE fixed_events RENAME TO unavailable_events") } }
+        try {
+            click("刷新概览")
+            awaitEnabled("重试概览")
+            compose.onNodeWithText("读取概览失败，请重试。").assertExists()
+        } finally {
+            runBlocking { database.useWriterConnection { it.execSQL("ALTER TABLE unavailable_events RENAME TO fixed_events") } }
+        }
+        val now = System.currentTimeMillis()
+        val event = runBlocking { sources.fixedEvents.createEvent(
+            FixedEvent(newLocalId(), "重读后的安排", now, now + 3_600_000L, workspaceId = workspace.id),
+        ) }
+        click("重试概览")
+        awaitTag("overview-event-${event.id}")
+        compose.onNodeWithTag("overview-event-${event.id}").assertTextContains(event.title, substring = true)
+        compose.onNodeWithText("重试概览").assertDoesNotExist()
+    }
+
+    @Test
+    fun archivedWorkspaceRecurringOccurrenceCanBeViewedButNotEdited() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val today = LocalDate.now(zone)
+        val first = today.minusWeeks(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val (course, event) = runBlocking {
+            val workspace = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "已归档的重复课程")
+            val series = sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "归档的每周课程", first, first + 3_600_000L,
+                workspaceId = workspace.id, repeatWeekdays = setOf(today.dayOfWeek.value),
+                repeatUntil = today.plusWeeks(1).toString(),
+            ))
+            sources.workspaces.archiveWorkspace(workspace.id)
+            workspace to series
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitEnabled("新建工作区")
+        awaitEnabled("已归档 (1)")
+        click("已归档 (1)")
+        awaitTag("workspace-card-${course.id}")
+        clickTag("workspace-card-${course.id}")
+        val occurrenceTag = "overview-event-${event.id}@$today"
+        awaitTag(occurrenceTag)
+        compose.onNodeWithTag(occurrenceTag).assertTextContains("归档的每周课程", substring = true)
+        clickTag(occurrenceTag, scroll = true)
+        awaitTag("overview-occurrence-read-only")
+        compose.onNodeWithTag("overview-occurrence-read-only").assertTextContains("该课次只读。", substring = true)
+        compose.onNodeWithTag("edit-record").assertDoesNotExist()
+        compose.onNodeWithTag("event-editor-dialog").assertDoesNotExist()
+        assertEquals(event, runBlocking { sources.fixedEvents.findEventById(event.id) })
+    }
+
+    @Test
+    fun sharedRecurringOccurrenceInOwnedWorkspaceIsVisibleAndReadOnly() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val today = LocalDate.now(zone)
+        val first = today.minusWeeks(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val (course, series) = runBlocking {
+            val workspace = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "共享课程工作区")
+            val event = sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "共享每周课", first, first + 3_600_000L,
+                workspaceId = workspace.id, createdBy = "other-user",
+                repeatWeekdays = setOf(today.dayOfWeek.value), repeatUntil = today.plusWeeks(1).toString(),
+            ))
+            workspace to event
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitEnabled("新建工作区")
+        clickTag("workspace-card-${course.id}")
+        val occurrenceTag = "overview-event-${series.id}@$today"
+        awaitTag(occurrenceTag)
+        compose.onNodeWithTag(occurrenceTag).assertTextContains("共享每周课", substring = true)
+        clickTag(occurrenceTag, scroll = true)
+        awaitTag("overview-occurrence-read-only")
+        compose.onNodeWithTag("overview-occurrence-read-only").assertTextContains("该课次只读。", substring = true)
+        compose.onNodeWithTag("event-editor-dialog").assertDoesNotExist()
+        assertEquals(series, runBlocking { sources.fixedEvents.findEventById(series.id) })
+    }
+
+    @Test
+    fun occurrenceMovedFromActiveSeriesToArchivedWorkspaceIsReadOnly() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val today = LocalDate.now(zone)
+        val first = today.minusWeeks(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val movedStart = today.atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
+        val (archived, series, moved) = runBlocking {
+            val activeWorkspace = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "进行中的原课程")
+            val targetWorkspace = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "已归档的目标课程")
+            val original = sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "原系列课程", first, first + 3_600_000L,
+                workspaceId = activeWorkspace.id, repeatWeekdays = setOf(today.dayOfWeek.value),
+                repeatUntil = today.plusWeeks(1).toString(),
+            ))
+            val exception = sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "移动后的课次", movedStart, movedStart + 3_600_000L,
+                workspaceId = targetWorkspace.id, seriesId = original.id,
+                originalDate = today.toString(), isOverride = true,
+            ))
+            sources.workspaces.archiveWorkspace(targetWorkspace.id)
+            Triple(targetWorkspace, original, exception)
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitEnabled("已归档 (1)")
+        click("已归档 (1)")
+        awaitTag("workspace-card-${archived.id}")
+        clickTag("workspace-card-${archived.id}")
+        val occurrenceTag = "overview-event-${series.id}@$today"
+        awaitTag(occurrenceTag)
+        compose.onNodeWithTag(occurrenceTag).assertTextContains("移动后的课次", substring = true)
+        clickTag(occurrenceTag, scroll = true)
+        awaitTag("overview-occurrence-read-only")
+        compose.onNodeWithTag("overview-occurrence-read-only").assertTextContains("该课次只读。", substring = true)
+        compose.onNodeWithTag("event-editor-dialog").assertDoesNotExist()
+        assertEquals(series, runBlocking { sources.fixedEvents.findEventById(series.id) })
+        assertEquals(moved, runBlocking { sources.fixedEvents.findEventById(moved.id) })
+    }
+
+    @Test
+    fun editingAnExistingOccurrencePreservesItsOwnReminder() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val today = LocalDate.now(zone)
+        val first = today.minusWeeks(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val changedStart = today.atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
+        val (course, series, exception) = runBlocking {
+            val workspace = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "例外课程")
+            val original = sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "系列课程", first, first + 3_600_000L, workspaceId = workspace.id,
+                reminderOffsetMinutes = 5, repeatWeekdays = setOf(today.dayOfWeek.value), repeatUntil = today.plusWeeks(1).toString(),
+            ))
+            val occurrence = sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "本次课程", changedStart, changedStart + 3_600_000L,
+                workspaceId = workspace.id, reminderOffsetMinutes = 30, seriesId = original.id,
+                originalDate = today.toString(), isOverride = true,
+            ))
+            Triple(workspace, original, occurrence)
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitEnabled("新建工作区")
+        clickTag("workspace-card-${course.id}")
+        val tag = "overview-event-${series.id}@$today"
+        awaitTag(tag)
+        clickTag(tag, scroll = true)
+        awaitTag("event-editor-title")
+        compose.onNodeWithTag("event-editor-title").assertTextContains("本次课程")
+        compose.onNodeWithTag("event-editor-reminder").assertTextEquals("站内提醒：提前 30 分钟")
+        compose.onNodeWithTag("event-editor-title").performTextReplacement("已修改本次")
+        clickTag("event-editor-save")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.fixedEvents.findEventById(exception.id)?.title == "已修改本次" }
+        }
+        assertEquals(30, runBlocking { sources.fixedEvents.findEventById(exception.id)?.reminderOffsetMinutes })
+        assertEquals(5, runBlocking { sources.fixedEvents.findEventById(series.id)?.reminderOffsetMinutes })
     }
 
     @Test

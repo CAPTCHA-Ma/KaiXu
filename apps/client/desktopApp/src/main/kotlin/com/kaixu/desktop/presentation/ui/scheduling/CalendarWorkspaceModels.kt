@@ -4,6 +4,7 @@ import com.kaixu.core.platform.CalendarDate
 import com.kaixu.domain.model.scheduling.CalendarBlockKind
 import com.kaixu.domain.model.scheduling.CalendarDaySlice
 import com.kaixu.domain.model.scheduling.CalendarDeadlineItem
+import com.kaixu.domain.model.scheduling.CalendarEventBlock
 import com.kaixu.domain.model.scheduling.CalendarViewMode
 import com.kaixu.domain.model.scheduling.CalendarWindowSnapshot
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
@@ -132,6 +133,7 @@ internal data class CalendarBlockCardModel(
     val workspaceName: String? = null,
     val workspaceArchived: Boolean = false,
     val isRecurring: Boolean = false,
+    val occurrence: CalendarEventBlock? = null,
     val taskId: String? = null,
     val isOngoing: Boolean = false,
     val isCompleted: Boolean = false,
@@ -186,6 +188,7 @@ internal data class CalendarSlotSelection(
 internal data class CalendarEditorDraft(
     val isCreating: Boolean = true,
     val editingRecordId: String? = null,
+    val occurrence: CalendarEventBlock? = null,
     val editingRecordType: String? = null, // "TASK" | "EVENT" | "SESSION"
     val kind: CalendarEditorKind = CalendarEditorKind.TASK,
     val title: String = "",
@@ -253,6 +256,7 @@ internal fun CalendarDaySlice.toUiModel(nowMillis: Long): CalendarBlockCardModel
         workspaceName = block.workspaceName,
         workspaceArchived = block.workspaceArchived,
         isRecurring = block.isRecurring,
+        occurrence = block.takeIf { it.seriesId != null && it.originalDate != null },
         taskId = block.taskId,
         isOngoing = ongoing,
         isCompleted = completed,
