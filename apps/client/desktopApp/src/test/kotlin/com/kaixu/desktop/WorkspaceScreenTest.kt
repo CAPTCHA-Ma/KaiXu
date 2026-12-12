@@ -98,6 +98,7 @@ class WorkspaceScreenTest {
     }
 
     @Test fun courseAndProjectManagementUseSamePersistentRecords() {
+        assertTrue(runBlocking { sources.workspaces.listWorkspaces().isEmpty() })
         start()
         click("新建工作区")
         compose.onNodeWithTag("workspace-name").performTextInput("数据库")
