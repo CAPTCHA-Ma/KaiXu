@@ -12,34 +12,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.kaixu.desktop.presentation.ui.workspaces.localMoment
-
-internal data class ReadOnlyOccurrenceDetails(
-    val title: String,
-    val description: String?,
-    val startsAt: Long,
-    val endsAt: Long,
-    val workspaceName: String,
-    val weekdays: Set<Int>?,
-    val repeatUntil: String?,
-    val reminderOffsetMinutes: Int?,
-)
+import com.kaixu.domain.model.scheduling.FixedEventDetail
 
 @Composable
-internal fun ReadOnlyOccurrenceDialog(details: ReadOnlyOccurrenceDetails, tag: String, onDismiss: () -> Unit) {
+internal fun ReadOnlyOccurrenceDialog(detail: FixedEventDetail, onDismiss: () -> Unit) {
+    val draft = detail.initialDraft
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(details.title) },
+        title = { Text(draft.title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${localMoment(details.startsAt)} — ${localMoment(details.endsAt)}")
-                details.description?.takeIf { it.isNotBlank() }?.let { Text("说明：$it") }
-                Text("所属工作区：${details.workspaceName}")
-                details.weekdays?.let { days ->
+                Text("${localMoment(draft.startsAt)} — ${localMoment(draft.endsAt)}")
+                draft.description?.takeIf { it.isNotBlank() }?.let { Text("说明：$it") }
+                Text("所属工作区：${detail.workspace?.name ?: "独立事件"}")
+                draft.repeatWeekdays?.let { days ->
                     Text("重复：" + days.sorted().joinToString("、") { "周" + "一二三四五六日"[it - 1] } +
-                        (details.repeatUntil?.let { "，至 $it" } ?: ""))
+                        (draft.repeatUntil?.let { "，至 $it" } ?: ""))
                 }
-                details.reminderOffsetMinutes?.let { Text("站内提醒：提前 $it 分钟") }
-                Text("该课次只读。", modifier = Modifier.testTag(tag))
+                draft.reminderOffsetMinutes?.let { Text("站内提醒：提前 $it 分钟") }
+                Text("该课次只读。", modifier = Modifier.testTag("overview-occurrence-read-only"))
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },

@@ -9,12 +9,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kaixu.domain.model.tasks.TaskStatus
-import com.kaixu.data.datasource.local.LocalDataSources
-import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
-import com.kaixu.desktop.presentation.ui.scheduling.EventEditorTarget
+import com.kaixu.core.platform.LocalZone
+import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.desktop.presentation.ui.scheduling.FixedEventEditorDialog
-import com.kaixu.desktop.presentation.ui.scheduling.ReadOnlyOccurrenceDetails
 import com.kaixu.desktop.presentation.ui.scheduling.ReadOnlyOccurrenceDialog
+import com.kaixu.domain.model.scheduling.FixedEventDetail
+import com.kaixu.domain.model.scheduling.FixedEventTarget
+import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.usecase.workspaces.WorkspaceDeadlineFilter
@@ -45,15 +46,15 @@ internal fun localMoment(millis: Long): String =
 fun WorkspaceOverviewRoute(
     workspace: Workspace,
     viewModel: WorkspaceOverviewViewModel,
-    sources: LocalDataSources,
+    workspaces: WorkspaceDataSource,
+    fixedEventUseCases: FixedEventUseCases,
     onOpenRecord: (LocalRecordTarget) -> Unit,
 ) {
     val workspaceId = workspace.id
     val archived = workspace.status == WorkspaceStatus.ARCHIVED
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    var eventTarget by remember(workspaceId) { mutableStateOf<EventEditorTarget?>(null) }
-    var readOnlyOccurrence by remember(workspaceId) { mutableStateOf<ReadOnlyOccurrenceDetails?>(null) }
+    var selectedOccurrence by remember(workspaceId) { mutableStateOf<FixedEventDetail?>(null) }
     var eventError by remember(workspaceId) { mutableStateOf<String?>(null) }
     var openingEvent by remember(workspaceId) { mutableStateOf(false) }
     LaunchedEffect(workspaceId) { viewModel.refresh(workspaceId) }
@@ -145,8 +146,11 @@ fun WorkspaceOverviewRoute(
                     if (data.recurringOccurrences.isNotEmpty()) Text("重复事件显示近七天课次", style = MaterialTheme.typography.bodySmall)
                     eventError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (data.fixedEvents.isEmpty() && data.workSessions.isEmpty()) Text("暂无相关日程")
+                    val occurrences = remember(data.recurringOccurrences) {
+                        data.recurringOccurrences.associateBy { it.eventId to it.startsAt }
+                    }
                     data.fixedEvents.forEach { event ->
-                        val occurrence = data.recurringOccurrences.firstOrNull { it.eventId == event.id && it.startsAt == event.startsAt }
+                        val occurrence = occurrences[event.id to event.startsAt]
                         OutlinedButton(
                             onClick = {
                                 if (occurrence == null) {
@@ -156,29 +160,14 @@ fun WorkspaceOverviewRoute(
                                     eventError = null
                                     scope.launch {
                                         try {
-                                            val row = sources.fixedEvents.findEventById(requireNotNull(occurrence.seriesId))
-                                            if (row == null) eventError = "事件已不可用，请刷新概览。"
-                                            else {
-                                                val currentWorkspace = sources.workspaces.findWorkspaceById(workspaceId)
-                                                val seriesWorkspace = row.workspaceId?.let { sources.workspaces.findWorkspaceById(it) }
-                                                val canEdit = row.createdBy == LOCAL_ACTOR_ID &&
-                                                    currentWorkspace?.ownerUserId == LOCAL_ACTOR_ID &&
-                                                    currentWorkspace.status == WorkspaceStatus.ACTIVE &&
-                                                    (row.workspaceId == null || (seriesWorkspace?.ownerUserId == LOCAL_ACTOR_ID &&
-                                                        seriesWorkspace.status == WorkspaceStatus.ACTIVE))
-                                                if (!canEdit) readOnlyOccurrence = ReadOnlyOccurrenceDetails(
-                                                    title = occurrence.title, description = occurrence.description,
-                                                    startsAt = occurrence.startsAt, endsAt = occurrence.endsAt,
-                                                    workspaceName = currentWorkspace?.name ?: "关联工作区暂不可用",
-                                                    weekdays = row.repeatWeekdays, repeatUntil = row.repeatUntil,
-                                                    reminderOffsetMinutes = occurrence.reminderOffsetMinutes,
-                                                )
-                                                else eventTarget = EventEditorTarget(
-                                                    row.copy(title = occurrence.title, description = occurrence.description,
-                                                        workspaceId = occurrence.workspaceId,
-                                                        reminderOffsetMinutes = occurrence.reminderOffsetMinutes),
-                                                    occurrence.startsAt, occurrence.endsAt, occurrence.originalDate,
-                                                )
+                                            val target = FixedEventTarget.Occurrence(
+                                                requireNotNull(occurrence.seriesId), requireNotNull(occurrence.originalDate),
+                                            )
+                                            val detail = fixedEventUseCases.getDetail(target, LocalZone.of("Asia/Shanghai"))
+                                            if (detail == null || detail.record.workspaceId != workspaceId) {
+                                                eventError = "课次已变更，请刷新概览。"
+                                            } else {
+                                                selectedOccurrence = detail
                                             }
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled
@@ -203,15 +192,15 @@ fun WorkspaceOverviewRoute(
             }
         }
     }
-    readOnlyOccurrence?.let { details ->
-        ReadOnlyOccurrenceDialog(details, "overview-occurrence-read-only") { readOnlyOccurrence = null }
-    }
-    eventTarget?.let { target ->
-        FixedEventEditorDialog(
-            sources = sources, target = target,
-            onDismiss = { eventTarget = null },
-            onSaved = { eventTarget = null; viewModel.refresh(workspaceId) },
-            onDeleted = { eventTarget = null; viewModel.refresh(workspaceId) },
-        )
+    selectedOccurrence?.let { detail ->
+        val dismiss = { selectedOccurrence = null }
+        if (detail.canEdit) {
+            FixedEventEditorDialog(detail, workspaces, fixedEventUseCases, onDismiss = dismiss, onSaved = {
+                selectedOccurrence = null
+                viewModel.refresh(workspaceId)
+            })
+        } else {
+            ReadOnlyOccurrenceDialog(detail, onDismiss = dismiss)
+        }
     }
 }

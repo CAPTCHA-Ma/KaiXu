@@ -46,11 +46,11 @@ fun DesktopTitleBar(
             },
     ) {
         // 两边留相等空间，让标题相对整个窗口居中，并避让原生窗口按钮。
-        val safeMargin = maxOf(host.leftInset + 8.dp + Colors.ButtonHeight * 3 + 12.dp, host.rightInset + 8.dp)
+        val safeMargin = maxOf(host.leftInset + Colors.TitleButtonStartInset + Colors.ButtonHeight * 3 + 12.dp, host.rightInset + 8.dp)
         val captionWidth = (maxWidth - safeMargin * 2).coerceIn(0.dp, 220.dp)
         DesktopTitleCaption(currentDestination.title, previewDestination?.title, Modifier.width(captionWidth).align(Alignment.Center))
         Row(
-            Modifier.align(Alignment.CenterStart).padding(start = host.leftInset + 8.dp)
+            Modifier.align(Alignment.CenterStart).padding(start = host.leftInset + Colors.TitleButtonStartInset)
                 .onGloballyPositioned { host.updateButtonsBounds(it.boundsInRoot()) },
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {

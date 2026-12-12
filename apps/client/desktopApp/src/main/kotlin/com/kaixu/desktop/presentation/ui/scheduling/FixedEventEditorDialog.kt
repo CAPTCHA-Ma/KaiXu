@@ -8,19 +8,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.kaixu.data.datasource.local.LocalDataSources
+import com.kaixu.core.platform.LocalZone
+import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.domain.model.scheduling.EditScope
-import com.kaixu.domain.model.scheduling.FixedEvent
+import com.kaixu.domain.model.scheduling.FixedEventDetail
 import com.kaixu.domain.model.scheduling.FixedEventDraft
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
-import com.kaixu.domain.repository.SchedulingTransaction
 import com.kaixu.domain.usecase.scheduling.FixedEventConfirmation
 import com.kaixu.domain.usecase.scheduling.FixedEventSaveResult
-import com.kaixu.domain.usecase.scheduling.FixedEventSchedule
+import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
 import com.kaixu.domain.usecase.scheduling.ScheduleConflictKind
-import com.kaixu.domain.validation.scheduling.ShanghaiTime
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDateTime
@@ -32,14 +31,6 @@ import kotlinx.coroutines.launch
 
 private val EventTimeZone = ZoneId.of("Asia/Shanghai")
 private val EventTimeFormat = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm").withResolverStyle(ResolverStyle.STRICT)
-
-/** 编辑对象：底层记录 + 被点击课次的实际起止；originalDate 非空表示重复序列中的某次。 */
-internal data class EventEditorTarget(
-    val event: FixedEvent,
-    val occurrenceStart: Long,
-    val occurrenceEnd: Long,
-    val originalDate: String? = null,
-)
 
 internal fun formatEventEditTime(millis: Long): String =
     EventTimeFormat.format(Instant.ofEpochMilli(millis).atZone(EventTimeZone))
@@ -62,50 +53,30 @@ internal fun parseEventEditTime(text: String, originalMillis: Long): Long {
     }
 }
 
-internal fun defaultEventStart(): Long {
-    val now = Instant.now().atZone(EventTimeZone)
-    val rounded = now.plusHours(1).withMinute(0).withSecond(0).withNano(0)
-    return rounded.toInstant().toEpochMilli()
-}
-
 private val weekdayLabels = listOf(1 to "一", 2 to "二", 3 to "三", 4 to "四", 5 to "五", 6 to "六", 7 to "日")
 private val reminderOptions = listOf<Int?>(null, 5, 15, 30, 60)
 
-/** 新建/编辑/删除固定事件的对话框；创建与编辑共用同一套校验与冲突确认。 */
+/** 工作区与分屏日历共用所选课次的领域快照；写入时再核实权限、范围及冲突。 */
 @Composable
 internal fun FixedEventEditorDialog(
-    sources: LocalDataSources,
-    target: EventEditorTarget?,
+    detail: FixedEventDetail,
+    workspaceSource: WorkspaceDataSource,
+    useCases: FixedEventUseCases,
     onDismiss: () -> Unit,
     onSaved: () -> Unit,
     onDeleted: () -> Unit = onSaved,
 ) {
-    val schedule = remember(sources) {
-        FixedEventSchedule(
-            sources.fixedEvents, sources.workSessions, sources.workspaces, LOCAL_ACTOR_ID,
-            object : SchedulingTransaction {
-                override suspend fun <T> run(block: suspend () -> T): T = sources.writeTransaction(block)
-            },
-        )
-    }
-    val defaultStart = remember { defaultEventStart() }
-    val baseStart = target?.occurrenceStart ?: defaultStart
-    val baseEnd = target?.occurrenceEnd ?: (defaultStart + 60 * 60 * 1000)
-
-    var title by remember { mutableStateOf(target?.event?.title.orEmpty()) }
-    var description by remember { mutableStateOf(target?.event?.description.orEmpty()) }
+    val initial = detail.initialDraft
+    val baseStart = initial.startsAt
+    val baseEnd = initial.endsAt
+    var title by remember { mutableStateOf(initial.title) }
+    var description by remember { mutableStateOf(initial.description.orEmpty()) }
     var start by remember { mutableStateOf(formatEventEditTime(baseStart)) }
     var end by remember { mutableStateOf(formatEventEditTime(baseEnd)) }
-    var workspaceId by remember { mutableStateOf(target?.event?.workspaceId) }
-    var repeatEnabled by remember { mutableStateOf(target?.event?.repeatWeekdays != null) }
-    var weekdays by remember { mutableStateOf(target?.event?.repeatWeekdays ?: setOf(1)) }
-    var repeatUntil by remember {
-        mutableStateOf(
-            target?.event?.repeatUntil
-                ?: ShanghaiTime.plusDays(ShanghaiTime.localDateOf(baseStart), 28),
-        )
-    }
-    var reminder by remember { mutableStateOf(target?.event?.reminderOffsetMinutes) }
+    var workspaceId by remember { mutableStateOf(initial.workspaceId) }
+    var weekdays by remember { mutableStateOf(initial.repeatWeekdays.orEmpty()) }
+    var repeatUntil by remember { mutableStateOf(initial.repeatUntil.orEmpty()) }
+    var reminder by remember { mutableStateOf(initial.reminderOffsetMinutes) }
     var scope by remember { mutableStateOf(EditScope.THIS_OCCURRENCE) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
@@ -114,11 +85,14 @@ internal fun FixedEventEditorDialog(
     var confirmation by remember { mutableStateOf<FixedEventConfirmation?>(null) }
     val scopeOwner = rememberCoroutineScope()
 
-    val workspaces by produceState<List<Workspace>>(emptyList(), sources) {
+    var workspaceLoad by remember { mutableIntStateOf(0) }
+    val workspaces by produceState<Result<List<Workspace>>?>(null, workspaceSource, workspaceLoad) {
         value = try {
-            sources.workspaces.listWorkspaces(WorkspaceStatus.ACTIVE)
-        } catch (_: Exception) {
-            emptyList()
+            Result.success(workspaceSource.listWorkspaces(WorkspaceStatus.ACTIVE).filter { it.ownerUserId == LOCAL_ACTOR_ID })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Result.failure(failure)
         }
     }
 
@@ -133,8 +107,8 @@ internal fun FixedEventEditorDialog(
             endsAt = endsAt,
             description = description,
             workspaceId = workspaceId,
-            repeatWeekdays = if (repeatEnabled) weekdays else null,
-            repeatUntil = if (repeatEnabled) repeatUntil.trim() else null,
+            repeatWeekdays = if (scope == EditScope.THIS_AND_FUTURE) weekdays else null,
+            repeatUntil = if (scope == EditScope.THIS_AND_FUTURE) repeatUntil.trim() else null,
             reminderOffsetMinutes = reminder,
         )
     }
@@ -152,11 +126,7 @@ internal fun FixedEventEditorDialog(
         error = null
         scopeOwner.launch {
             try {
-                val result = if (target == null) {
-                    schedule.create(draft, confirmed)
-                } else {
-                    schedule.update(target.event, draft, target.originalDate, scope, confirmed)
-                }
+                val result = useCases.update(detail.target, draft, scope, confirmed, LocalZone.of("Asia/Shanghai"))
                 when (result) {
                     is FixedEventSaveResult.Saved -> onSaved()
                     is FixedEventSaveResult.NeedsConfirmation -> confirmation = result.confirmation
@@ -173,13 +143,13 @@ internal fun FixedEventEditorDialog(
     }
 
     fun confirmDelete() {
-        if (target == null || deleting) return
+        if (saving || deleting) return
         deleting = true
         error = null
         scopeOwner.launch {
             try {
-                schedule.delete(target.event, target.originalDate, scope)
-                onDeleted()
+                if (useCases.delete(detail.target, scope, LocalZone.of("Asia/Shanghai"))) onDeleted()
+                else error = "课次已不可用，请返回列表刷新。"
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -193,7 +163,7 @@ internal fun FixedEventEditorDialog(
 
     AlertDialog(
         onDismissRequest = { if (!saving && !deleting) onDismiss() },
-        title = { Text(if (target == null) "新建固定事件" else "编辑固定事件") },
+        title = { Text("编辑重复课次") },
         modifier = Modifier.widthIn(min = 520.dp, max = 640.dp).testTag("event-editor-dialog"),
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -220,23 +190,16 @@ internal fun FixedEventEditorDialog(
                     label = { Text("结束时间") }, placeholder = { Text("yyyy-MM-dd HH:mm") },
                     enabled = !saving, singleLine = true,
                 )
-                WorkspacePicker(workspaces, workspaceId) { workspaceId = it; error = null; confirmation = null }
+                workspaces?.getOrNull()?.let { choices ->
+                    WorkspacePicker(choices, workspaceId) { workspaceId = it; error = null; confirmation = null }
+                }
+                if (workspaces?.isFailure == true) {
+                    Text("读取工作区失败。")
+                    TextButton(onClick = { workspaceLoad++ }) { Text("重试读取工作区") }
+                }
                 ReminderPicker(reminder) { reminder = it; error = null; confirmation = null }
 
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = repeatEnabled,
-                        onCheckedChange = {
-                            repeatEnabled = it
-                            error = null
-                            confirmation = null
-                        },
-                        enabled = !saving,
-                        modifier = Modifier.testTag("event-editor-repeat"),
-                    )
-                    Text("每周重复")
-                }
-                if (repeatEnabled) {
+                if (scope == EditScope.THIS_AND_FUTURE) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for ((value, label) in weekdayLabels) {
                             FilterChip(
@@ -260,24 +223,22 @@ internal fun FixedEventEditorDialog(
                     )
                 }
 
-                if (target?.originalDate != null) {
-                    Text("修改范围", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = scope == EditScope.THIS_OCCURRENCE,
-                            onClick = { scope = EditScope.THIS_OCCURRENCE; error = null; confirmation = null },
-                            enabled = !saving,
-                            label = { Text("仅本次") },
-                            modifier = Modifier.testTag("event-editor-scope-this"),
-                        )
-                        FilterChip(
-                            selected = scope == EditScope.THIS_AND_FUTURE,
-                            onClick = { scope = EditScope.THIS_AND_FUTURE; error = null; confirmation = null },
-                            enabled = !saving,
-                            label = { Text("本次及后续") },
-                            modifier = Modifier.testTag("event-editor-scope-future"),
-                        )
-                    }
+                Text("修改范围", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = scope == EditScope.THIS_OCCURRENCE,
+                        onClick = { scope = EditScope.THIS_OCCURRENCE; error = null; confirmation = null },
+                        enabled = !saving,
+                        label = { Text("仅本次") },
+                        modifier = Modifier.testTag("event-editor-scope-this"),
+                    )
+                    FilterChip(
+                        selected = scope == EditScope.THIS_AND_FUTURE,
+                        onClick = { scope = EditScope.THIS_AND_FUTURE; error = null; confirmation = null },
+                        enabled = !saving,
+                        label = { Text("本次及后续") },
+                        modifier = Modifier.testTag("event-editor-scope-future"),
+                    )
                 }
                 error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("event-editor-error"))
@@ -291,13 +252,11 @@ internal fun FixedEventEditorDialog(
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (target != null) {
-                    TextButton(
-                        onClick = { showDeleteConfirm = true },
-                        enabled = !saving && !deleting,
-                        modifier = Modifier.testTag("event-editor-delete"),
-                    ) { Text("删除", color = MaterialTheme.colorScheme.error) }
-                }
+                TextButton(
+                    onClick = { showDeleteConfirm = true },
+                    enabled = !saving && !deleting,
+                    modifier = Modifier.testTag("event-editor-delete"),
+                ) { Text("删除", color = MaterialTheme.colorScheme.error) }
                 TextButton(onClick = onDismiss, enabled = !saving && !deleting) { Text("取消") }
             }
         },
@@ -326,7 +285,7 @@ internal fun FixedEventEditorDialog(
         )
     }
 
-    if (showDeleteConfirm && target != null) {
+    if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { if (!deleting) showDeleteConfirm = false },
             title = { Text("删除固定事件？") },
@@ -334,22 +293,20 @@ internal fun FixedEventEditorDialog(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("删除后不会出现在日程中。")
-                    if (target.originalDate != null) {
-                        Text("这是重复事件的一次课次，请选择删除范围。")
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = scope == EditScope.THIS_OCCURRENCE,
-                                onClick = { scope = EditScope.THIS_OCCURRENCE },
-                                enabled = !deleting,
-                                label = { Text("仅本次") },
-                            )
-                            FilterChip(
-                                selected = scope == EditScope.THIS_AND_FUTURE,
-                                onClick = { scope = EditScope.THIS_AND_FUTURE },
-                                enabled = !deleting,
-                                label = { Text("本次及后续") },
-                            )
-                        }
+                    Text("这是重复事件的一次课次，请选择删除范围。")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = scope == EditScope.THIS_OCCURRENCE,
+                            onClick = { scope = EditScope.THIS_OCCURRENCE },
+                            enabled = !deleting,
+                            label = { Text("仅本次") },
+                        )
+                        FilterChip(
+                            selected = scope == EditScope.THIS_AND_FUTURE,
+                            onClick = { scope = EditScope.THIS_AND_FUTURE },
+                            enabled = !deleting,
+                            label = { Text("本次及后续") },
+                        )
                     }
                 }
             },

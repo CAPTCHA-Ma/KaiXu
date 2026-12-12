@@ -1,0 +1,287 @@
+package com.kaixu.desktop.presentation.ui.scheduling
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.kaixu.domain.model.scheduling.CalendarWorkspaceFilter
+
+/**
+ * 桌面端统一日历工作台视图容器：
+ * - 左侧（主画布）：`CalendarPanelSurface` 圆角白板，承接顶栏固定三段日期头 + 日历时间网格 / 平铺流；
+ * - 右侧（工作抽屉）：与首页同款的弹簧物理伸缩，`日历` 态可随时展开/收起；`平铺` 态自动收起以保持主体纯净；
+ * - 窄窗适配：可用宽度 < 900 dp 时抽屉自动切换为右侧浮层（Overlay），不挤压周视图列宽。
+ */
+@Composable
+internal fun CalendarWorkspaceScreen(
+    scopeMode: CalendarScopeMode,
+    presentationMode: CalendarPresentationMode,
+    anchorDate: String,
+    today: String,
+    nowMillis: Long,
+    workspaceFilter: CalendarWorkspaceFilter,
+    workspaces: List<CalendarWorkspaceChipModel>,
+    snapshot: CalendarSnapshotUiModel?,
+    isLoading: Boolean,
+    errorMessage: String?,
+    drawerOpen: Boolean,
+    drawerMode: CalendarDrawerMode,
+    tasks: List<CalendarTaskCardModel>,
+    pendingTaskCount: Int,
+    taskBucket: CalendarTaskBucket,
+    taskFilterCriteria: CalendarTaskFilterCriteria,
+    searchKeyword: String,
+    selectedBlockKey: String?,
+    selectedSlot: CalendarSlotSelection?,
+    editorDraft: CalendarEditorDraft,
+    canOpenFullRecord: Boolean,
+    onScopeModeChange: (CalendarScopeMode) -> Unit,
+    onPresentationModeChange: (CalendarPresentationMode) -> Unit,
+    onStepWeek: (Int) -> Unit,
+    onJumpToToday: () -> Unit,
+    onSelectDate: (String) -> Unit,
+    onScrollFocusDate: (String) -> Unit = {},
+    dateFocusSeq: Int = 0,
+    onWorkspaceFilterChange: (CalendarWorkspaceFilter) -> Unit,
+    onCreateClick: () -> Unit,
+    onToggleDrawer: () -> Unit,
+    onRetryLoad: () -> Unit,
+    onClickBlock: (CalendarBlockCardModel) -> Unit,
+    onClickDeadline: (CalendarDeadlineChipModel) -> Unit,
+    onClickSlot: (String, Int) -> Unit,
+    onTaskBucketChange: (CalendarTaskBucket) -> Unit,
+    onTaskFilterCriteriaChange: (CalendarTaskFilterCriteria) -> Unit,
+    onSearchKeywordChange: (String) -> Unit,
+    onToggleTaskComplete: (String) -> Unit,
+    onOpenTaskEditor: (CalendarTaskCardModel) -> Unit,
+    onScheduleTask: (CalendarTaskCardModel) -> Unit,
+    onStartCreateTask: () -> Unit,
+    onEditorDraftChange: (CalendarEditorDraft) -> Unit,
+    onEditorBackToList: () -> Unit,
+    onEditorSave: () -> Unit,
+    onOpenFullRecord: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val effectiveDrawerOpen = drawerOpen &&
+        (presentationMode == CalendarPresentationMode.CALENDAR || drawerMode == CalendarDrawerMode.EDITOR)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(CalendarWorkspaceStyle.WindowBg)
+            .testTag("calendar-workspace-screen"),
+    ) {
+        val useOverlayDrawer = maxWidth < CalendarWorkspaceStyle.OverlayThreshold
+        val inlineDrawerProgress by animateFloatAsState(
+            targetValue = if (effectiveDrawerOpen && !useOverlayDrawer) 1f else 0f,
+            animationSpec = spring(dampingRatio = .82f, stiffness = 240f),
+            label = "calendar-inline-drawer-progress",
+        )
+        val overlayDrawerProgress by animateFloatAsState(
+            targetValue = if (effectiveDrawerOpen && useOverlayDrawer) 1f else 0f,
+            animationSpec = spring(dampingRatio = .84f, stiffness = 260f),
+            label = "calendar-overlay-drawer-progress",
+        )
+
+        val targetDrawerWidth = CalendarWorkspaceStyle.DrawerWidth.coerceAtMost(maxWidth * .42f)
+        val occupiedDrawerWidth = (targetDrawerWidth + CalendarWorkspaceStyle.PanelGap) * inlineDrawerProgress
+        val mainPanelWidth = (maxWidth - occupiedDrawerWidth).coerceAtLeast(0.dp)
+        val renderedDrawerWidth = (targetDrawerWidth * inlineDrawerProgress).coerceAtLeast(0.dp)
+
+        CalendarPanelSurface(
+            modifier = Modifier
+                .width(mainPanelWidth)
+                .fillMaxHeight()
+                .align(Alignment.CenterStart)
+                .testTag("calendar-main-panel"),
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                CalendarHeaderBar(
+                    scopeMode = scopeMode,
+                    presentationMode = presentationMode,
+                    anchorDate = anchorDate,
+                    today = today,
+                    workspaceFilter = workspaceFilter,
+                    workspaces = workspaces,
+                    drawerOpen = drawerOpen,
+                    pendingTaskCount = pendingTaskCount,
+                    onScopeModeChange = onScopeModeChange,
+                    onPresentationModeChange = onPresentationModeChange,
+                    onJumpToToday = onJumpToToday,
+                    onWorkspaceFilterChange = onWorkspaceFilterChange,
+                    onCreateClick = onCreateClick,
+                    onToggleDrawer = onToggleDrawer,
+                )
+
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(CalendarWorkspaceStyle.SubtleDivider),
+                )
+
+                Box(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp)) {
+                    when {
+                        errorMessage != null -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(errorMessage, style = CalendarWorkspaceStyle.HeaderSubStyle, color = CalendarWorkspaceStyle.HighlightOngoing)
+                                Spacer(Modifier.height(8.dp))
+                                TextButton(onClick = onRetryLoad) { Text("重试") }
+                            }
+                        }
+                        snapshot == null && isLoading -> {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                                color = CalendarWorkspaceStyle.FixedEventAccent,
+                                trackColor = CalendarWorkspaceStyle.PillTrackBg,
+                            )
+                        }
+                        snapshot != null -> {
+                            AnimatedContent(
+                                targetState = presentationMode,
+                                transitionSpec = {
+                                    fadeIn(tween(180)).togetherWith(fadeOut(tween(140)))
+                                },
+                                label = "calendar-presentation-switch",
+                            ) { activePresentation ->
+                                when (activePresentation) {
+                                    CalendarPresentationMode.CALENDAR -> CalendarTimeGrid(
+                                        snapshot = snapshot,
+                                        scopeMode = scopeMode,
+                                        anchorDate = anchorDate,
+                                        today = today,
+                                        nowMillis = nowMillis,
+                                        selectedBlockKey = selectedBlockKey,
+                                        selectedSlot = selectedSlot,
+                                        onStepWeek = onStepWeek,
+                                        onSelectDate = onSelectDate,
+                                        onClickBlock = onClickBlock,
+                                        onClickDeadline = onClickDeadline,
+                                        onClickSlot = onClickSlot,
+                                    )
+                                    CalendarPresentationMode.STREAM -> CalendarStreamPreview(
+                                        columns = snapshot.columns,
+                                        scopeMode = scopeMode,
+                                        anchorDate = anchorDate,
+                                        today = today,
+                                        selectedBlockKey = selectedBlockKey,
+                                        onStepWeek = onStepWeek,
+                                        onSelectDate = onSelectDate,
+                                        onClickBlock = onClickBlock,
+                                        onClickDeadline = onClickDeadline,
+                                        focusRequestSeq = dateFocusSeq,
+                                        onScrollFocusDate = onScrollFocusDate,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!useOverlayDrawer && inlineDrawerProgress > .005f) {
+            val clamped = inlineDrawerProgress.coerceIn(0f, 1f)
+            val drawerAlpha = (1f - (1f - clamped) * (1f - clamped)).coerceIn(0f, 1f)
+            val drawerScaleY = .96f + .04f * clamped
+            CalendarSideDrawer(
+                drawerMode = drawerMode,
+                tasks = tasks,
+                taskBucket = taskBucket,
+                taskFilterCriteria = taskFilterCriteria,
+                searchKeyword = searchKeyword,
+                workspaces = workspaces,
+                editorDraft = editorDraft,
+                canOpenFullRecord = canOpenFullRecord,
+                onTaskBucketChange = onTaskBucketChange,
+                onTaskFilterCriteriaChange = onTaskFilterCriteriaChange,
+                onSearchKeywordChange = onSearchKeywordChange,
+                onToggleTaskComplete = onToggleTaskComplete,
+                onOpenTaskEditor = onOpenTaskEditor,
+                onScheduleTask = onScheduleTask,
+                onStartCreateTask = onStartCreateTask,
+                onEditorDraftChange = onEditorDraftChange,
+                onEditorBackToList = onEditorBackToList,
+                onEditorSave = onEditorSave,
+                onOpenFullRecord = onOpenFullRecord,
+                modifier = Modifier
+                    .width(renderedDrawerWidth)
+                    .fillMaxHeight()
+                    .align(Alignment.CenterEnd)
+                    .graphicsLayer {
+                        alpha = drawerAlpha
+                        scaleY = drawerScaleY
+                        translationX = (1f - clamped) * 14.dp.toPx()
+                        transformOrigin = TransformOrigin(1f, .5f)
+                    },
+            )
+        }
+
+        if (useOverlayDrawer && overlayDrawerProgress > .005f) {
+            val clamped = overlayDrawerProgress.coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = .08f * clamped))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onToggleDrawer,
+                    ),
+            )
+            CalendarSideDrawer(
+                drawerMode = drawerMode,
+                tasks = tasks,
+                taskBucket = taskBucket,
+                taskFilterCriteria = taskFilterCriteria,
+                searchKeyword = searchKeyword,
+                workspaces = workspaces,
+                editorDraft = editorDraft,
+                canOpenFullRecord = canOpenFullRecord,
+                onTaskBucketChange = onTaskBucketChange,
+                onTaskFilterCriteriaChange = onTaskFilterCriteriaChange,
+                onSearchKeywordChange = onSearchKeywordChange,
+                onToggleTaskComplete = onToggleTaskComplete,
+                onOpenTaskEditor = onOpenTaskEditor,
+                onScheduleTask = onScheduleTask,
+                onStartCreateTask = onStartCreateTask,
+                onEditorDraftChange = onEditorDraftChange,
+                onEditorBackToList = onEditorBackToList,
+                onEditorSave = onEditorSave,
+                onOpenFullRecord = onOpenFullRecord,
+                modifier = Modifier
+                    .width(CalendarWorkspaceStyle.DrawerWidth.coerceAtMost(maxWidth - 28.dp))
+                    .fillMaxHeight()
+                    .align(Alignment.CenterEnd)
+                    .graphicsLayer {
+                        alpha = clamped
+                        translationX = (1f - clamped) * 28.dp.toPx()
+                    },
+            )
+        }
+    }
+}

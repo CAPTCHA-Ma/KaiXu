@@ -1,69 +1,105 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
+import com.kaixu.core.platform.CalendarDate
+import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
+import com.kaixu.data.repository.DefaultFixedEventRepository
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
-import com.kaixu.desktop.presentation.ui.workspaces.localMoment
-import com.kaixu.domain.model.scheduling.ScheduleDeadline
-import com.kaixu.domain.model.scheduling.ScheduleEntry
-import com.kaixu.domain.model.scheduling.ScheduleEntryType
-import com.kaixu.domain.model.scheduling.ScheduleView
+import com.kaixu.desktop.presentation.ui.records.localTaskUseCases
+import com.kaixu.domain.model.scheduling.CalendarQuery
+import com.kaixu.domain.model.scheduling.CalendarWindowSnapshot
+import com.kaixu.domain.model.scheduling.CalendarWorkspaceFilter
+import com.kaixu.domain.model.tasks.TaskListSnapshot
+import com.kaixu.domain.model.tasks.TaskQuery
+import com.kaixu.domain.model.tasks.TaskScheduleState
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
-import com.kaixu.domain.repository.SchedulingTransaction
-import com.kaixu.domain.usecase.scheduling.ScheduleWorkspaceFilter
-import com.kaixu.domain.usecase.scheduling.ViewScheduleUseCase
-import java.time.DayOfWeek
-import java.time.Instant
+import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
+import com.kaixu.domain.usecase.tasks.TaskUseCases
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 private val ScheduleZone = ZoneId.of("Asia/Shanghai")
-private val DayLabelFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd E", Locale.CHINA)
+private val ScheduleLocalZone = LocalZone.of("Asia/Shanghai")
 
-internal enum class ScheduleMode { DAY, WEEK }
+private val workspaceFilterSaver = listSaver<CalendarWorkspaceFilter, String>(
+    save = { filter ->
+        when (filter) {
+            CalendarWorkspaceFilter.All -> listOf("all")
+            CalendarWorkspaceFilter.Standalone -> listOf("standalone")
+            is CalendarWorkspaceFilter.Workspace -> listOf("workspace", filter.id)
+        }
+    },
+    restore = { saved ->
+        when (saved.first()) {
+            "workspace" -> CalendarWorkspaceFilter.Workspace(saved[1])
+            "standalone" -> CalendarWorkspaceFilter.Standalone
+            else -> CalendarWorkspaceFilter.All
+        }
+    },
+)
 
-/** 桌面日程页：日/周视图、工作区筛选与固定事件的新建入口。 */
-@OptIn(ExperimentalLayoutApi::class)
+internal fun localFixedEventUseCases(sources: LocalDataSources): FixedEventUseCases = FixedEventUseCases(
+    DefaultFixedEventRepository(
+        source = sources.fixedEvents,
+        workspaces = sources.workspaces,
+        workSessions = sources.workSessions,
+        tasks = sources.tasks,
+        ownerUserId = LOCAL_ACTOR_ID,
+        transaction = sources.transaction,
+    ),
+    defaultZone = ScheduleLocalZone,
+)
+
+/**
+ * 桌面统一日历工作台路由：
+ * 严格读取本地数据库正式仓储数据（FixedEventUseCases + TaskUseCases + WorkspaceDataSource），
+ * 不混杂内存示例数据；左侧日历与右侧任务清单筛选条件各自独立维护。
+ */
 @Composable
 internal fun LocalScheduleRoute(
     sources: LocalDataSources,
     onOpenRecord: (LocalRecordTarget) -> Unit,
+    fixedEventUseCases: FixedEventUseCases? = null,
+    taskUseCases: TaskUseCases? = null,
+    initialScopeMode: CalendarScopeMode = CalendarScopeMode.WEEK,
+    initialPresentationMode: CalendarPresentationMode = CalendarPresentationMode.CALENDAR,
+    initialDrawerOpen: Boolean = true,
 ) {
-    val schedule = remember(sources) {
-        ViewScheduleUseCase(
-            sources.fixedEvents, sources.workSessions, sources.tasks, sources.workspaces, LOCAL_ACTOR_ID,
-            object : SchedulingTransaction {
-                override suspend fun <T> run(block: suspend () -> T): T = sources.writeTransaction(block)
-            },
-        )
-    }
-    var mode by remember { mutableStateOf(ScheduleMode.DAY) }
-    var selectedDate by remember { mutableStateOf(LocalDate.now(ScheduleZone)) }
-    var filter by remember { mutableStateOf<ScheduleWorkspaceFilter>(ScheduleWorkspaceFilter.All) }
-    var reload by remember { mutableIntStateOf(0) }
-    var creating by remember { mutableStateOf(false) }
-    var editorTarget by remember { mutableStateOf<EventEditorTarget?>(null) }
-    var readOnlyEntry by remember { mutableStateOf<ReadOnlyOccurrenceDetails?>(null) }
-    var opening by remember { mutableStateOf(false) }
-    var openError by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
+    val activeFixedEventUseCases = fixedEventUseCases ?: remember(sources) { localFixedEventUseCases(sources) }
+    val activeTaskUseCases = taskUseCases ?: remember(sources) { localTaskUseCases(sources) }
+    val eventRevision by activeFixedEventUseCases.revision.collectAsState()
+    val taskRevision by activeTaskUseCases.revision.collectAsState()
 
-    val workspaces by produceState<List<Workspace>>(emptyList(), sources, reload) {
+    val today = remember { LocalDate.now(ScheduleZone).toString() }
+    val nowMillis = remember(eventRevision, taskRevision) { System.currentTimeMillis() }
+
+    var scopeMode by rememberSaveable { mutableStateOf(initialScopeMode) }
+    var presentationMode by rememberSaveable { mutableStateOf(initialPresentationMode) }
+    var anchorDate by rememberSaveable { mutableStateOf(today) }
+    var dateFocusSeq by remember { mutableIntStateOf(0) }
+    var workspaceFilter by rememberSaveable(stateSaver = workspaceFilterSaver) { mutableStateOf<CalendarWorkspaceFilter>(CalendarWorkspaceFilter.All) }
+    var reload by remember { mutableIntStateOf(0) }
+
+    var drawerOpen by rememberSaveable { mutableStateOf(initialDrawerOpen) }
+    var drawerMode by remember { mutableStateOf(CalendarDrawerMode.TASK_LIST) }
+    var restoreDrawerClosedOnExit by remember { mutableStateOf(false) }
+
+    var taskBucket by rememberSaveable { mutableStateOf(CalendarTaskBucket.INCOMPLETE) }
+    var taskFilterCriteria by remember { mutableStateOf(CalendarTaskFilterCriteria()) }
+    var searchKeyword by rememberSaveable { mutableStateOf("") }
+    var selectedBlockKey by remember { mutableStateOf<String?>(null) }
+    var selectedSlot by remember { mutableStateOf<CalendarSlotSelection?>(null) }
+    var editorDraft by remember { mutableStateOf(CalendarEditorDraft(date = today)) }
+
+    val realWorkspaces by produceState<List<Workspace>>(emptyList(), sources, reload, eventRevision, taskRevision) {
         value = try {
             sources.workspaces.listWorkspaces(null)
                 .filter { it.ownerUserId == LOCAL_ACTOR_ID }
@@ -72,11 +108,30 @@ internal fun LocalScheduleRoute(
             emptyList()
         }
     }
-    val window = remember(mode, selectedDate) { windowFor(mode, selectedDate) }
-    val state by produceState<Result<ScheduleView>?>(null, window, filter, reload) {
+
+    val queryAnchorDate = remember(scopeMode, anchorDate) {
+        when (scopeMode) {
+            CalendarScopeMode.DAY -> anchorDate
+            CalendarScopeMode.WEEK -> CalendarDate.weekStartMonday(anchorDate)
+        }
+    }
+
+    val calendarResult by produceState<Result<CalendarWindowSnapshot>?>(
+        null, scopeMode, queryAnchorDate, workspaceFilter, reload, eventRevision, taskRevision, activeFixedEventUseCases,
+    ) {
         value = null
         value = try {
-            Result.success(schedule(window.first, window.second, filter))
+            Result.success(
+                activeFixedEventUseCases.queryCalendar(
+                    query = CalendarQuery(
+                        mode = scopeMode.toDomainMode(),
+                        anchorDate = queryAnchorDate,
+                        workspaceFilter = workspaceFilter,
+                    ),
+                    nowMillis = System.currentTimeMillis(),
+                    zone = ScheduleLocalZone,
+                ),
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -84,318 +139,288 @@ internal fun LocalScheduleRoute(
         }
     }
 
-    val openEntry: (ScheduleEntry) -> Unit = { entry ->
-        if (!entry.isRecurring) {
-            val kind = if (entry.type == ScheduleEntryType.WORK_SESSION) RecordKind.SESSION else RecordKind.EVENT
-            onOpenRecord(LocalRecordTarget(kind, entry.recordId))
-        } else if (!opening) {
-            opening = true
-            openError = null
-            scope.launch {
-                try {
-                    val series = entry.seriesId?.let { sources.fixedEvents.findEventById(it) }
-                    val occurrence = sources.fixedEvents.findEventById(entry.recordId)
-                    suspend fun editableWorkspace(id: String?): Boolean {
-                        if (id == null) return true
-                        val workspace = sources.workspaces.findWorkspaceById(id)
-                        return workspace?.ownerUserId == LOCAL_ACTOR_ID && workspace.status == WorkspaceStatus.ACTIVE
-                    }
-                    if (series == null || occurrence == null || entry.originalDate == null) {
-                        openError = "课次已不可用，请刷新日程。"
-                    } else if (entry.type != ScheduleEntryType.FIXED_EVENT ||
-                        series.createdBy != LOCAL_ACTOR_ID || occurrence.createdBy != LOCAL_ACTOR_ID ||
-                        occurrence.workspaceId != entry.workspaceId ||
-                        !editableWorkspace(series.workspaceId) || !editableWorkspace(occurrence.workspaceId)) {
-                        readOnlyEntry = ReadOnlyOccurrenceDetails(
-                            title = entry.title, description = occurrence.description,
-                            startsAt = entry.startsAt, endsAt = entry.endsAt,
-                            workspaceName = entry.workspaceName ?: if (entry.workspaceId == null) "独立事件" else "关联工作区暂不可用",
-                            weekdays = series.repeatWeekdays, repeatUntil = series.repeatUntil,
-                            reminderOffsetMinutes = occurrence.reminderOffsetMinutes,
-                        )
-                    } else {
-                        editorTarget = EventEditorTarget(
-                            event = series.copy(
-                                title = occurrence.title, description = occurrence.description,
-                                workspaceId = occurrence.workspaceId,
-                                reminderOffsetMinutes = occurrence.reminderOffsetMinutes,
-                            ),
-                            occurrenceStart = entry.startsAt,
-                            occurrenceEnd = entry.endsAt,
-                            originalDate = entry.originalDate,
-                        )
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    openError = "读取课次失败，请重试。"
-                } finally {
-                    opening = false
-                }
-            }
-        }
-    }
-    val openDeadline: (ScheduleDeadline) -> Unit = { deadline ->
-        onOpenRecord(LocalRecordTarget(RecordKind.TASK, deadline.taskId))
-    }
-
-    Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("日程", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-            Button(onClick = { creating = true }, modifier = Modifier.testTag("schedule-create")) {
-                Text("新建固定事件")
-            }
-        }
-        Text("从本地库读取，无需登录或联网。日视图、周视图与工作区筛选共用当前日期范围。", style = MaterialTheme.typography.bodySmall)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = mode == ScheduleMode.DAY,
-                onClick = { mode = ScheduleMode.DAY },
-                label = { Text("日视图") },
-                modifier = Modifier.testTag("schedule-mode-day"),
-            )
-            FilterChip(
-                selected = mode == ScheduleMode.WEEK,
-                onClick = { mode = ScheduleMode.WEEK },
-                label = { Text("周视图") },
-                modifier = Modifier.testTag("schedule-mode-week"),
-            )
-            Spacer(Modifier.width(8.dp))
-            TextButton(onClick = { selectedDate = shiftDate(mode, selectedDate, -1) }) {
-                Text(if (mode == ScheduleMode.WEEK) "上一周" else "前一天")
-            }
-            TextButton(onClick = { selectedDate = LocalDate.now(ScheduleZone) }) { Text("今天") }
-            TextButton(onClick = { selectedDate = shiftDate(mode, selectedDate, 1) }) {
-                Text(if (mode == ScheduleMode.WEEK) "下一周" else "后一天")
-            }
-            Text(
-                text = if (mode == ScheduleMode.WEEK) weekLabel(selectedDate) else DayLabelFormat.format(selectedDate),
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-        WorkspaceFilterRow(workspaces, filter) { filter = it }
-        Text(
-            "类型标识：固定事件 / 共享事件 / 我的工作时段（仅我）。截止要求单独列出，不进入执行时间轴。",
-            style = MaterialTheme.typography.bodySmall,
-        )
-
-        openError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        val snapshot = state
-        when {
-            snapshot == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            snapshot.isFailure -> {
-                Text("读取日程失败。", color = MaterialTheme.colorScheme.error)
-                Button(onClick = { reload++ }) { Text("重试") }
-            }
-            else -> {
-                val view = snapshot.getOrThrow()
-                if (mode == ScheduleMode.DAY) {
-                    DaySchedule(selectedDate, view, openEntry, openDeadline)
-                } else {
-                    WeekSchedule(selectedDate.with(DayOfWeek.MONDAY), view, openEntry, openDeadline)
-                }
-            }
-        }
-    }
-
-    if (creating) {
-        FixedEventEditorDialog(
-            sources = sources,
-            target = null,
-            onDismiss = { creating = false },
-            onSaved = { creating = false; reload++ },
-        )
-    }
-    editorTarget?.let { target ->
-        FixedEventEditorDialog(
-            sources = sources,
-            target = target,
-            onDismiss = { editorTarget = null },
-            onSaved = { editorTarget = null; reload++ },
-            onDeleted = { editorTarget = null; reload++ },
-        )
-    }
-    readOnlyEntry?.let { details ->
-        ReadOnlyOccurrenceDialog(details, "schedule-occurrence-read-only") { readOnlyEntry = null }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun WorkspaceFilterRow(
-    workspaces: List<Workspace>,
-    selected: ScheduleWorkspaceFilter,
-    onSelected: (ScheduleWorkspaceFilter) -> Unit,
-) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        FilterChip(
-            selected = selected == ScheduleWorkspaceFilter.All,
-            onClick = { onSelected(ScheduleWorkspaceFilter.All) },
-            label = { Text("全部工作区") },
-            modifier = Modifier.testTag("schedule-filter-all"),
-        )
-        FilterChip(
-            selected = selected == ScheduleWorkspaceFilter.Standalone,
-            onClick = { onSelected(ScheduleWorkspaceFilter.Standalone) },
-            label = { Text("独立安排") },
-            modifier = Modifier.testTag("schedule-filter-standalone"),
-        )
-        for (workspace in workspaces) {
-            val value = ScheduleWorkspaceFilter.Workspace(workspace.id)
-            FilterChip(
-                selected = selected == value,
-                onClick = { onSelected(value) },
-                label = {
-                    Text(workspace.name + if (workspace.status == WorkspaceStatus.ARCHIVED) "（已归档）" else "")
-                },
-                modifier = Modifier.testTag("schedule-filter-${workspace.id}"),
-            )
-        }
-    }
-}
-
-@Composable
-private fun DaySchedule(
-    date: LocalDate,
-    view: ScheduleView,
-    onOpenEntry: (ScheduleEntry) -> Unit,
-    onOpenDeadline: (ScheduleDeadline) -> Unit,
-) {
-    val entries = view.entries.filter { localDateOf(it.startsAt) == date }
-    val deadlines = view.deadlines.filter { deadlineDate(it) == date }
-    if (entries.isEmpty() && deadlines.isEmpty()) {
-        Text("这一天没有安排。", modifier = Modifier.testTag("schedule-empty"))
-        return
-    }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (entries.isNotEmpty()) {
-            item(key = "section-entries") { SectionLabel("执行时间") }
-            items(entries, key = { "entry-${it.key}" }) { entry -> EntryRow(entry, onOpenEntry) }
-        }
-        if (deadlines.isNotEmpty()) {
-            item(key = "section-deadlines") { SectionLabel("截止要求（不进入执行时间）") }
-            items(deadlines, key = { "deadline-${it.key}" }) { deadline -> DeadlineRow(deadline, onOpenDeadline) }
-        }
-    }
-}
-
-@Composable
-private fun WeekSchedule(
-    startDate: LocalDate,
-    view: ScheduleView,
-    onOpenEntry: (ScheduleEntry) -> Unit,
-    onOpenDeadline: (ScheduleDeadline) -> Unit,
-) {
-    val entriesByDate = view.entries.groupBy { localDateOf(it.startsAt) }
-    val deadlinesByDate = view.deadlines.groupBy { deadlineDate(it) }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        for (offset in 0 until 7) {
-            val date = startDate.plusDays(offset.toLong())
-            val entries = entriesByDate[date].orEmpty()
-            val deadlines = deadlinesByDate[date].orEmpty()
-            item(key = "day-$date") {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.testTag("schedule-day-$date"),
-                ) {
-                    Text(DayLabelFormat.format(date), style = MaterialTheme.typography.titleMedium)
-                    if (entries.isEmpty() && deadlines.isEmpty()) {
-                        Text("无安排", style = MaterialTheme.typography.bodySmall)
-                    }
-                    entries.forEach { entry -> EntryRow(entry, onOpenEntry) }
-                    if (deadlines.isNotEmpty()) {
-                        SectionLabel("截止要求")
-                        deadlines.forEach { deadline -> DeadlineRow(deadline, onOpenDeadline) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SectionLabel(text: String) {
-    Text(text, style = MaterialTheme.typography.labelLarge)
-}
-
-@Composable
-private fun EntryRow(entry: ScheduleEntry, onOpen: (ScheduleEntry) -> Unit) {
-    OutlinedButton(
-        onClick = { onOpen(entry) },
-        modifier = Modifier.fillMaxWidth().testTag("schedule-entry-${entry.key}"),
+    val taskSnapshot by produceState<TaskListSnapshot?>(
+        null, taskBucket, taskFilterCriteria, searchKeyword, reload, eventRevision, taskRevision, activeTaskUseCases,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(entry.title)
-            Text(
-                "${clockOf(entry.startsAt)} — ${clockOf(entry.endsAt)}",
-                style = MaterialTheme.typography.bodySmall,
+        value = try {
+            activeTaskUseCases.queryTasks(
+                query = TaskQuery(
+                    workspaceFilter = taskFilterCriteria.workspaceFilter,
+                    statuses = taskBucket.toDomainStatuses(),
+                    deadlineFilter = taskFilterCriteria.deadlineOption.toDomainFilter(),
+                    keyword = searchKeyword,
+                ),
+                nowMillis = System.currentTimeMillis(),
+                zone = ScheduleLocalZone,
             )
-            Text(entryMarkers(entry), style = MaterialTheme.typography.labelSmall)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
         }
     }
-}
 
-@Composable
-private fun DeadlineRow(deadline: ScheduleDeadline, onOpen: (ScheduleDeadline) -> Unit) {
-    OutlinedButton(
-        onClick = { onOpen(deadline) },
-        modifier = Modifier.fillMaxWidth().testTag("schedule-deadline-${deadline.taskId}"),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text("截止要求 · ${deadline.title}")
-            Text(deadlineLabel(deadline), style = MaterialTheme.typography.bodySmall)
-            val markers = buildList {
-                deadline.workspaceName?.let(::add)
-                if (deadline.workspaceArchived) add("已归档")
+    val totalIncompleteCount by produceState(0, reload, eventRevision, taskRevision, activeTaskUseCases) {
+        value = try {
+            activeTaskUseCases.queryTasks(
+                query = TaskQuery(),
+                nowMillis = System.currentTimeMillis(),
+                zone = ScheduleLocalZone,
+            ).counts.incompleteCount
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    val workspaceChips = remember(realWorkspaces) { realWorkspaces.map { it.toChipModel() } }
+
+    val displayedSnapshot = remember(calendarResult, nowMillis) {
+        calendarResult?.getOrNull()?.toUiModel(nowMillis)
+    }
+
+    val displayedTasks = remember(taskSnapshot, taskFilterCriteria.scheduleOption) {
+        val items = taskSnapshot?.items.orEmpty()
+        val scheduleFiltered = when (taskFilterCriteria.scheduleOption) {
+            CalendarTaskScheduleOption.ALL -> items
+            CalendarTaskScheduleOption.UNSCHEDULED -> items.filter { it.scheduleState == TaskScheduleState.UNSCHEDULED }
+            CalendarTaskScheduleOption.SCHEDULED -> items.filter { it.scheduleState == TaskScheduleState.HAS_SESSIONS }
+        }
+        scheduleFiltered.map { it.toUiModel() }
+    }
+
+    fun openEditorWith(draft: CalendarEditorDraft, clearSlot: Boolean = true) {
+        if (!drawerOpen) {
+            restoreDrawerClosedOnExit = true
+            drawerOpen = true
+        }
+        if (clearSlot) selectedSlot = null
+        editorDraft = draft
+        drawerMode = CalendarDrawerMode.EDITOR
+    }
+
+    fun closeEditorToList() {
+        drawerMode = CalendarDrawerMode.TASK_LIST
+        selectedBlockKey = null
+        selectedSlot = null
+        if (restoreDrawerClosedOnExit) {
+            restoreDrawerClosedOnExit = false
+            drawerOpen = false
+        }
+    }
+
+    val errorMessage = calendarResult?.exceptionOrNull()?.let { "读取日程失败，请重试。" }
+
+    CalendarWorkspaceScreen(
+        scopeMode = scopeMode,
+        presentationMode = presentationMode,
+        anchorDate = anchorDate,
+        today = today,
+        nowMillis = nowMillis,
+        workspaceFilter = workspaceFilter,
+        workspaces = workspaceChips,
+        snapshot = displayedSnapshot,
+        isLoading = calendarResult == null,
+        errorMessage = errorMessage,
+        drawerOpen = drawerOpen,
+        drawerMode = drawerMode,
+        tasks = displayedTasks,
+        pendingTaskCount = totalIncompleteCount,
+        taskBucket = taskBucket,
+        taskFilterCriteria = taskFilterCriteria,
+        searchKeyword = searchKeyword,
+        selectedBlockKey = selectedBlockKey,
+        selectedSlot = selectedSlot,
+        editorDraft = editorDraft,
+        canOpenFullRecord = !editorDraft.isCreating && editorDraft.editingRecordId != null,
+        onScopeModeChange = { scopeMode = it },
+        onPresentationModeChange = { next ->
+            presentationMode = next
+            if (next == CalendarPresentationMode.STREAM && drawerMode == CalendarDrawerMode.EDITOR) {
+                drawerMode = CalendarDrawerMode.TASK_LIST
             }
-            if (markers.isNotEmpty()) Text(markers.joinToString(" · "), style = MaterialTheme.typography.labelSmall)
-        }
-    }
-}
-
-private fun entryMarkers(entry: ScheduleEntry): String = buildList {
-    add(
-        when (entry.type) {
-            ScheduleEntryType.FIXED_EVENT -> "固定事件"
-            ScheduleEntryType.SHARED_EVENT -> "共享事件"
-            ScheduleEntryType.WORK_SESSION -> "我的工作时段（仅我）"
         },
+        onStepWeek = { dir ->
+            anchorDate = LocalDate.parse(anchorDate).plusWeeks(dir.toLong()).toString()
+        },
+        onJumpToToday = {
+            anchorDate = today
+            dateFocusSeq++
+        },
+        onSelectDate = { clickedDate ->
+            anchorDate = clickedDate
+            dateFocusSeq++
+        },
+        onScrollFocusDate = { scrolledDate ->
+            if (anchorDate != scrolledDate) {
+                anchorDate = scrolledDate
+            }
+        },
+        dateFocusSeq = dateFocusSeq,
+        onWorkspaceFilterChange = { workspaceFilter = it },
+        onCreateClick = {
+            selectedBlockKey = null
+            openEditorWith(
+                CalendarEditorDraft(
+                    isCreating = true,
+                    kind = CalendarEditorKind.FIXED_EVENT,
+                    date = anchorDate,
+                    startTimeText = "14:00",
+                    endTimeText = "15:00",
+                    workspaceId = (workspaceFilter as? CalendarWorkspaceFilter.Workspace)?.id,
+                ),
+            )
+        },
+        onToggleDrawer = {
+            if (drawerOpen) {
+                drawerOpen = false
+                drawerMode = CalendarDrawerMode.TASK_LIST
+                selectedBlockKey = null
+                selectedSlot = null
+                restoreDrawerClosedOnExit = false
+            } else {
+                drawerOpen = true
+            }
+        },
+        onRetryLoad = { reload++ },
+        onClickBlock = { block ->
+            selectedBlockKey = block.key
+            val editorKind = when (block.kind) {
+                CalendarBlockKindUi.FIXED_EVENT, CalendarBlockKindUi.SHARED_EVENT -> CalendarEditorKind.FIXED_EVENT
+                CalendarBlockKindUi.WORK_SESSION -> CalendarEditorKind.WORK_SESSION
+            }
+            openEditorWith(
+                CalendarEditorDraft(
+                    isCreating = false,
+                    editingRecordId = block.recordId,
+                    occurrence = block.occurrence,
+                    editingRecordType = if (block.kind == CalendarBlockKindUi.WORK_SESSION) "SESSION" else "EVENT",
+                    kind = editorKind,
+                    title = block.title,
+                    description = block.description.orEmpty(),
+                    date = block.date,
+                    startTimeText = millisToClock(block.sliceStartMillis),
+                    endTimeText = millisToClock(block.sliceEndMillis),
+                    workspaceId = block.workspaceId,
+                    repeatEnabled = block.isRecurring,
+                    linkedTaskId = block.taskId,
+                    linkedTaskTitle = if (block.kind == CalendarBlockKindUi.WORK_SESSION) block.title else null,
+                    readOnlyHint = when {
+                        block.kind == CalendarBlockKindUi.SHARED_EVENT -> "共享事件仅成员可读，不可在此直接修改。"
+                        block.workspaceArchived -> "所属工作区已归档，当前只读。"
+                        block.occurrence?.canEdit == false -> "该课次只读。"
+                        else -> null
+                    },
+                ),
+            )
+        },
+        onClickDeadline = { deadline ->
+            selectedBlockKey = null
+            val matchedTask = displayedTasks.firstOrNull { it.id == deadline.taskId }
+            openEditorWith(
+                CalendarEditorDraft(
+                    isCreating = false,
+                    editingRecordId = deadline.taskId,
+                    editingRecordType = "TASK",
+                    kind = CalendarEditorKind.TASK,
+                    title = matchedTask?.title ?: deadline.title,
+                    description = matchedTask?.description.orEmpty(),
+                    deadlineDateText = deadline.date,
+                    estimatedMinutes = matchedTask?.estimatedMinutes,
+                    workspaceId = deadline.workspaceId,
+                    priority = deadline.priority,
+                    readOnlyHint = if (deadline.workspaceArchived) "所属工作区已归档，当前只读。" else null,
+                ),
+            )
+        },
+        onClickSlot = { date, startMinute ->
+            val endMinute = (startMinute + 60).coerceAtMost(24 * 60 - 1)
+            selectedBlockKey = null
+            selectedSlot = CalendarSlotSelection(date, startMinute, endMinute)
+            openEditorWith(
+                CalendarEditorDraft(
+                    isCreating = true,
+                    kind = CalendarEditorKind.FIXED_EVENT,
+                    date = date,
+                    startTimeText = minuteToClock(startMinute),
+                    endTimeText = minuteToClock(endMinute),
+                    workspaceId = (workspaceFilter as? CalendarWorkspaceFilter.Workspace)?.id,
+                ),
+                clearSlot = false,
+            )
+        },
+        onTaskBucketChange = { taskBucket = it },
+        onTaskFilterCriteriaChange = { taskFilterCriteria = it },
+        onSearchKeywordChange = { searchKeyword = it },
+        onToggleTaskComplete = {
+            // UI 初版阶段不混入虚假内存状态，后续接入 TaskUseCases.complete / reopen。
+        },
+        onOpenTaskEditor = { task ->
+            selectedBlockKey = null
+            openEditorWith(
+                CalendarEditorDraft(
+                    isCreating = false,
+                    editingRecordId = task.id,
+                    editingRecordType = "TASK",
+                    kind = CalendarEditorKind.TASK,
+                    title = task.title,
+                    description = task.description.orEmpty(),
+                    deadlineDateText = task.deadlineDate.orEmpty(),
+                    estimatedMinutes = task.estimatedMinutes,
+                    workspaceId = task.workspaceId,
+                    priority = task.priority,
+                    readOnlyHint = if (task.workspaceArchived) "所属工作区已归档，当前只读。" else null,
+                ),
+            )
+        },
+        onScheduleTask = { task ->
+            selectedBlockKey = null
+            val duration = task.estimatedMinutes ?: 60
+            val startMin = 19 * 60
+            val endMin = (startMin + duration).coerceAtMost(23 * 60 + 45)
+            openEditorWith(
+                CalendarEditorDraft(
+                    isCreating = true,
+                    kind = CalendarEditorKind.WORK_SESSION,
+                    title = task.title,
+                    description = task.description.orEmpty(),
+                    date = anchorDate,
+                    startTimeText = minuteToClock(startMin),
+                    endTimeText = minuteToClock(endMin),
+                    workspaceId = task.workspaceId,
+                    linkedTaskId = task.id,
+                    linkedTaskTitle = task.title,
+                ),
+            )
+        },
+        onStartCreateTask = {
+            selectedBlockKey = null
+            openEditorWith(
+                CalendarEditorDraft(
+                    isCreating = true,
+                    kind = CalendarEditorKind.TASK,
+                    deadlineDateText = anchorDate,
+                    workspaceId = (workspaceFilter as? CalendarWorkspaceFilter.Workspace)?.id,
+                ),
+            )
+        },
+        onEditorDraftChange = { editorDraft = it },
+        onEditorBackToList = { closeEditorToList() },
+        onEditorSave = {
+            // UI 初版仅收起编辑态，后续接入正式用例落库。
+            closeEditorToList()
+        },
+        onOpenFullRecord = {
+            val id = editorDraft.editingRecordId ?: return@CalendarWorkspaceScreen
+            val kind = when (editorDraft.editingRecordType) {
+                "TASK" -> RecordKind.TASK
+                "SESSION" -> RecordKind.SESSION
+                else -> RecordKind.EVENT
+            }
+            val occurrence = editorDraft.occurrence
+            onOpenRecord(LocalRecordTarget(kind, occurrence?.seriesId ?: id, occurrence?.originalDate))
+        },
+        modifier = Modifier,
     )
-    if (entry.isRecurring) add("重复")
-    entry.workspaceName?.let(::add)
-    if (entry.workspaceArchived) add("已归档")
-}.joinToString(" · ")
-
-private fun deadlineLabel(deadline: ScheduleDeadline): String {
-    val instant = deadline.at
-    return when {
-        deadline.date != null -> "${deadline.date}（仅日期）"
-        instant != null -> "${localMoment(instant)}（具体时间）"
-        else -> "无截止"
-    }
 }
-
-private fun deadlineDate(deadline: ScheduleDeadline): LocalDate? =
-    deadline.date?.let { LocalDate.parse(it) } ?: deadline.at?.let(::localDateOf)
-
-private fun windowFor(mode: ScheduleMode, date: LocalDate): Pair<Long, Long> {
-    val start = if (mode == ScheduleMode.WEEK) date.with(DayOfWeek.MONDAY) else date
-    val end = if (mode == ScheduleMode.WEEK) start.plusDays(7) else start.plusDays(1)
-    return start.atStartOfDay(ScheduleZone).toInstant().toEpochMilli() to
-        end.atStartOfDay(ScheduleZone).toInstant().toEpochMilli()
-}
-
-private fun shiftDate(mode: ScheduleMode, date: LocalDate, direction: Long): LocalDate =
-    if (mode == ScheduleMode.WEEK) date.plusWeeks(direction) else date.plusDays(direction)
-
-private fun weekLabel(date: LocalDate): String {
-    val monday = date.with(DayOfWeek.MONDAY)
-    val sunday = monday.plusDays(6)
-    return "$monday ~ $sunday"
-}
-
-private fun localDateOf(millis: Long): LocalDate =
-    Instant.ofEpochMilli(millis).atZone(ScheduleZone).toLocalDate()
-
-private fun clockOf(millis: Long): String =
-    formatEventEditTime(millis).substring(11)

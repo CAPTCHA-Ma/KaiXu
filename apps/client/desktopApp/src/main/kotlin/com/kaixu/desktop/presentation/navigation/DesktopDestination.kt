@@ -6,7 +6,7 @@ sealed class DesktopDestination(val title: String) {
 
     sealed class Section(override val route: String, title: String) : DesktopDestination(title)
 
-    data object Tasks : Section(TASK_EDITOR, "任务")
+    data object Home : Section(HOME, "首页")
     data object Schedule : Section(SCHEDULE, "日程")
     data object Workspaces : Section(WORKSPACES, "工作区")
     data object Settings : DesktopDestination("设置") {
@@ -15,8 +15,8 @@ sealed class DesktopDestination(val title: String) {
     data class TaskRecord(val id: String) : DesktopDestination("任务详情") {
         override val route = "record/TASK/$id"
     }
-    data class EventRecord(val id: String) : DesktopDestination("事件详情") {
-        override val route = "record/EVENT/$id"
+    data class EventRecord(val id: String, val originalDate: String? = null) : DesktopDestination("事件详情") {
+        override val route = "record/EVENT/$id" + (originalDate?.let { "?originalDate=$it" } ?: "")
     }
     data class SessionRecord(val id: String) : DesktopDestination("工作时段详情") {
         override val route = "record/SESSION/$id"
@@ -27,11 +27,11 @@ sealed class DesktopDestination(val title: String) {
 
     companion object {
         // NavHost 的路由模板；带参数的实际页面使用上面的类型构造。
-        const val TASK_EDITOR = "task-editor"
+        const val HOME = "home"
         const val SETTINGS = "settings"
         const val WORKSPACES = "workspaces"
         const val SCHEDULE = "schedule"
-        const val RECORD = "record/{kind}/{id}"
+        const val RECORD = "record/{kind}/{id}?originalDate={originalDate}"
         const val RESOURCE = "resource/{id}"
     }
 }
