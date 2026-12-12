@@ -1,5 +1,7 @@
 # 共同契约
 
+#11 阶段 B 的[协作和 Android 在线读取提案](workspace-stage-b.md)附 [OpenAPI 增量草案](openapi-stage-b.yaml)、[脱敏时序样例](examples/stage-b/)与[八项自动化计划](../docs/04-testing/workspace-sync-stage-b-plan.md)。新增操作待评审和实现。
+
 #11 阶段 A 的 20 个端点、七组验收和兼容扩展见[脱敏 HTTP 样例索引](examples/workspace-sync/README.md)。[服务端验收记录](../docs/04-testing/workspace-sync-server-stage-a.md)给出本机验证结果、启动命令和待验收项目。
 
 `rules-fixtures/task-title.json` 保存当前新增任务示例的输入输出样本。Kotlin规则测试当前已独立覆盖同一边界，后续接入Python服务时，两侧应读取同一份JSON样本，避免规则漂移。

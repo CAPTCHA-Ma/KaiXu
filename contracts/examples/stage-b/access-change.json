@@ -1,0 +1,270 @@
+{
+  "source": "synthetic draft / no live service",
+  "setup": "合成权限变化，课程访问降级仅作投影夹具。当前没有真实课程转授或撤销接口。最后一条为另一种明确撤权入口。",
+  "exchanges": [
+    {
+      "case": "项目关联乙自己的课程，乙可见",
+      "actor": "B-android",
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_25",
+          "content-type": "application/json"
+        },
+        "json": {
+          "id": "11000000-0000-4000-8000-000000000003",
+          "ownerUserId": "11000000-0000-4000-8000-000000000001",
+          "kind": "PROJECT",
+          "name": "期末展示",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "ACCESSIBLE",
+            "courseId": "11000000-0000-4000-8000-000000000004",
+            "name": "样例课程",
+            "status": "ACTIVE"
+          },
+          "allowedActions": [
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 2,
+          "createdAt": "2026-12-09T09:00:00+08:00",
+          "updatedAt": "2026-12-10T09:00:00+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "case": "项目继续可读，课程已不可见，清除旧课程入口",
+      "actor": "B-android",
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_26",
+          "content-type": "application/json"
+        },
+        "json": {
+          "id": "11000000-0000-4000-8000-000000000003",
+          "ownerUserId": "11000000-0000-4000-8000-000000000001",
+          "kind": "PROJECT",
+          "name": "期末展示",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "PRIVATE",
+            "label": "私人课程"
+          },
+          "allowedActions": [
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 2,
+          "createdAt": "2026-12-09T09:00:00+08:00",
+          "updatedAt": "2026-12-10T09:00:00+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "case": "桌面收到同样的 PRIVATE 投影",
+      "actor": "B-desktop",
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:11000000-0000-4000-8000-000000000003",
+          "revision": "6"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_27",
+          "content-type": "application/json"
+        },
+        "json": {
+          "scopeKey": "workspace:11000000-0000-4000-8000-000000000003",
+          "revision": "6",
+          "complete": true,
+          "nextCursor": null,
+          "items": [
+            {
+              "entityType": "WORKSPACE",
+              "record": {
+                "id": "11000000-0000-4000-8000-000000000003",
+                "ownerUserId": "11000000-0000-4000-8000-000000000001",
+                "kind": "PROJECT",
+                "name": "期末展示",
+                "description": null,
+                "status": "ACTIVE",
+                "visibility": "SHARED",
+                "courseRelation": {
+                  "state": "PRIVATE",
+                  "label": "私人课程"
+                },
+                "allowedActions": [
+                  "CREATE_TASK",
+                  "UPDATE"
+                ],
+                "version": 2,
+                "createdAt": "2026-12-09T09:00:00+08:00",
+                "updatedAt": "2026-12-10T09:00:00+08:00",
+                "archivedAt": null
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case": "项目资格后续也已撤销。详情 404 仅收起旧内容。",
+      "actor": "B-android",
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "x-request-id": "req_sample_28",
+          "content-type": "application/problem+json"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/not-found",
+          "title": "NOT FOUND",
+          "status": 404,
+          "code": "NOT_FOUND",
+          "detail": "工作区不存在或当前账号无权访问。",
+          "instance": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003",
+          "requestId": "req_sample_28"
+        }
+      }
+    },
+    {
+      "case": "刷新当前授权目录，成功空列表",
+      "actor": "B-android",
+      "operationId": "listWorkspaces",
+      "template": "/api/v1/workspaces",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_29",
+          "content-type": "application/json"
+        },
+        "json": {
+          "items": [],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "case": "经认证的桌面对账明确撤销已知项目",
+      "actor": "B-desktop",
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "content-type": "application/json"
+        },
+        "json": {
+          "knownScopeKeys": [
+            "workspace:11000000-0000-4000-8000-000000000003"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_30",
+          "content-type": "application/json"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            }
+          ],
+          "revokedScopeKeys": [
+            "workspace:11000000-0000-4000-8000-000000000003"
+          ]
+        }
+      }
+    },
+    {
+      "case": "独立分支，撤权发生于对账与拉取之间，旧页失效",
+      "actor": "B-desktop",
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:11000000-0000-4000-8000-000000000003",
+          "revision": "6"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "x-request-id": "req_sample_31",
+          "content-type": "application/problem+json"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/membership-revoked",
+          "title": "MEMBERSHIP REVOKED",
+          "status": 403,
+          "code": "MEMBERSHIP_REVOKED",
+          "detail": "当前账号已失去该工作区的访问权限。",
+          "instance": "/api/v1/sync/pull",
+          "requestId": "req_sample_31",
+          "scopeKey": "workspace:11000000-0000-4000-8000-000000000003"
+        }
+      }
+    }
+  ]
+}

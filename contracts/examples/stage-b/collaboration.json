@@ -1,0 +1,494 @@
+{
+  "source": "synthetic draft / no live service",
+  "setup": "A 为项目所有者，B 为登录的受邀者。每个 REDACTED 代表对应的独立占位值。最后一条与移除互斥。",
+  "exchanges": [
+    {
+      "case": "已查看完整公开范围，确认首次共享",
+      "actor": "A",
+      "operationId": "confirmWorkspaceSharing",
+      "template": "/api/v1/workspaces/{workspaceId}:confirm-sharing",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003:confirm-sharing",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000101",
+          "content-type": "application/json"
+        },
+        "json": {
+          "baseVersion": 1,
+          "revision": "1"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_1",
+          "content-type": "application/json"
+        },
+        "json": {
+          "id": "11000000-0000-4000-8000-000000000003",
+          "ownerUserId": "11000000-0000-4000-8000-000000000001",
+          "kind": "PROJECT",
+          "name": "期末展示",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "ACCESSIBLE",
+            "courseId": "11000000-0000-4000-8000-000000000004",
+            "name": "样例课程",
+            "status": "ACTIVE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 2,
+          "createdAt": "2026-12-09T09:00:00+08:00",
+          "updatedAt": "2026-12-10T09:00:00+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "case": "普通用户在接受前无项目访问权",
+      "actor": "B",
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "x-request-id": "req_sample_2",
+          "content-type": "application/problem+json"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/not-found",
+          "title": "NOT FOUND",
+          "status": 404,
+          "code": "NOT_FOUND",
+          "detail": "工作区不存在或当前账号无权访问。",
+          "instance": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003",
+          "requestId": "req_sample_2"
+        }
+      }
+    },
+    {
+      "case": "禁止指定授予的角色",
+      "actor": "A",
+      "operationId": "createProjectInvitation",
+      "template": "/api/v1/workspaces/{workspaceId}/invitations",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/invitations",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000102",
+          "content-type": "application/json"
+        },
+        "json": {
+          "role": "OWNER"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "x-request-id": "req_sample_3",
+          "content-type": "application/problem+json"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/validation-failed",
+          "title": "VALIDATION FAILED",
+          "status": 400,
+          "code": "VALIDATION_FAILED",
+          "detail": "邀请的角色固定为成员。",
+          "instance": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/invitations",
+          "requestId": "req_sample_3",
+          "errors": [
+            {
+              "field": "role",
+              "message": "不允许传入该字段。"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case": "签发待撤销的首份邀请",
+      "actor": "A",
+      "operationId": "createProjectInvitation",
+      "template": "/api/v1/workspaces/{workspaceId}/invitations",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/invitations",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000103",
+          "content-type": "application/json"
+        },
+        "json": {}
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "x-request-id": "req_sample_4",
+          "content-type": "application/json"
+        },
+        "json": {
+          "invitationId": "11000000-0000-4000-8000-000000000020",
+          "expiresAt": "2026-12-17T09:00:00+08:00",
+          "token": "REDACTED"
+        }
+      }
+    },
+    {
+      "case": "列表只有有效邀请，绝不回显令牌",
+      "actor": "A",
+      "operationId": "listProjectInvitations",
+      "template": "/api/v1/workspaces/{workspaceId}/invitations",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/invitations",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_5",
+          "content-type": "application/json"
+        },
+        "json": {
+          "items": [
+            {
+              "invitationId": "11000000-0000-4000-8000-000000000020",
+              "expiresAt": "2026-12-17T09:00:00+08:00"
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "case": "撤销未用邀请，不移除任何成员",
+      "actor": "A",
+      "operationId": "cancelProjectInvitation",
+      "template": "/api/v1/workspaces/{workspaceId}/invitations/{invitationId}",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/invitations/11000000-0000-4000-8000-000000000020",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000104"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "x-request-id": "req_sample_6"
+        }
+      }
+    },
+    {
+      "case": "签发新邀请",
+      "actor": "A",
+      "operationId": "createProjectInvitation",
+      "template": "/api/v1/workspaces/{workspaceId}/invitations",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/invitations",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000105",
+          "content-type": "application/json"
+        },
+        "json": {
+          "expiresInDays": 7
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "x-request-id": "req_sample_7",
+          "content-type": "application/json"
+        },
+        "json": {
+          "invitationId": "11000000-0000-4000-8000-000000000021",
+          "expiresAt": "2026-12-17T09:00:00+08:00",
+          "token": "REDACTED"
+        }
+      }
+    },
+    {
+      "case": "重发相同请求，原邀请仍有效，不再返回令牌",
+      "actor": "A",
+      "operationId": "createProjectInvitation",
+      "template": "/api/v1/workspaces/{workspaceId}/invitations",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/invitations",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000105",
+          "content-type": "application/json"
+        },
+        "json": {
+          "expiresInDays": 7
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "x-request-id": "req_sample_8",
+          "content-type": "application/json"
+        },
+        "json": {
+          "invitationId": "11000000-0000-4000-8000-000000000021",
+          "expiresAt": "2026-12-17T09:00:00+08:00"
+        }
+      }
+    },
+    {
+      "case": "乙确认第二份邀请，得到自身项目投影",
+      "actor": "B",
+      "operationId": "acceptProjectInvitation",
+      "template": "/api/v1/invitations/{token}:accept",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/invitations/REDACTED:accept",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000106"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_9",
+          "content-type": "application/json"
+        },
+        "json": {
+          "id": "11000000-0000-4000-8000-000000000003",
+          "ownerUserId": "11000000-0000-4000-8000-000000000001",
+          "kind": "PROJECT",
+          "name": "期末展示",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "PRIVATE",
+            "label": "私人课程"
+          },
+          "allowedActions": [
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 2,
+          "createdAt": "2026-12-09T09:00:00+08:00",
+          "updatedAt": "2026-12-10T09:00:00+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "case": "成员资格仍有效，原键确认保持同一资格",
+      "actor": "B",
+      "operationId": "acceptProjectInvitation",
+      "template": "/api/v1/invitations/{token}:accept",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/invitations/REDACTED:accept",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000106"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_10",
+          "content-type": "application/json"
+        },
+        "json": {
+          "id": "11000000-0000-4000-8000-000000000003",
+          "ownerUserId": "11000000-0000-4000-8000-000000000001",
+          "kind": "PROJECT",
+          "name": "期末展示",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "PRIVATE",
+            "label": "私人课程"
+          },
+          "allowedActions": [
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 2,
+          "createdAt": "2026-12-09T09:00:00+08:00",
+          "updatedAt": "2026-12-10T09:00:00+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "case": "同一账号只有一条活跃资格",
+      "actor": "A",
+      "operationId": "listWorkspaceMembers",
+      "template": "/api/v1/workspaces/{workspaceId}/members",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/members",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_11",
+          "content-type": "application/json"
+        },
+        "json": {
+          "items": [
+            {
+              "membershipId": "11000000-0000-4000-8000-000000000010",
+              "userId": "11000000-0000-4000-8000-000000000001",
+              "displayName": "甲",
+              "role": "OWNER",
+              "status": "ACTIVE",
+              "joinedAt": "2026-12-10T09:00:00+08:00"
+            },
+            {
+              "membershipId": "11000000-0000-4000-8000-000000000011",
+              "userId": "11000000-0000-4000-8000-000000000002",
+              "displayName": "乙",
+              "role": "MEMBER",
+              "status": "ACTIVE",
+              "joinedAt": "2026-12-10T09:00:00+08:00"
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "case": "成员无管理权限，无明确撤权",
+      "actor": "B",
+      "operationId": "createProjectInvitation",
+      "template": "/api/v1/workspaces/{workspaceId}/invitations",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/invitations",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000107",
+          "content-type": "application/json"
+        },
+        "json": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "x-request-id": "req_sample_12",
+          "content-type": "application/problem+json"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/forbidden",
+          "title": "FORBIDDEN",
+          "status": 403,
+          "code": "FORBIDDEN",
+          "detail": "当前角色无法执行该操作。",
+          "instance": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/invitations",
+          "requestId": "req_sample_12"
+        }
+      }
+    },
+    {
+      "case": "所有者移除成员",
+      "actor": "A",
+      "operationId": "removeWorkspaceMember",
+      "template": "/api/v1/workspaces/{workspaceId}/members/{userId}",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/members/11000000-0000-4000-8000-000000000002",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000108"
+        },
+        "query": {
+          "membershipId": "11000000-0000-4000-8000-000000000011"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "x-request-id": "req_sample_13"
+        }
+      }
+    },
+    {
+      "case": "旧邀请不能恢复原资格",
+      "actor": "B",
+      "operationId": "acceptProjectInvitation",
+      "template": "/api/v1/invitations/{token}:accept",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/invitations/REDACTED:accept",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000106"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "x-request-id": "req_sample_14",
+          "content-type": "application/problem+json"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/invitation-used",
+          "title": "INVITATION USED",
+          "status": 409,
+          "code": "INVITATION_USED",
+          "detail": "邀请已使用。",
+          "instance": "/api/v1/invitations/redacted:accept",
+          "requestId": "req_sample_14"
+        }
+      }
+    },
+    {
+      "case": "独立分支，从乙仍为活跃成员处改为本人退出",
+      "actor": "B",
+      "operationId": "leaveWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}:leave",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003:leave",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000109"
+        },
+        "query": {
+          "membershipId": "11000000-0000-4000-8000-000000000011"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "x-request-id": "req_sample_15"
+        }
+      }
+    }
+  ]
+}
