@@ -4,7 +4,7 @@
 
 ## 版本与证据
 
-- 负责人 CNnx686。工作分支 `CNnx686/backend-11-workspace-sync-contract` 起于 `28f92fabe53c4462eb0af04bd560c14a93d567d7`，与 #40 上游服务端分支一致。产品已确认阶段 A，GitHub Milestone 的补登记由产品跟进。[Issue #11](https://github.com/CAPTCHA-Ma/KaiXu/issues/11) · [上游实现 #40](https://github.com/CAPTCHA-Ma/KaiXu/issues/40)
+- 负责人 CNnx686。工作分支 `CNnx686/backend-11-workspace-sync-contract` 起于 `28f92fabe53c4462eb0af04bd560c14a93d567d7`，与 #40 上游服务端分支一致。项目负责人已确认阶段 A 按现有拆单交付，暂缓建立正式 Milestone，版本归属待组内统一规划。[Issue #11](https://github.com/CAPTCHA-Ma/KaiXu/issues/11) · [阶段 A 评审 PR #41](https://github.com/CAPTCHA-Ma/KaiXu/pull/41)
 - 本机 CPython 3.13.5、uv 0.11.19、FastAPI 0.166.0、SQLAlchemy 2.1.10、SQLite 3.49.1、pytest 9.2.0。原套件在补齐 Windows 时区依赖后 23 项通过。全套 37 项通过（23 项原测试、14 项新增），有 1 条上游 Starlette TestClient 的 httpx 弃用提示。Ruff 及 uv 锁文件检查通过。
 - openapi-spec-validator 0.7.2 校验冻结文件成功。对每个端点比较独立导出的 method、path、operationId、鉴权、参数名和必填性、请求体、响应状态及媒体类型。样例再以 JSON Schema 2020-12 对请求参数、JSON、响应体及相关头做校验。样例覆盖具体分支，未穷举全部业务输入。[冻结 OpenAPI](../../contracts/openapi-first-integration.yaml) · [首轮接口文档](../../contracts/kaixu-first-integration-api-doc.md) · [工作区验收矩阵](../03-design/workspace-account-integration.md)
 - PostgreSQL 16.2、Redis 7.0.15 在 WSL Ubuntu 24.04 的项目专用本地实例运行。Alembic 1.20.1 从空库依次完成 0001、0002、0003，`alembic current` 输出 `0003_tasks_and_sync_tables (head)`。Windows Uvicorn 0.56.0 在回环地址完成 10 条 HTTP 断言，含真实双依赖就绪、账号、同批依赖、重放、回执、授权范围、快照和无体退出。[回环验证程序](../../services/api/tests/check_local_sync.py)
@@ -102,4 +102,4 @@ uv run --locked python tests/check_local_sync.py --port 8000
 
 阶段 B 仍需 UC14 真实邀请和撤权，以及 Android 在线摘要、断网恢复和双端同 ID 实测。桌面分库与换号、离线队列的本地事务和重启、清理受限副本、错误恢复 UI 由对应阶段 A 客户端 PR 验收。#11 保持开启。
 
-本 PR 以 `feat/40-server-implementation` 作为差异评审基线。默认待 #40 通过独立审核进入 `master`，再调整 base、复核差异、复跑检查，交非作者批准。若服务端分支所有者明确确认其他合入路径，由协调者留痕并安排审核。
+本 PR 以 `feat/40-server-implementation` 作为差异评审基线。默认待 #40 通过独立审核进入 `master`，再调整 base、复核差异、复跑检查，交非作者批准。若服务端分支所有者明确确认其他合入路径，由协调者留痕并安排审核。[维护人合入路径征询](https://github.com/CAPTCHA-Ma/KaiXu/issues/40#issuecomment-7642729461)
