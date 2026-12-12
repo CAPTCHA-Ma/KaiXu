@@ -7,7 +7,6 @@ import androidx.compose.ui.Modifier
 import com.kaixu.core.platform.CalendarDate
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.local.LocalDataSources
-import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.repository.DefaultFixedEventRepository
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
@@ -52,7 +51,7 @@ internal fun localFixedEventUseCases(sources: LocalDataSources): FixedEventUseCa
         workspaces = sources.workspaces,
         workSessions = sources.workSessions,
         tasks = sources.tasks,
-        ownerUserId = LOCAL_ACTOR_ID,
+        ownerUserId = sources.actorId,
         transaction = sources.transaction,
     ),
     defaultZone = ScheduleLocalZone,
@@ -102,7 +101,7 @@ internal fun LocalScheduleRoute(
     val realWorkspaces by produceState<List<Workspace>>(emptyList(), sources, reload, eventRevision, taskRevision) {
         value = try {
             sources.workspaces.listWorkspaces(null)
-                .filter { it.ownerUserId == LOCAL_ACTOR_ID }
+                .filter { it.ownerUserId == sources.actorId }
                 .sortedWith(compareBy({ it.status == WorkspaceStatus.ARCHIVED }, { it.name }))
         } catch (_: Exception) {
             emptyList()

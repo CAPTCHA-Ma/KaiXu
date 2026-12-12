@@ -10,7 +10,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.WorkspaceDataSource
-import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.domain.model.scheduling.EditScope
 import com.kaixu.domain.model.scheduling.FixedEventDetail
 import com.kaixu.domain.model.scheduling.FixedEventDraft
@@ -89,7 +88,7 @@ internal fun FixedEventEditorDialog(
     var workspaceLoad by remember { mutableIntStateOf(0) }
     val workspaces by produceState<Result<List<Workspace>>?>(null, workspaceSource, workspaceLoad) {
         value = try {
-            Result.success(workspaceSource.listWorkspaces(WorkspaceStatus.ACTIVE).filter { it.ownerUserId == LOCAL_ACTOR_ID })
+            Result.success(workspaceSource.listWorkspaces(WorkspaceStatus.ACTIVE).filter { it.ownerUserId == workspaceSource.actorId })
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {

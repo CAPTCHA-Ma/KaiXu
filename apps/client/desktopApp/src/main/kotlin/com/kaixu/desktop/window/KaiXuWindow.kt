@@ -3,16 +3,29 @@ package com.kaixu.desktop.window
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.rememberWindowState
 import com.kaixu.desktop.app.DesktopApp
+import com.kaixu.desktop.app.DesktopAppContainer
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 
 /** Windows 宿主。保留原生装饰，由 JBR 扩展客户区，不使用 undecorated。 */
 @Composable
-fun KaiXuWindow(onCloseRequest: () -> Unit) {
+fun KaiXuWindow(onCloseRequest: () -> Unit, sessionEvents: Flow<String?> = emptyFlow()) {
+    val scope = rememberCoroutineScope()
+    val host = remember { WindowHost() }
     Window(
-        onCloseRequest = onCloseRequest,
+        onCloseRequest = {
+            scope.launch {
+                host.container?.shutdown()
+                onCloseRequest()
+            }
+        },
         title = "KaiXu",
         state = rememberWindowState(width = 1180.dp, height = 800.dp),
     ) {
@@ -24,6 +37,15 @@ fun KaiXuWindow(onCloseRequest: () -> Unit) {
             } else null
             onDispose { detach?.invoke() }
         }
-        DesktopApp(titleBar = titleBar)
+        val container = viewModel { DesktopAppContainer(sessionEvents) }
+        DisposableEffect(container) {
+            host.container = container
+            onDispose { host.container = null }
+        }
+        DesktopApp(titleBar = titleBar, container = container)
     }
+}
+
+private class WindowHost {
+    var container: DesktopAppContainer? = null
 }

@@ -17,6 +17,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.savedstate.read
 import com.kaixu.app.di.AppGraph
 import com.kaixu.core.platform.LocalZone
+import com.kaixu.core.session.SpaceMode
 import com.kaixu.desktop.presentation.ui.settings.SettingsScreen
 import com.kaixu.desktop.presentation.ui.home.HomeScreen
 import com.kaixu.desktop.presentation.ui.home.HomeRoute
@@ -33,7 +34,6 @@ import com.kaixu.desktop.presentation.ui.resources.ResourceRecordRoute
 import com.kaixu.desktop.presentation.ui.resources.WorkspaceResourcesSection
 import com.kaixu.desktop.presentation.ui.scheduling.LocalScheduleRoute
 import com.kaixu.data.datasource.local.LocalDataSources
-import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.domain.usecase.workspaces.WorkspaceOverviewUseCase
 import com.kaixu.presentation.viewmodel.workspaces.WorkspaceOverviewViewModel
 import kotlinx.coroutines.Dispatchers
@@ -125,16 +125,17 @@ fun DesktopNavigation(
                         viewModel<WorkspaceOverviewViewModel>(viewModelStoreOwner = entry) {
                             WorkspaceOverviewViewModel(
                                 WorkspaceOverviewUseCase(sources.tasks, sources.fixedEvents, sources.workSessions, sources.workspaces),
-                                LOCAL_ACTOR_ID, ::currentWorkspaceWindow,
+                                sources.actorId, ::currentWorkspaceWindow,
                             )
                         }
                     } else null
                     WorkspaceRoute(
                         workspaceViewModel,
+                        accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,
                         overviewContent = if (overviewViewModel != null) {
                             { space -> WorkspaceOverviewRoute(space, overviewViewModel, workspaces, graph.fixedEventUseCases, openRecord) }
                         } else null,
-                        resourcesContent = sources?.let { localSources ->
+                        resourcesContent = sources?.takeIf { it.context.mode == SpaceMode.LOCAL }?.let { localSources ->
                             { space, summary, openAll ->
                                 WorkspaceResourcesSection(
                                     space, localSources,

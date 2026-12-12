@@ -18,9 +18,16 @@ import com.kaixu.app.di.AppGraph
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.desktop.app.DesktopApp
+import com.kaixu.desktop.app.DesktopAppContainer
+import com.kaixu.desktop.app.DesktopSpace
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.Image
 import org.junit.After
 import org.junit.Rule
@@ -90,10 +97,61 @@ class WorkspaceScreenTest {
 
     private fun screenshot(name: String) {
         val image = compose.onRoot().captureToImage()
-        val output = File("build/reports/workspaces/$name.png")
+        val output = File(System.getenv("KAIXU_SCREENSHOT_DIR") ?: "build/reports/workspaces", "$name.png")
         output.parentFile.mkdirs()
         Image.makeFromBitmap(image.asSkiaBitmap()).use {
             output.writeBytes(requireNotNull(it.encodeToData()).bytes)
+        }
+    }
+
+    @Test fun changingAccountDropsOpenEditorFiltersDetailsAndHistory() {
+        val sessions = Channel<String?>()
+        val host = DesktopAppContainer(sessions.receiveAsFlow(), directory)
+        fun login(id: String, title: String) = runBlocking {
+            withTimeout(30_000) {
+                sessions.send(id)
+                val space = host.state.filterIsInstance<DesktopSpace>().first { it.context.accountId == id }
+                space.sources.workspaces.createWorkspace(WorkspaceKind.COURSE, title)
+            }
+        }
+        try {
+            val a = login(ACCOUNT_A, "甲的课程")
+            compose.setContent {
+                if (visible.value) {
+                    CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {
+                        DesktopApp(container = host)
+                    }
+                }
+            }
+            clickTag("nav-workspaces")
+            awaitText("甲的课程")
+            compose.onNodeWithTag("workspace-search").performTextInput("甲")
+            clickTag("workspace-card-${a.id}")
+            awaitText("← 返回工作区")
+            click("设置")
+            click("编辑工作区")
+            compose.onNodeWithTag("workspace-description").performTextInput("仅甲的草稿")
+            compose.onNodeWithTag("titlebar-back").assertIsEnabled()
+
+            login(ACCOUNT_B, "乙的课程")
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("workspace-description").fetchSemanticsNodes().isEmpty() &&
+                    compose.onAllNodesWithTag("nav-workspaces").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("titlebar-back").assertIsNotEnabled()
+            compose.onNodeWithTag("titlebar-forward").assertIsNotEnabled()
+            clickTag("nav-workspaces")
+            awaitText("乙的课程")
+            compose.onNodeWithText("账号空间").assertIsDisplayed()
+            compose.onNodeWithText("甲的课程").assertDoesNotExist()
+            compose.onNodeWithText("仅甲的草稿").assertDoesNotExist()
+            compose.onNodeWithText("← 返回工作区").assertDoesNotExist()
+            compose.onNodeWithTag("workspace-search").assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")),
+            )
+            screenshot("account-switch")
+        } finally {
+            runBlocking { host.shutdown() }
         }
     }
 
