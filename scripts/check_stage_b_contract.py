@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import yaml
+from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = ROOT / "contracts"
@@ -41,24 +42,89 @@ def expand(node, source):
     return {"allOf": [resolved], **siblings} if siblings else resolved
 
 
-def check_sequences(traces):
-    first, detail, _, result, expired, refresh, latest, tasks, task = traces["confirmed-read"]
+def check_invitations(rows, draft):
+    issued = {}
+    for row in rows:
+        op, request, response = row["operationId"], row["request"], row["response"]
+        body = response.get("json", {})
+        if op == "acceptProjectInvitation" and response["status"] >= 400:
+            assert body["instance"] == BASE + "/invitations/redacted:accept"
+        if op in {"listWorkspaceMembers", "listProjectInvitations"} and row["actor"] == "B":
+            assert response["status"] == 404 and body["code"] == "NOT_FOUND"
+            assert "scopeKey" not in body
+        if op == "createProjectInvitation" and response["status"] < 300:
+            key = request["headers"]["idempotency-key"]
+            if key not in issued:
+                assert response["status"] == 201 and body["token"] == "REDACTED"
+                issued[key] = (request, body)
+            else:
+                previous, initial = issued[key]
+                assert request == previous and response["status"] == 200
+                assert body == {k: initial[k] for k in ("invitationId", "expiresAt")}
+    assert {
+        row["operationId"]
+        for row in rows
+        if row["response"].get("json", {}).get("code") == "WORKSPACE_ARCHIVED"
+        and row["response"]["status"] == 409
+    } == {"createProjectInvitation", "acceptProjectInvitation"}
+    assert any(
+        row["operationId"] == "createProjectInvitation" and row["response"]["status"] == 200
+        for row in rows
+    )
+    # Candidate B is mutually exclusive with the existing path template, not a ninth operation.
+    accept = draft["paths"]["/invitations/{token}:accept"]["post"]["x-token-placement"]
+    assert accept["status"] == "undecided"
+    media = accept["alternative"]["requestBody"]["content"]["application/json"]
+    assert media["schema"]["properties"]["token"]["writeOnly"] is True
+    validator = Draft202012Validator(media["schema"])
+    assert validator.is_valid({"token": "REDACTED"})
+    assert not any(
+        validator.is_valid(value)
+        for value in ({}, {"token": ""}, {"token": "REDACTED", "role": "OWNER"})
+    )
+
+
+def check_sequences(traces, draft):
+    check_invitations(traces["collaboration"], draft)
+    confirmed = traces["confirmed-read"]
+    first, detail, _, result, _, expired, refresh, latest, tasks, task = (
+        row.get("response", {}).get("json") for row in confirmed
+    )
+    offline = confirmed[4]
+    assert offline["event"] == "OFFLINE" and offline["actor"] == "B-android"
+    assert "request" not in offline and "response" not in offline
+    assert offline["businessVisible"] is False and offline["operationsEnabled"] is False
+    assert confirmed[5]["response"]["status"] == 401 and expired["code"] == "UNAUTHENTICATED"
     assert first["items"] == [detail] and refresh["items"] == [latest]
-    assert expired["code"] == "UNAUTHENTICATED"
     (applied,) = result["results"]
     assert applied["status"] == "APPLIED"
     assert detail["id"] == latest["id"] == applied["entityId"] == task["workspaceId"]
     assert detail["version"] < latest["version"] == applied["entityVersion"]
     assert detail["description"] != latest["description"] and tasks["items"] == [task]
 
-    before, after, page, hidden, empty, reconciliation, denied = traces["access-change"]
-    assert before["id"] == after["id"] and before["courseRelation"]["state"] == "ACCESSIBLE"
+    changes = traces["access-change"]
+    before, after, page, card, hidden, empty, reconciliation, staged, denied = (
+        row["response"]["json"] for row in changes
+    )
+    for key in ("id", "version", "updatedAt"):
+        assert before[key] == after[key]
+    assert before["courseRelation"]["state"] == "ACCESSIBLE"
     assert after["courseRelation"] == {"state": "PRIVATE", "label": "私人课程"}
     assert page["items"] == [{"entityType": "WORKSPACE", "record": after}]
     assert before["courseRelation"]["courseId"] not in json.dumps(page)
-    assert hidden["code"] == "NOT_FOUND" and "scopeKey" not in hidden and empty["items"] == []
+    assert card["items"] == [after] and card["nextCursor"]
+    assert changes[4]["response"]["status"] == 404 and hidden["code"] == "NOT_FOUND"
+    assert "scopeKey" not in hidden and empty == {"items": [], "nextCursor": None}
+    assert changes[3]["request"]["query"] == changes[5]["request"]["query"] == {"kind": "PROJECT"}
     assert denied["scopeKey"] == page["scopeKey"] == "workspace:" + after["id"]
     assert reconciliation["revokedScopeKeys"] == [denied["scopeKey"]]
+    assert changes[7]["response"]["status"] == 200 and staged["complete"] is False
+    assert staged["scopeKey"] == denied["scopeKey"] and staged["nextCursor"]
+    assert changes[8]["request"]["query"] == {
+        **changes[7]["request"]["query"],
+        "cursor": staged["nextCursor"],
+    }
+    assert denied["code"] == "MEMBERSHIP_REVOKED" and "items" not in denied
 
 
 def check_contract():
@@ -92,8 +158,18 @@ def check_contract():
         trace = json.loads(path.read_text(encoding="utf-8"))
         assert trace["source"] == "synthetic draft / no live service"
         assert safe_json(json.dumps(trace)) == trace
-        traces[path.stem] = []
+        traces[path.stem] = trace["exchanges"]
         for exchange in trace["exchanges"]:
+            if "event" in exchange:
+                assert path.stem == "confirmed-read" and exchange["event"] == "OFFLINE"
+                continue
+            if exchange["actor"] == "B-android":
+                assert exchange["operationId"] in {
+                    "getWorkspace",
+                    "listWorkspaces",
+                    "getTask",
+                    "listTasks",
+                }
             request, response = exchange["request"], exchange["response"]
             assert request["headers"]["authorization"] == "Bearer [REDACTED]"
             route = request["method"], exchange["template"]
@@ -113,7 +189,6 @@ def check_contract():
                 media["schema"] = {"not": media["schema"]}
             WireContract._check_operation(exchange, draft, (op, params))
             body = response.get("json", {})
-            traces[path.stem].append(body)
             if "token" in body:
                 assert op["operationId"] == "createProjectInvitation"
                 assert body["token"] == "REDACTED"
@@ -122,8 +197,8 @@ def check_contract():
             if response["status"] < 300:
                 seen.add(route)
             count += 1
-        print(f"{path.name}: {len(trace['exchanges'])} exchanges")
-    check_sequences(traces)
+        print(f"{path.name}: {len(trace['exchanges'])} steps")
+    check_sequences(traces, draft)
     assert review.keys() <= seen, review.keys() - seen
     return count
 

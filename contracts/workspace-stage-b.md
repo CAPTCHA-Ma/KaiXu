@@ -6,11 +6,11 @@
 
 ### 前端样例入口
 
-三个 JSON 都是按提案构造的合成数据，按 `exchanges` 顺序取 `request` 和 `response`，`case` 是测试步骤。每个文件独立初始化，凭据只留占位。样例中无响应体的 204 省略 `json`，断网没有 HTTP 状态码。已有实测交换另见[阶段 A 索引](examples/workspace-sync/README.md)。
+三个 JSON 都是按提案构造的合成数据，按 `exchanges` 顺序取 `request` 和 `response`，遇到 `event=OFFLINE` 只切换客户端状态，`case` 是测试步骤。每个文件独立初始化，凭据只留占位。样例中无响应体的 204 省略 `json`，断网没有 HTTP 状态码。已有实测交换另见[阶段 A 索引](examples/workspace-sync/README.md)。
 
 | 文件 | 页面或契约断言 |
 | --- | --- |
-| [确认共享、邀请、接受、撤销、移除及退出](examples/stage-b/collaboration.json) | 接受前 404，拒绝自选角色，重放不重复授权，撤权后旧邀请不能恢复访问。末步为本人退出的独立分支。 |
+| [确认共享、邀请、接受、撤销、移除及退出](examples/stage-b/collaboration.json) | 接受前 404，拒绝自选角色，重放不重复授权，撤权后旧邀请不能恢复访问。退出、归档和过期预览各用独立分支。 |
 | [桌面待同步到手机在线重读](examples/stage-b/confirmed-read.json) | 同账号双会话，手机先见 v2，桌面收到 APPLIED 后手机重认证才在本次刷新读到 v3。核对同一 ID、任务日期和空关联。 |
 | [仅课程不可见到项目失权](examples/stage-b/access-change.json) | 先替换为 PRIVATE，项目仍可读。后续详情 404 收起正文，对账或快照明确失权才清理。第一段使用权限投影替身。 |
 
@@ -27,14 +27,21 @@
 
 | 操作与请求 | 事务成功结果 | 失败或重放边界 |
 | --- | --- | --- |
-| OWNER `POST P:confirm-sharing`，传 `{baseVersion, revision}` | 200 Workspace，PERSONAL → SHARED，建立唯一 ACTIVE OWNER，记录确认范围，尚无其他访问者 | 必须先同步完成并展示全项目可公开项。取消不发送。版本冲突 409 VERSION_CONFLICT，预览范围改变 409 SNAPSHOT_CHANGED，重读重确认。 |
-| OWNER `POST P/invitations`，传 `{}` 或 `{"expiresInDays":7}` | 201，首次返回 invitationId、token、expiresAt，单次邀请固定为 MEMBER | 服务端只存令牌摘要。原键重放只返回原 ID 与到期时间。令牌遗失时撤销再签发。 |
+| OWNER `POST P:confirm-sharing`，传 `{baseVersion, revision}` | 200 Workspace，PERSONAL → SHARED，建立唯一 ACTIVE OWNER，记录确认范围，尚无其他访问者 | 同步后展示完整公开清单。取消不发送。预览 revision 不匹配返回 409 SNAPSHOT_CHANGED，须重新预览确认。仅业务版本冲突为 409 VERSION_CONFLICT。 |
+| OWNER `POST P/invitations`，传 `{}` 或 `{"expiresInDays":7}` | 首次 201 必含 invitationId、token、expiresAt，单次邀请固定为 MEMBER | 服务端只存令牌摘要。原键同参重放 200，仅含原 ID 与到期时间，token 键必须缺席。令牌遗失须撤销并用新键签发。 |
 | OWNER `GET P/invitations`，可选 cursor、limit | 200，items 仅含待接受邀请的 invitationId、expiresAt，另有 nextCursor | 不含令牌、摘要或已处理邀请。 |
 | OWNER `DELETE P/invitations/{invitationId}`，无体 | 204，撤销未用邀请 | 已接受返回 409 INVITATION_USED，撤销邀请不撤销成员资格。 |
-| 登录用户 `POST /invitations/{token}:accept`，无体 | 明示角色并确认后 200 Workspace，按接受者权限重新投影。有效邀请至多建立一个 MEMBER | 无效 404 NOT_FOUND。过期、已撤、已用分别 409 INVITATION_EXPIRED、INVITATION_REVOKED、INVITATION_USED。原接受者仍持有**同一次**资格才可重复成功。 |
+| 登录用户确认接受，令牌位置见下方 A / B 候选 | 明示角色并确认后 200 Workspace，按接受者权限重新投影。有效邀请至多建立一个 MEMBER | 无效 404 NOT_FOUND。过期、已撤、已用分别 409 INVITATION_EXPIRED、INVITATION_REVOKED、INVITATION_USED。原接受者仍持有**同一次**资格才可重复成功。 |
 | OWNER / MEMBER `GET P/members`，可选 cursor、limit | 200，items 含 membershipId、userId、displayName、role、status=ACTIVE、joinedAt，另有 nextCursor | 仅列活跃资格，每次翻页复核。成员变更提示到达后废弃旧页。 |
 | OWNER `DELETE P/members/{userId}?membershipId=…`，无体 | 204，目标 MEMBER 变 REMOVED，立即撤销后续访问，保留项目历史 | 禁止移除 OWNER。项目与用户、该次资格须一致，重新加入后的旧请求返回 409 MEMBERSHIP_CHANGED。 |
 | MEMBER `POST P:leave?membershipId=…`，无体 | 204，本人变 LEFT，关闭受限界面并立即对账 | OWNER 须先交接。不能代表其他成员退出，资格已换时同上。 |
+
+**邀请有效期与接受方式。** 默认七天，1 到 30 天仅为产品建议，不能据此宣称已冻结上限。以下两案互斥，均须认证、使用幂等键、明确确认角色，禁止在响应、日志、错误和追踪中泄露原始 token。产品向项目负责人确认后只保留一种。OpenAPI 暂借旧稿路径表达同一个操作，另以 `x-token-placement` 标注未决以及 B 案请求体，不能同时注册两条路由。
+
+| 候选 | 请求 | 验收条件 |
+| --- | --- | --- |
+| A 沿用路径 | `POST /invitations/{token}:accept`，无体 | 入口、反向代理、应用和追踪按模板脱敏。Problem.instance 候选固定为 `/api/v1/invitations/redacted:accept`。检查成功、过期、已用、撤销和异常路径，均不得回显原始路径。 |
+| B 改用正文 | `POST /invitations:accept`，JSON 仅含必填非空 `token`，标记 writeOnly | 缺失、空串或额外 userId、role 为 400 VALIDATION_FAILED。验证请求体不入日志，错误实例仅有固定路径，响应无 token。 |
 
 **共同规则。** 拟新增写操作都要求 UUID `Idempotency-Key`，不进桌面离线队列。绑定账号、动作、路径目标、查询与正文摘要。相同键不同输入返回 409 OPERATION_ID_REUSED。当前权限优先于重放。相同撤销或移除原键仅确认原动作，重试本人退出后已失权则返回带该范围的 403 MEMBERSHIP_REVOKED，不能作用于新资格。有效邀请遇到已有活跃成员时不重复建行或改角色，拟返回当前项目并消耗该邀请。旧邀请即使用户后来用新邀请加入也不能重新生效。接受和撤销并发时只允许先提交的一方改变邀请状态。
 
@@ -48,18 +55,18 @@
 | --- | --- | --- |
 | ACTIVE 工作区 | OWNER 的 allowedActions 为 ARCHIVE、CREATE_TASK、UPDATE。共享 MEMBER 为 CREATE_TASK、UPDATE。 | 动作仅供显示。协作管理另按角色判定，不向冻结枚举擅加值。 |
 | ARCHIVED 工作区 | 默认 `GET /workspaces` 只列 ACTIVE。显式 `status=ARCHIVED` 和按 ID 仍可读。OWNER 仅 RESTORE，MEMBER 为空。 | 桌面 OWNER 对 P 发送 `POST :archive` 或 `:restore`，携带 Idempotency-Key 和 baseVersion。保持 id、createdAt、历史关联。恢复清空 archivedAt，不重建已取消时段。 |
-| 归档写入 | MEMBER 归档或恢复返回 403 FORBIDDEN。按当前版本改归档项目、在其下建任务为 409 WORKSPACE_ARCHIVED。旧版本冲突 409 VERSION_CONFLICT 含 currentVersion。 | Android 不提供管理入口。拟禁止归档中签发及接受邀请，保留撤邀、移除和本人退出，待产品决定。 |
+| 归档写入 | MEMBER 归档或恢复返回 403 FORBIDDEN。按当前版本改归档项目、在其下建任务为 409 WORKSPACE_ARCHIVED。旧版本冲突 409 VERSION_CONFLICT 含 currentVersion。 | Android 不提供管理入口。归档时签发或接受有效邀请均返回 409 WORKSPACE_ARCHIVED，不消耗邀请。允许撤邀、移除和本人退出。 |
 | 课程关系 | NONE 仅 state，隐藏行。ACCESSIBLE 仅 state、courseId、name、status。PRIVATE 严格为 `{"state":"PRIVATE","label":"私人课程"}`。 | 列表、详情、快照、写回与重放一致。PRIVATE 无课程 ID、真名、状态、描述、链接或跳转，项目自身 id、状态及 ownerUserId 按 Workspace 保留。加载失败不可转为 NONE。 |
 | 关联写入 | `PATCH P` 传 baseVersion、变更字段及可选 courseRelation。省略或 `{"action":"KEEP"}` 均保留原关系，包括已归档的课程。CLEAR 显式解除，SET 必须带 courseId 且目标是操作者可读的 ACTIVE 课程。 | 普通说明编辑发 KEEP。description 省略保留，null 清空。Room 的 PRIVATE 设 course_relation_state=PRIVATE、linked_course_id=null。先降级依赖项目再清受限课程，同事务满足外键。 |
 | 命名 | 同一 owner_user_id、kind、name 唯一，去首尾空白、区分大小写，含归档名称。冲突 409 WORKSPACE_NAME_CONFLICT。 | 不同所有者同名合法。按 ID 落库、导航和同步，不能以名称去重。 |
 
 ### 授权变化、通知和对账
 
-1. 拟用 UC14 的**失效提示**触发重读。提示仅定位 workspaceId 与变化类型（资格或投影），客户端绑定当前 spaceId、accountId、generation 和请求轮次，不传项目标题或正文。无可依赖的推送接口。重连、登录、前台恢复、刷新和打开详情均独立复核，漏通知仍可收敛。旧会话及旧轮次的结果全部丢弃。
-2. 桌面先认证，再 `POST /sync/scopes`，knownScopeKeys 包含已缓存和有待传命令的范围。只有有效响应的 revokedScopeKeys 明列该范围，或 **HTTP 403 + MEMBERSHIP_REVOKED + 匹配的 scopeKey** 才清理它。对账缺项、普通 403、404、401、超时和 5xx 均不能触发删除。权限未核实时暂停补传。离线桌面仅可使用此前仍获准的最近快照并标明时间。
+1. 拟用 UC14 的**失效提示**触发重读。提示仅定位 workspaceId 与变化类型（资格或投影），客户端绑定当前 spaceId、accountId、generation 和请求轮次，不传项目标题或正文。提示只触发重读，不能据其删数据。无可依赖的推送接口。重连、登录、前台恢复、刷新和打开详情均独立复核，漏通知仍可收敛。旧会话及旧轮次的结果全部丢弃。
+2. 桌面先认证，再 `POST /sync/scopes`，knownScopeKeys 包含已缓存和有待传命令的范围。只有有效响应的 revokedScopeKeys 明列该范围，或同步拉取、回执给出 **HTTP 403 + MEMBERSHIP_REVOKED + 匹配的 scopeKey** 才清理对应账号与范围。直连业务写被拒只停止该范围操作并立即对账。对账缺项、普通 403、404、401、超时和 5xx 均不能触发删除。权限未核实时暂停补传。离线桌面仅可使用此前仍获准的最近快照并标明时间。
 3. 明确撤权后关闭详情和返回栈、移除目录项，清理该范围的副本、附件缓存、草稿及 outbox 正文，阻止旧请求回写。按 BR12 脱离任务与阶段，个人时段保留起止及本人备注，清除共享标题、来源及资料摘录。本人估时、计时的净化由各模块确认，不向其他成员移交。其他范围及合法成果保留。授权重新建立后只拉取新投影。
 4. 仅对仍获授权的命令先查 `GET /sync/operations/{operationId}`，未知终态 404 OPERATION_NOT_FOUND 时按原 ID 与原正文重试，再 `POST /sync/push`。合法批次 HTTP 200 的 `REJECTED / MEMBERSHIP_REVOKED` 带 scopeKey，停止该范围提交并重新对账，**不把项级码当 HTTP 403**。回执或拉取的明确 403 才按第 2 步处理。
-5. 用 `GET /sync/pull?scopeKey=…&revision=…` 拉取同一范围和字符串 revision。分页保持账号、范围、版本、limit 和原游标，complete=true 且 nextCursor=null 后事务合并并推进进度。409 SNAPSHOT_CHANGED 丢弃暂存页并重新对账，失权时禁止保留旧页。课程权限单独变化只刷新项目关系，项目仍可用时不得按项目失权清理。
+5. 用 `GET /sync/pull?scopeKey=…&revision=…` 拉取同一范围和字符串 revision。分页保持账号、范围、版本、limit 和原游标，complete=true 且 nextCursor=null 后事务合并并推进进度。409 SNAPSHOT_CHANGED 丢弃暂存页并重新对账，第二页命中明确撤权则丢弃暂存页和游标，不推进 revision，按第 3 步清理。当前授权返回 PRIVATE 即替换旧课程投影，课程范围须另有明确撤权证据才能删除其副本。项目仍可读时保留项目。
 
 ## 3. UC12 只读视图与字段差异
 
@@ -74,15 +81,27 @@
 
 **数据分区。** `workspace:{小写 UUID}` 在首轮仅有 WORKSPACE 和直属 TASK，私人课程、私人项目各自独立。共享项目可共享任务、进度以及将来的共同事件、确认公开的资料。本人 `me` 首轮只返回无工作区的本人任务。后续私人时段、本人剩余估时（remainingMinutes）、专注与计时明细只允许按当前身份读取。只在本人视图合成，不进共享快照、成员列表、冲突体、导出或可推知他人安排的统计。OWNER 同样无权查看他人私有执行信息。事件、资料及个人执行类型均未加入冻结 SnapshotPage。
 
-**Android 状态处理。** 登录、前台恢复、重连或刷新时进入加载态，丢弃旧分页与过期响应，先取当前授权列表，再按同一 ID 和当前筛选状态重读可见详情。打开详情也必须重新请求。仅成功的首个完整空结果显示空态。断网、超时、服务不可达和 5xx 收起全部业务并暂停操作，401 转重新认证。普通 403 或 404 立即收起目标详情、重读列表，不广播撤权。明确撤权核对 Problem 的 code、scopeKey、requestId，丢弃对应在途结果。恢复后仅展示新响应。Android 不调用桌面同步命令。任务快速录入、改状态、改期与番茄钟不在本次读契约内。
+**Android 状态处理。** 当前只能依据四个冻结 GET，均没有提供范围级撤权凭据。没有证据表明 Android 已接入鉴权对账，不能根据这些 GET 删除范围草稿。样例里的 `/sync/*` 仅由桌面发起。后续需 UC01 / UC14 提供绑定当前账号和范围的权威结果，再按与桌面相同的条件核对 code、scopeKey、requestId 或 revokedScopeKeys。无此能力前只收起、隔离与重读。
 
-## 4. 请产品协调的决定
-
-| 问题 | 本稿处理与影响 |
+| 触发条件 | Android 行为 |
 | --- | --- |
-| D1 是否保留普通详情 404，批内拒绝只触发对账？ | 建议保留。旧设计曾统一写 403，冻结 GET 未声明该响应。统一改码或让项级结果直接触发删除会改变客户端清理条件。 |
-| D2 谁有权 CLEAR / SET，交接后如何处理原课程？ | #41 的 UPDATE 允许共享 MEMBER 显式 CLEAR 或 SET 自己的可用课程。建议普通编辑始终 KEEP。若限定 OWNER 或调整交接时关系保留策略，须评估已有写入和同步语义。当前课程只有所有者，动态失权仅模拟。 |
-| D3 是否新增 Task 或快照实体？ | 本次保留原 Task 和两类快照。增加 visibility、allowedActions、指派人以及事件、资料、个人执行记录会影响严格 schema、同步范围、映射及版本兼容，需单独评审。 |
-| D4 能否接受拟新增的 UC14 请求约束？ | 请确认完整预览与 revision、固定七日邀请、路径令牌脱敏、签发重放省略 token、按 membershipId 区分重新加入、归档后仍允许收回权限，以及通知传输与重读时机。若入口无法保证令牌脱敏，评估改为请求体传递。 |
+| 登录、重连、转前台、刷新、打开详情或失效提示 | 独立核实权限。列表刷新先丢旧分页，再按同一筛选读取授权首页。详情必须按 ID 重读。只有成功的首个完整空结果才展示空态。 |
+| ACCESSIBLE → PRIVATE | 即使 Workspace.version、updatedAt 都相同，每次成功读取都以当前授权投影替换旧值。移除课程跳转和旧课程详情，保留仍可读的项目。 |
+| 从列表点开详情时 404 或普通 403 | 收起正文，移除对应返回栈页面，取消在途请求，递增请求轮次使迟到结果失效。丢弃旧 cursor，以同筛选重拉首页。不得广播撤权或删除草稿。 |
+| 断网、超时、服务不可达、5xx 或 401 | 收起业务，暂停操作。断网没有 HTTP 交换，重连收到 401 则需重新认证。仅在同账号重新获准访问同一范围后，才可恢复隔离中的临时输入。 |
+| 换号、退出、权限变化 | 隔离旧会话及旧轮次，不让旧结果回填。只有明确命中账号和范围的权威撤权才删除相应草稿。不得从旧业务缓存恢复页面。 |
 
-D1–D3 若涉及已批准基线调整，由产品先建 `type:change` 并取得组内确认，关联文档、测试与追溯再实施。D4 是新增设计提案，关键决策确定后在 #11 关联 ADR。本 PR 不修改冻结接口，不替代非作者批准，也不关闭 #11。
+任务快速录入、改状态、改期与番茄钟不在本次读契约内。
+
+## 4. 评阅结论和待确认项
+
+产品、测试与前端对 [5b2610a](https://github.com/CAPTCHA-Ma/KaiXu/commit/5b2610ae0e84038b7263d54edf904e0070d60875) 的意见已纳入本次修订。以下为阶段 B 设计结论，正式非作者审核另由 PR 留痕。
+
+| 决策 | 已确认的处理 | 后续事项 |
+| --- | --- | --- |
+| D1 失权 | 详情保留 404。范围清理只认对账命中或同步拉取、回执 403 MEMBERSHIP_REVOKED 且范围相符。push HTTP 200 内的单项拒绝只暂停并立即对账。 | Android 的范围级鉴权信号尚未接入，见第 3 节。 |
+| D2 课程关联 | 普通编辑省略或 KEEP。所有权交接后保留原私人课程关联，失权者只能见 PRIVATE。交接 API 不在八个新增操作内。 | 显式 CLEAR / SET 是否收紧至 OWNER 由项目负责人决定。暂保 #41 的 MEMBER 兼容语义。 |
+| D3 读取字段 | 保留冻结 Task 及 WORKSPACE、TASK 两类快照。Android 仅在当前获准的上下文中展示共享标记。 | 未接入的日程、资料、私人执行数据与后续字段设计另行评审。 |
+| D4 新增协作 | 完整预览与 revision 校验、首次 201 和重放 200 区分令牌、按 membershipId 区分重新加入、归档只允许收回权限、七天默认值、提示后重读。 | 产品向项目负责人确认令牌位置。1 到 30 天仅为建议。完整预览与通知传输依赖各模块实现。 |
+
+涉及已批准基线的调整由产品先建 `type:change`，取得组内确认并协调文档、测试与追溯。新增设计由产品在 #11 关联 ADR。本 PR 不修改冻结接口，不替代非作者批准，也不关闭 #11。

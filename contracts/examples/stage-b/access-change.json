@@ -1,6 +1,6 @@
 {
   "source": "synthetic draft / no live service",
-  "setup": "合成权限变化，课程访问降级仅作投影夹具。当前没有真实课程转授或撤销接口。最后一条为另一种明确撤权入口。",
+  "setup": "合成投影替身，当前没有课程转授或撤销接口。Android 仅展示四个冻结 GET 所能观察的结果。桌面对账及跨页撤权是两条独立的权威撤权分支。",
   "exchanges": [
     {
       "case": "项目关联乙自己的课程，乙可见",
@@ -46,7 +46,7 @@
       }
     },
     {
-      "case": "项目继续可读，课程已不可见，清除旧课程入口",
+      "case": "同一版本及更新时间下，授权重读改为 PRIVATE，立即移除旧课程跳转，保留可读项目",
       "actor": "B-android",
       "operationId": "getWorkspace",
       "template": "/api/v1/workspaces/{workspaceId}",
@@ -143,7 +143,56 @@
       }
     },
     {
-      "case": "项目资格后续也已撤销。详情 404 仅收起旧内容。",
+      "case": "手机按 PROJECT 筛选拿到当前页，下一页尚未取回",
+      "actor": "B-android",
+      "operationId": "listWorkspaces",
+      "template": "/api/v1/workspaces",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "kind": "PROJECT"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_37",
+          "content-type": "application/json"
+        },
+        "json": {
+          "items": [
+            {
+              "id": "11000000-0000-4000-8000-000000000003",
+              "ownerUserId": "11000000-0000-4000-8000-000000000001",
+              "kind": "PROJECT",
+              "name": "期末展示",
+              "description": null,
+              "status": "ACTIVE",
+              "visibility": "SHARED",
+              "courseRelation": {
+                "state": "PRIVATE",
+                "label": "私人课程"
+              },
+              "allowedActions": [
+                "CREATE_TASK",
+                "UPDATE"
+              ],
+              "version": 2,
+              "createdAt": "2026-12-09T09:00:00+08:00",
+              "updatedAt": "2026-12-10T09:00:00+08:00",
+              "archivedAt": null
+            }
+          ],
+          "nextCursor": "synthetic-list-next"
+        }
+      }
+    },
+    {
+      "case": "从列表点开详情时项目已失权。404 收起正文、撤掉返回栈、废弃在途结果与旧游标，不能据此删草稿",
       "actor": "B-android",
       "operationId": "getWorkspace",
       "template": "/api/v1/workspaces/{workspaceId}",
@@ -172,7 +221,7 @@
       }
     },
     {
-      "case": "刷新当前授权目录，成功空列表",
+      "case": "保持筛选，不带旧 cursor 重拉首页，成功空列表",
       "actor": "B-android",
       "operationId": "listWorkspaces",
       "template": "/api/v1/workspaces",
@@ -181,6 +230,9 @@
         "path": "/api/v1/workspaces",
         "headers": {
           "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "kind": "PROJECT"
         }
       },
       "response": {
@@ -233,7 +285,7 @@
       }
     },
     {
-      "case": "独立分支，撤权发生于对账与拉取之间，旧页失效",
+      "case": "独立分支，项目另有任务。桌面暂存首页，不推进已合并版本",
       "actor": "B-desktop",
       "operationId": "pullScopeSnapshot",
       "template": "/api/v1/sync/pull",
@@ -245,7 +297,66 @@
         },
         "query": {
           "scopeKey": "workspace:11000000-0000-4000-8000-000000000003",
-          "revision": "6"
+          "revision": "6",
+          "limit": "1"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_38",
+          "content-type": "application/json"
+        },
+        "json": {
+          "scopeKey": "workspace:11000000-0000-4000-8000-000000000003",
+          "revision": "6",
+          "complete": false,
+          "nextCursor": "synthetic-snapshot-next",
+          "items": [
+            {
+              "entityType": "WORKSPACE",
+              "record": {
+                "id": "11000000-0000-4000-8000-000000000003",
+                "ownerUserId": "11000000-0000-4000-8000-000000000001",
+                "kind": "PROJECT",
+                "name": "期末展示",
+                "description": null,
+                "status": "ACTIVE",
+                "visibility": "SHARED",
+                "courseRelation": {
+                  "state": "PRIVATE",
+                  "label": "私人课程"
+                },
+                "allowedActions": [
+                  "CREATE_TASK",
+                  "UPDATE"
+                ],
+                "version": 2,
+                "createdAt": "2026-12-09T09:00:00+08:00",
+                "updatedAt": "2026-12-10T09:00:00+08:00",
+                "archivedAt": null
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case": "两页之间撤权，第二页命中明确 403，丢弃暂存页与游标，不推进 revision，清理对应范围",
+      "actor": "B-desktop",
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:11000000-0000-4000-8000-000000000003",
+          "revision": "6",
+          "limit": "1",
+          "cursor": "synthetic-snapshot-next"
         }
       },
       "response": {

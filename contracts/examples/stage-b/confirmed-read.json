@@ -174,7 +174,14 @@
       }
     },
     {
-      "case": "断网期间无 HTTP 响应，收起内容。重连后会话失效。",
+      "case": "无网络，立即收起业务并暂停操作，不产生 HTTP 请求或响应",
+      "actor": "B-android",
+      "event": "OFFLINE",
+      "businessVisible": false,
+      "operationsEnabled": false
+    },
+    {
+      "case": "恢复联网后请求授权目录，服务器返回 401，转重新认证",
       "actor": "B-android",
       "operationId": "listWorkspaces",
       "template": "/api/v1/workspaces",

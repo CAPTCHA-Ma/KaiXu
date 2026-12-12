@@ -1,6 +1,6 @@
 {
   "source": "synthetic draft / no live service",
-  "setup": "A 为项目所有者，B 为登录的受邀者。每个 REDACTED 代表对应的独立占位值。最后一条与移除互斥。",
+  "setup": "A 为项目所有者，B 为受邀者。接收邀请用路径候选 A 演示，REDACTED 均为占位值。独立分支分别重置初态。",
   "exchanges": [
     {
       "case": "已查看完整公开范围，确认首次共享",
@@ -246,7 +246,7 @@
         }
       },
       "response": {
-        "status": 201,
+        "status": 200,
         "headers": {
           "x-request-id": "req_sample_8",
           "content-type": "application/json"
@@ -438,6 +438,64 @@
       }
     },
     {
+      "case": "移除后无法读取成员列表",
+      "actor": "B",
+      "operationId": "listWorkspaceMembers",
+      "template": "/api/v1/workspaces/{workspaceId}/members",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/members",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "x-request-id": "req_sample_32",
+          "content-type": "application/problem+json"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/not-found",
+          "title": "NOT FOUND",
+          "status": 404,
+          "code": "NOT_FOUND",
+          "detail": "工作区不存在或当前账号无权访问。",
+          "instance": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/members",
+          "requestId": "req_sample_32"
+        }
+      }
+    },
+    {
+      "case": "移除后无法读取邀请列表",
+      "actor": "B",
+      "operationId": "listProjectInvitations",
+      "template": "/api/v1/workspaces/{workspaceId}/invitations",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/invitations",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "x-request-id": "req_sample_33",
+          "content-type": "application/problem+json"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/not-found",
+          "title": "NOT FOUND",
+          "status": 404,
+          "code": "NOT_FOUND",
+          "detail": "工作区不存在或当前账号无权访问。",
+          "instance": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/invitations",
+          "requestId": "req_sample_33"
+        }
+      }
+    },
+    {
       "case": "旧邀请不能恢复原资格",
       "actor": "B",
       "operationId": "acceptProjectInvitation",
@@ -487,6 +545,106 @@
         "status": 204,
         "headers": {
           "x-request-id": "req_sample_15"
+        }
+      }
+    },
+    {
+      "case": "独立分支，A 对归档项目签发邀请",
+      "actor": "A",
+      "operationId": "createProjectInvitation",
+      "template": "/api/v1/workspaces/{workspaceId}/invitations",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/invitations",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000234",
+          "content-type": "application/json"
+        },
+        "json": {
+          "expiresInDays": 7
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "x-request-id": "req_sample_34",
+          "content-type": "application/problem+json"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/workspace-archived",
+          "title": "WORKSPACE ARCHIVED",
+          "status": 409,
+          "code": "WORKSPACE_ARCHIVED",
+          "detail": "工作区已归档，请先恢复后再操作。",
+          "instance": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003/invitations",
+          "requestId": "req_sample_34"
+        }
+      }
+    },
+    {
+      "case": "独立分支，签发有效邀请后项目归档，B 不能接受",
+      "actor": "B",
+      "operationId": "acceptProjectInvitation",
+      "template": "/api/v1/invitations/{token}:accept",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/invitations/REDACTED:accept",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000235"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "x-request-id": "req_sample_35",
+          "content-type": "application/problem+json"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/workspace-archived",
+          "title": "WORKSPACE ARCHIVED",
+          "status": 409,
+          "code": "WORKSPACE_ARCHIVED",
+          "detail": "工作区已归档，请先恢复后再操作。",
+          "instance": "/api/v1/invitations/redacted:accept",
+          "requestId": "req_sample_35"
+        }
+      }
+    },
+    {
+      "case": "独立分支，完整预览后公开项发生变化，需重新预览",
+      "actor": "A",
+      "operationId": "confirmWorkspaceSharing",
+      "template": "/api/v1/workspaces/{workspaceId}:confirm-sharing",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003:confirm-sharing",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "idempotency-key": "11000000-0000-4000-8000-000000000236",
+          "content-type": "application/json"
+        },
+        "json": {
+          "baseVersion": 1,
+          "revision": "1"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "x-request-id": "req_sample_36",
+          "content-type": "application/problem+json"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/snapshot-changed",
+          "title": "SNAPSHOT CHANGED",
+          "status": 409,
+          "code": "SNAPSHOT_CHANGED",
+          "detail": "范围内容已变化，请重新取得版本。",
+          "instance": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003:confirm-sharing",
+          "requestId": "req_sample_36",
+          "scopeKey": "workspace:11000000-0000-4000-8000-000000000003"
         }
       }
     }
