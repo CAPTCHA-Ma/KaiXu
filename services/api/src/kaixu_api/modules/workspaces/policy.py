@@ -31,7 +31,7 @@ def effective_role(
         return None
     if ws.owner_user_id == user_id:
         return "OWNER"
-    if ws.kind == "PROJECT" and member_role in ("OWNER", "MEMBER"):
+    if ws.kind == "PROJECT" and ws.visibility == "SHARED" and member_role in ("OWNER", "MEMBER"):
         return member_role
     return None
 

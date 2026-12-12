@@ -17,6 +17,7 @@ dependencies = [
     "pyjwt[crypto]>=2.10.0",
     "redis>=5.2.0",
     "sqlalchemy[asyncio]>=2.0.36",
+    "tzdata>=2024.2 ; sys_platform == 'win32'",
     "uvicorn[standard]>=0.32.0",
 ]
 
@@ -24,8 +25,11 @@ dependencies = [
 dev = [
     "aiosqlite>=0.20.0",
     "httpx>=0.28.0",
+    "jsonschema>=4.23",
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
+    "pyyaml>=6",
+    "rfc3339-validator>=0.1.4",
     "ruff>=0.8.0",
 ]
 

@@ -1,5 +1,7 @@
 # 共同契约
 
+#11 阶段 A 的 20 个端点、七组验收和兼容扩展见[脱敏 HTTP 样例索引](examples/workspace-sync/README.md)。[服务端验收记录](../docs/04-testing/workspace-sync-server-stage-a.md)给出本机验证结果、启动命令和待验收项目。
+
 `rules-fixtures/task-title.json` 保存当前新增任务示例的输入输出样本。Kotlin规则测试当前已独立覆盖同一边界，后续接入Python服务时，两侧应读取同一份JSON样本，避免规则漂移。
 
 未来 `openapi.json` 从已实现FastAPI生成，再经评审提交；`examples/` 存放脱敏成功、失败、权限和冲突响应。首轮设计契约见 [OpenAPI 3.1](openapi-first-integration.yaml) 与[服务端接口联调设计](../docs/03-design/system-design/08-server-api-contract.md)。实际实现导出的 OpenAPI 与设计稿分别维护，并在联调时核对。

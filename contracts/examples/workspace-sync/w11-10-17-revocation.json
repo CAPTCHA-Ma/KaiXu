@@ -1,0 +1,478 @@
+{
+  "source": "local ASGI / SQLite",
+  "setup": "共享项目在本地夹具中先授权、后明确撤权。另用过期测试会话与模拟 Redis 故障核对 401/503。",
+  "exchanges": [
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "759e1940-9f90-432b-b969-a8f3f53573c7",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "c9462b77-ff47-4246-93ef-ccd317df6683",
+          "name": "共享项目",
+          "kind": "PROJECT"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_b484d0dd5df347b1"
+        },
+        "json": {
+          "id": "c9462b77-ff47-4246-93ef-ccd317df6683",
+          "ownerUserId": "01a26820-6796-777a-bcb6-bf8f7f438353",
+          "kind": "PROJECT",
+          "name": "共享项目",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:24.051423+08:00",
+          "updatedAt": "2026-12-12T10:41:24.051423+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "f4ceeb26-6dd0-4a3b-a2cf-24a2a66528cc",
+              "entityId": "c9462b77-ff47-4246-93ef-ccd317df6683",
+              "type": "WORKSPACE_UPDATE",
+              "payload": {
+                "description": "成员更新"
+              },
+              "baseVersion": 1
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_9939ebe949a64db9"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "f4ceeb26-6dd0-4a3b-a2cf-24a2a66528cc",
+              "status": "APPLIED",
+              "entityId": "c9462b77-ff47-4246-93ef-ccd317df6683",
+              "entityVersion": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": [
+            "workspace:c9462b77-ff47-4246-93ef-ccd317df6683",
+            "workspace:d3378011-7a0c-4ddf-9a7f-dfbe10db0b07"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_4ca59a4903124a0d"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:c9462b77-ff47-4246-93ef-ccd317df6683",
+              "revision": "3"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "archiveWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}:archive",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/c9462b77-ff47-4246-93ef-ccd317df6683:archive",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "bb7225a8-6c36-49ff-bf0e-cc76613f8b9a",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "baseVersion": 2
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_f099e33d8ec64d25"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/forbidden",
+          "title": "Forbidden",
+          "status": 403,
+          "code": "FORBIDDEN",
+          "detail": "当前角色无法执行该操作。",
+          "instance": "/api/v1/workspaces/c9462b77-ff47-4246-93ef-ccd317df6683:archive",
+          "requestId": "req_f099e33d8ec64d25"
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "anonymous",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "json": {
+          "knownScopeKeys": [
+            "workspace:c9462b77-ff47-4246-93ef-ccd317df6683"
+          ]
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": "Bearer",
+          "content-type": "application/problem+json",
+          "x-request-id": "req_3f23543cfb494029"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/unauthenticated",
+          "title": "Unauthenticated",
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "detail": "缺少认证凭据，请先登录。",
+          "instance": "/api/v1/sync/scopes",
+          "requestId": "req_3f23543cfb494029"
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": [
+            "workspace:c9462b77-ff47-4246-93ef-ccd317df6683"
+          ]
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": "Bearer",
+          "content-type": "application/problem+json",
+          "x-request-id": "req_fdc80829db87456d"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/unauthenticated",
+          "title": "Unauthenticated",
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "detail": "访问令牌无效或已过期。",
+          "instance": "/api/v1/sync/scopes",
+          "requestId": "req_fdc80829db87456d"
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": [
+            "workspace:c9462b77-ff47-4246-93ef-ccd317df6683"
+          ]
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_df3f5aac51fe4c16"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/service-unavailable",
+          "title": "Service unavailable",
+          "status": 503,
+          "code": "SERVICE_UNAVAILABLE",
+          "detail": "限流服务暂不可用，请稍后重试。",
+          "instance": "/api/v1/sync/scopes",
+          "requestId": "req_df3f5aac51fe4c16"
+        }
+      }
+    },
+    {
+      "operationId": "getOperationReceipt",
+      "template": "/api/v1/sync/operations/{operationId}",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/operations/f4ceeb26-6dd0-4a3b-a2cf-24a2a66528cc",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_556f92d6226b4557"
+        },
+        "json": {
+          "operationId": "f4ceeb26-6dd0-4a3b-a2cf-24a2a66528cc",
+          "status": "APPLIED",
+          "entityId": "c9462b77-ff47-4246-93ef-ccd317df6683",
+          "entityVersion": 2
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": [
+            "workspace:c9462b77-ff47-4246-93ef-ccd317df6683",
+            "workspace:d3378011-7a0c-4ddf-9a7f-dfbe10db0b07"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_fc1c0c12dcee4066"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            }
+          ],
+          "revokedScopeKeys": [
+            "workspace:c9462b77-ff47-4246-93ef-ccd317df6683"
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:c9462b77-ff47-4246-93ef-ccd317df6683",
+          "revision": "3"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_a92af736bbe84129"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/membership-revoked",
+          "title": "Membership revoked",
+          "status": 403,
+          "code": "MEMBERSHIP_REVOKED",
+          "detail": "当前账号已失去该工作区的访问权限。",
+          "instance": "/api/v1/sync/pull",
+          "requestId": "req_a92af736bbe84129",
+          "scopeKey": "workspace:c9462b77-ff47-4246-93ef-ccd317df6683"
+        }
+      }
+    },
+    {
+      "operationId": "getOperationReceipt",
+      "template": "/api/v1/sync/operations/{operationId}",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/operations/f4ceeb26-6dd0-4a3b-a2cf-24a2a66528cc",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_68661da47e0e440b"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/membership-revoked",
+          "title": "Membership revoked",
+          "status": 403,
+          "code": "MEMBERSHIP_REVOKED",
+          "detail": "当前账号已失去该工作区的访问权限。",
+          "instance": "/api/v1/sync/operations/f4ceeb26-6dd0-4a3b-a2cf-24a2a66528cc",
+          "requestId": "req_68661da47e0e440b",
+          "scopeKey": "workspace:c9462b77-ff47-4246-93ef-ccd317df6683"
+        }
+      }
+    },
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "acf1966a-1754-4015-a695-df2c22da6302",
+              "entityId": "c9462b77-ff47-4246-93ef-ccd317df6683",
+              "type": "WORKSPACE_UPDATE",
+              "payload": {
+                "name": "离线修改"
+              },
+              "baseVersion": 2
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_19b2958de54a4830"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "acf1966a-1754-4015-a695-df2c22da6302",
+              "code": "MEMBERSHIP_REVOKED",
+              "scopeKey": "workspace:c9462b77-ff47-4246-93ef-ccd317df6683",
+              "status": "REJECTED"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/c9462b77-ff47-4246-93ef-ccd317df6683",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_a8d5a39f28f04785"
+        },
+        "json": {
+          "id": "c9462b77-ff47-4246-93ef-ccd317df6683",
+          "ownerUserId": "01a26820-6796-777a-bcb6-bf8f7f438353",
+          "kind": "PROJECT",
+          "name": "共享项目",
+          "description": "成员更新",
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 2,
+          "createdAt": "2026-12-12T10:41:24.051423+08:00",
+          "updatedAt": "2026-12-12T10:41:24.218537+08:00",
+          "archivedAt": null
+        }
+      }
+    }
+  ]
+}

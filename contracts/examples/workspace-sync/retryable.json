@@ -1,0 +1,145 @@
+{
+  "source": "local ASGI / SQLite",
+  "setup": "对命令分派注入一次数据库 OperationalError。记录实际响应并用原 ID 重试。",
+  "exchanges": [
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "eadd633c-3f76-43d9-95d5-ff66e92ce97f",
+              "entityId": "ce04deb8-3509-4b3d-84f0-1cad00f7cdfc",
+              "type": "WORKSPACE_CREATE",
+              "payload": {
+                "kind": "PROJECT",
+                "name": "稍后重试"
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_f10ccf611d5c4bd7"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "eadd633c-3f76-43d9-95d5-ff66e92ce97f",
+              "code": "TEMPORARY_FAILURE",
+              "status": "RETRYABLE"
+            }
+          ]
+        }
+      },
+      "case": "一次性存储错误夹具"
+    },
+    {
+      "operationId": "getOperationReceipt",
+      "template": "/api/v1/sync/operations/{operationId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/operations/eadd633c-3f76-43d9-95d5-ff66e92ce97f",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_2b5707a735c9412e"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/operation-not-found",
+          "title": "Operation not found",
+          "status": 404,
+          "code": "OPERATION_NOT_FOUND",
+          "detail": "未找到该操作回执，请按原命令与原操作 ID 重新提交。",
+          "instance": "/api/v1/sync/operations/eadd633c-3f76-43d9-95d5-ff66e92ce97f",
+          "requestId": "req_2b5707a735c9412e"
+        }
+      }
+    },
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "eadd633c-3f76-43d9-95d5-ff66e92ce97f",
+              "entityId": "ce04deb8-3509-4b3d-84f0-1cad00f7cdfc",
+              "type": "WORKSPACE_CREATE",
+              "payload": {
+                "kind": "PROJECT",
+                "name": "稍后重试"
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_3630204d3c2d47e3"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "eadd633c-3f76-43d9-95d5-ff66e92ce97f",
+              "status": "APPLIED",
+              "entityId": "ce04deb8-3509-4b3d-84f0-1cad00f7cdfc",
+              "entityVersion": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "getOperationReceipt",
+      "template": "/api/v1/sync/operations/{operationId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/operations/eadd633c-3f76-43d9-95d5-ff66e92ce97f",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_5ae1b0f8be514d57"
+        },
+        "json": {
+          "operationId": "eadd633c-3f76-43d9-95d5-ff66e92ce97f",
+          "status": "APPLIED",
+          "entityId": "ce04deb8-3509-4b3d-84f0-1cad00f7cdfc",
+          "entityVersion": 1
+        }
+      }
+    }
+  ]
+}

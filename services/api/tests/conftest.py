@@ -17,6 +17,10 @@ from kaixu_api.core.database import Base
 from kaixu_api.main import create_app
 
 
+def pytest_addoption(parser) -> None:
+    parser.addoption("--w11-example-dir", type=Path, help="Write redacted #11 HTTP exchanges here")
+
+
 @pytest.fixture
 async def api_app(tmp_path: Path) -> AsyncIterator[FastAPI]:
     db_file = tmp_path / "kaixu_test.db"

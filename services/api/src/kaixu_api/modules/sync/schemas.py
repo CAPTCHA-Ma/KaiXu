@@ -77,13 +77,15 @@ class SyncOperationInput(StrictRequestModel):
     type: SyncOperationType
     entity_id: UUID = Field(alias="entityId")
     base_version: Version | None = Field(default=None, alias="baseVersion")
-    depends_on: list[UUID] | None = Field(default=None, alias="dependsOn")
+    depends_on: list[UUID] = Field(
+        default_factory=list, alias="dependsOn", json_schema_extra={"uniqueItems": True}
+    )
     payload: dict[str, Any]
 
     @field_validator("depends_on")
     @classmethod
-    def ensure_unique_depends_on(cls, v: list[UUID] | None) -> list[UUID] | None:
-        if v is not None and len(v) != len(set(v)):
+    def ensure_unique_depends_on(cls, v: list[UUID]) -> list[UUID]:
+        if len(v) != len(set(v)):
             raise ValueError("dependsOn 不能包含重复的 operationId。")
         return v
 

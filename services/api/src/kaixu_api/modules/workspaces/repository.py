@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from kaixu_api.modules.collaboration.models import WorkspaceMember
+from kaixu_api.modules.workspaces import policy
 from kaixu_api.modules.workspaces.models import Workspace
 
 
@@ -24,7 +25,7 @@ def readable_by(user_id: UUID) -> ColumnElement[bool]:
     )
     return or_(
         Workspace.owner_user_id == user_id,
-        and_(Workspace.kind == "PROJECT", active_member),
+        and_(Workspace.kind == "PROJECT", Workspace.visibility == "SHARED", active_member),
     )
 
 
@@ -80,7 +81,7 @@ class WorkspaceRepository:
         ws = await self.get(workspace_id)
         if ws is not None:
             role = await self.get_active_member_role(workspace_id, user_id)
-            if ws.owner_user_id == user_id or (ws.kind == "PROJECT" and role is not None):
+            if policy.can_read(ws, user_id, role):
                 return False
         result = await self._session.execute(
             select(WorkspaceMember.id)
