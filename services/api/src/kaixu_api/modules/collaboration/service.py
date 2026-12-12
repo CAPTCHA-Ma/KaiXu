@@ -33,7 +33,11 @@ from kaixu_api.modules.collaboration.schemas import (
     WorkspaceMemberListResponse,
     WorkspaceMemberResponse,
 )
-from kaixu_api.modules.sync.scopes import ScopeRevisionRepository, workspace_scope_key
+from kaixu_api.modules.sync.scopes import (
+    ME_SCOPE,
+    ScopeRevisionRepository,
+    workspace_scope_key,
+)
 from kaixu_api.modules.workspaces import policy as ws_policy
 from kaixu_api.modules.workspaces.models import Workspace
 from kaixu_api.modules.workspaces.repository import WorkspaceRepository
@@ -224,10 +228,13 @@ class CollaborationService:
             ws.pending_owner_requested_at = None
 
         unassigned = await self._repo.unassign_member_tasks(ws.id, target_user_id, now=now)
+        detached = await self._repo.detach_member_work_sessions(ws.id, target_user_id, now=now)
         ws.version += 1
         ws.updated_at = now
         await self._db.flush()
         await self._scopes.bump(workspace_scope_key(ws.id), user_id=actor_user_id)
+        if detached > 0:
+            await self._scopes.bump(ME_SCOPE, user_id=target_user_id)
         await record_audit(
             self._db,
             actor_user_id=actor_user_id,
@@ -240,6 +247,7 @@ class CollaborationService:
             detail={
                 "targetUserId": str(target_user_id),
                 "unassignedTaskCount": unassigned,
+                "detachedSessionCount": detached,
             },
         )
         await self._db.commit()
@@ -273,10 +281,13 @@ class CollaborationService:
             ws.pending_owner_requested_at = None
 
         unassigned = await self._repo.unassign_member_tasks(ws.id, actor_user_id, now=now)
+        detached = await self._repo.detach_member_work_sessions(ws.id, actor_user_id, now=now)
         ws.version += 1
         ws.updated_at = now
         await self._db.flush()
         await self._scopes.bump(workspace_scope_key(ws.id), user_id=actor_user_id)
+        if detached > 0:
+            await self._scopes.bump(ME_SCOPE, user_id=actor_user_id)
         await record_audit(
             self._db,
             actor_user_id=actor_user_id,
@@ -286,7 +297,10 @@ class CollaborationService:
             workspace_id=ws.id,
             ip=audit.ip,
             user_agent=audit.user_agent,
-            detail={"unassignedTaskCount": unassigned},
+            detail={
+                "unassignedTaskCount": unassigned,
+                "detachedSessionCount": detached,
+            },
         )
         await self._db.commit()
 

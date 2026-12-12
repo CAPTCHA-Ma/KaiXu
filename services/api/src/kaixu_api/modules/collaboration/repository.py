@@ -14,6 +14,7 @@ from kaixu_api.modules.collaboration.models import (
     WorkspaceMember,
 )
 from kaixu_api.modules.identity.models import AppUser
+from kaixu_api.modules.scheduling.models import WorkSession
 from kaixu_api.modules.tasks.models import Task
 
 
@@ -90,6 +91,31 @@ class CollaborationRepository:
             .values(
                 assignee_user_id=None,
                 version=Task.version + 1,
+                updated_at=now,
+            )
+        )
+        result = await self._session.execute(stmt)
+        return int(result.rowcount or 0)
+
+    async def detach_member_work_sessions(
+        self,
+        workspace_id: UUID,
+        user_id: UUID,
+        *,
+        now: datetime,
+    ) -> int:
+        """成员失权或退出时，保留其本人工作时段并从项目任务脱链（BR12）。"""
+        ws_task_ids = select(Task.id).where(Task.workspace_id == workspace_id)
+        stmt = (
+            update(WorkSession)
+            .where(
+                WorkSession.owner_user_id == user_id,
+                WorkSession.task_id.in_(ws_task_ids),
+            )
+            .values(
+                task_id=None,
+                detached_at=now,
+                version=WorkSession.version + 1,
                 updated_at=now,
             )
         )
