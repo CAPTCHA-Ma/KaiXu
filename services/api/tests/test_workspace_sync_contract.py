@@ -100,7 +100,17 @@ def test_frozen_endpoints(contract):
     assert contract.frozen["openapi"] == "3.1.0"
     assert contract.exported["openapi"].startswith("3.1.")
     assert len(contract.routes) == 20
-    assert contract.actual.keys() - contract.routes.keys() == {("PATCH", BASE + "/me")}
+    assert contract.actual.keys() - contract.routes.keys() == {
+        ("PATCH", BASE + "/me"),
+        ("POST", BASE + "/workspaces/{workspaceId}:confirm-sharing"),
+        ("GET", BASE + "/workspaces/{workspaceId}/invitations"),
+        ("POST", BASE + "/workspaces/{workspaceId}/invitations"),
+        ("DELETE", BASE + "/workspaces/{workspaceId}/invitations/{invitationId}"),
+        ("POST", BASE + "/invitations:accept"),
+        ("GET", BASE + "/workspaces/{workspaceId}/members"),
+        ("DELETE", BASE + "/workspaces/{workspaceId}/members/{userId}"),
+        ("POST", BASE + "/workspaces/{workspaceId}:leave"),
+    }
     extra_400 = {"logout", "getWorkspace", "getTask", "getOperationReceipt"}
     for route, (op_spec, params) in contract.routes.items():
         live, live_params = contract.actual[route]

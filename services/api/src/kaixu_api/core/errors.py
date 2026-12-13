@@ -140,7 +140,8 @@ def register_exception_handlers(app: FastAPI) -> None:
         request: Request,
         exc: RequestValidationError,
     ) -> JSONResponse:
-        fields = [
+        # Never echo an invitation credential, even as a malformed extra field name.
+        fields = [] if request.url.path.endswith("/invitations:accept") else [
             {
                 "field": ".".join(str(part) for part in err.get("loc", ())),
                 "message": err.get("msg", "Invalid value"),
@@ -153,7 +154,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             code="VALIDATION_FAILED",
             title="Validation failed",
             detail="请求参数校验未通过，请检查字段格式。",
-            extra={"errors": fields},
+            extra={"errors": fields} if fields else None,
         )
         return JSONResponse(
             status_code=400,

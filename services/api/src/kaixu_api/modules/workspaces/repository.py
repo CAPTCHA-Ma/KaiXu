@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -36,6 +36,14 @@ class WorkspaceRepository:
     async def get(self, workspace_id: UUID, *, for_update: bool = False) -> Workspace | None:
         stmt = select(Workspace).where(Workspace.id == workspace_id)
         if for_update:
+            if self._session.get_bind().dialect.name == "sqlite":
+                # SQLite ignores FOR UPDATE. Acquire its writer lock before checking
+                # membership/version, keeping updated_at and business data unchanged.
+                await self._session.execute(
+                    update(Workspace).where(Workspace.id == workspace_id)
+                    .values(updated_at=Workspace.updated_at)
+                    .execution_options(synchronize_session=False)
+                )
             stmt = stmt.with_for_update().execution_options(populate_existing=True)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
