@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.CourseRelationState
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.presentation.state.workspaces.WorkspaceUiState
@@ -33,6 +34,7 @@ fun WorkspaceRoute(
     viewModel: WorkspaceViewModel,
     overviewContent: (@Composable (Workspace) -> Unit)? = null,
     resourcesContent: (@Composable (Workspace, Boolean, () -> Unit) -> Unit)? = null,
+    accountSpace: Boolean = false,
 ) {
     val palette = currentKaiXuPalette
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -58,7 +60,7 @@ fun WorkspaceRoute(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("工作区", style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.weight(1f))
-                Text("独立本地", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (accountSpace) "账号空间" else "独立本地", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             state.loadError?.let { message ->
                 WorkspaceError(message, onRetry = viewModel::refresh)
@@ -208,7 +210,7 @@ private fun WorkspaceDetail(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${kindLabel(space.kind)} · ${statusLabel(space.status)}", color = accent)
             Spacer(Modifier.weight(1f))
-            Text("仅自己可见", style = MaterialTheme.typography.bodySmall)
+            if (space.visibility == "PERSONAL") Text("仅自己可见", style = MaterialTheme.typography.bodySmall)
         }
         Text(space.name, style = MaterialTheme.typography.headlineMedium, fontFamily = WorkspaceNameFont)
         TabRow(selectedTabIndex = tabs.indexOf(tab).coerceAtLeast(0), containerColor = WorkspaceBackground) {
@@ -219,6 +221,7 @@ private fun WorkspaceDetail(
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (tab) {
                 "概览" -> {
+                    if (space.courseRelationState == CourseRelationState.PRIVATE) Text("私人课程")
                     if (overviewContent == null) Surface(shape = RoundedCornerShape(12.dp)) {
                         Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text("工作区信息", style = MaterialTheme.typography.titleMedium)
@@ -313,7 +316,11 @@ private fun WorkspaceEditor(state: WorkspaceUiState, vm: WorkspaceViewModel) {
                 OutlinedTextField(draft.description, vm::onDraftDescriptionChanged,
                     Modifier.fillMaxWidth().testTag("workspace-description"), label = { Text("说明（选填）") },
                     enabled = !state.isSaving, minLines = 2, maxLines = 4)
-                if (draft.kind == WorkspaceKind.PROJECT) {
+                if (state.selectedWorkspace?.courseRelationState == CourseRelationState.PRIVATE &&
+                    draft.workspaceId == state.selectedId
+                ) {
+                    Text("关联课程  私人课程")
+                } else if (draft.kind == WorkspaceKind.PROJECT) {
                     Text("关联课程", style = MaterialTheme.typography.labelLarge)
                     Box {
                         OutlinedButton(onClick = { courseMenu = true }, enabled = !state.isSaving,

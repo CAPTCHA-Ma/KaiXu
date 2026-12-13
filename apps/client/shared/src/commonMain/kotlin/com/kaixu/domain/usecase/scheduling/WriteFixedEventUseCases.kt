@@ -99,6 +99,10 @@ class UpdateFixedEventCommandUseCase(
         zone: LocalZone,
     ): FixedEventSaveResult {
         requireEditableEvent(current)
+        if (current.isRecurring) {
+            listOverridesIncludingDeleted().filter { it.seriesId == current.id && !it.isCancelled }
+                .forEach { requireEditableEvent(it) }
+        }
         val normalized = FixedEventForm.normalizedDraft(draft, zone)
         if (normalized.workspaceId != current.workspaceId || normalized.workspaceId != null) {
             requireActiveTargetWorkspace(normalized.workspaceId)
@@ -216,6 +220,16 @@ class UpdateFixedEventCommandUseCase(
                     draft
                 }
                 val normalized = FixedEventForm.normalizedDraft(mergedDraft, zone)
+                val startDate = zone.localDateOf(normalized.startsAt)
+                require(CalendarDate.compareDates(startDate, originalDate) >= 0) {
+                    "本次及后续的开始日期不能早于所选课次原定日期；如需提前，请选择仅本次。"
+                }
+                require(CalendarDate.isoWeekday(startDate) in normalized.repeatWeekdays.orEmpty()) {
+                    "本次开始日期的星期不在重复规则中，请调整开始日期或重复星期。"
+                }
+                require(overrides.none { it.seriesId == series.id && it.originalDate.orEmpty() >= originalDate }) {
+                    "本次或后续存在已修改或取消的课次，暂不支持批量修改；可改为仅修改本次。"
+                }
                 requireActiveTargetWorkspace(normalized.workspaceId)
                 val ranges = Recurrence.proposedRanges(normalized, zone)
                 val conflicts = findOwnerConflicts(
@@ -232,14 +246,6 @@ class UpdateFixedEventCommandUseCase(
                 if (conflicts.isNotEmpty() && confirmed?.key != key) {
                     return FixedEventSaveResult.NeedsConfirmation(FixedEventConfirmation(key, conflicts))
                 }
-
-                // 清理本次及之后原有的活动例外，避免旧例外残留在界面或后续索引冲突中。
-                overrides.filter {
-                    !it.isCancelled &&
-                        it.seriesId == series.id &&
-                        it.originalDate != null &&
-                        CalendarDate.compareDates(it.originalDate, originalDate) >= 0
-                }.forEach { removeEventById(it.id) }
 
                 val dayBefore = CalendarDate.plusDays(originalDate, -1L)
                 if (CalendarDate.compareDates(dayBefore, seriesFirstDate) < 0) {
@@ -285,9 +291,7 @@ class DeleteFixedEventCommandUseCase(
                 } else {
                     requireEditableEvent(current)
                     if (current.isRecurring) {
-                        listOverridesIncludingDeleted()
-                            .filter { it.seriesId == current.id && !it.isCancelled }
-                            .forEach { removeEventById(it.id) }
+                        removeEditableOverrides(listOverridesIncludingDeleted().filter { it.seriesId == current.id && !it.isCancelled })
                     }
                     removeEventById(current.id)
                 }
@@ -345,12 +349,9 @@ class DeleteFixedEventCommandUseCase(
                 removeEventById(tombstone.id)
             }
             EditScope.THIS_AND_FUTURE -> {
-                overrides.filter {
-                    !it.isCancelled &&
-                        it.seriesId == series.id &&
-                        it.originalDate != null &&
-                        CalendarDate.compareDates(it.originalDate, originalDate) >= 0
-                }.forEach { removeEventById(it.id) }
+                removeEditableOverrides(overrides.filter {
+                    !it.isCancelled && it.seriesId == series.id && it.originalDate.orEmpty() >= originalDate
+                })
 
                 val dayBefore = CalendarDate.plusDays(originalDate, -1L)
                 if (CalendarDate.compareDates(dayBefore, seriesFirstDate) < 0) {
@@ -360,6 +361,11 @@ class DeleteFixedEventCommandUseCase(
                 }
             }
         }
+    }
+
+    private suspend fun FixedEventWriteScope.removeEditableOverrides(overrides: List<FixedEvent>) {
+        for (event in overrides) requireEditableEvent(event)
+        for (event in overrides) removeEventById(event.id)
     }
 }
 

@@ -1,5 +1,7 @@
 package com.kaixu.data.datasource.local
 
+import androidx.room.execSQL
+import androidx.room.useWriterConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import com.kaixu.data.datasource.local.database.KaiXuDatabase
@@ -143,7 +145,7 @@ class WorkspaceDatabaseTest {
                 val first = spaces.createWorkspace(COURSE, "A")
                 val second = spaces.createWorkspace(COURSE, "B")
                 val project = spaces.createWorkspace(PROJECT, "原项目", "原说明", first.id)
-                BundledSQLiteDriver().open(file.absolutePath).use { connection ->
+                db.useWriterConnection { connection ->
                     connection.execSQL("""CREATE TRIGGER fail_relink BEFORE UPDATE ON workspaces
                         BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END""")
                 }
@@ -151,7 +153,7 @@ class WorkspaceDatabaseTest {
                 assertEquals(project, spaces.findWorkspaceById(project.id))
                 assertEquals(listOf(project), spaces.listProjectsForCourse(first.id))
                 assertTrue(spaces.listProjectsForCourse(second.id).isEmpty())
-                BundledSQLiteDriver().open(file.absolutePath).use { it.execSQL("DROP TRIGGER fail_relink") }
+                db.useWriterConnection { it.execSQL("DROP TRIGGER fail_relink") }
                 assertTrue(spaces.updateWorkspace(project.id, "改名", null, second.id))
                 assertTrue(spaces.listProjectsForCourse(first.id).isEmpty())
                 val moved = spaces.listProjectsForCourse(second.id).single()
