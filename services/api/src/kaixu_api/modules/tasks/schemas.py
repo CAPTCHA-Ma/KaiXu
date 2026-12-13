@@ -12,7 +12,15 @@ from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 from pydantic.alias_generators import to_camel
 
 from kaixu_api.core.pagination import to_shanghai
@@ -201,6 +209,24 @@ class TaskResponse(ResponseModel):
     version: int
     created_at: datetime
     updated_at: datetime
+
+    @model_serializer(mode="wrap")
+    def _serialize_compat(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """省略为空的阶段 3 扩展字段，保持与首轮冻结契约 Task（11 字段）严格兼容。"""
+        data = handler(self)
+        for ext_key in (
+            "estimatedMinutes",
+            "estimated_minutes",
+            "assigneeUserId",
+            "assignee_user_id",
+            "blockedNote",
+            "blocked_note",
+            "completedAt",
+            "completed_at",
+        ):
+            if ext_key in data and data[ext_key] is None:
+                data.pop(ext_key)
+        return data
 
     @classmethod
     def from_model(cls, task: Task) -> TaskResponse:

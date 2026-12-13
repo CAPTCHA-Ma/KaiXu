@@ -1,9 +1,6 @@
-"""项目协作 ORM 模型：成员、项目邀请与所有权交接。
+"""项目成员 ORM 模型（对应 06-lean-schema.md §3.4 workspace_member）。
 
-- WorkspaceMember: 06-lean-schema.md §3.4 workspace_member
-- ProjectInvitation: 06-lean-schema.md §3.5 project_invitation
-- OwnershipTransfer: 承载 03-api-design.md §4.2 /ownership-transfers/{transferId} 生命周期，
-  并与 workspace.pending_owner_id / pending_owner_requested_at 同事务同步维护。
+用于支持共享项目成员投影（含私人课程占位）以及 /sync/scopes、/sync/pull 的显式撤权判定。
 """
 
 from __future__ import annotations
@@ -83,56 +80,36 @@ class WorkspaceMember(Base):
 
 
 class ProjectInvitation(Base):
+    """单次邀请绑定到接受时的资格，重新加入不会复活旧令牌。"""
+
     __tablename__ = "project_invitation"
     __table_args__ = (
-        CheckConstraint("expires_at > created_at", name="expires_after_created"),
+        CheckConstraint("length(token_hash) = 32", name="token_hash_len"),
+        CheckConstraint("expires_at > created_at", name="expiry"),
         CheckConstraint(
-            "(accepted_by IS NULL AND accepted_at IS NULL) "
-            "OR (accepted_by IS NOT NULL AND accepted_at IS NOT NULL)",
-            name="accepted_pair",
+            "(accepted_at IS NULL AND accepted_by IS NULL AND membership_id IS NULL) OR "
+            "(accepted_at IS NOT NULL AND accepted_by IS NOT NULL AND membership_id IS NOT NULL "
+            "AND revoked_at IS NULL)",
+            name="acceptance",
         ),
         CheckConstraint(
-            "(revoked_by IS NULL AND revoked_at IS NULL) "
-            "OR (revoked_by IS NOT NULL AND revoked_at IS NOT NULL)",
-            name="revoked_pair",
+            "(revoked_at IS NULL) = (revoked_by IS NULL)",
+            name="revocation",
         ),
-        CheckConstraint(
-            "NOT (accepted_at IS NOT NULL AND revoked_at IS NOT NULL)",
-            name="not_accepted_and_revoked",
-        ),
-        Index("ix_project_invitation_workspace_created", "workspace_id", "created_at"),
+        Index("ix_project_invitation_workspace_id_id", "workspace_id", "id"),
     )
 
-    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=generate_uuid7)
-    workspace_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True),
-        ForeignKey("workspace.id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    inviter_user_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True),
-        ForeignKey("app_user.id"),
-        nullable=False,
-    )
-    token_hash: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False, unique=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    accepted_by: Mapped[UUID | None] = mapped_column(
-        Uuid(as_uuid=True),
-        ForeignKey("app_user.id"),
-        nullable=True,
-    )
-    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    revoked_by: Mapped[UUID | None] = mapped_column(
-        Uuid(as_uuid=True),
-        ForeignKey("app_user.id"),
-        nullable=True,
-    )
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        default=_utcnow,
-    )
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=generate_uuid7)
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspace.id", ondelete="CASCADE"))
+    inviter_user_id: Mapped[UUID] = mapped_column(ForeignKey("app_user.id"))
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary(32), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    accepted_by: Mapped[UUID | None] = mapped_column(ForeignKey("app_user.id"))
+    membership_id: Mapped[UUID | None] = mapped_column(ForeignKey("workspace_member.id"))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by: Mapped[UUID | None] = mapped_column(ForeignKey("app_user.id"))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class OwnershipTransfer(Base):

@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kaixu_api.core.errors import AppError
 from kaixu_api.core.pagination import decode_cursor, encode_cursor, invalid_cursor
+from kaixu_api.modules.resources.repository import ResourceRepository
+from kaixu_api.modules.resources.service import ResourceService
 from kaixu_api.modules.scheduling.repository import SchedulingRepository
 from kaixu_api.modules.scheduling.schemas import FixedEventResponse, WorkSessionResponse
 from kaixu_api.modules.sync.commands import CommandExecutor, receipt_to_model
@@ -24,6 +26,7 @@ from kaixu_api.modules.sync.schemas import (
     FixedEventSnapshotItem,
     OperationResult,
     PendingErrorResult,
+    ResourceSnapshotItem,
     ScopeStateItem,
     SnapshotItem,
     SnapshotPageResponse,
@@ -48,7 +51,7 @@ from kaixu_api.modules.workspaces.models import Workspace
 from kaixu_api.modules.workspaces.repository import WorkspaceRepository
 from kaixu_api.modules.workspaces.service import WorkspaceService
 
-_WS_PHASES = ("WORKSPACE", "TASK", "FIXED_EVENT")
+_WS_PHASES = ("WORKSPACE", "TASK", "FIXED_EVENT", "RESOURCE")
 _ME_PHASES = ("TASK", "FIXED_EVENT", "WORK_SESSION", "TASK_USER_STATE")
 
 
@@ -112,6 +115,8 @@ class SyncService:
         self._ws_repo = WorkspaceRepository(db_session)
         self._task_repo = TaskRepository(db_session)
         self._sched_repo = SchedulingRepository(db_session)
+        self._res_repo = ResourceRepository(db_session)
+        self._res_service = ResourceService(db_session)
         self._scopes = ScopeRevisionRepository(db_session)
         self._ws_service = WorkspaceService(db_session)
         self._executor = CommandExecutor(db_session)
@@ -127,12 +132,14 @@ class SyncService:
         revisions = await self._scopes.get_many(authorized_keys, user_id=user_id)
 
         known_ws_ids = {
-            ws_id
-            for key in known_scope_keys
-            if (ws_id := parse_workspace_scope(key)) is not None
+            ws_id for key in known_scope_keys if (ws_id := parse_workspace_scope(key)) is not None
         }
         revoked_ids = await self._ws_repo.list_revoked_workspace_ids(known_ws_ids, user_id)
         revoked_keys = sorted(workspace_scope_key(ws_id) for ws_id in revoked_ids)
+        # A removal may have committed between the catalog and the history read.
+        # Never advertise the same scope as both revoked and authorized.
+        lost = set(revoked_keys)
+        authorized_keys = [key for key in authorized_keys if key not in lost]
 
         return SyncScopesResponse(
             scopes=[
@@ -262,11 +269,26 @@ class SyncService:
             has_more = len(ev_rows) > limit
             ev_page = ev_rows[:limit]
             ev_items: list[SnapshotItem] = [
-                FixedEventSnapshotItem(record=FixedEventResponse.from_model(row))
-                for row in ev_page
+                FixedEventSnapshotItem(record=FixedEventResponse.from_model(row)) for row in ev_page
             ]
             last_id = ev_page[-1].id if ev_page else after_id
             return ev_items, last_id, has_more
+
+        if phase == "RESOURCE":
+            assert ws_id is not None
+            res_rows = await self._res_repo.list_scope_snapshot(
+                workspace_id=ws_id,
+                after_id=after_id,
+                limit=limit + 1,
+            )
+            has_more = len(res_rows) > limit
+            res_page = res_rows[:limit]
+            projected = await self._res_service.project_many(res_page)
+            res_items: list[SnapshotItem] = [
+                ResourceSnapshotItem(record=item) for item in projected
+            ]
+            last_id = res_page[-1].id if res_page else after_id
+            return res_items, last_id, has_more
 
         if phase == "WORK_SESSION":
             sess_rows = await self._sched_repo.list_own_sessions_snapshot(
@@ -292,8 +314,7 @@ class SyncService:
         has_more = len(st_rows) > limit
         st_page = st_rows[:limit]
         st_items: list[SnapshotItem] = [
-            TaskUserStateSnapshotItem(record=TaskMyStateResponse.from_model(row))
-            for row in st_page
+            TaskUserStateSnapshotItem(record=TaskMyStateResponse.from_model(row)) for row in st_page
         ]
         last_id = st_page[-1].task_id if st_page else after_id
         return st_items, last_id, has_more

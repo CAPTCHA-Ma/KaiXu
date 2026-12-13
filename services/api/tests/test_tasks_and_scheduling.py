@@ -26,19 +26,21 @@ async def _setup_shared_project(
     assert ws.status_code == 201, ws.text
     shared = await client.post(
         f"{BASE}/workspaces/{project_id}:confirm-sharing",
-        json={"baseVersion": 1},
-        headers=owner["headers"],
+        json={"baseVersion": 1, "revision": "1"},
+        headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
     )
     assert shared.status_code == 200, shared.text
     inv = (
         await client.post(
             f"{BASE}/workspaces/{project_id}/invitations",
-            headers=owner["headers"],
+            json={},
+            headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
         )
     ).json()
     joined = await client.post(
-        f"{BASE}/invitations/{inv['token']}:accept",
-        headers=member["headers"],
+        f"{BASE}/invitations:accept",
+        json={"token": inv["token"]},
+        headers={**member["headers"], "Idempotency-Key": str(uuid4())},
     )
     assert joined.status_code == 200, joined.text
     return owner, member, project_id
@@ -153,10 +155,10 @@ async def test_task_patch_complete_reopen_delete_and_session_isolation(
         headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
     )
     assert reopened.status_code == 200 and reopened.json()["status"] == "TODO"
-    assert reopened.json()["completedAt"] is None
-    owner_active = (
-        await api_client.get(f"{BASE}/work-sessions", headers=owner["headers"])
-    ).json()["items"]
+    assert reopened.json().get("completedAt") is None
+    owner_active = (await api_client.get(f"{BASE}/work-sessions", headers=owner["headers"])).json()[
+        "items"
+    ]
     assert [s["id"] for s in owner_active] == [owner_past]
 
     # 软删除任务：所有者与成员的工作时段均脱链保留（note 不丢失）
@@ -225,12 +227,10 @@ async def test_task_private_my_state_and_stages_dag(
     assert "remainingMinutes" not in task_doc
 
     # 创建阶段 A -> B -> C
-    s1 = (
-        await api_client.post(
-            f"{BASE}/tasks/{task_id}/stages",
-            json={"baseVersion": 1, "name": "阶段 A", "estimatedMinutes": 30},
-            headers=owner["headers"],
-        )
+    s1 = await api_client.post(
+        f"{BASE}/tasks/{task_id}/stages",
+        json={"baseVersion": 1, "name": "阶段 A", "estimatedMinutes": 30},
+        headers=owner["headers"],
     )
     assert s1.status_code == 201, s1.text
     id_a = s1.json()["stage"]["id"]
@@ -258,9 +258,9 @@ async def test_task_private_my_state_and_stages_dag(
         headers=owner["headers"],
     )
     assert upd_a.status_code == 200 and upd_a.json()["stage"]["completedAt"] is not None
-    assert (
-        await api_client.get(f"{BASE}/tasks/{task_id}", headers=owner["headers"])
-    ).json()["status"] == "TODO"
+    assert (await api_client.get(f"{BASE}/tasks/{task_id}", headers=owner["headers"])).json()[
+        "status"
+    ] == "TODO"
 
     # 依赖成环检测：A -> C（结合 C -> B -> A 构成环）必须返回 400
     cyclic = await api_client.put(

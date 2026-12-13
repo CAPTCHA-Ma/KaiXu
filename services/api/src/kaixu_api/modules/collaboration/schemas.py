@@ -1,111 +1,58 @@
-"""项目协作请求/响应 DTO（camelCase，严格拒绝未知字段，邀请令牌仅创建时返回一次）。"""
-
-from __future__ import annotations
+"""UC14 wire models. Token disclosure is limited to the first issue response."""
 
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
-from pydantic.alias_generators import to_camel
+from pydantic import Field, SecretStr
 
 from kaixu_api.core.pagination import to_shanghai
-from kaixu_api.modules.collaboration import policy
-from kaixu_api.modules.collaboration.models import OwnershipTransfer, ProjectInvitation
-from kaixu_api.modules.workspaces.schemas import Version
-
-MemberRole = Literal["OWNER", "MEMBER"]
-MemberStatus = Literal["ACTIVE", "LEFT", "REMOVED"]
-InvitationStatus = Literal["PENDING", "ACCEPTED", "REVOKED", "EXPIRED"]
-OwnershipTransferStatus = Literal["PENDING", "ACCEPTED", "DECLINED", "CANCELLED"]
+from kaixu_api.modules.collaboration.models import OwnershipTransfer
+from kaixu_api.modules.workspaces.schemas import ResponseModel, StrictRequestModel, Version
 
 
-class StrictRequestModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class ResponseModel(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, alias_generator=to_camel)
-
-
-# ---------- 共享确认 ----------
-
-
-class ConfirmSharingRequest(StrictRequestModel):
+class ConfirmSharing(StrictRequestModel):
     base_version: Version = Field(alias="baseVersion")
+    revision: str = Field(pattern=r"^(0|[1-9][0-9]*)$")
 
 
-# ---------- 成员 ----------
+class CreateInvitation(StrictRequestModel):
+    expires_in_days: int = Field(default=7, alias="expiresInDays", strict=True, ge=1)
 
 
-class WorkspaceMemberResponse(ResponseModel):
+class AcceptInvitation(StrictRequestModel):
+    token: SecretStr = Field(min_length=1, repr=False, json_schema_extra={"writeOnly": True})
+
+
+class InvitationMetadata(ResponseModel):
+    invitation_id: UUID
+    expires_at: datetime
+
+
+class IssuedInvitation(InvitationMetadata):
+    token: str = Field(min_length=1, repr=False)
+
+
+class InvitationPage(ResponseModel):
+    items: list[InvitationMetadata]
+    next_cursor: str | None
+
+
+class ActiveMember(ResponseModel):
+    membership_id: UUID
     user_id: UUID
     display_name: str
-    role: MemberRole
-    status: MemberStatus
+    role: Literal["OWNER", "MEMBER"]
+    status: Literal["ACTIVE"] = "ACTIVE"
     joined_at: datetime
 
 
-class WorkspaceMemberListResponse(ResponseModel):
-    items: list[WorkspaceMemberResponse]
+class MemberPage(ResponseModel):
+    items: list[ActiveMember]
+    next_cursor: str | None
 
 
-# ---------- 邀请 ----------
-
-
-class InvitationCreateRequest(StrictRequestModel):
-    expires_in_days: int = Field(default=7, alias="expiresInDays", ge=1, le=7)
-
-
-class InvitationResponse(ResponseModel):
-    id: UUID
-    workspace_id: UUID
-    inviter_user_id: UUID
-    status: InvitationStatus
-    expires_at: datetime
-    accepted_by: UUID | None
-    accepted_at: datetime | None
-    revoked_by: UUID | None
-    revoked_at: datetime | None
-    created_at: datetime
-
-    @classmethod
-    def from_model(cls, inv: ProjectInvitation, *, now: datetime) -> InvitationResponse:
-        return cls(
-            id=inv.id,
-            workspace_id=inv.workspace_id,
-            inviter_user_id=inv.inviter_user_id,
-            status=policy.derive_invitation_status(inv, now=now),  # type: ignore[arg-type]
-            expires_at=to_shanghai(inv.expires_at),  # type: ignore[arg-type]
-            accepted_by=inv.accepted_by,
-            accepted_at=to_shanghai(inv.accepted_at),
-            revoked_by=inv.revoked_by,
-            revoked_at=to_shanghai(inv.revoked_at),
-            created_at=to_shanghai(inv.created_at),  # type: ignore[arg-type]
-        )
-
-
-class InvitationCreateResponse(InvitationResponse):
-    """创建邀请的响应：token 仅此一次返回，服务端只存 SHA-256 哈希。"""
-
-    token: str
-
-    @classmethod
-    def from_created(
-        cls,
-        inv: ProjectInvitation,
-        *,
-        token: str,
-        now: datetime,
-    ) -> InvitationCreateResponse:
-        base = InvitationResponse.from_model(inv, now=now)
-        return cls(**base.model_dump(), token=token)
-
-
-class InvitationListResponse(ResponseModel):
-    items: list[InvitationResponse]
-
-
+OwnershipTransferStatus = Literal["PENDING", "ACCEPTED", "DECLINED", "CANCELLED"]
 # ---------- 所有权交接 ----------
 
 
@@ -132,7 +79,7 @@ class OwnershipTransferResponse(ResponseModel):
         *,
         from_display_name: str,
         to_display_name: str,
-    ) -> OwnershipTransferResponse:
+    ) -> "OwnershipTransferResponse":
         return cls(
             id=transfer.id,
             workspace_id=transfer.workspace_id,
