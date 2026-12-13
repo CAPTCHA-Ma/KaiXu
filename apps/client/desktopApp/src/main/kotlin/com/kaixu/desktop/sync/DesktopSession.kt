@@ -27,7 +27,12 @@ internal class DesktopApi(
         val uri = URI(root)
         require(uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null)
         require(uri.scheme == "https" || uri.scheme == "http" && uri.host in setOf("127.0.0.1", "[::1]", "localhost"))
-        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER).build()
+        HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .followRedirects(HttpClient.Redirect.NEVER)
+            // 回环 Uvicorn 不接受 h2c 升级。首个 POST 升级会让服务端收到空的 JSON 正文。
+            .apply { if (uri.scheme == "http") version(HttpClient.Version.HTTP_1_1) }
+            .build()
     }
 
     suspend fun send(path: String, json: JsonObject? = null, bearer: String? = null): JsonObject =
