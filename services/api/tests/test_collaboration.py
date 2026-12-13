@@ -126,11 +126,14 @@ async def test_credential_storage_expiry_and_input(api_client, api_app, capsys):
     invitation = await a.issue(project)
     secret = invitation["token"]
     headers = b.headers | {"Idempotency-Key": str(uuid4())}
+    # A misplaced credential can reach infrastructure before the app rejects it.
+    # Only exercise the obsolete URL and header shapes with an inert marker.
+    marker = "not-issued-" + uuid4().hex
     old = await api_client.post(
-        BASE + f"/invitations/{secret}:accept", headers=headers | {"X-Request-Id": secret}
+        BASE + f"/invitations/{marker}:accept", headers=headers | {"X-Request-Id": marker}
     )
     assert old.status_code == 404 and old.json()["instance"] == BASE + ACCEPT
-    assert secret not in old.text and secret not in old.headers["x-request-id"]
+    assert marker not in old.text and marker not in old.headers["x-request-id"]
     assert old.json()["requestId"] == old.headers["x-request-id"]
     for bad in (
         None,
@@ -148,13 +151,13 @@ async def test_credential_storage_expiry_and_input(api_client, api_app, capsys):
         assert r.status_code == 400 and r.json()["code"] == "VALIDATION_FAILED"
         assert r.json()["instance"] == BASE + ACCEPT and secret not in r.text
     for extra in (
-        {"params": {"token": secret}},
-        {"headers": headers | {"X-Invitation-Token": secret}},
+        {"params": {"token": marker}},
+        {"headers": headers | {"X-Invitation-Token": marker}},
     ):
         r = await api_client.post(
             BASE + ACCEPT, json={"token": secret}, **({"headers": headers} | extra)
         )
-        assert r.status_code == 400 and secret not in r.text
+        assert r.status_code == 400 and secret not in r.text and marker not in r.text
     await b.accept({"token": "missing"}, 404, code="NOT_FOUND")
     async with api_app.state.db.session_factory()() as db:
         row = await db.get(ProjectInvitation, UUID(invitation["invitationId"]))
@@ -172,7 +175,7 @@ async def test_credential_storage_expiry_and_input(api_client, api_app, capsys):
         for token in (secret, valid["token"]):
             assert token not in str(results)
     captured = capsys.readouterr()
-    for token in (secret, valid["token"]):
+    for token in (marker, secret, valid["token"]):
         assert token not in captured.out + captured.err
 
 
