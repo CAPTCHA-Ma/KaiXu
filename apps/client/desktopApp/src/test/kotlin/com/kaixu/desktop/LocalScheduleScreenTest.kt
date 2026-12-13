@@ -25,9 +25,13 @@ import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.datasource.local.entity.newLocalId
 import com.kaixu.desktop.app.DesktopApp
-import com.kaixu.desktop.presentation.ui.scheduling.formatEventEditTime
 import com.kaixu.desktop.presentation.theme.KaiXuPaletteId
+import com.kaixu.desktop.presentation.theme.KaiXuTheme
 import com.kaixu.desktop.presentation.theme.KaiXuThemeStore
+import com.kaixu.desktop.presentation.ui.scheduling.CalendarDayUiColumn
+import com.kaixu.desktop.presentation.ui.scheduling.CalendarScopeMode
+import com.kaixu.desktop.presentation.ui.scheduling.CalendarStreamPreview
+import com.kaixu.desktop.presentation.ui.scheduling.formatEventEditTime
 import com.kaixu.desktop.preview.seedDesktopCalendarShowcase
 import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.WorkSession
@@ -529,6 +533,43 @@ class LocalScheduleScreenTest {
     }
 
     @Test
+    fun streamWeekViewKeepsSundaySelectedWhenInitialLayoutAlsoShowsEarlierDays() {
+        val sunday = LocalDate.of(2026, 12, 13)
+        val columns = (6L downTo 0L).map { daysBeforeSunday ->
+            val date = sunday.minusDays(daysBeforeSunday)
+            CalendarDayUiColumn(
+                date = date.toString(),
+                dayStartMillis = date.atStartOfDay(zone).toInstant().toEpochMilli(),
+                dayEndMillis = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
+                slices = emptyList(),
+                deadlines = emptyList(),
+            )
+        }
+        val anchor = mutableStateOf(sunday.toString())
+        compose.setContent {
+            KaiXuTheme {
+                CalendarStreamPreview(
+                    columns = columns,
+                    scopeMode = CalendarScopeMode.WEEK,
+                    anchorDate = anchor.value,
+                    today = sunday.toString(),
+                    selectedBlockKey = null,
+                    onStepWeek = {},
+                    onSelectDate = { anchor.value = it },
+                    onClickBlock = {},
+                    onClickDeadline = {},
+                    modifier = Modifier.width(900.dp).height(400.dp),
+                    onScrollFocusDate = { anchor.value = it },
+                )
+            }
+        }
+
+        compose.onNodeWithTag("schedule-day-${sunday.minusDays(1)}").assertIsDisplayed()
+        compose.onNodeWithTag("schedule-quick-day-$sunday").assertIsSelected()
+        compose.onNodeWithTag("schedule-day-$sunday").assertIsSelected()
+    }
+
+    @Test
     fun streamWeekViewFocusesClickedDayStaysInWeekModeAndSyncsOnManualScroll() {
         val today = LocalDate.now(zone)
         val monday = today.minusDays((today.dayOfWeek.value - 1).toLong())
@@ -584,17 +625,11 @@ class LocalScheduleScreenTest {
         compose.onNodeWithTag("schedule-day-$monday").assertIsSelected()
         compose.onNodeWithTag("schedule-day-${monday.plusDays(1)}").assertExists()
 
-        // 手动向下滚动平铺列表：上方日期胶囊与聚焦分区跟随视口反向更新（Scroll-Spy）
-        compose.onNodeWithTag("schedule-stream-list").performMouseInput {
-            moveTo(center)
-            scroll(12f)
-        }
-        compose.waitForIdle()
+        // 通过列表的滚动语义移动视口，避免依赖各平台的滚轮步长。
+        compose.onNodeWithTag("schedule-stream-list").performScrollToIndex(2)
         compose.onNodeWithTag("schedule-quick-day-$monday").assertIsNotSelected()
-        val focusedFollowUp = (1L..6L).map { monday.plusDays(it) }.first { date ->
-            compose.onAllNodesWithTag("schedule-quick-day-$date").fetchSemanticsNodes().isNotEmpty() &&
-                runCatching { compose.onNodeWithTag("schedule-quick-day-$date").assertIsSelected() }.isSuccess
-        }
+        val focusedFollowUp = monday.plusDays(2)
+        compose.onNodeWithTag("schedule-quick-day-$focusedFollowUp").assertIsSelected()
         compose.onNodeWithTag("schedule-day-$focusedFollowUp").assertIsSelected()
 
         // 点击「新建」默认填入当前聚焦日期
