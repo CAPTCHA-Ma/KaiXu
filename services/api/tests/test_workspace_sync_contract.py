@@ -298,33 +298,93 @@ async def test_w11_07_conflict(wire, register_user):
     assert await wire.workspace("GET", a, ws_id) == server
 
 
+def assert_private_course(record, course):
+    assert record["courseRelation"] == {"state": "PRIVATE", "label": "私人课程"}
+    encoded = json.dumps(record, ensure_ascii=False)
+    assert course["id"] not in encoded and course["name"] not in encoded
+
+
+async def assert_member_link_denied(wire, owner, member, project, member_course):
+    ws_id = project["id"]
+    scope = f"workspace:{ws_id}"
+    before = await wire.scopes(member, [scope])
+    assert before["revokedScopeKeys"] == []
+    assert scope in {s["scopeKey"] for s in before["scopes"]}
+    for relation in ({"action": "CLEAR"}, {"action": "SET", "courseId": member_course["id"]}):
+        fields = {"courseRelation": relation, "description": "不得部分写入"}
+        problem = await wire.workspace(
+            "PATCH", member, ws_id, 403, body={"baseVersion": project["version"], **fields}
+        )
+        assert problem["code"] == "FORBIDDEN" and "scopeKey" not in problem
+        assert await wire.workspace("GET", owner, ws_id) == project
+        assert await wire.scopes(member, [scope]) == before
+
+        command = op("WORKSPACE_UPDATE", ws_id, fields, baseVersion=project["version"])
+        (rejected,) = await wire.push(member, command)
+        assert rejected == {
+            "operationId": command["operationId"],
+            "status": "REJECTED",
+            "code": "FORBIDDEN",
+        }
+        assert await wire.receipt(member, command["operationId"]) == rejected
+        assert await wire.workspace("GET", owner, ws_id) == project
+        assert await wire.scopes(member, [scope]) == before
+
+
 async def test_w11_08_09_course_privacy(wire, register_user, api_app):
-    """A 的项目关联 A 的私人课程。授权夹具赋予 B 共享项目成员权限。"""
+    """A 的项目关联 A 的私人课程。夹具授权 B，最后模拟交接给 C，未实现交接端点。"""
     a, b = await register_user("a@example.test"), await register_user("b@example.test")
-    course_id = (await wire.create(a, "A 的课程", "COURSE"))["id"]
-    ws_id = (await wire.create(a, "共享项目", description="初始说明", linkedCourseId=course_id))[
-        "id"
-    ]
+    course = await wire.create(a, "A 的课程", "COURSE")
+    course_id = course["id"]
+    member_course = await wire.create(b, "B 的课程", "COURSE")
+    name = "共享项目" + "甲" * 106
+    project = await wire.create(a, name, description="初始说明", linkedCourseId=course_id)
+    ws_id = project["id"]
     await grant_member(api_app, ws_id, b)
-    private = {"state": "PRIVATE", "label": "私人课程"}
     member_view = await wire.workspace("GET", b, ws_id)
-    assert member_view["courseRelation"] == private and course_id not in json.dumps(member_view)
-    patched = await wire.workspace("PATCH", b, ws_id, body={"name": "改名", "baseVersion": 1})
-    assert patched["description"] == "初始说明" and patched["courseRelation"] == private
+    assert_private_course(member_view, course)
+    patched = await wire.workspace(
+        "PATCH", b, ws_id, body={"description": "成员直连说明", "baseVersion": 1}
+    )
+    assert_private_course(patched, course)
+    assert patched["name"] == name and patched["description"] == "成员直连说明"
+    linked = await wire.workspace("GET", a, ws_id)
+    assert linked["courseRelation"] == project["courseRelation"]
+    assert linked["version"] == 2
     keep = op(
         "WORKSPACE_UPDATE",
         ws_id,
-        {"courseRelation": {"action": "KEEP"}, "description": None},
+        {"courseRelation": {"action": "KEEP"}, "description": "成员批内说明"},
         baseVersion=2,
     )
     assert await wire.push(b, keep) == [applied(keep, 3)]
     kept = await wire.workspace("GET", a, ws_id)
-    assert kept["courseRelation"]["courseId"] == course_id and kept["description"] is None
+    assert kept["name"] == name and kept["description"] == "成员批内说明"
+    assert kept["courseRelation"] == {
+        "state": "ACCESSIBLE",
+        "courseId": course_id,
+        "name": course["name"],
+        "status": "ACTIVE",
+    }
+    await assert_member_link_denied(wire, a, b, kept, member_course)
+
+    # MEMBER 未获准改绑时不探测目标课程。OWNER 仍须能读取目标课程。
     set_relation = {"action": "SET", "courseId": course_id}
     blocked = await wire.workspace(
-        "PATCH", b, ws_id, 404, body={"courseRelation": set_relation, "baseVersion": 3}
+        "PATCH", b, ws_id, 403, body={"courseRelation": set_relation, "baseVersion": 3}
     )
-    assert blocked["code"] == "NOT_FOUND"
+    assert blocked["code"] == "FORBIDDEN" and "scopeKey" not in blocked
+    invisible = await wire.workspace(
+        "PATCH",
+        a,
+        ws_id,
+        404,
+        body={
+            "courseRelation": {"action": "SET", "courseId": member_course["id"]},
+            "baseVersion": 3,
+        },
+    )
+    assert invisible["code"] == "NOT_FOUND"
     await wire.workspace("POST", a, course_id, action=":archive", body={"baseVersion": 1})
     archived = op("WORKSPACE_UPDATE", ws_id, {"courseRelation": set_relation}, baseVersion=3)
     (denied,) = await wire.push(a, archived)
@@ -336,12 +396,13 @@ async def test_w11_08_09_course_privacy(wire, register_user, api_app):
         b,
         ws_id,
         body={
-            "description": "新说明",
+            "name": "成员改名",
             "courseRelation": {"action": "KEEP"},
             "baseVersion": 3,
         },
     )
-    assert preserved["courseRelation"] == private
+    assert_private_course(preserved, course)
+    assert preserved["name"] == "成员改名" and preserved["description"] == "成员批内说明"
     assert (await wire.workspace("GET", a, ws_id))["courseRelation"] == {
         **kept["courseRelation"],
         "status": "ARCHIVED",
@@ -357,17 +418,103 @@ async def test_w11_08_09_course_privacy(wire, register_user, api_app):
         },
     )
     assert cleared["courseRelation"] == {"state": "NONE"} and cleared["description"] is None
+    assert cleared["version"] == 5
     await wire.workspace("POST", a, course_id, action=":restore", body={"baseVersion": 2})
-    relinked = await wire.workspace(
-        "PATCH",
-        a,
-        ws_id,
-        body={
-            "courseRelation": set_relation,
-            "baseVersion": 5,
-        },
-    )
+    relink = op("WORKSPACE_UPDATE", ws_id, {"courseRelation": set_relation}, baseVersion=5)
+    assert await wire.push(a, relink) == [applied(relink, 6)]
+    relinked = await wire.workspace("GET", a, ws_id)
     assert relinked["courseRelation"] == kept["courseRelation"]
+
+    c = await register_user("c@example.test")
+    member_id = await grant_member(api_app, ws_id, c)
+    async with api_app.state.db.session_factory().begin() as session:
+        ws = await session.get(Workspace, UUID(ws_id))
+        incoming = await session.get(WorkspaceMember, member_id)
+        incoming.role = "OWNER"
+        ws.owner_user_id = incoming.user_id
+        assert ws.linked_course_id == UUID(course_id)
+        await ScopeRevisionRepository(session).bump(f"workspace:{ws_id}", user_id=incoming.user_id)
+
+    for viewer in (c, b):
+        detail = await wire.workspace("GET", viewer, ws_id, label="夹具模拟交接后读取")
+        assert detail["ownerUserId"] == c["user"]["id"]
+        assert ("ARCHIVE" in detail["allowedActions"]) == (viewer is c)
+        assert_private_course(detail, course)
+        listing = await wire.call(
+            "GET", "/workspaces", 200, account=viewer, params={"kind": "PROJECT"}
+        )
+        assert listing["items"] == [detail]
+        scope = f"workspace:{ws_id}"
+        scopes = (await wire.scopes(viewer))["scopes"]
+        revision = next(s["revision"] for s in scopes if s["scopeKey"] == scope)
+        page = await wire.pull(viewer, scope, revision)
+        assert page["items"] == [{"entityType": "WORKSPACE", "record": detail}]
+
+
+@pytest.mark.parametrize("via", ["PATCH", "push"])
+@pytest.mark.parametrize("archived", [False, True])
+@pytest.mark.parametrize("keep", [False, True])
+async def test_member_description_only(
+    api_client, contract, register_user, api_app, via, archived, keep
+):
+    """#45 两种入口均允许省略或 KEEP，不回传既有长名称或 PRIVATE 课程 ID。"""
+    wire = Exchanges(api_client, contract)
+    a, b = await register_user("a@example.test"), await register_user("b@example.test")
+    course = await wire.create(a, "原私人课程", "COURSE")
+    name = "共享项目" + "甲" * 116
+    project = await wire.create(a, name, linkedCourseId=course["id"])
+    ws_id = project["id"]
+    await grant_member(api_app, ws_id, b)
+    if archived:
+        await wire.workspace("POST", a, course["id"], action=":archive", body={"baseVersion": 1})
+    assert_private_course(await wire.workspace("GET", b, ws_id), course)
+    fields = {"description": "新说明"}
+    if keep:
+        fields["courseRelation"] = {"action": "KEEP"}
+    if via == "PATCH":
+        updated = await wire.workspace("PATCH", b, ws_id, body={"baseVersion": 1, **fields})
+    else:
+        edit = op("WORKSPACE_UPDATE", ws_id, fields, baseVersion=1)
+        assert await wire.push(b, edit) == [applied(edit, 2)]
+        updated = await wire.workspace("GET", b, ws_id)
+    assert_private_course(updated, course)
+    saved = await wire.workspace("GET", a, ws_id)
+    assert saved["version"] == 2 and saved["name"] == name and saved["description"] == "新说明"
+    assert saved["courseRelation"] == {
+        **project["courseRelation"],
+        "status": "ARCHIVED" if archived else "ACTIVE",
+    }
+
+
+@pytest.mark.parametrize("via", ["PATCH", "push"])
+@pytest.mark.parametrize("action", ["CLEAR", "SET"])
+async def test_owner_changes_course(api_client, contract, register_user, api_app, via, action):
+    """#45 从已关联项目解除或直接改绑至另一门可读的 ACTIVE 课程。"""
+    wire = Exchanges(api_client, contract)
+    a, b = await register_user("a@example.test"), await register_user("b@example.test")
+    original = await wire.create(a, "原课程", "COURSE")
+    ws_id = (await wire.create(a, "共享项目", linkedCourseId=original["id"]))["id"]
+    await grant_member(api_app, ws_id, b)
+    relation = {"action": action}
+    expected = {"state": "NONE"}
+    if action == "SET":
+        other = await wire.create(a, "另一门课程", "COURSE")
+        relation["courseId"] = other["id"]
+        expected = {
+            "state": "ACCESSIBLE",
+            "courseId": other["id"],
+            "name": other["name"],
+            "status": "ACTIVE",
+        }
+    payload = {"courseRelation": relation}
+    if via == "PATCH":
+        result = await wire.workspace("PATCH", a, ws_id, body={"baseVersion": 1, **payload})
+        assert result["courseRelation"] == expected and result["version"] == 2
+    else:
+        change = op("WORKSPACE_UPDATE", ws_id, payload, baseVersion=1)
+        assert await wire.push(a, change) == [applied(change, 2)]
+    saved = await wire.workspace("GET", a, ws_id)
+    assert saved["courseRelation"] == expected and saved["version"] == 2
 
 
 async def test_w11_10_17_revocation(wire, register_user, api_app):

@@ -88,6 +88,23 @@ def ensure_readable(
     return ws
 
 
+def ensure_action_role(
+    role: str | None,
+    action: str,
+    *,
+    changes_course_relation: bool = False,
+) -> None:
+    """UPDATE 允许成员编辑项目，但显式改绑或解除课程和归档、恢复一样仅限 OWNER。"""
+    owner_only = action in _OWNER_ONLY_ACTIONS or changes_course_relation
+    if role is None or (owner_only and role != "OWNER"):
+        raise AppError(
+            status_code=403,
+            code="FORBIDDEN",
+            title="Forbidden",
+            detail="当前角色无法执行该操作。",
+        )
+
+
 def ensure_action(
     ws: Workspace,
     user_id: UUID,
@@ -96,14 +113,7 @@ def ensure_action(
 ) -> None:
     if action in allowed_actions(ws, user_id, member_role):
         return
-    role = effective_role(ws, user_id, member_role)
-    if role is None or (action in _OWNER_ONLY_ACTIONS and role != "OWNER"):
-        raise AppError(
-            status_code=403,
-            code="FORBIDDEN",
-            title="Forbidden",
-            detail="当前角色无法执行该操作。",
-        )
+    ensure_action_role(effective_role(ws, user_id, member_role), action)
     if ws.status == "ARCHIVED" and action in _ACTIVE_ONLY_ACTIONS:
         raise AppError(
             status_code=409,
