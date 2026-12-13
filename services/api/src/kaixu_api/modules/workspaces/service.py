@@ -266,20 +266,20 @@ class WorkspaceService:
         workspace_id: UUID,
         base_version: int,
         action: str,
+        *,
+        changes_course_relation: bool = False,
     ) -> Workspace:
         ws = await self._repo.get(workspace_id, for_update=True)
         role = await self._repo.get_active_member_role(workspace_id, user_id)
-        if ws is None or not policy.can_read(ws, user_id, role):
+        effective_role = policy.effective_role(ws, user_id, role)
+        if ws is None or effective_role is None:
             if await self._repo.has_revoked_membership(workspace_id, user_id):
                 raise policy.membership_revoked(workspace_scope_key(workspace_id))
             raise policy.not_found()
-        # 先检查权限/状态（非 OWNER 不可归档恢复，归档后不可编辑），再核对版本
-        # 注：若为 ACTIVE 且角色允许，则优先校验 baseVersion 返回 VERSION_CONFLICT
-        if (
-            action in (policy.ACTION_ARCHIVE, policy.ACTION_RESTORE)
-            and policy.effective_role(ws, user_id, role) != "OWNER"
-        ):
-            policy.ensure_action(ws, user_id, action, role)
+        # 先核验角色，再按原顺序校验版本与工作区状态，避免越权请求探测目标课程。
+        policy.ensure_action_role(
+            effective_role, action, changes_course_relation=changes_course_relation
+        )
         policy.ensure_version(ws, base_version)
         policy.ensure_action(ws, user_id, action, role)
         return ws
@@ -292,7 +292,15 @@ class WorkspaceService:
         base_version: int,
         fields: WorkspacePatchFields,
     ) -> Workspace:
-        ws = await self._load_for_write(user_id, workspace_id, base_version, policy.ACTION_UPDATE)
+        relation = fields.course_relation
+        changes_course_relation = relation is not None and relation.action != "KEEP"
+        ws = await self._load_for_write(
+            user_id,
+            workspace_id,
+            base_version,
+            policy.ACTION_UPDATE,
+            changes_course_relation=changes_course_relation,
+        )
         provided = fields.model_fields_set
         name_changed = False
 
@@ -312,8 +320,7 @@ class WorkspaceService:
         if "description" in provided:
             ws.description = fields.description
 
-        relation = fields.course_relation
-        if relation is not None and relation.action != "KEEP":
+        if changes_course_relation:
             if ws.kind != "PROJECT":
                 raise validation_error("courseRelation", "只有项目工作区可以关联课程。")
             if isinstance(relation, CourseRelationSet):
