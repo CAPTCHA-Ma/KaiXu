@@ -120,7 +120,8 @@ class SyncService:
         revoked_keys = sorted(workspace_scope_key(ws_id) for ws_id in revoked_ids)
         # A removal may have committed between the catalog and the history read.
         # Never advertise the same scope as both revoked and authorized.
-        authorized_keys = [key for key in authorized_keys if key not in revoked_keys]
+        lost = set(revoked_keys)
+        authorized_keys = [key for key in authorized_keys if key not in lost]
 
         return SyncScopesResponse(
             scopes=[

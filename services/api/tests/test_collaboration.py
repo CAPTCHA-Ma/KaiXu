@@ -3,17 +3,67 @@ import hashlib
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import pytest
 from check_local_collaboration import ACCEPT, BASE, Account, collaboration_flow, race
 from sqlalchemy import select, text
+from starlette.routing import compile_path
+from w11_contract import CONTRACTS, WireContract, operations, safe_json
 
 from kaixu_api.core.errors import service_unavailable
 from kaixu_api.modules.collaboration.models import ProjectInvitation, WorkspaceMember
 from kaixu_api.modules.sync.models import OperationLog
 from kaixu_api.modules.sync.repository import OperationLogRepository
+from kaixu_api.modules.workspaces.repository import WorkspaceRepository
 
 
-async def test_public_api_collaboration(api_client):
+async def test_public_api_collaboration(api_client, api_app, monkeypatch):
+    """Validate the actual 8 writes/reads and 4 frozen reads against both schemas."""
+    monkeypatch.syspath_prepend(str(CONTRACTS.parent / "scripts"))
+    from check_stage_b_contract import DOCUMENTS, DRAFT, expand
+
+    spec = expand(DOCUMENTS[DRAFT], DRAFT)
+    routes = operations(spec, BASE)
+    exported = api_app.openapi()
+    live = operations(exported)
+    seen = set()
+
+    async def verify(response):
+        request = response.request
+        for route, operation in routes.items():
+            method, template = route
+            if method != request.method or not compile_path(template)[0].fullmatch(
+                request.url.path
+            ):
+                continue
+            await response.aread()
+            # Drop bearer values and replace opaque credentials before validation
+            # so assertion diagnostics cannot print live secrets.
+            headers = {k: v for k, v in request.headers.items() if k != "authorization"}
+            req = {
+                "method": method,
+                "path": request.url.path,
+                "headers": headers,
+                "query": dict(request.url.params),
+            }
+            res = {"status": response.status_code, "headers": dict(response.headers)}
+            if request.content:
+                req["json"] = safe_json(request.content)
+            if response.content:
+                res["json"] = safe_json(response.content)
+            exchange = {
+                "template": template,
+                "operationId": operation[0]["operationId"],
+                "request": req,
+                "response": res,
+            }
+            WireContract._check_operation(exchange, spec, operation)
+            WireContract._check_operation(exchange, exported, live[route])
+            seen.add(route)
+            return
+
+    api_client.event_hooks["response"].append(verify)
     await collaboration_flow(api_client)
+    assert len(seen) == 12 and seen == routes.keys()
 
 
 async def test_accept_or_cancel(api_client):
@@ -76,6 +126,12 @@ async def test_credential_storage_expiry_and_input(api_client, api_app, capsys):
     invitation = await a.issue(project)
     secret = invitation["token"]
     headers = b.headers | {"Idempotency-Key": str(uuid4())}
+    old = await api_client.post(
+        BASE + f"/invitations/{secret}:accept", headers=headers | {"X-Request-Id": secret}
+    )
+    assert old.status_code == 404 and old.json()["instance"] == BASE + ACCEPT
+    assert secret not in old.text and secret not in old.headers["x-request-id"]
+    assert old.json()["requestId"] == old.headers["x-request-id"]
     for bad in (
         None,
         {},
@@ -187,3 +243,62 @@ async def test_two_owners_same_name_and_concurrent_retry(api_client):
     assert {item["id"] for item in directory["items"]} == set(projects)
     for project in projects:
         assert await c.revision("workspace:" + project) == "3"
+
+
+@pytest.mark.parametrize("remove_first", [True, False])
+async def test_member_write_and_removal_are_serialized(api_client, monkeypatch, remove_first):
+    a, b = [await Account.register(api_client, n) for n in ("甲", "乙")]
+    project = await a.create()
+    await a.confirm(project)
+    await b.accept(await a.issue(project))
+    p = f"/workspaces/{project}"
+    scope = "workspace:" + project
+    member = await b.membership(project)
+    held, competing = asyncio.Event(), asyncio.Event()
+    store = OperationLogRepository.add
+    load = WorkspaceRepository.get
+
+    async def hold_first_transaction(repo, entry):
+        if not held.is_set():
+            held.set()
+            await asyncio.wait_for(competing.wait(), timeout=10)
+        await store(repo, entry)
+
+    async def observe_lock(repo, workspace_id, *, for_update=False):
+        if for_update and held.is_set():
+            competing.set()
+        return await load(repo, workspace_id, for_update=for_update)
+
+    monkeypatch.setattr(OperationLogRepository, "add", hold_first_transaction)
+    monkeypatch.setattr(WorkspaceRepository, "get", observe_lock)
+    remove = a.call("DELETE", p + "/members/" + b.id, 204, params={"membershipId": member})
+    write = b.call(
+        "POST",
+        "/sync/push",
+        body={
+            "operations": [
+                {
+                    "operationId": str(uuid4()),
+                    "entityId": project,
+                    "baseVersion": 2,
+                    "type": "WORKSPACE_UPDATE",
+                    "payload": {"description": "乙确认的内容"},
+                }
+            ]
+        },
+    )
+    first = asyncio.create_task(remove if remove_first else write)
+    await asyncio.wait_for(held.wait(), timeout=10)
+    results = await asyncio.gather(first, write if remove_first else remove)
+    result = results[int(remove_first)]["results"][0]
+    view = await a.call("GET", p)
+    if remove_first:
+        assert result["status"] == "REJECTED" and result["code"] == "MEMBERSHIP_REVOKED"
+        assert result["scopeKey"] == scope
+        assert view["version"] == 2 and view["description"] is None
+        assert await a.revision(scope) == "4"
+    else:
+        assert result["status"] == "APPLIED"
+        assert view["version"] == 3 and view["description"] == "乙确认的内容"
+        assert await a.revision(scope) == "5"
+    assert (await b.scopes(scope))["revokedScopeKeys"] == [scope]

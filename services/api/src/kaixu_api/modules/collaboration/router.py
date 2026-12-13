@@ -1,6 +1,5 @@
 """The eight authenticated, online-only UC14 operations from ADR-011."""
 
-import hashlib
 from typing import Annotated
 from uuid import UUID
 
@@ -10,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kaixu_api.core.database import get_db_session
 from kaixu_api.core.errors import problem_responses
 from kaixu_api.core.rate_limit import get_rate_limiter
+from kaixu_api.core.security import hash_token_bytes
 from kaixu_api.modules.collaboration.schemas import (
     AcceptInvitation,
     ConfirmSharing,
@@ -100,6 +100,7 @@ async def list_invitations(
     PROJECT + "/invitations/{invitationId}",
     operation_id="cancelProjectInvitation",
     status_code=204,
+    response_class=Response,
     responses=write_responses,
 )
 async def cancel_invitation(workspaceId: UUID, invitationId: UUID, key: Key, svc: Service) -> None:
@@ -117,7 +118,10 @@ async def accept_invitation(
         h in request.headers for h in ("token", "invitation-token", "x-invitation-token")
     ):
         raise validation_error("body", "请仅在 JSON 正文中提交邀请令牌。")
-    digest = hashlib.sha256(body.token.get_secret_value().encode()).digest()
+    try:
+        digest = hash_token_bytes(body.token.get_secret_value())
+    except UnicodeEncodeError:
+        raise validation_error("body", "令牌必须为有效的 UTF-8 字符串。") from None
     return await svc.accept(key, digest)
 
 
@@ -134,6 +138,7 @@ async def list_members(
     PROJECT + "/members/{userId}",
     operation_id="removeWorkspaceMember",
     status_code=204,
+    response_class=Response,
     responses=write_responses,
 )
 async def remove_member(
@@ -143,7 +148,11 @@ async def remove_member(
 
 
 @router.post(
-    PROJECT + ":leave", operation_id="leaveWorkspace", status_code=204, responses=write_responses
+    PROJECT + ":leave",
+    operation_id="leaveWorkspace",
+    status_code=204,
+    response_class=Response,
+    responses=write_responses,
 )
 async def leave(workspaceId: UUID, membership: Membership, key: Key, svc: Service) -> None:
     await svc.revoke(workspaceId, key, membership)

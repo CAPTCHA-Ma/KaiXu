@@ -116,6 +116,9 @@ class WireContract:
 
 def safe_json(raw):
     def redact(fields):
+        # Stage B uses a distinct placeholder for its write-only credential.
+        if "token" in fields:
+            fields["token"] = "REDACTED"
         return {k: "[REDACTED]" if k in SECRET_FIELDS else v for k, v in fields.items()}
 
     return json.loads(raw, object_hook=redact)

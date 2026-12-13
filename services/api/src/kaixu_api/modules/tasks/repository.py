@@ -32,10 +32,13 @@ class TaskRepository:
     ) -> list[Task]:
         """按 updatedAt DESC, id DESC 稳定排序的键集分页。"""
         stmt = select(Task).where(Task.deleted_at.is_(None))
+        readable_ws_ids = select(Workspace.id).where(readable_by(user_id))
         if workspace_id is not None:
-            stmt = stmt.where(Task.workspace_id == workspace_id)
+            # Recheck within the data query if removal raced the initial scope check.
+            stmt = stmt.where(
+                Task.workspace_id == workspace_id, Task.workspace_id.in_(readable_ws_ids)
+            )
         else:
-            readable_ws_ids = select(Workspace.id).where(readable_by(user_id))
             stmt = stmt.where(
                 or_(
                     and_(Task.workspace_id.is_(None), Task.created_by == user_id),

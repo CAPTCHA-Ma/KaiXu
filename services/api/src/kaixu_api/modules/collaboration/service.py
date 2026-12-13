@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -11,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kaixu_api.core.errors import AppError
 from kaixu_api.core.pagination import as_utc, decode_cursor, encode_cursor, invalid_cursor
+from kaixu_api.core.security import generate_opaque_token, hash_token_bytes
 from kaixu_api.modules.collaboration.models import ProjectInvitation, WorkspaceMember
 from kaixu_api.modules.collaboration.repository import CollaborationRepository
 from kaixu_api.modules.collaboration.schemas import (
@@ -214,13 +214,13 @@ class CollaborationService:
             expires = now + timedelta(days=body.expires_in_days)
         except OverflowError as exc:
             raise validation_error("expiresInDays", "到期日超出可表示范围。") from exc
-        token = secrets.token_urlsafe(32)
+        token = generate_opaque_token()
         invitation = ProjectInvitation(
             workspace_id=project,
             inviter_user_id=self.user,
             created_at=now,
             expires_at=expires,
-            token_hash=hashlib.sha256(token.encode()).digest(),
+            token_hash=hash_token_bytes(token),
         )
         self.db.add(invitation)
         await self.db.flush()

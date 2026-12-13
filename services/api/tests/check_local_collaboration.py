@@ -43,7 +43,7 @@ class Account:
         assert response.status_code == status, (method, path, response.status_code, status)
         assert response.headers["cache-control"] == "no-store"
         if status == 204:
-            assert response.content == b""
+            assert response.content == b"" and "content-type" not in response.headers
             return
         data = response.json()
         if path == ACCEPT:

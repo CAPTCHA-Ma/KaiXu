@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from kaixu_api.core.logging import get_request_id
+from kaixu_api.core.logging import get_request_id, public_request_path
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +105,7 @@ def build_problem_body(
         "status": status_code,
         "code": code,
         "detail": detail,
-        "instance": str(request.url.path),
+        "instance": public_request_path(request),
         "requestId": get_request_id(),
     }
     if extra:
@@ -195,7 +195,11 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("Unhandled server exception", extra={"path": str(request.url.path)})
+        path = public_request_path(request)
+        if path.endswith("/invitations:accept"):
+            logger.error("Unhandled invitation error", extra={"path": path})
+        else:
+            logger.exception("Unhandled server exception", extra={"path": path})
         body = build_problem_body(
             request=request,
             status_code=500,

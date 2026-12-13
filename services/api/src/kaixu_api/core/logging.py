@@ -35,6 +35,15 @@ def get_request_id() -> str:
     return _request_id_var.get() or f"req_{uuid.uuid4().hex[:16]}"
 
 
+def public_request_path(request: Request) -> str:
+    """Even a rejected call to the superseded token-in-path draft must not echo it."""
+    path = request.url.path
+    prefix, separator, tail = path.partition("/invitations/")
+    if separator and tail.endswith(":accept"):
+        return prefix + "/invitations:accept"
+    return path
+
+
 def redact_dict(data: dict[str, Any]) -> dict[str, Any]:
     """对日志字典中的敏感字段递归脱敏，绝不输出密码、令牌或密钥。"""
     sanitized: dict[str, Any] = {}
@@ -80,7 +89,11 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
     """为每次请求绑定/回显 X-Request-Id，并输出脱敏访问日志（不记录请求体）。"""
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        path = public_request_path(request)
         incoming_id = request.headers.get("X-Request-Id", "").strip()
+        if path.endswith("/invitations:accept"):
+            # A client-supplied identifier could itself contain the submitted token.
+            incoming_id = ""
         request_id = incoming_id[:64] if incoming_id else f"req_{uuid.uuid4().hex[:16]}"
         token = _request_id_var.set(request_id)
         start = time.perf_counter()
@@ -95,7 +108,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
                 "http_request",
                 extra={
                     "method": request.method,
-                    "path": request.url.path,
+                    "path": path,
                     "status_code": response.status_code,
                     "duration_ms": duration_ms,
                 },

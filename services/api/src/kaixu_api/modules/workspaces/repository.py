@@ -109,21 +109,14 @@ class WorkspaceRepository:
     ) -> set[UUID]:
         if not workspace_ids:
             return set()
-        # 排除当前仍有权读取的
-        readable_rows = await self._session.execute(
-            select(Workspace.id).where(
-                Workspace.id.in_(workspace_ids),
-                readable_by(user_id),
-            )
-        )
-        currently_readable = set(readable_rows.scalars())
-        candidates = workspace_ids - currently_readable
-        if not candidates:
-            return set()
+        # Evaluate history and the live grant in one statement. An old LEFT row
+        # must never revoke a new grant committed during reconciliation.
+        readable = select(Workspace.id).where(readable_by(user_id))
         revoked_rows = await self._session.execute(
             select(WorkspaceMember.workspace_id)
             .where(
-                WorkspaceMember.workspace_id.in_(candidates),
+                WorkspaceMember.workspace_id.in_(workspace_ids),
+                WorkspaceMember.workspace_id.not_in(readable),
                 WorkspaceMember.user_id == user_id,
                 WorkspaceMember.status.in_(("LEFT", "REMOVED")),
             )

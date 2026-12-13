@@ -104,6 +104,7 @@ fun main(args: Array<String>) = runBlocking {
         check(local.sync!!.synchronize(session) == SyncResult.NEED_LOGIN)
         check(local.workspaces.findWorkspaceById(project.id) != null)
         println("PASS logout, expired session and local retention")
+        verifyCollaboration(port, root)
     } finally {
         peer.close()
         local.close()
