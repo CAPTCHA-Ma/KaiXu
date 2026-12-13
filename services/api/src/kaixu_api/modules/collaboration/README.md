@@ -8,4 +8,4 @@
 
 部署前执行 Alembic 升级。沿用仓库的单向迁移约定，应用回退时保留新表，禁止删除资格和审计数据。回退前停用协作入口并保留带 #45 校验的服务版本。数据库需回退时从升级前的备份恢复至隔离库并比对升级后的变更。
 
-[联调、权限边界与验证结果](../../../../../docs/04-testing/workspace-collaboration-api.md)
+[联调、权限边界与验证结果](../../../../../../docs/04-testing/workspace-collaboration-api.md)
