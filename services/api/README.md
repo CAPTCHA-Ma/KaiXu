@@ -10,7 +10,7 @@
 | 任务 | 新建、列表、详情。支持私人任务和工作区任务 |
 | 同步 | 范围对账、批量命令、终态回执、按范围版本分页拉取 |
 
-项目成员关系已用于权限和撤权判断。成员邀请、日程、任务编辑和完成等后续业务见[服务端接口联调设计](../../docs/03-design/system-design/08-server-api-contract.md)。
+阶段 B 新增[八个在线项目协作操作](../../contracts/workspace-stage-b.md)，支持共享确认、签发与管理单次邀请、接受邀请、查看成员、移除及退出。参见[共享预览工具](src/kaixu_api/modules/collaboration/README.md)和[真实多账号复验](../../docs/04-testing/workspace-collaboration-api.md)。日程、任务编辑和完成等后续业务见[服务端接口联调设计](../../docs/03-design/system-design/08-server-api-contract.md)。
 
 ## 本地运行
 

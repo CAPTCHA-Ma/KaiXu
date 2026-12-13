@@ -1,6 +1,6 @@
 # #11 阶段 B 自动化契约测试计划
 
-**8 项真实联调均待执行。** 本文与[增量 OpenAPI](../../contracts/openapi-stage-b.yaml)、[权限与读取契约](../../contracts/workspace-stage-b.md)配套。按[原始矩阵 §7](../03-design/workspace-account-integration.md)、[分期决定](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7642285194)、[ADR-011](../adr/ADR-011-workspace-stage-b-collaboration.md) 和 [#45](https://github.com/CAPTCHA-Ma/KaiXu/issues/45) 验收。共用前缀 `/api/v1`，P 代表 `/workspaces/{workspaceId}`，S 代表 `workspace:{小写项目 UUID}`。夹具仅说明现有证据边界，Then 包含仍需实现和验证的目标。
+**阶段 B 服务端与桌面联调已有[实测记录](workspace-collaboration-api.md)，各条中的夹具与依赖描述为 #44 制订计划时的基线。** 本文与[增量 OpenAPI](../../contracts/openapi-stage-b.yaml)、[权限与读取契约](../../contracts/workspace-stage-b.md)配套。按[原始矩阵 §7](../03-design/workspace-account-integration.md)、[分期决定](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7642285194)、[ADR-011](../adr/ADR-011-workspace-stage-b-collaboration.md) 和 [#45](https://github.com/CAPTCHA-Ma/KaiXu/issues/45) 验收。共用前缀 `/api/v1`，P 代表 `/workspaces/{workspaceId}`，S 代表 `workspace:{小写项目 UUID}`。夹具仅说明现有证据边界，Then 包含仍需实现和验证的目标。
 
 | 合成账号 | 角色与隔离 |
 | --- | --- |
@@ -46,20 +46,20 @@
 - **自动化** pytest 校验同步、读写、回执以及成员变化和写入的两种提交顺序。桌面重启并记录认证→对账→局部清理→有权操作恢复的调用顺序。移动端断言旧轮次结果不回填，重复通知处理幂等。
 - **依赖与未验** UC14 两条真实撤权路径、通知与重新加入，UC20 桌面队列，资料模块元数据和附件下载逐次授权，日程 UC17.3 / BR12 脱链与计时净化，Android 和真实双端证据。
 
-**W11-10 权限矩阵。** 使用当前会话、正确业务版本、有效请求与独立新键。B 代表曾获权现已移除者，C 从未获权，O 为 B 在撤权前已成功的操作。S 必须同时匹配账号和目标工作区。下表中 403 撤权均指 MEMBERSHIP_REVOKED，普通 404 均指 NOT_FOUND。标为“拟新增”的行只在契约和合成样例中核对。
+**W11-10 权限矩阵。** 使用当前会话、正确业务版本、有效请求与独立新键。B 代表曾获权现已移除者，C 从未获权，O 为 B 在撤权前已成功的操作。S 必须同时匹配账号和目标工作区。下表中 403 撤权均指 MEMBERSHIP_REVOKED，普通 404 均指 NOT_FOUND。列表、详情与同步撤权已通过真实 API 补测。
 
 | 请求 | B 的响应 | C 的响应 |
 | --- | --- | --- |
 | `GET /workspaces`、未指定工作区的 `GET /tasks` | 200，过滤 P 及其任务，无 scopeKey | 同左 |
 | `GET P`、`GET /tasks?workspaceId=…`、`GET /tasks/{taskId}` | 404，无 scopeKey | 同左 |
 | `PATCH P`、`POST P:archive`、`POST P:restore`、`POST /tasks` 在 P 下创建 | 403 撤权，scopeKey=S。暂停操作并对账 | 404，无 scopeKey |
-| `GET P/members`、`GET P/invitations`（拟新增） | 404，无 scopeKey | 同左 |
+| `GET P/members`、`GET P/invitations` | 404，无 scopeKey | 同左 |
 | `POST /sync/scopes` 带 knownScopeKeys=[S] | 200，scopes 不含 S，revokedScopeKeys 含 S | 200，两处均无 S |
 | `GET /sync/pull` 拉 S | 403 撤权，scopeKey=S，无 items | 404，无 scopeKey |
 | `GET /sync/operations/{operationId}` 查 O | 403 撤权，scopeKey=S，无原回执正文 | 404 OPERATION_NOT_FOUND，无 scopeKey |
 | `POST /sync/push` 的合法 WORKSPACE_UPDATE | 200，项 REJECTED / MEMBERSHIP_REVOKED，含 operationId 和 scopeKey=S | 200，项 REJECTED / NOT_FOUND，无 scopeKey |
 
-仍为活跃 MEMBER 时读取成员列表可得 200，读取邀请列表、归档或恢复则为 403 FORBIDDEN，无 scopeKey。成员与邀请列表待实现。附件元数据与下载须由资料模块独立复核，当前没有冻结的下载端点。
+仍为活跃 MEMBER 时读取成员列表可得 200，读取邀请列表、归档或恢复则为 403 FORBIDDEN，无 scopeKey。成员与邀请列表已接入。附件元数据与下载须由资料模块独立复核，当前没有冻结的下载端点。
 
 1. 失效提示只触发重读。仅鉴权成功的 revokedScopeKeys 明列 S 或同步拉取、回执的 403 撤权且 scopeKey=S 才按当前账号清理。核对 Problem.requestId 与 X-Request-Id 一致。其他账号、其他范围、旧 generation 与迟到回调均不能触发清理。
 2. 直连业务写拒绝或 push 的 HTTP 200 项级撤权只暂停该范围并立即重新对账，不能据此直接删除草稿。401 UNAUTHENTICATED、超时、断网、503 SERVICE_UNAVAILABLE、普通 403/404 或目录缺项均不得清空范围。恢复认证后先对账，再按原 operationId 查回执或重试。
@@ -112,7 +112,7 @@
 
 ## UC14 新契约的共用前置测试
 
-拟在真实协作服务就绪后执行，使用 [授权样例](../../contracts/examples/stage-b/collaboration.json)作为输入参考。每例还检查失败时成员数量和业务版本不变，错误响应没有受限正文。
+实测结果见[在线协作记录](workspace-collaboration-api.md)，使用 [授权样例](../../contracts/examples/stage-b/collaboration.json)作为输入参考。每例还检查失败时成员数量和业务版本不变，错误响应没有受限正文。
 
 | 场景 | 操作与断言 |
 | --- | --- |

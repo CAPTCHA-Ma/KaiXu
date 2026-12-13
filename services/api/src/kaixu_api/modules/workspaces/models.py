@@ -60,7 +60,11 @@ class Workspace(Base):
             "pending_owner_id IS NULL OR pending_owner_id != owner_user_id",
             name="pending_owner_not_self",
         ),
-        UniqueConstraint("owner_user_id", "kind", "name", name="owner_kind_name"),
+        UniqueConstraint("owner_user_id", "kind", "name", name="uq_workspace_owner_kind_name"),
+        Index(
+            "ix_workspace_name_trgm", "name", postgresql_using="gin",
+            postgresql_ops={"name": "gin_trgm_ops"},
+        ).ddl_if(dialect="postgresql"),
         Index("ix_workspace_owner_status_kind", "owner_user_id", "status", "kind"),
         Index("ix_workspace_owner_updated_id", "owner_user_id", "updated_at", "id"),
         Index("ix_workspace_linked_course", "linked_course_id"),

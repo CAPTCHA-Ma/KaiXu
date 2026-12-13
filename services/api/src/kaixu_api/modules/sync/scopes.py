@@ -52,13 +52,12 @@ class ScopeRevisionRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def get(self, scope_key: str, *, user_id: UUID) -> int:
+    async def get(self, scope_key: str, *, user_id: UUID, for_update: bool = False) -> int:
         """尚未发生过写入的范围 revision 为 0。"""
-        result = await self._session.execute(
-            select(SyncScope.revision).where(
-                SyncScope.scope_key == storage_key(scope_key, user_id=user_id)
-            )
+        stmt = select(SyncScope.revision).where(
+            SyncScope.scope_key == storage_key(scope_key, user_id=user_id)
         )
+        result = await self._session.execute(stmt.with_for_update() if for_update else stmt)
         return result.scalar_one_or_none() or 0
 
     async def get_many(self, scope_keys: list[str], *, user_id: UUID) -> dict[str, int]:

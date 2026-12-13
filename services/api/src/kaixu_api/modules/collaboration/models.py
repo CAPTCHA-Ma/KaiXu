@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Uuid, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, LargeBinary, String, Uuid, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from kaixu_api.core.database import Base
@@ -67,3 +67,36 @@ class WorkspaceMember(Base):
         default=_utcnow,
     )
     left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ProjectInvitation(Base):
+    """单次邀请绑定到接受时的资格，重新加入不会复活旧令牌。"""
+
+    __tablename__ = "project_invitation"
+    __table_args__ = (
+        CheckConstraint("length(token_hash) = 32", name="token_hash_len"),
+        CheckConstraint("expires_at > created_at", name="expiry"),
+        CheckConstraint(
+            "(accepted_at IS NULL AND accepted_by IS NULL AND membership_id IS NULL) OR "
+            "(accepted_at IS NOT NULL AND accepted_by IS NOT NULL AND membership_id IS NOT NULL "
+            "AND revoked_at IS NULL)",
+            name="acceptance",
+        ),
+        CheckConstraint(
+            "(revoked_at IS NULL) = (revoked_by IS NULL)",
+            name="revocation",
+        ),
+        Index("ix_project_invitation_workspace_id_id", "workspace_id", "id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=generate_uuid7)
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspace.id", ondelete="CASCADE"))
+    inviter_user_id: Mapped[UUID] = mapped_column(ForeignKey("app_user.id"))
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary(32), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    accepted_by: Mapped[UUID | None] = mapped_column(ForeignKey("app_user.id"))
+    membership_id: Mapped[UUID | None] = mapped_column(ForeignKey("workspace_member.id"))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by: Mapped[UUID | None] = mapped_column(ForeignKey("app_user.id"))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

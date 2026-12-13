@@ -107,19 +107,19 @@ class TaskService:
         task_id: UUID,
         fields: TaskCreateFields,
     ) -> Task:
-        if await self._repo.get(task_id) is not None:
-            raise AppError(
-                status_code=409,
-                code="ENTITY_ID_CONFLICT",
-                title="Entity id conflict",
-                detail="该实体 ID 已被其他操作使用，请生成新的 ID。",
-            )
         if fields.workspace_id is not None:
             await self._workspaces.ensure_write_access(
                 user_id,
                 fields.workspace_id,
                 ws_policy.ACTION_CREATE_TASK,
                 for_update=True,
+            )
+        if await self._repo.get(task_id) is not None:
+            raise AppError(
+                status_code=409,
+                code="ENTITY_ID_CONFLICT",
+                title="Entity id conflict",
+                detail="该实体 ID 已被其他操作使用，请生成新的 ID。",
             )
 
         now = datetime.now(UTC)
