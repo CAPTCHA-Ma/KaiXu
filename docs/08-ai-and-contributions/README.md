@@ -1,6 +1,8 @@
-# AI 使用台账
+# AI 使用与贡献台账
 
-| 日期 | 任务与报告 | 工具和采用范围 | 人工核验 |
+| 日期 | 关联事项 | 工具与用途 | 核验记录 |
 | --- | --- | --- | --- |
+| 2026-12-11 | [#11](https://github.com/CAPTCHA-Ma/KaiXu/issues/11) · [PR #41](https://github.com/CAPTCHA-Ma/KaiXu/pull/41) | Codex，契约与权限修正、测试、脱敏 HTTP 样例、本机复验记录 | [AI 使用报告](11-workspace-sync-server.md) · [阶段 A 验收记录](../04-testing/workspace-sync-server-stage-a.md)。产品基线已确认，已由非作者核对并合入 `feat/40-server-implementation`。 |
 | 2026-12-12 | [#45 课程关联权限报告](45-owner-only-course-link.md) · [PR #46](https://github.com/CAPTCHA-Ma/KaiXu/pull/46) | Codex，工作区授权策略、双入口回归测试、脱敏样例与复验记录 | 产品规则已确认，代码、样例及跨端行为待人工复核 |
-| 2026-12-11 | [#11 服务端报告](11-workspace-sync-server.md) · [PR #41](https://github.com/CAPTCHA-Ma/KaiXu/pull/41) | Codex，契约与权限修正、测试、脱敏 HTTP 样例、本机复验记录 | 产品基线已确认，最新代码与样例待非作者在 PR 复核 |
+| 2026-12-11 | [#11](https://github.com/CAPTCHA-Ma/KaiXu/issues/11) · [PR #43](https://github.com/CAPTCHA-Ma/KaiXu/pull/43) | Codex 编写 Room v7 迁移、账号分库与桌面切换隔离，运行 Windows 测试并核对 CI | [AI 使用报告](pr-43-ai-usage.md) · [验证记录](../04-testing/workspace-space-context-verification.md)。前端协调者核对最新提交及证据后合并。 |
+| 2026-12-11 | [#10](https://github.com/CAPTCHA-Ma/KaiXu/issues/10) · [PR #25](https://github.com/CAPTCHA-Ma/KaiXu/pull/25) | Codex 协助集成重复课次与分屏日历、执行 Windows 回归及整理证据 | [AI 使用报告](pr-25-ai-usage.md) · [实际验证与原生窗口复验步骤](../04-testing/workspace-recurring-overview-verification.md)。项目负责人授权协调人核对最终 SHA 和验收证据并合并。 |

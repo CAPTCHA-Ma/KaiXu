@@ -6,32 +6,38 @@ import com.kaixu.data.mapper.toDomain
 import com.kaixu.data.mapper.toEntity
 import com.kaixu.domain.model.scheduling.WorkSession
 
-class RoomWorkSessionDataSource(private val dao: WorkSessionDao) : WorkSessionDataSource {
-    override suspend fun listWorkSessions(): List<WorkSession> = dao.list().map { it.toDomain() }
-    override suspend fun findWorkSessionById(id: String): WorkSession? = dao.findById(id)?.toDomain()
+class RoomWorkSessionDataSource(
+    private val dao: WorkSessionDao,
+    private val access: SpaceAccess = SpaceAccess(),
+) : WorkSessionDataSource {
+    override suspend fun listWorkSessions(): List<WorkSession> =
+        access.read { dao.list().map { it.toDomain() } }
+    override suspend fun findWorkSessionById(id: String): WorkSession? =
+        access.read { dao.findById(id)?.toDomain() }
 
-    override suspend fun createWorkSession(value: WorkSession): WorkSession {
+    override suspend fun createWorkSession(value: WorkSession): WorkSession = access.write {
         val entity = value.toEntity()
         dao.insert(entity)
-        return entity.toDomain()
+        entity.toDomain()
     }
 
-    override suspend fun updateWorkSession(value: WorkSession): Boolean {
-        val original = dao.findById(value.id) ?: return false
-        return dao.update(value.toEntity(original)) == 1
+    override suspend fun updateWorkSession(value: WorkSession): Boolean = access.write {
+        val original = dao.findById(value.id) ?: return@write false
+        dao.update(value.toEntity(original)) == 1
     }
 
-    override suspend fun createWorkSessions(values: List<WorkSession>): List<WorkSession> {
+    override suspend fun createWorkSessions(values: List<WorkSession>): List<WorkSession> = access.write {
         val entities = values.map { it.toEntity() }
         dao.insertAll(entities)
-        return entities.map { it.toDomain() }
+        entities.map { it.toDomain() }
     }
 
-    override suspend fun deleteWorkSessionById(id: String): Boolean = dao.deleteById(id) == 1
+    override suspend fun deleteWorkSessionById(id: String): Boolean =
+        access.write { dao.deleteById(id) == 1 }
     override suspend fun listWorkSessionsByTask(taskId: String): List<WorkSession> =
-        dao.listByTask(taskId).map { it.toDomain() }
+        access.read { dao.listByTask(taskId).map { it.toDomain() } }
     override suspend fun listWorkSessionsByOwnerAndTask(ownerId: String, taskId: String): List<WorkSession> =
-        dao.listByOwnerAndTask(ownerId, taskId).map { it.toDomain() }
+        access.read { dao.listByOwnerAndTask(ownerId, taskId).map { it.toDomain() } }
     override suspend fun listWorkSessionsInRange(ownerId: String, start: Long, end: Long): List<WorkSession> =
-        dao.listInRange(ownerId, start, end).map { it.toDomain() }
+        access.read { dao.listInRange(ownerId, start, end).map { it.toDomain() } }
 }

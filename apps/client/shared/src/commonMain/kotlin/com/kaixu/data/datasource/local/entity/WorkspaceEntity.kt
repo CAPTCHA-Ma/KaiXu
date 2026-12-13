@@ -5,6 +5,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.kaixu.domain.model.workspaces.CourseRelationState
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 
@@ -17,7 +18,7 @@ import com.kaixu.domain.model.workspaces.WorkspaceStatus
             childColumns = ["linked_course_id"],
         ),
     ],
-    indices = [Index(value = ["kind", "name"], unique = true), Index(value = ["linked_course_id"])],
+    indices = [Index(value = ["owner_user_id", "kind", "name"], unique = true), Index(value = ["linked_course_id"])],
 )
 data class WorkspaceEntity(
     @PrimaryKey val id: String = newLocalId(),
@@ -35,4 +36,6 @@ data class WorkspaceEntity(
     @ColumnInfo(name = "server_version") val serverVersion: Long? = null,
     @ColumnInfo(name = "local_revision") val localRevision: Long = 0,
     @ColumnInfo(name = "sync_state") val syncState: SyncState = SyncState.LOCAL_ONLY,
+    @ColumnInfo(name = "course_relation_state", defaultValue = "'NONE'")
+    val courseRelationState: CourseRelationState = CourseRelationState.forLink(linkedCourseId),
 )

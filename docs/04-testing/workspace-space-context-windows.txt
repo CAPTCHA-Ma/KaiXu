@@ -1,0 +1,90 @@
+KaiXu #11 / PR #43    Windows 11 x64, JBR SDK 21.0.9+1-b1038.91, Gradle 8.13
+Revision 1e28752271fdebb330e153bb3d7e45b448ed0378
+Source: Gradle JUnit XML from :shared:jvmTest :desktopApp:test
+Fixtures: synthetic UUIDs, temporary files, no authentication or network calls
+
+:shared:jvmTest   40 suites / 193 tests / 0 failures / 0 errors / 0 skipped
+  com.kaixu.core.platform.LocalZoneTest  (6)
+  com.kaixu.data.datasource.local.LocalDataSourcesTest  (2)
+  com.kaixu.data.datasource.local.PrivateScheduleDatabaseTest  (7)
+  com.kaixu.data.datasource.local.ResourceDatabaseTest  (4)
+  com.kaixu.data.datasource.local.RoomDatabaseTest  (2)
+  com.kaixu.data.datasource.local.ScheduleDatabaseTest  (5)
+    PASS  rejectsInvalidValues[jvm]
+    PASS  sessionsDetachAtomicallyAndRemainAfterTaskDeletion[jvm]
+    PASS  migratesRealVersionOneFileAndPreservesTasks[jvm]
+    PASS  fullTaskAndEventCrud[jvm]
+    PASS  taskDeletionRollsBackDetachmentWhenWriteFails[jvm]
+  com.kaixu.data.datasource.local.SpaceMigrationTest  (2)
+    PASS  versionSixPreservesArchivedCourseLinkedProjectResourceAndMetadata[jvm]
+    PASS  freshAndUpgradedDatabasesEnforceTheSameNamespaceProjectionAndQueue[jvm]
+  com.kaixu.data.datasource.local.WorkspaceDatabaseTest  (5)
+    PASS  archivedCourseAndItsActiveProjectSurviveReopen[jvm]
+    PASS  versionTwoUpgradePreservesTasksEventsAndSessionLinks[jvm]
+    PASS  validatesNamesAndCourseReferencesOnCreateAndEdit[jvm]
+    PASS  concurrentCreatesKeepOneCourseWithTheSameName[jvm]
+    PASS  failedRelinkPreservesOriginalFieldsAndCanBeRetried[jvm]
+  com.kaixu.data.repository.DefaultFixedEventRepositoryTest  (3)
+  com.kaixu.data.repository.DefaultTaskRepositoryTest  (7)
+  com.kaixu.data.repository.DefaultWorkSessionAndFocusRepositoryTest  (2)
+  com.kaixu.data.repository.FixedEventRepositoryTest  (2)
+  com.kaixu.data.repository.TaskRepositoryDatabaseTest  (2)
+  com.kaixu.data.repository.WorkSessionRepositoryDatabaseTest  (1)
+  com.kaixu.domain.model.scheduling.FixedEventDomainAndCalendarLayoutTest  (4)
+  com.kaixu.domain.model.scheduling.RecurrenceTest  (10)
+  com.kaixu.domain.model.scheduling.WorkSessionDomainAndValidationTest  (4)
+  com.kaixu.domain.model.tasks.TaskDomainAndValidationTest  (5)
+  com.kaixu.domain.usecase.scheduling.AgendaSnapshotTest  (3)
+  com.kaixu.domain.usecase.scheduling.CreateFixedEventUseCaseTest  (4)
+  com.kaixu.domain.usecase.scheduling.DeleteFixedEventUseCaseTest  (3)
+  com.kaixu.domain.usecase.scheduling.FixedEventDomainUseCasesTest  (3)
+  com.kaixu.domain.usecase.scheduling.FixedEventQueryUseCasesTest  (4)
+  com.kaixu.domain.usecase.scheduling.FixedEventScheduleRoomRegressionTest  (1)
+  com.kaixu.domain.usecase.scheduling.FixedEventScheduleTest  (24)
+  com.kaixu.domain.usecase.scheduling.FixedEventUseCasesDatabaseTest  (2)
+  com.kaixu.domain.usecase.scheduling.LocalSchedulingUseCasesTest  (11)
+  com.kaixu.domain.usecase.scheduling.ObserveAndRefreshFixedEventsUseCaseTest  (2)
+  com.kaixu.domain.usecase.scheduling.QueryHomeAgendaUseCaseTest  (3)
+  com.kaixu.domain.usecase.scheduling.UpdateFixedEventUseCaseTest  (4)
+  com.kaixu.domain.usecase.scheduling.WorkSessionAndFocusDomainUseCasesTest  (3)
+  com.kaixu.domain.usecase.scheduling.WorkSessionUseCasesDatabaseTest  (2)
+  com.kaixu.domain.usecase.tasks.TaskDomainUseCasesTest  (4)
+  com.kaixu.domain.usecase.tasks.TaskUseCasesDatabaseTest  (2)
+  com.kaixu.domain.usecase.tasks.TaskUseCasesTest  (3)
+  com.kaixu.domain.usecase.workspaces.WorkspaceOverviewUseCaseTest  (11)
+  com.kaixu.domain.validation.scheduling.ShanghaiTimeTest  (9)
+  com.kaixu.presentation.viewmodel.tasks.TaskEditorViewModelTest  (9)
+  com.kaixu.presentation.viewmodel.workspaces.WorkspaceOverviewViewModelTest  (4)
+  com.kaixu.presentation.viewmodel.workspaces.WorkspaceViewModelTest  (9)
+    PASS  filtersCombineAndDirectoryContextSurvivesDetailNavigation[jvm]
+    PASS  editingPreservesArchivedCourseAssociationAndOriginalIdentity[jvm]
+    PASS  validatesNamesAndNewCourseReferencesWithoutDiscardingDraft[jvm]
+    PASS  failedSaveRetainsInputAndAReadFailureAfterRetryCannotRepeatTheWrite[jvm]
+    PASS  oldReadCompletingAfterSaveCannotReplaceTheCommittedRecord[jvm]
+    PASS  archiveRequiresConfirmationAndFailuresKeepTheSavedRecord[jvm]
+    PASS  anotherOwnersArchivedProjectDoesNotBlockMyName[jvm]
+    PASS  creatingFromCoursePreselectsItsIdAndCanBeCancelledWithoutWriting[jvm]
+    PASS  delayedSaveBlocksDuplicateSubmitCancellationAndDraftChanges[jvm]
+
+:desktopApp:test   12 suites / 72 tests / 0 failures / 0 errors / 0 skipped
+  com.kaixu.desktop.AgendaUseCaseTest  (2)
+  com.kaixu.desktop.AppNavigationTest  (8)
+  com.kaixu.desktop.CardScrollMotionTest  (9)
+  com.kaixu.desktop.DesktopNavigationButtonTest  (1)
+  com.kaixu.desktop.DesktopSpaceTest  (5)
+    PASS  staleQueryAndSubscriptionCannotPublishEvenWhenCancellationIsIgnored
+    PASS  invalidIdentityAndFailedOpenStayLockedAndClosedHostRejectsLateEvents
+    PASS  localAndAccountsKeepTheirOwnRecordsAcrossLogoutAndRebinding
+    PASS  logoutDrainsTransactionBeforeCloseAndKeepsPendingRowInOriginalAccount
+    PASS  shutdownDuringDrainDiscardsQueuedLoginAndWaitsForTheWriter
+  com.kaixu.desktop.FixedEventEditTimeTest  (2)
+  com.kaixu.desktop.HomeAgendaScreenTest  (19)
+  com.kaixu.desktop.LocalScheduleScreenTest  (7)
+  com.kaixu.desktop.ResourceUrlTest  (1)
+  com.kaixu.desktop.TaskRecordEditorTest  (6)
+  com.kaixu.desktop.WorkspaceOverviewScreenTest  (8)
+  com.kaixu.desktop.WorkspaceScreenTest  (4)
+    PASS  courseAndProjectManagementUseSamePersistentRecords
+    PASS  returningFromDetailsRetainsFiltersAndCancelledDraftDoesNotWrite
+    PASS  changingAccountDropsOpenEditorFiltersDetailsAndHistory
+    PASS  longDescriptionKeepsSettingsAccessibleAndFullTextEditable
