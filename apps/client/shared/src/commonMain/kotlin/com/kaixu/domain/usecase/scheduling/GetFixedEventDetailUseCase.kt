@@ -81,7 +81,7 @@ class GetFixedEventDetailUseCase(
             series.workspaceId?.let { repository.findWorkspaceById(it) }
         }
         val accessibleIds = setOfNotNull(workspace?.id, seriesWorkspace?.id)
-        if (!isVisibleFixedEvent(record, repository.ownerUserId, accessibleIds) &&
+        if (!isVisibleFixedEvent(record, repository.ownerUserId, accessibleIds) ||
             !isVisibleFixedEvent(series, repository.ownerUserId, accessibleIds)
         ) {
             return null
@@ -104,7 +104,7 @@ class GetFixedEventDetailUseCase(
                 repeatWeekdays = series.repeatWeekdays,
                 repeatUntil = series.repeatUntil,
             ),
-            workspace = workspace ?: seriesWorkspace,
+            workspace = workspace,
             workspaceArchived = archived,
             isSharedReadOnly = record.createdBy != repository.ownerUserId ||
                 series.createdBy != repository.ownerUserId,

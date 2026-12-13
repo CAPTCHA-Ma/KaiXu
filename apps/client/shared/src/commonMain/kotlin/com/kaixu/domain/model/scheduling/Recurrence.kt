@@ -60,8 +60,10 @@ object Recurrence {
 
             val seriesOverrides = overridesBySeries[event.id].orEmpty()
             val visitedOverrideDates = hashSetOf<String>()
-            var guard = 0
-            while (CalendarDate.compareDates(date, lastDate) <= 0 && guard++ < MAX_EXPANDED_DAYS) {
+            // 窗口前已开始的课次也可能重叠；回溯天数不应挤占窗口本身的展开额度。
+            val scanLimit = MAX_EXPANDED_DAYS + lookbackDays
+            var scannedDays = 0L
+            while (CalendarDate.compareDates(date, lastDate) <= 0 && scannedDays++ < scanLimit) {
                 if (CalendarDate.isoWeekday(date) in weekdays) {
                     val override = overridesByKey[event.id to date]
                     when {

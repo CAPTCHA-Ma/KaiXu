@@ -1,11 +1,12 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import com.kaixu.core.platform.CalendarDate
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.local.LocalDataSources
-import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.repository.DefaultFixedEventRepository
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
@@ -27,13 +28,30 @@ import kotlinx.coroutines.CancellationException
 private val ScheduleZone = ZoneId.of("Asia/Shanghai")
 private val ScheduleLocalZone = LocalZone.of("Asia/Shanghai")
 
+private val workspaceFilterSaver = listSaver<CalendarWorkspaceFilter, String>(
+    save = { filter ->
+        when (filter) {
+            CalendarWorkspaceFilter.All -> listOf("all")
+            CalendarWorkspaceFilter.Standalone -> listOf("standalone")
+            is CalendarWorkspaceFilter.Workspace -> listOf("workspace", filter.id)
+        }
+    },
+    restore = { saved ->
+        when (saved.first()) {
+            "workspace" -> CalendarWorkspaceFilter.Workspace(saved[1])
+            "standalone" -> CalendarWorkspaceFilter.Standalone
+            else -> CalendarWorkspaceFilter.All
+        }
+    },
+)
+
 internal fun localFixedEventUseCases(sources: LocalDataSources): FixedEventUseCases = FixedEventUseCases(
     DefaultFixedEventRepository(
         source = sources.fixedEvents,
         workspaces = sources.workspaces,
         workSessions = sources.workSessions,
         tasks = sources.tasks,
-        ownerUserId = LOCAL_ACTOR_ID,
+        ownerUserId = sources.actorId,
         transaction = sources.transaction,
     ),
     defaultZone = ScheduleLocalZone,
@@ -62,20 +80,20 @@ internal fun LocalScheduleRoute(
     val today = remember { LocalDate.now(ScheduleZone).toString() }
     val nowMillis = remember(eventRevision, taskRevision) { System.currentTimeMillis() }
 
-    var scopeMode by remember { mutableStateOf(initialScopeMode) }
-    var presentationMode by remember { mutableStateOf(initialPresentationMode) }
-    var anchorDate by remember { mutableStateOf(today) }
+    var scopeMode by rememberSaveable { mutableStateOf(initialScopeMode) }
+    var presentationMode by rememberSaveable { mutableStateOf(initialPresentationMode) }
+    var anchorDate by rememberSaveable { mutableStateOf(today) }
     var dateFocusSeq by remember { mutableIntStateOf(0) }
-    var workspaceFilter by remember { mutableStateOf<CalendarWorkspaceFilter>(CalendarWorkspaceFilter.All) }
+    var workspaceFilter by rememberSaveable(stateSaver = workspaceFilterSaver) { mutableStateOf<CalendarWorkspaceFilter>(CalendarWorkspaceFilter.All) }
     var reload by remember { mutableIntStateOf(0) }
 
-    var drawerOpen by remember { mutableStateOf(initialDrawerOpen) }
+    var drawerOpen by rememberSaveable { mutableStateOf(initialDrawerOpen) }
     var drawerMode by remember { mutableStateOf(CalendarDrawerMode.TASK_LIST) }
     var restoreDrawerClosedOnExit by remember { mutableStateOf(false) }
 
-    var taskBucket by remember { mutableStateOf(CalendarTaskBucket.INCOMPLETE) }
+    var taskBucket by rememberSaveable { mutableStateOf(CalendarTaskBucket.INCOMPLETE) }
     var taskFilterCriteria by remember { mutableStateOf(CalendarTaskFilterCriteria()) }
-    var searchKeyword by remember { mutableStateOf("") }
+    var searchKeyword by rememberSaveable { mutableStateOf("") }
     var selectedBlockKey by remember { mutableStateOf<String?>(null) }
     var selectedSlot by remember { mutableStateOf<CalendarSlotSelection?>(null) }
     var editorDraft by remember { mutableStateOf(CalendarEditorDraft(date = today)) }
@@ -83,7 +101,7 @@ internal fun LocalScheduleRoute(
     val realWorkspaces by produceState<List<Workspace>>(emptyList(), sources, reload, eventRevision, taskRevision) {
         value = try {
             sources.workspaces.listWorkspaces(null)
-                .filter { it.ownerUserId == LOCAL_ACTOR_ID }
+                .filter { it.ownerUserId == sources.actorId }
                 .sortedWith(compareBy({ it.status == WorkspaceStatus.ARCHIVED }, { it.name }))
         } catch (_: Exception) {
             emptyList()
@@ -275,6 +293,7 @@ internal fun LocalScheduleRoute(
                 CalendarEditorDraft(
                     isCreating = false,
                     editingRecordId = block.recordId,
+                    occurrence = block.occurrence,
                     editingRecordType = if (block.kind == CalendarBlockKindUi.WORK_SESSION) "SESSION" else "EVENT",
                     kind = editorKind,
                     title = block.title,
@@ -289,6 +308,7 @@ internal fun LocalScheduleRoute(
                     readOnlyHint = when {
                         block.kind == CalendarBlockKindUi.SHARED_EVENT -> "共享事件仅成员可读，不可在此直接修改。"
                         block.workspaceArchived -> "所属工作区已归档，当前只读。"
+                        block.occurrence?.canEdit == false -> "该课次只读。"
                         else -> null
                     },
                 ),
@@ -397,7 +417,8 @@ internal fun LocalScheduleRoute(
                 "SESSION" -> RecordKind.SESSION
                 else -> RecordKind.EVENT
             }
-            onOpenRecord(LocalRecordTarget(kind, id))
+            val occurrence = editorDraft.occurrence
+            onOpenRecord(LocalRecordTarget(kind, occurrence?.seriesId ?: id, occurrence?.originalDate))
         },
         modifier = Modifier,
     )

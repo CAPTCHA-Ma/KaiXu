@@ -62,7 +62,10 @@ class QueryCalendarWindowUseCase(
             zone = zone,
         )
 
-        val eventBlocks = expandedOccurrences.map { occurrence ->
+        val visibleOccurrences = expandedOccurrences.filter {
+            it.createdBy == ownerId || it.workspaceId in accessibleWorkspaceIds
+        }
+        val eventBlocks = visibleOccurrences.map { occurrence ->
             val workspace = occurrence.workspaceId?.let(workspacesById::get)
             val editable = canEditOccurrence(occurrence, ownerId, workspace, eventsById, workspacesById)
             CalendarEventBlock(

@@ -1,0 +1,74 @@
+KaiXu PR #25 · Windows 运行摘要
+Windows 11 x64 (10.0.26300), JBR SDK 21.0.9+1-b1038.91, Gradle 8.13
+Working directory: apps/client
+Application revision: ebab475cf49ec074d51f6023ac2d2912b4467155
+Windows test revision: 861cd0d07d22c7e663a9433eabd438fc0118a66f
+Gradle tasks: :desktopApp:desktopRuntimeInfo, :shared:jvmTest, :desktopApp:test
+Desktop test isolation: --init-script <desktop-test-forks.gradle>, maxParallelForks=1, forkEvery=1
+Gradle options: --offline --no-daemon --max-workers=1 --console=plain -PdesktopOnly=true
+               -PjbrHome=<JBR21> '-Dorg.gradle.jvmargs=-Xmx1024m -Dfile.encoding=UTF-8'
+               -Pkotlin.compiler.execution.strategy=in-process
+JAVA_TOOL_OPTIONS=-XX:ActiveProcessorCount=2
+
+:shared:jvmTest  39 suites / 190 tests / 0 failures / 0 errors / 0 skipped
+  com.kaixu.domain.usecase.scheduling.FixedEventScheduleRoomRegressionTest (1)
+    PASS  editingFirstOccurrenceAndFutureLeavesAValidDatabaseAfterReopen[jvm]
+  com.kaixu.domain.usecase.scheduling.FixedEventUseCasesDatabaseTest (2)
+    PASS  endToEndRoomLifecycleSharedRevisionAndCalendarQuery[jvm]
+    PASS  sqliteAbortDuringThisAndFutureUpdateRollsBackTruncationAndPreservesEarlierOverride[jvm]
+  com.kaixu.domain.usecase.workspaces.WorkspaceOverviewUseCaseTest (11)
+    PASS  longRunningOccurrencesDoNotTruncateRecentOrOtherSeries[jvm]
+    PASS  recurringOccurrenceStartingBeforeMidnightStillAppearsWhenItOverlapsTheWindow[jvm]
+    PASS  sharedSeriesAndMovedOverridesRespectOwnedWorkspaceBoundaries[jvm]
+    PASS  refreshReturnsTheSameIdsWithUpdatedContentAndDoesNotCacheResults[jvm]
+    PASS  failuresAndCancellationPropagateForTheCallerToHandleAndRetry[jvm]
+    PASS  combinesFiltersWhileCountsUpcomingSummaryAndScheduleUseAllWorkspaceTasks[jvm]
+    PASS  movedOccurrenceIsListedOnlyInItsActualTimeWindow[jvm]
+    PASS  preservesOriginalRecordsAndIncludesOnlyWorkspaceDataAndOwnSessions[jvm]
+    PASS  calendarDatesAndExactTimesRespectShanghaiDayAndExclusiveSeventhDayEnd[jvm]
+    PASS  showsThisWeeksRecurringOccurrenceInsteadOfOnlyOriginalSeriesDate[jvm]
+    PASS  recurringOccurrencesHonorCancelledAndMovedOverridesWithoutLeakingOtherOwners[jvm]
+  com.kaixu.presentation.viewmodel.workspaces.WorkspaceOverviewViewModelTest (4)
+    PASS  refreshingSameWorkspaceKeepsFiltersAndReadsUpdatedOriginalRecords[jvm]
+    PASS  failedRefreshCanRetryAndFilterFailureDoesNotExposePreviousFilterResults[jvm]
+    PASS  closingWorkspaceIgnoresLateFailureAndCanOpenAnotherWorkspace[jvm]
+    PASS  switchingWorkspaceClearsSnapshotAndFiltersAndIgnoresLateSuccess[jvm]
+
+:desktopApp:test  11 suites / 66 tests / 0 failures / 0 errors / 0 skipped
+  com.kaixu.desktop.LocalScheduleScreenTest (7)
+    PASS  settingsPaletteStudioSwitchesGlobalThemeAndCapturesComparisonScreenshots
+    PASS  scheduleAggregatesTypesFiltersByWorkspaceAndOpensDetails
+    PASS  cancellingRecurringOccurrenceKeepsSeriesAndOtherDates
+    PASS  archivedAndSharedRecurringOccurrencesRemainReadOnly
+    PASS  recurringOccurrenceEditsItsSelectedDateAndPreservesExceptionFields
+    PASS  seededShowcaseSupportsWheelFilterScrollAndCapturesUpdatedUiStates
+    PASS  streamWeekViewFocusesClickedDayStaysInWeekModeAndSyncsOnManualScroll
+  com.kaixu.desktop.WorkspaceOverviewScreenTest (8)
+    PASS  editingAnExistingOccurrencePreservesItsOwnReminder
+    PASS  overviewAndGlobalEntryReadOriginalRecordsAndKeepFiltersAfterReturning
+    PASS  emptyOverviewRetriesAFailedRoomReadAndDisplaysThePersistedEvent
+    PASS  workspaceResourcesSaveOriginalRecordsAndKeepListContext
+    PASS  sharedRecurringOccurrenceInOwnedWorkspaceIsVisibleAndReadOnly
+    PASS  occurrenceMovedFromActiveSeriesToArchivedWorkspaceIsReadOnly
+    PASS  weeklyOccurrencesMoveAndCancelOnTheSelectedDateAndSurviveReopeningRoom
+    PASS  archivedWorkspaceRecurringOccurrenceCanBeViewedButNotEdited
+  com.kaixu.desktop.WorkspaceScreenTest (3)
+    PASS  courseAndProjectManagementUseSamePersistentRecords
+    PASS  returningFromDetailsRetainsFiltersAndCancelledDraftDoesNotWrite
+    PASS  longDescriptionKeepsSettingsAccessibleAndFullTextEditable
+
+BUILD SUCCESSFUL in 14m 26s
+git diff --check
+git diff --check origin/master...HEAD
+Both Git checks exited 0.
+
+First full desktop run on the same application revision: 66 tests, 3 timeouts.
+  weeklyOccurrencesMoveAndCancelOnTheSelectedDateAndSurviveReopeningRoom  androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+  archivedWorkspaceRecurringOccurrenceCanBeViewedButNotEdited  androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+  courseAndProjectManagementUseSamePersistentRecords  androidx.compose.ui.test.ComposeTimeoutException: Condition still not satisfied after 5000 ms
+Class-isolated run before the explicit empty Room fixture: 1 failure (courseAndProjectManagementUseSamePersistentRecords).
+Final run verifies that the new Room database is empty before UI management starts. All UI waits and assertions are retained.
+
+Native preview: :desktopApp:seedCalendarShowcase :desktopApp:run
+Dedicated LOCALAPPDATA, disposable Room file created, KaiXu window opened and closed.
+Manual clicks and full process restart were not verified with the native window control tool.

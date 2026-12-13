@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.CourseRelationState
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.presentation.state.workspaces.WorkspaceDraft
@@ -143,15 +144,18 @@ class WorkspaceViewModel(private val source: WorkspaceDataSource) : ViewModel() 
         val draft = state.draft ?: return
         if (state.isSaving) return
         val name = draft.name.trim()
+        val original = state.allWorkspaces.find { it.id == draft.workspaceId }
+        val owner = original?.ownerUserId ?: source.actorId
         val pairs = (1 until name.length).count { name[it - 1].isHighSurrogate() && name[it].isLowSurrogate() }
         val nameError = when {
             name.isEmpty() -> "请输入工作区名称"
             name.length - pairs > 100 -> "工作区名称最多 100 个字符"
-            state.allWorkspaces.any { it.kind == draft.kind && it.name == name && it.id != draft.workspaceId } ->
+            state.allWorkspaces.any {
+                it.ownerUserId == owner && it.kind == draft.kind && it.name == name && it.id != draft.workspaceId
+            } ->
                 "该类型的工作区已使用这个名称"
             else -> null
         }
-        val original = state.allWorkspaces.find { it.id == draft.workspaceId }
         val keepsOriginalLink = original != null && original.linkedCourseId == draft.linkedCourseId
         val courseError = if (draft.linkedCourseId != null && !keepsOriginalLink &&
             state.activeCourses.none { it.id == draft.linkedCourseId }
@@ -171,7 +175,11 @@ class WorkspaceViewModel(private val source: WorkspaceDataSource) : ViewModel() 
                     check(source.updateWorkspace(original.id, name, description, draft.linkedCourseId)) {
                         "工作区已归档或不可用，请关闭表单并刷新。"
                     }
-                    original.copy(name = name, description = description, linkedCourseId = draft.linkedCourseId)
+                    original.copy(
+                        name = name, description = description, linkedCourseId = draft.linkedCourseId,
+                        courseRelationState = if (keepsOriginalLink) original.courseRelationState
+                            else CourseRelationState.forLink(draft.linkedCourseId),
+                    )
                 }
                 _uiState.update {
                     it.copy(

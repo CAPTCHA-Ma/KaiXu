@@ -4,7 +4,7 @@
 
 桌面与 Android 任务均使用 Room 2.8.4 持久化，重启可读取。
 数据库定义、DAO、Entity 和迁移说明见 [本地数据源](shared/src/commonMain/kotlin/com/kaixu/data/datasource/local/README.md)。
-当前 Room 结构版本为 5。共享数据库保存任务、固定事件、计划工作时段、工作区、本地资料及实际计时会话和有效片段，桌面端已接入工作区概览与资料编辑。
+当前 Room 结构版本为 7。共享数据库保存任务、固定事件、计划工作时段、工作区、本地资料及实际计时会话和有效片段，另有待同步命令和范围版本两张预留表。桌面默认进入独立本地空间，账号模块可通过 [会话入口](shared/src/commonMain/kotlin/com/kaixu/core/session/README.md) 绑定账号库。真实登录和同步仍待接入。
 私人排期存储与计时口径见 [数据链路说明](../../docs/03-design/private-schedule-datalink.md)。
 客户端功能、依赖或数据库结构发生版本变化时，在同一 PR 更新 [客户端变更记录](../../CHANGELOG.md)。
 

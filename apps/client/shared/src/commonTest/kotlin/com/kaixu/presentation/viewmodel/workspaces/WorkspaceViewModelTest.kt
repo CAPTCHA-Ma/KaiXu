@@ -288,7 +288,21 @@ class WorkspaceViewModelTest {
         assertFalse(vm.uiState.value.isLoading)
     }
 
+    @Test
+    fun anotherOwnersArchivedProjectDoesNotBlockMyName() = runTest {
+        source.records += workspace("shared", "同名", PROJECT, ARCHIVED).copy(ownerUserId = "other")
+        vm.refresh()
+        advanceUntilIdle()
+        vm.beginCreate()
+        vm.onDraftKindChanged(PROJECT)
+        vm.onDraftNameChanged("同名")
+        vm.saveDraft()
+        advanceUntilIdle()
+        assertEquals("new-1", vm.uiState.value.selectedId)
+    }
+
     private class FakeSource : WorkspaceDataSource {
+        override val actorId = "local"
         val records = mutableListOf<Workspace>()
         var read: (suspend () -> List<Workspace>)? = null
         var beforeWrite: suspend () -> Unit = { }
