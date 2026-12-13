@@ -1067,7 +1067,8 @@ internal fun CalendarStreamPreview(
     val windowKey = remember(scopeMode, columns) {
         "${scopeMode.name}:${columns.firstOrNull()?.date.orEmpty()}:${columns.size}"
     }
-    var settledWindowKey by remember { mutableStateOf(windowKey) }
+    // 首次布局也需要定位。周日内容不足一屏时，列表会向前补齐，不能把这次调整当成手动滚动。
+    var settledWindowKey by remember { mutableStateOf<String?>(null) }
     var handledFocusSeq by remember { mutableIntStateOf(focusRequestSeq) }
 
     var pulseTargetDate by remember { mutableStateOf<String?>(null) }
