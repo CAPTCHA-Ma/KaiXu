@@ -1,0 +1,53 @@
+name: Server tests
+
+on:
+  pull_request:
+    # Include stacked PRs targeting a feature branch as well as master.
+    paths:
+      - 'services/api/**'
+      - 'contracts/**'
+      - '.github/workflows/server-tests.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: API tests and OpenAPI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: services/api
+    env:
+      KAIXU_ENV: test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.11.19'
+          checksum: '7035608168e106375b36d0c818d537a889c51a8625fe7f8f7cad5e62b947c368'
+          python-version: '3.13.5'
+          enable-cache: false
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Run the full API test suite
+        run: uv run --locked pytest -q
+
+      - name: Run Ruff
+        run: uv run --locked ruff check .
+
+      - name: Check the lockfile
+        run: uv lock --check
+
+      - name: Validate the first integration contract
+        run: uvx --from openapi-spec-validator==0.7.2 openapi-spec-validator ../../contracts/openapi-first-integration.yaml

@@ -10,3 +10,4 @@
 | 2026-12-11 | [#11 阶段 B 报告](11-workspace-stage-b.md) · [PR #44](https://github.com/CAPTCHA-Ma/KaiXu/pull/44) | Codex，协作与 Android 读取草案、脱敏样例、契约校验和测试计划 | 已按协调者转达的产品、测试和前端意见修订，待复阅与非作者正式批准 |
 | 2026-12-12 | [#11、#45 阶段 B 报告](11-workspace-stage-b.md) · [PR #44](https://github.com/CAPTCHA-Ma/KaiXu/pull/44) | Codex，整理 ADR-011，更新邀请传递、课程关联权限决策、示例、校验及验收计划 | [项目负责人已确认 D1–D4](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7646944631)，最新差异待独立复验及非作者正式批准 |
 | 2026-12-11 | [#10](https://github.com/CAPTCHA-Ma/KaiXu/issues/10) · [PR #25](https://github.com/CAPTCHA-Ma/KaiXu/pull/25) | Codex 协助集成重复课次与分屏日历、执行 Windows 回归及整理证据 | [AI 使用报告](pr-25-ai-usage.md) · [实际验证与原生窗口复验步骤](../04-testing/workspace-recurring-overview-verification.md)。项目负责人授权协调人核对最终 SHA 和验收证据并合并。 |
+| 2026-12-11 | [#11 服务端 CI 报告](11-server-tests-ci.md) · [PR #42](https://github.com/CAPTCHA-Ma/KaiXu/pull/42) | Codex，编写 PR 工作流、核对触发路径与权限、复跑服务端测试和契约校验 | 待非作者核对工作流及最新提交的 Actions 日志 |
