@@ -1,4 +1,4 @@
-"""同步与回执请求/响应 DTO（字段与 contracts/openapi-first-integration.yaml 对齐）。"""
+"""同步与回执请求/响应 DTO（支持首轮与阶段 3 任务/日程实体扩展）。"""
 
 from __future__ import annotations
 
@@ -8,8 +8,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
+from kaixu_api.modules.scheduling.schemas import FixedEventResponse, WorkSessionResponse
 from kaixu_api.modules.sync.scopes import SCOPE_KEY_PATTERN, WORKSPACE_SCOPE_KEY_PATTERN
-from kaixu_api.modules.tasks.schemas import TaskResponse
+from kaixu_api.modules.tasks.schemas import TaskMyStateResponse, TaskResponse
 from kaixu_api.modules.workspaces.schemas import Version, WorkspaceResponse
 
 ScopeKey = Annotated[str, Field(pattern=SCOPE_KEY_PATTERN)]
@@ -22,10 +23,41 @@ SyncOperationType = Literal[
     "WORKSPACE_ARCHIVE",
     "WORKSPACE_RESTORE",
     "TASK_CREATE",
+    "TASK_UPDATE",
+    "TASK_DELETE",
+    "TASK_COMPLETE",
+    "TASK_REOPEN",
+    "FIXED_EVENT_CREATE",
+    "FIXED_EVENT_UPDATE",
+    "FIXED_EVENT_DELETE",
+    "WORK_SESSION_CREATE",
+    "WORK_SESSION_UPDATE",
+    "WORK_SESSION_DELETE",
 ]
 
-_CREATE_OP_TYPES = frozenset({"WORKSPACE_CREATE", "TASK_CREATE"})
-_VERSIONED_OP_TYPES = frozenset({"WORKSPACE_UPDATE", "WORKSPACE_ARCHIVE", "WORKSPACE_RESTORE"})
+_CREATE_OP_TYPES = frozenset(
+    {
+        "WORKSPACE_CREATE",
+        "TASK_CREATE",
+        "FIXED_EVENT_CREATE",
+        "WORK_SESSION_CREATE",
+    }
+)
+_VERSIONED_OP_TYPES = frozenset(
+    {
+        "WORKSPACE_UPDATE",
+        "WORKSPACE_ARCHIVE",
+        "WORKSPACE_RESTORE",
+        "TASK_UPDATE",
+        "TASK_DELETE",
+        "TASK_COMPLETE",
+        "TASK_REOPEN",
+        "FIXED_EVENT_UPDATE",
+        "FIXED_EVENT_DELETE",
+        "WORK_SESSION_UPDATE",
+        "WORK_SESSION_DELETE",
+    }
+)
 
 
 class StrictRequestModel(BaseModel):
@@ -150,7 +182,28 @@ class TaskSnapshotItem(ResponseModel):
     record: TaskResponse
 
 
-SnapshotItem = WorkspaceSnapshotItem | TaskSnapshotItem
+class FixedEventSnapshotItem(ResponseModel):
+    entity_type: Literal["FIXED_EVENT"] = "FIXED_EVENT"
+    record: FixedEventResponse
+
+
+class WorkSessionSnapshotItem(ResponseModel):
+    entity_type: Literal["WORK_SESSION"] = "WORK_SESSION"
+    record: WorkSessionResponse
+
+
+class TaskUserStateSnapshotItem(ResponseModel):
+    entity_type: Literal["TASK_USER_STATE"] = "TASK_USER_STATE"
+    record: TaskMyStateResponse
+
+
+SnapshotItem = (
+    WorkspaceSnapshotItem
+    | TaskSnapshotItem
+    | FixedEventSnapshotItem
+    | WorkSessionSnapshotItem
+    | TaskUserStateSnapshotItem
+)
 
 
 class SnapshotPageResponse(ResponseModel):

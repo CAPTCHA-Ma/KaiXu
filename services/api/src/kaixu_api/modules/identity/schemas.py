@@ -72,10 +72,6 @@ class RefreshRequest(StrictCamelModel):
     )
 
 
-class LogoutRequest(StrictCamelModel):
-    refresh_token: str | None = Field(default=None, alias="refreshToken", max_length=256)
-
-
 class UpdateMeRequest(StrictCamelModel):
     display_name: str | None = Field(default=None, alias="displayName", min_length=1, max_length=80)
     week_starts_on: int | None = Field(default=None, alias="weekStartsOn", ge=1, le=7)

@@ -1,4 +1,9 @@
-"""同步应用服务：范围对账、批量推送、回执查询与范围快照分页拉取。"""
+"""同步应用服务：范围对账、批量推送、回执查询与多实体范围快照分页拉取。
+
+范围投影边界：
+- workspace:{id}: WORKSPACE -> TASK -> FIXED_EVENT（不含任何成员私人时段/剩余估时）
+- me: 本人无工作区 TASK -> 本人无工作区 FIXED_EVENT -> 本人 WORK_SESSION -> 本人 TASK_USER_STATE
+"""
 
 from __future__ import annotations
 
@@ -9,11 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kaixu_api.core.errors import AppError
 from kaixu_api.core.pagination import decode_cursor, encode_cursor, invalid_cursor
+from kaixu_api.modules.scheduling.repository import SchedulingRepository
+from kaixu_api.modules.scheduling.schemas import FixedEventResponse, WorkSessionResponse
 from kaixu_api.modules.sync.commands import CommandExecutor, receipt_to_model
 from kaixu_api.modules.sync.repository import OperationLogRepository
 from kaixu_api.modules.sync.schemas import (
     FinalErrorResult,
     FinalOperationResult,
+    FixedEventSnapshotItem,
     OperationResult,
     PendingErrorResult,
     ScopeStateItem,
@@ -23,6 +31,8 @@ from kaixu_api.modules.sync.schemas import (
     SyncPushResponse,
     SyncScopesResponse,
     TaskSnapshotItem,
+    TaskUserStateSnapshotItem,
+    WorkSessionSnapshotItem,
     WorkspaceSnapshotItem,
 )
 from kaixu_api.modules.sync.scopes import (
@@ -32,10 +42,14 @@ from kaixu_api.modules.sync.scopes import (
     workspace_scope_key,
 )
 from kaixu_api.modules.tasks.repository import TaskRepository
-from kaixu_api.modules.tasks.schemas import TaskResponse
+from kaixu_api.modules.tasks.schemas import TaskMyStateResponse, TaskResponse
 from kaixu_api.modules.workspaces import policy as ws_policy
+from kaixu_api.modules.workspaces.models import Workspace
 from kaixu_api.modules.workspaces.repository import WorkspaceRepository
 from kaixu_api.modules.workspaces.service import WorkspaceService
+
+_WS_PHASES = ("WORKSPACE", "TASK", "FIXED_EVENT")
+_ME_PHASES = ("TASK", "FIXED_EVENT", "WORK_SESSION", "TASK_USER_STATE")
 
 
 def _validate_batch_envelope(operations: list[SyncOperationInput]) -> None:
@@ -97,6 +111,7 @@ class SyncService:
         self._op_repo = OperationLogRepository(db_session)
         self._ws_repo = WorkspaceRepository(db_session)
         self._task_repo = TaskRepository(db_session)
+        self._sched_repo = SchedulingRepository(db_session)
         self._scopes = ScopeRevisionRepository(db_session)
         self._ws_service = WorkspaceService(db_session)
         self._executor = CommandExecutor(db_session)
@@ -138,10 +153,8 @@ class SyncService:
 
         results: list[OperationResult] = []
         for op in operations:
-            # 1. 若已有终态回执，直接交由执行器做权限与哈希复核后重放
             existing = await self._op_repo.get(user_id, op.operation_id)
             if existing is None and op.depends_on:
-                # 2. 校验前置依赖是否均已 APPLIED；未满足则返回非终态 SKIPPED，不落回执
                 unsatisfied = False
                 for dep_id in op.depends_on:
                     dep_entry = await self._op_repo.get(user_id, dep_id)
@@ -208,6 +221,107 @@ class SyncService:
         await self._executor.ensure_receipt_accessible(entry, user_id)
         return receipt_to_model(entry)
 
+    async def _fetch_phase_chunk(
+        self,
+        *,
+        phase: str,
+        user_id: UUID,
+        ws_id: UUID | None,
+        ws: Workspace | None,
+        after_id: UUID | None,
+        limit: int,
+    ) -> tuple[list[SnapshotItem], UUID | None, bool]:
+        """按阶段读取至多 limit 条快照，返回 (items, last_cursor_id, phase_has_more)。"""
+        if phase == "WORKSPACE":
+            assert ws is not None
+            ws_dto = await self._ws_service.project(ws, user_id)
+            return [WorkspaceSnapshotItem(record=ws_dto)], None, False
+
+        if phase == "TASK":
+            rows = await self._task_repo.list_scope_snapshot(
+                user_id=user_id,
+                workspace_id=ws_id,
+                after_id=after_id,
+                limit=limit + 1,
+            )
+            has_more = len(rows) > limit
+            page = rows[:limit]
+            items: list[SnapshotItem] = [
+                TaskSnapshotItem(record=TaskResponse.from_model(row)) for row in page
+            ]
+            last_id = page[-1].id if page else after_id
+            return items, last_id, has_more
+
+        if phase == "FIXED_EVENT":
+            ev_rows = await self._sched_repo.list_events_scope_snapshot(
+                user_id=user_id,
+                workspace_id=ws_id,
+                after_id=after_id,
+                limit=limit + 1,
+            )
+            has_more = len(ev_rows) > limit
+            ev_page = ev_rows[:limit]
+            ev_items: list[SnapshotItem] = [
+                FixedEventSnapshotItem(record=FixedEventResponse.from_model(row))
+                for row in ev_page
+            ]
+            last_id = ev_page[-1].id if ev_page else after_id
+            return ev_items, last_id, has_more
+
+        if phase == "WORK_SESSION":
+            sess_rows = await self._sched_repo.list_own_sessions_snapshot(
+                user_id=user_id,
+                after_id=after_id,
+                limit=limit + 1,
+            )
+            has_more = len(sess_rows) > limit
+            sess_page = sess_rows[:limit]
+            sess_items: list[SnapshotItem] = [
+                WorkSessionSnapshotItem(record=WorkSessionResponse.from_model(row))
+                for row in sess_page
+            ]
+            last_id = sess_page[-1].id if sess_page else after_id
+            return sess_items, last_id, has_more
+
+        assert phase == "TASK_USER_STATE"
+        st_rows = await self._task_repo.list_user_states_snapshot(
+            user_id=user_id,
+            after_task_id=after_id,
+            limit=limit + 1,
+        )
+        has_more = len(st_rows) > limit
+        st_page = st_rows[:limit]
+        st_items: list[SnapshotItem] = [
+            TaskUserStateSnapshotItem(record=TaskMyStateResponse.from_model(row))
+            for row in st_page
+        ]
+        last_id = st_page[-1].task_id if st_page else after_id
+        return st_items, last_id, has_more
+
+    async def _probe_next_phase(
+        self,
+        *,
+        phases: tuple[str, ...],
+        start_idx: int,
+        user_id: UUID,
+        ws_id: UUID | None,
+        ws: Workspace | None,
+    ) -> str | None:
+        """向后探测是否存在任何非空阶段，避免返回空尾页。"""
+        for idx in range(start_idx, len(phases)):
+            candidate_phase = phases[idx]
+            probe_items, _, _ = await self._fetch_phase_chunk(
+                phase=candidate_phase,
+                user_id=user_id,
+                ws_id=ws_id,
+                ws=ws,
+                after_id=None,
+                limit=1,
+            )
+            if probe_items:
+                return candidate_phase
+        return None
+
     async def pull_snapshot(
         self,
         *,
@@ -217,7 +331,6 @@ class SyncService:
         cursor: str | None,
         limit: int,
     ) -> SnapshotPageResponse:
-        # Read the revision before loading any records used to construct the page.
         current_rev = await self._scopes.get(scope_key, user_id=user_id)
         ws_id = parse_workspace_scope(scope_key)
         ws = None
@@ -228,89 +341,79 @@ class SyncService:
                     raise ws_policy.membership_revoked(scope_key)
                 raise ws_policy.not_found()
 
-        # 游标绑定账号、范围、revision 和原 limit
+        phases = _ME_PHASES if ws_id is None else _WS_PHASES
         binding = {
             "u": str(user_id),
             "s": scope_key,
             "r": revision,
             "l": limit,
         }
-        phase = "START"
+        phase_idx = 0
         after_id: UUID | None = None
         if cursor is not None:
             data = decode_cursor(cursor, expected=binding)
             try:
-                phase = str(data["p"])
+                phase_name = str(data["p"])
                 after_raw = data.get("a")
                 after_id = UUID(after_raw) if after_raw is not None else None
             except (KeyError, TypeError, ValueError) as exc:
                 raise invalid_cursor() from exc
-            if phase != "TASK":
+            if phase_name not in phases:
                 raise invalid_cursor()
+            phase_idx = phases.index(phase_name)
 
-        # 核对范围 revision
         if str(current_rev) != revision:
             raise _snapshot_changed(scope_key)
 
         items: list[SnapshotItem] = []
-        has_more = False
+        remaining = limit
+        next_phase: str | None = None
         next_after_id: UUID | None = None
 
-        if ws_id is None:
-            # me 范围：本人无工作区任务
-            rows = await self._task_repo.list_scope_snapshot(
+        while phase_idx < len(phases) and remaining > 0:
+            current_phase = phases[phase_idx]
+            chunk, last_id, phase_has_more = await self._fetch_phase_chunk(
+                phase=current_phase,
                 user_id=user_id,
-                workspace_id=None,
+                ws_id=ws_id,
+                ws=ws,
                 after_id=after_id,
-                limit=limit + 1,
+                limit=remaining,
             )
-            has_more = len(rows) > limit
-            page = rows[:limit]
-            items = [TaskSnapshotItem(record=TaskResponse.from_model(row)) for row in page]
-            if has_more:
-                next_after_id = page[-1].id
-        else:
-            # workspace:{id} 范围：首页首条为 WORKSPACE 投影，后续为直属 TASK
-            assert ws is not None
-            remaining = limit
-            if phase == "START":
-                ws_dto = await self._ws_service.project(ws, user_id)
-                items.append(WorkspaceSnapshotItem(record=ws_dto))
-                remaining -= 1
+            items.extend(chunk)
+            remaining -= len(chunk)
 
-            if remaining == 0:
-                # limit == 1 的首页仅装下工作区本身，探测是否存在任务以决定是否翻页
-                probe = await self._task_repo.list_scope_snapshot(
-                    user_id=user_id,
-                    workspace_id=ws_id,
-                    after_id=None,
-                    limit=1,
-                )
-                has_more = len(probe) > 0
-                next_after_id = None
-            else:
-                rows = await self._task_repo.list_scope_snapshot(
-                    user_id=user_id,
-                    workspace_id=ws_id,
-                    after_id=after_id,
-                    limit=remaining + 1,
-                )
-                has_more = len(rows) > remaining
-                page = rows[:remaining]
-                items.extend(TaskSnapshotItem(record=TaskResponse.from_model(row)) for row in page)
-                if has_more:
-                    next_after_id = page[-1].id
+            if phase_has_more:
+                next_phase = current_phase
+                next_after_id = last_id
+                break
 
-        # 结束读取前二次核对 revision，避免并发写入导致跨版本脏页
+            phase_idx += 1
+            after_id = None
+
+            if remaining == 0 and phase_idx < len(phases):
+                found = await self._probe_next_phase(
+                    phases=phases,
+                    start_idx=phase_idx,
+                    user_id=user_id,
+                    ws_id=ws_id,
+                    ws=ws,
+                )
+                if found is not None:
+                    next_phase = found
+                    next_after_id = None
+                break
+
         rev_after = await self._scopes.get(scope_key, user_id=user_id)
         if str(rev_after) != revision:
             raise _snapshot_changed(scope_key)
 
+        has_more = next_phase is not None
         next_cursor = (
             encode_cursor(
                 {
                     **binding,
-                    "p": "TASK",
+                    "p": next_phase,
                     "a": str(next_after_id) if next_after_id is not None else None,
                 }
             )

@@ -1,0 +1,135 @@
+"""日程 ORM 模型（对应 06-lean-schema.md §3.8 fixed_event 与 §3.9 work_session）。
+
+- FixedEvent: 课程、会议、个人活动等固定占用（半开区间 [starts_at, ends_at)）。
+- WorkSession: 本人安排的任务执行时段，严格私有；任务软删或成员失权时脱链保留。
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from uuid import UUID
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    Uuid,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from kaixu_api.core.database import Base
+from kaixu_api.core.ids import generate_uuid7
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class FixedEvent(Base):
+    __tablename__ = "fixed_event"
+    __table_args__ = (
+        CheckConstraint("length(trim(title)) > 0", name="title_not_blank"),
+        CheckConstraint("ends_at > starts_at", name="time_order_valid"),
+        CheckConstraint("version >= 1", name="version_positive"),
+        Index(
+            "ix_fixed_event_owner_time",
+            "owner_user_id",
+            "starts_at",
+            "ends_at",
+            sqlite_where=text("deleted_at IS NULL"),
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_fixed_event_workspace_time",
+            "workspace_id",
+            "starts_at",
+            "ends_at",
+            sqlite_where=text("deleted_at IS NULL"),
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=generate_uuid7)
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspace.id"),
+        nullable=True,
+    )
+    owner_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("app_user.id"),
+        nullable=False,
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    last_modified_by: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("app_user.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class WorkSession(Base):
+    __tablename__ = "work_session"
+    __table_args__ = (
+        CheckConstraint("ends_at > starts_at", name="time_order_valid"),
+        CheckConstraint(
+            "(task_id IS NULL AND detached_at IS NOT NULL) "
+            "OR (task_id IS NOT NULL AND detached_at IS NULL)",
+            name="detached_sync",
+        ),
+        CheckConstraint("version >= 1", name="version_positive"),
+        Index("ix_work_session_owner_time", "owner_user_id", "starts_at", "ends_at"),
+        Index("ix_work_session_task_time", "task_id", "starts_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=generate_uuid7)
+    task_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("task.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    owner_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("app_user.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    overlap_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    detached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+    )
