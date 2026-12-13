@@ -92,12 +92,12 @@ class DefaultTaskRepository(
 
     override suspend fun findWorkspaceById(id: String): Workspace? {
         TaskInput.requireId(id)
-        return workspaces?.findWorkspaceById(id)?.takeIf { it.ownerUserId == ownerUserId }
+        return workspaces?.findWorkspaceById(id)?.takeIf { workspaces.canRead(it, ownerUserId) }
     }
 
     override suspend fun listWorkspaces(status: WorkspaceStatus?): List<Workspace> =
         workspaces?.listWorkspaces(status)
-            ?.filter { it.ownerUserId == ownerUserId }
+            ?.filter { workspaces.canRead(it, ownerUserId) }
             .orEmpty()
 
     override suspend fun listOwnerWorkSessions(): List<WorkSession> =

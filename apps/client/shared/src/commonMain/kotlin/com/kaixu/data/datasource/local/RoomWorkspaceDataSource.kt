@@ -4,6 +4,7 @@ import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.data.datasource.local.dao.WorkspaceDao
 import com.kaixu.data.datasource.local.entity.WorkspaceEntity
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
+import com.kaixu.domain.model.workspaces.RelationAction
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
@@ -31,11 +32,24 @@ class RoomWorkspaceDataSource(
     override suspend fun updateWorkspace(id: String, name: String, description: String?, linkedCourseId: String?): Boolean =
         access.write { dao.edit(id, name, description, linkedCourseId, actorId) }
 
+    override suspend fun editWorkspace(
+        original: Workspace, name: String, description: String?, relation: RelationAction,
+        courseId: String?, correct: Boolean,
+    ) = access.write {
+        val target = when (relation) {
+            RelationAction.KEEP -> original.linkedCourseId
+            RelationAction.CLEAR -> null
+            RelationAction.SET -> requireNotNull(courseId)
+        }
+        dao.edit(original.id, name, description, target, actorId, expectedRevision = original.localRevision,
+            clearPrivate = relation == RelationAction.CLEAR, explicitSet = relation == RelationAction.SET)
+    }
+
     override suspend fun archiveWorkspace(id: String): Boolean = access.write { dao.archive(id, actorId) }
     override suspend fun restoreWorkspace(id: String): Boolean = access.write { dao.restore(id, actorId) }
 }
 
-private fun WorkspaceEntity.toDomain(): Workspace = Workspace(
+internal fun WorkspaceEntity.toDomain(): Workspace = Workspace(
     id = id,
     ownerUserId = ownerUserId,
     kind = kind,
@@ -44,6 +58,9 @@ private fun WorkspaceEntity.toDomain(): Workspace = Workspace(
     linkedCourseId = linkedCourseId,
     courseRelationState = courseRelationState,
     visibility = visibility,
+    syncState = syncState,
+    serverVersion = serverVersion,
+    localRevision = localRevision,
     status = status,
     createdAt = createdAt,
     updatedAt = updatedAt,

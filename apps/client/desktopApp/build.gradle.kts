@@ -84,3 +84,12 @@ tasks.register<JavaExec>("seedCalendarShowcase") {
     providers.gradleProperty("previewDatabase").orNull?.let { args(it) }
 }
 
+tasks.register<JavaExec>("verifyWorkspaceSync") {
+    group = "verification"
+    description = "显式连接本机隔离测试服务，使用随机合成账号验证工作区同步。"
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.kaixu.desktop.WorkspaceSyncSmokeKt")
+    executable = desktopJavaExecutable.absolutePath
+    args(providers.gradleProperty("syncTestPort").getOrElse("58111"))
+}

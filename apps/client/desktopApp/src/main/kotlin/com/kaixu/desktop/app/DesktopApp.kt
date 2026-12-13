@@ -44,7 +44,7 @@ fun DesktopApp(
                         CompositionLocalProvider(LocalViewModelStoreOwner provides space) {
                             DesktopNavigation(
                                 graph = space.graph, workspaces = space.sources.workspaces,
-                                sources = space.sources, titleBar = titleBar,
+                                sources = space.sources, titleBar = titleBar, accountHost = host,
                             )
                         }
                     }

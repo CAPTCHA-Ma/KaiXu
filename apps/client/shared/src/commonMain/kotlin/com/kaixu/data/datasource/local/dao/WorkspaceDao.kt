@@ -59,18 +59,23 @@ abstract class WorkspaceDao {
     @Transaction
     open suspend fun edit(
         id: String, name: String, description: String?, linkedCourseId: String?, actorId: String = LOCAL_ACTOR_ID,
+        clearPrivate: Boolean = false, preserveName: Boolean = false,
+        expectedRevision: Long? = null, explicitSet: Boolean = false,
     ): Boolean {
         val old = findById(id) ?: return false
+        check(expectedRevision == null || old.localRevision == expectedRevision) { "工作区已修改，请刷新后重试。" }
+        val clear = clearPrivate && old.courseRelationState == CourseRelationState.PRIVATE
         if (old.status != WorkspaceStatus.ACTIVE) return false
-        val trimmedName = validatedName(old.ownerUserId, old.kind, name, excludingId = id)
+        val trimmedName = if (preserveName && name == old.name) name
+            else validatedName(old.ownerUserId, old.kind, name, excludingId = id)
         // 目标课程后来归档时，仍允许保留原关联并编辑项目的其他字段。
-        if (linkedCourseId != old.linkedCourseId) validateNewLink(old.kind, linkedCourseId)
-        if (trimmedName == old.name && description == old.description && linkedCourseId == old.linkedCourseId) return true
+        if (explicitSet || linkedCourseId != old.linkedCourseId) validateNewLink(old.kind, linkedCourseId)
+        if (!clear && trimmedName == old.name && description == old.description && linkedCourseId == old.linkedCourseId) return true
         return updateRow(old.copy(
             name = trimmedName,
             description = description,
             linkedCourseId = linkedCourseId,
-            courseRelationState = if (linkedCourseId == old.linkedCourseId) old.courseRelationState
+            courseRelationState = if (!clear && linkedCourseId == old.linkedCourseId) old.courseRelationState
                 else CourseRelationState.forLink(linkedCourseId),
             updatedBy = actorId,
             updatedAt = currentTimeMillis(),
