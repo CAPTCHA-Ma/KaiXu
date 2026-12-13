@@ -1,0 +1,58 @@
+[
+  {
+    "scopeKey": "workspace:169cfbb9-ccab-4819-95ee-0ee76021c11a",
+    "revision": "2",
+    "complete": false,
+    "nextCursor": "eyJhIjpudWxsLCJsIjoxLCJwIjoiVEFTSyIsInIiOiIyIiwicyI6IndvcmtzcGFjZToxNjljZmJiOS1jY2FiLTQ4MTktOTVlZS0wZWU3NjAyMWMxMWEiLCJ1IjoiMDFhMjY4MjAtN2U1OC03YWJkLWI4YjEtNDk1NjQxMTYzYzdmIn0",
+    "items": [
+      {
+        "entityType": "WORKSPACE",
+        "record": {
+          "id": "169cfbb9-ccab-4819-95ee-0ee76021c11a",
+          "ownerUserId": "01a26820-7e58-7abd-b8b1-495641163c7f",
+          "kind": "PROJECT",
+          "name": "分页面",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:29.842773+08:00",
+          "updatedAt": "2026-12-12T10:41:29.842773+08:00",
+          "archivedAt": null
+        }
+      }
+    ]
+  },
+  {
+    "scopeKey": "workspace:169cfbb9-ccab-4819-95ee-0ee76021c11a",
+    "revision": "2",
+    "complete": true,
+    "nextCursor": null,
+    "items": [
+      {
+        "entityType": "TASK",
+        "record": {
+          "id": "9f60fe7a-5a0f-4506-a4eb-aa7bfee3d394",
+          "title": "分页任务",
+          "description": null,
+          "workspaceId": "169cfbb9-ccab-4819-95ee-0ee76021c11a",
+          "status": "TODO",
+          "priority": "MEDIUM",
+          "deadlineDate": null,
+          "deadlineAt": null,
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:29.993410+08:00",
+          "updatedAt": "2026-12-12T10:41:29.993410+08:00"
+        }
+      }
+    ]
+  }
+]

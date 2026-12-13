@@ -1,0 +1,474 @@
+package com.kaixu.data.datasource.local
+
+import androidx.room.execSQL
+import com.kaixu.app.di.AppGraph
+import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.tasks.TaskDraft
+import com.kaixu.domain.usecase.workspaces.WorkspaceDeadlineWindow
+import androidx.room.useWriterConnection
+import com.kaixu.core.session.SpaceContext
+import com.kaixu.data.datasource.local.database.openDesktopDatabase
+import com.kaixu.data.datasource.local.sync.*
+import com.kaixu.domain.model.tasks.Task
+import com.kaixu.domain.model.workspaces.*
+import com.kaixu.domain.model.workspaces.WorkspaceKind.*
+import java.io.IOException
+import java.nio.file.Files
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import kotlin.test.*
+
+class AccountSyncTest {
+    private val root = Files.createTempDirectory("kaixu-sync").toFile()
+    private val file = root.resolve("account.db")
+    private val account = "01a26820-7e58-7abd-b8b1-495641163c7f"
+    private val other = "1b83b7ef-c61e-4104-8c72-2ee97627f509"
+    private var db = openDesktopDatabase(file)
+    private var local = LocalDataSources(db, SpaceContext.account(account, 1))
+    private val spaces get() = local.workspaces
+    private val sync get() = requireNotNull(local.sync)
+    private val dao get() = db.syncDao()
+    private val remote = FakeRemote()
+    private val project = fixture("private-project").jsonObject
+    private val id = project.string("id")
+    private val key = workspaceKey(id)
+
+    private fun fixture(name: String) = Json.parseToJsonElement(
+        requireNotNull(javaClass.getResource("/workspace-sync/$name.json")).readText()
+    )
+
+    @AfterTest fun close() {
+        runBlocking { local.close() }
+        assertTrue(root.deleteRecursively())
+    }
+
+    private suspend fun reopen() {
+        local.close()
+        db = openDesktopDatabase(file)
+        local = LocalDataSources(db, SpaceContext.account(account, 2))
+    }
+
+    private fun JsonObject.with(vararg pairs: Pair<String, JsonElement>) = JsonObject(this + pairs)
+    private fun applied(op: JsonObject) = buildJsonObject {
+        put("operationId", op.getValue("operationId"))
+        put("entityId", op.getValue("entityId"))
+        put("status", "APPLIED")
+        put("entityVersion", (op["baseVersion"]?.jsonPrimitive?.long ?: 0) + 1)
+    }
+
+    private fun failure(op: JsonObject, status: String, code: String) = buildJsonObject {
+        put("operationId", op.getValue("operationId"))
+        put("status", status)
+        put("code", code)
+    }
+
+    private fun page(key: String, version: String, record: JsonObject) = buildJsonObject {
+        put("scopeKey", key)
+        put("revision", version)
+        put("complete", true)
+        put("nextCursor", JsonNull)
+        putJsonArray("items") {
+            addJsonObject { put("entityType", "WORKSPACE"); put("record", record) }
+        }
+    }
+
+    private inner class FakeRemote : SyncRemote {
+        var user = account
+        var scopes = mapOf<String, String>()
+        var lost = listOf<String>()
+        var record: JsonObject? = null
+        val calls = mutableListOf<String>()
+        val sent = mutableListOf<List<JsonObject>>()
+        var check: () -> Unit = {}
+        var receipt: suspend (String) -> JsonObject = { throw SyncProblem(404, "OPERATION_NOT_FOUND") }
+        var reply: suspend (List<JsonObject>) -> List<JsonObject> = { it.map(::applied) }
+        var pull: suspend (String, String, Int, String?) -> JsonObject = { k, v, _, _ -> page(k, v, requireNotNull(record)) }
+
+        override suspend fun verify(): String { calls += "verify"; return user }
+        override suspend fun scopes(known: List<String>): JsonObject {
+            calls += "scopes"
+            check()
+            return buildJsonObject {
+                putJsonArray("scopes") {
+                    scopes.forEach { (k, v) -> addJsonObject { put("scopeKey", k); put("revision", v) } }
+                }
+                put("revokedScopeKeys", JsonArray(lost.map(::JsonPrimitive)))
+            }
+        }
+        override suspend fun receipt(operationId: String): JsonObject {
+            calls += "receipt"
+            return receipt.invoke(operationId)
+        }
+        override suspend fun workspace(id: String) = requireNotNull(record)
+        override suspend fun push(operations: List<JsonObject>): JsonObject {
+            calls += "push"
+            sent += operations
+            return buildJsonObject { put("results", JsonArray(reply(operations))) }
+        }
+        override suspend fun pull(key: String, revision: String, limit: Int, cursor: String?): JsonObject {
+            calls += "pull"
+            return pull.invoke(key, revision, limit, cursor)
+        }
+    }
+
+    private suspend fun seed(record: JsonObject = project) {
+        remote.record = record
+        remote.scopes = mapOf(key to "1")
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        remote.calls.clear()
+    }
+
+    @Test fun offlineChainSurvivesReopenAndUsesOriginalIdsInOrder() = runBlocking {
+        val c = spaces.createWorkspace(COURSE, "课程")
+        val p = spaces.createWorkspace(PROJECT, "项目", "说明", c.id)
+        assertTrue(spaces.updateWorkspace(p.id, "改名", null, c.id))
+        assertTrue(spaces.archiveWorkspace(p.id))
+        assertTrue(spaces.restoreWorkspace(p.id))
+        val task = local.tasks.createTask(Task(title = "提交", workspaceId = p.id, estimatedMinutes = 80, sourceExcerpt = "私有"))
+        val ops = dao.outstanding()
+        assertEquals(listOf(null, null, 1L, 2L, 3L, null), ops.map { it.baseVersion })
+        assertEquals(listOf(1L, 1L, 2L, 3L, 4L, 1L), ops.map { it.localRevision })
+        ops.zipWithNext().forEach { (a, b) -> assertEquals(listOf(a.operationId), b.dependencies) }
+        assertEquals(c.id, ops[1].envelope()["payload"]!!.jsonObject.string("linkedCourseId"))
+        assertEquals(JsonNull, ops[2].envelope()["payload"]!!.jsonObject["description"])
+        assertEquals(setOf("priority", "workspaceId", "title"), ops.last().envelope()["payload"]!!.jsonObject.keys)
+        reopen()
+        assertEquals(ops, dao.outstanding())
+        assertEquals(c.id, spaces.findWorkspaceById(p.id)?.linkedCourseId)
+        assertEquals(SyncState.PENDING, spaces.findWorkspaceById(p.id)?.syncState)
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        assertEquals(ops.map { it.envelope() }, remote.sent.single())
+        assertEquals(4L, spaces.findWorkspaceById(p.id)?.serverVersion)
+        assertEquals(SyncState.SYNCED, dao.task(task.id)?.syncState)
+        assertTrue(dao.outstanding().isEmpty())
+    }
+
+    @Test fun outboxAbortRollsBackEditAndCreation() = runBlocking {
+        val c = spaces.createWorkspace(COURSE, "甲")
+        val p = spaces.createWorkspace(PROJECT, "原名")
+        val pending = dao.outstanding()
+        db.useWriterConnection { it.execSQL(
+            "CREATE TRIGGER abort_command BEFORE INSERT ON sync_outbox BEGIN SELECT RAISE(ABORT,'test'); END"
+        ) }
+        assertFails { spaces.updateWorkspace(p.id, "新名", "草稿", c.id) }
+        assertFails { spaces.createWorkspace(COURSE, "乙") }
+        assertFails { spaces.archiveWorkspace(p.id) }
+        assertFails { local.tasks.createTask(Task(title = "未提交", workspaceId = p.id)) }
+        assertEquals(pending, dao.outstanding())
+        assertEquals(2, spaces.listWorkspaces().size)
+        assertEquals("原名", spaces.findWorkspaceById(p.id)?.name)
+        assertNull(spaces.findWorkspaceById(p.id)?.linkedCourseId)
+        assertTrue(local.tasks.listTasks().isEmpty())
+    }
+
+    @Test fun unknownCommitCheckedBeforeReplayAndOldReceiptDoesNotConfirmLaterEdit() = runBlocking {
+        seed()
+        spaces.updateWorkspace(id, "第一次", "初始说明", null)
+        val first = dao.outstanding().single()
+        remote.reply = { throw IOException() }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        assertEquals("UNKNOWN", dao.operation(first.operationId)?.status)
+        spaces.updateWorkspace(id, "第二次", "本地", null)
+        reopen()
+        remote.calls.clear()
+        remote.receipt = { assertEquals(first.operationId, it); applied(first.envelope()) }
+        remote.reply = { ops ->
+            assertEquals("第二次", spaces.findWorkspaceById(id)?.name)
+            assertEquals(SyncState.SYNCING, spaces.findWorkspaceById(id)?.syncState)
+            assertEquals(2L, spaces.findWorkspaceById(id)?.serverVersion)
+            assertEquals(listOf(first.operationId), ops.single().array("dependsOn").map { it.jsonPrimitive.content })
+            throw IOException()
+        }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        assertEquals(listOf("verify", "scopes", "receipt", "push"), remote.calls)
+        val second = remote.sent.last()
+        remote.receipt = { throw SyncProblem(404, "OPERATION_NOT_FOUND") }
+        remote.reply = { it.map(::applied) }
+        remote.record = project.with("version" to JsonPrimitive(3), "name" to JsonPrimitive("第二次"))
+        remote.scopes = mapOf(key to "3")
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        assertEquals(second, remote.sent.last())
+        assertEquals(SyncState.SYNCED, spaces.findWorkspaceById(id)?.syncState)
+    }
+
+    @Test fun privateOwnerCanClearAndSetButMemberOnlyKeepsAndLongNameIsOmitted() = runBlocking {
+        val long = "𠀀".repeat(120)
+        seed(project.with("name" to JsonPrimitive(long)))
+        val member = requireNotNull(spaces.findWorkspaceById(id))
+        assertEquals(long, member.name)
+        assertEquals(CourseRelationState.PRIVATE, member.courseRelationState)
+        assertNull(member.linkedCourseId)
+        val course = spaces.createWorkspace(COURSE, "可用")
+        assertFails { spaces.editWorkspace(member, long, null, RelationAction.CLEAR, null) }
+        assertFails { spaces.editWorkspace(member, long, null, RelationAction.SET, course.id) }
+        assertFalse(spaces.archiveWorkspace(id))
+        assertTrue(spaces.editWorkspace(member, long, null, RelationAction.KEEP, null))
+        val payload = Json.parseToJsonElement(dao.outstanding().last().payloadJson).jsonObject
+        assertEquals(setOf("description", "courseRelation"), payload.keys)
+        assertEquals(JsonNull, payload["description"])
+        assertEquals("KEEP", payload.getValue("courseRelation").jsonObject.string("action"))
+        assertEquals(CourseRelationState.PRIVATE, db.workspaceDao().findById(id)?.courseRelationState)
+        remote.record = project.with("ownerUserId" to JsonPrimitive(account), "version" to JsonPrimitive(2))
+        remote.scopes = mapOf(key to "2")
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        val owner = requireNotNull(spaces.findWorkspaceById(id))
+        assertTrue(spaces.editWorkspace(owner, owner.name, owner.description, RelationAction.CLEAR, null))
+        assertEquals(CourseRelationState.NONE, db.workspaceDao().findById(id)?.courseRelationState)
+        val clear = dao.outstanding().single().envelope().getValue("payload").jsonObject
+        assertEquals(setOf("courseRelation"), clear.keys)
+        assertEquals("CLEAR", clear.getValue("courseRelation").jsonObject.string("action"))
+        val cleared = requireNotNull(spaces.findWorkspaceById(id))
+        assertTrue(spaces.editWorkspace(cleared, cleared.name, null, RelationAction.SET, course.id))
+        assertEquals(course.id, db.workspaceDao().findById(id)?.linkedCourseId)
+        assertEquals(course.id, dao.outstanding().last().envelope().getValue("payload").jsonObject
+            .getValue("courseRelation").jsonObject.string("courseId"))
+        assertFails { spaces.createWorkspace(COURSE, "名".repeat(101)) }
+        Unit
+    }
+
+    @Test fun mixedResultsBlockOnlyDependentsAndAllowExplicitCorrection() = runBlocking {
+        seed()
+        spaces.updateWorkspace(id, "本地", null, null)
+        spaces.updateWorkspace(id, "本地新版", null, null)
+        val c = spaces.createWorkspace(COURSE, "成功")
+        val p = spaces.createWorkspace(PROJECT, "需重试")
+        remote.reply = {
+            listOf(failure(it[0], "CONFLICT", "VERSION_CONFLICT").with("currentVersion" to JsonPrimitive(2)),
+                failure(it[1], "SKIPPED", "DEPENDENCY_UNSATISFIED"), applied(it[2]),
+                failure(it[3], "RETRYABLE", "TEMPORARY_FAILURE"))
+        }
+        remote.record = project.with("version" to JsonPrimitive(2), "name" to JsonPrimitive("远端"))
+        remote.scopes = mapOf(key to "2")
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote))
+        val row = requireNotNull(spaces.findWorkspaceById(id))
+        assertEquals(SyncState.CONFLICT, row.syncState)
+        assertEquals("本地新版", row.name)
+        assertEquals("远端", row.issue?.serverName)
+        assertEquals(2L, row.issue?.version)
+        assertEquals(SyncState.SYNCED, spaces.findWorkspaceById(c.id)?.syncState)
+        assertEquals(SyncState.FAILED, spaces.findWorkspaceById(p.id)?.syncState)
+        val retry = remote.sent.single().last()
+        remote.reply = { it.map(::applied) }
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote))
+        assertEquals(listOf(retry), remote.sent.last())
+        assertTrue(spaces.editWorkspace(row, "人工修正", null, RelationAction.KEEP, null, correct = true))
+        assertEquals(2L, dao.outstanding().single().baseVersion)
+        assertNotEquals(remote.sent.first().first().string("operationId"), dao.outstanding().single().operationId)
+    }
+
+    @Test fun noPurgeOnTimeoutAuthFailureForbiddenMissingDirectoryOrBatchRevocation() = runBlocking {
+        seed()
+        spaces.updateWorkspace(id, "草稿", null, null)
+        val op = dao.outstanding().single()
+        for (error in listOf(IOException(), java.net.SocketTimeoutException(), SyncProblem(401, "UNAUTHENTICATED"),
+            SyncProblem(503, "TEMPORARY_FAILURE"), SyncProblem(403, "FORBIDDEN"), SyncProblem(404, "NOT_FOUND"))) {
+            remote.check = { throw error }
+            assertNotEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+            assertEquals(op, dao.outstanding().single())
+        }
+        remote.check = {}
+        remote.scopes = emptyMap()
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote))
+        assertTrue(remote.sent.isEmpty())
+        remote.scopes = mapOf(key to "1")
+        remote.reply = { listOf(failure(it.single(), "REJECTED", "MEMBERSHIP_REVOKED").with("scopeKey" to JsonPrimitive(key))) }
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote))
+        assertEquals("草稿", spaces.findWorkspaceById(id)?.name)
+        assertEquals(op.payloadJson, dao.outstanding().single().payloadJson)
+        assertTrue(remote.calls.lastIndexOf("scopes") > remote.calls.lastIndexOf("push"))
+        remote.lost = listOf(key)
+        remote.scopes = emptyMap()
+        remote.user = other
+        assertEquals(SyncResult.NEED_LOGIN, sync.synchronize(remote))
+        assertNotNull(spaces.findWorkspaceById(id))
+        remote.user = account
+        assertEquals(SyncResult.REVOKED, sync.synchronize(remote))
+        assertNull(spaces.findWorkspaceById(id))
+        assertTrue(dao.outstanding().isEmpty())
+        assertTrue(dao.states().isEmpty())
+    }
+
+    @Test fun ordinaryForbiddenWithoutScopeAndItemRejectionRetainAccessibleRecordAndCommand() = runBlocking {
+        seed()
+        spaces.updateWorkspace(id, "表单修改", "说明", null)
+        val op = dao.outstanding().single()
+        remote.reply = { throw SyncProblem(403, "FORBIDDEN") }
+        assertEquals(SyncResult.FORBIDDEN, sync.synchronize(remote))
+        remote.reply = { listOf(failure(it.single(), "REJECTED", "FORBIDDEN")) }
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote))
+        assertEquals(SyncState.FAILED, spaces.findWorkspaceById(id)?.syncState)
+        assertEquals("说明", spaces.findWorkspaceById(id)?.description)
+        assertEquals(op.payloadJson, dao.operation(op.operationId)?.payloadJson)
+        assertEquals("FORBIDDEN", dao.operation(op.operationId)?.lastErrorCode)
+        assertEquals(1L, spaces.findWorkspaceById(id)?.serverVersion)
+    }
+
+    @Test fun onlyMatchingRevocationOnReceiptPurgesScopeBeforeOtherPushes() = runBlocking {
+        seed()
+        spaces.updateWorkspace(id, "未知结果", null, null)
+        remote.reply = { throw IOException() }
+        sync.synchronize(remote)
+        val c = spaces.createWorkspace(COURSE, "本人保留")
+        remote.receipt = { throw SyncProblem(403, "MEMBERSHIP_REVOKED", workspaceKey(other)) }
+        assertEquals(SyncResult.FORBIDDEN, sync.synchronize(remote))
+        assertNotNull(spaces.findWorkspaceById(id))
+        remote.receipt = {
+            remote.scopes = emptyMap()
+            throw SyncProblem(403, "MEMBERSHIP_REVOKED", key)
+        }
+        remote.reply = { assertNull(spaces.findWorkspaceById(id)); it.map(::applied) }
+        assertEquals(SyncResult.REVOKED, sync.synchronize(remote))
+        assertEquals(SyncState.SYNCED, spaces.findWorkspaceById(c.id)?.syncState)
+        assertTrue(dao.outstanding().isEmpty())
+    }
+
+    @Test fun fixedPagesKeepCursorAndRollbackIncompleteOrChangedSnapshot() = runBlocking {
+        val pages = fixture("pages").jsonArray.map { it.jsonObject }
+        val k = pages.first().string("scopeKey")
+        val revision = pages.first().string("revision")
+        val token = pages.first().string("nextCursor")
+        remote.scopes = mapOf(k to revision)
+        remote.pull = { scope, rev, limit, cursor ->
+            assertEquals(k, scope)
+            assertEquals(revision, rev)
+            assertEquals(1, limit)
+            if (cursor == null) pages.first() else { assertEquals(token, cursor); throw IOException() }
+        }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote, 1))
+        assertTrue(dao.states().isEmpty())
+        assertTrue(spaces.listWorkspaces().isEmpty())
+        val pending = spaces.createWorkspace(COURSE, "待上传")
+        remote.reply = { listOf(failure(it.single(), "RETRYABLE", "TEMPORARY_FAILURE")) }
+        var changed = true
+        remote.pull = { _, _, _, cursor ->
+            if (cursor == null) pages.first() else {
+                assertEquals(token, cursor)
+                if (changed) {
+                    changed = false
+                    throw SyncProblem(409, "SNAPSHOT_CHANGED", k)
+                }
+                pages.last()
+            }
+        }
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote, 1))
+        assertEquals(listOf("pull", "pull", "scopes", "pull", "pull"), remote.calls.takeLast(5))
+        assertEquals(revision, dao.states().single().revision)
+        assertEquals("分页任务", local.tasks.listTasks().single().title)
+        assertEquals("待上传", spaces.findWorkspaceById(pending.id)?.name)
+        remote.scopes = mapOf(k to "3")
+        remote.pull = { _, _, _, _ -> throw SyncProblem(403, "MEMBERSHIP_REVOKED", k) }
+        assertEquals(SyncResult.REVOKED, sync.synchronize(remote, 1))
+        assertTrue(local.tasks.listTasks().isEmpty())
+        assertEquals(pending.id, spaces.listWorkspaces().single().id)
+    }
+    @Test fun correctedRejectedCourseRebuildsOnlyBlockedDependenciesWithNewIds() = runBlocking {
+        val graph = AppGraph(local)
+        val useCases = requireNotNull(graph.workspaceUseCases)
+        val course = useCases.create(COURSE, "重名")
+        val p = useCases.create(PROJECT, "项目", courseId = course.id)
+        graph.taskUseCases.createFromDraft(TaskDraft("任务", workspaceId = p.id))
+        remote.reply = { batch -> batch.mapIndexed { index, op ->
+            if (index == 0) failure(op, "REJECTED", "WORKSPACE_NAME_CONFLICT")
+            else failure(op, "SKIPPED", "DEPENDENCY_UNSATISFIED")
+        } }
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote))
+        val failed = dao.outstanding()
+        val original = useCases.directory().single { it.id == course.id }
+        useCases.edit(original, "新名称", null, correct = true)
+        val retry = dao.outstanding()
+        assertEquals(failed.map { it.entityId }, retry.map { it.entityId })
+        assertTrue(retry.none { op -> failed.any { it.operationId == op.operationId } })
+        retry.zipWithNext().forEach { (a, b) -> assertEquals(listOf(a.operationId), b.dependencies) }
+        for (op in failed) {
+            assertEquals(op.copy(status = "SUPERSEDED"), dao.operation(op.operationId))
+        }
+        reopen()
+        remote.reply = { it.map(::applied) }
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        assertEquals(retry.map { it.envelope() }, remote.sent.last())
+    }
+
+    @Test fun concurrentEditorsAndRetriesCommitOnlyOncePerRevision() = runBlocking {
+        val graph = AppGraph(local)
+        val cases = requireNotNull(graph.workspaceUseCases)
+        val p = cases.create(PROJECT, "原名")
+        val writes = (1..8).map { n ->
+            async(Dispatchers.Default) { runCatching { cases.edit(p, "版本$n", null) } }
+        }.awaitAll()
+        val saved = writes.single { it.isSuccess }.getOrThrow()
+        assertEquals(2L, saved.localRevision)
+        assertEquals(2L, graph.localRevision.version.value)
+        assertEquals(2, dao.outstanding().size)
+        assertEquals(saved, cases.edit(saved, saved.name, null))
+        assertEquals(2, dao.outstanding().size)
+        val first = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        remote.reply = { ops -> first.complete(Unit); release.await(); ops.map(::applied) }
+        val a = async { sync.synchronize(remote) }
+        withTimeout(10000) { first.await() }
+        val b = async { sync.synchronize(remote) }
+        release.complete(Unit)
+        assertEquals(listOf(SyncResult.COMPLETE, SyncResult.COMPLETE), awaitAll(a, b))
+        assertEquals(1, remote.sent.size)
+        assertEquals(2, remote.sent.single().size)
+        assertEquals(saved.name, cases.directory().single().name)
+    }
+
+    @Test fun unknownLocalChainWithoutAnyRemoteScopeRetriesIdenticalEnvelopesAfterReopen() = runBlocking {
+        val c = spaces.createWorkspace(COURSE, "离线")
+        val p = spaces.createWorkspace(PROJECT, "关联", linkedCourseId = c.id)
+        assertTrue(spaces.updateWorkspace(p.id, "编辑", null, c.id))
+        remote.reply = { throw IOException() }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        reopen()
+        remote.reply = { it.map(::applied) }
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        assertEquals(3, remote.calls.count { it == "receipt" })
+        assertEquals(remote.sent.first(), remote.sent.last())
+    }
+
+    @Test fun memberOverviewAndGlobalTaskUseTheSameRecordsAndOnlyOwnTime() = runBlocking {
+        seed()
+        val graph = AppGraph(local)
+        val task = graph.taskUseCases.createFromDraft(TaskDraft("共享任务", workspaceId = id, estimatedMinutes = 45))
+        val window = WorkspaceDeadlineWindow("2026-11-08", 1_794_099_600_000L, "2026-11-15", 1_794_672_000_000L)
+        val start = window.nowMillis
+        val session = WorkSession("mine", task.id, start, start + 3_600_000L, ownerUserId = account)
+        local.workSessions.createWorkSession(session)
+        local.workSessions.createWorkSession(session.copy(id = "other", ownerUserId = other))
+        val overview = requireNotNull(graph.workspaceOverview)
+        val result = overview(id, account, window)
+        assertEquals(task, result.tasks.single())
+        assertEquals(listOf(session), result.workSessions)
+        val detail = requireNotNull(graph.taskUseCases.getDetail(task.id))
+        assertEquals(id, detail.workspace?.id)
+        assertEquals(result.tasks.single(), detail.task)
+        assertEquals(listOf(session), detail.workSessions)
+        assertFalse(detail.canEdit)
+        assertEquals(setOf("workspaceId", "title", "priority"),
+            dao.outstanding().single().envelope().getValue("payload").jsonObject.keys)
+        assertFailsWith<IllegalArgumentException> { overview(id, project.string("ownerUserId"), window) }
+        remote.scopes = emptyMap()
+        remote.lost = listOf(key)
+        assertEquals(SyncResult.REVOKED, sync.synchronize(remote))
+        assertNull(graph.taskUseCases.getDetail(task.id))
+        assertNull(local.workSessions.findWorkSessionById("mine")?.taskId)
+        assertTrue(dao.outstanding().isEmpty())
+    }
+
+    @Test fun ownerTransferBeforeUploadRejectsExplicitSetWithoutDisclosingCourse() = runBlocking {
+        seed(project.with("ownerUserId" to JsonPrimitive(account)))
+        val c = spaces.createWorkspace(COURSE, "本人可见")
+        val p = requireNotNull(spaces.findWorkspaceById(id))
+        spaces.editWorkspace(p, p.name, p.description, RelationAction.SET, c.id)
+        remote.record = project.with("version" to JsonPrimitive(2))
+        remote.scopes = mapOf(key to "2")
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote))
+        assertEquals(listOf(c.id), remote.sent.flatten().map { it.string("entityId") })
+        val refreshed = requireNotNull(spaces.findWorkspaceById(id))
+        assertEquals("FORBIDDEN", refreshed.issue?.code)
+        assertNull(refreshed.linkedCourseId)
+        assertEquals(CourseRelationState.PRIVATE, refreshed.courseRelationState)
+        assertEquals(1, dao.outstanding().size)
+    }
+}

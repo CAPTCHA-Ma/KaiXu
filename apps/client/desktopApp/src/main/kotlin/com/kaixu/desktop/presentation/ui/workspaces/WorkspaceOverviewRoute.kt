@@ -57,7 +57,10 @@ fun WorkspaceOverviewRoute(
     var selectedOccurrence by remember(workspaceId) { mutableStateOf<FixedEventDetail?>(null) }
     var eventError by remember(workspaceId) { mutableStateOf<String?>(null) }
     var openingEvent by remember(workspaceId) { mutableStateOf(false) }
-    LaunchedEffect(workspaceId) { viewModel.refresh(workspaceId) }
+    LaunchedEffect(workspaceId, workspaces) {
+        if (workspaces.account) workspaces.changes.collect { viewModel.refresh(workspaceId) }
+        else viewModel.refresh(workspaceId)
+    }
     var showAllTasks by androidx.compose.runtime.saveable.rememberSaveable(workspaceId) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.testTag("workspace-overview")) {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

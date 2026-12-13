@@ -108,8 +108,8 @@ class SpaceMigrationTest {
                     db.useWriterConnection { writer ->
                         suspend fun shared(id: String, user: String) = writer.execSQL("""
                             INSERT INTO workspaces (id,owner_user_id,kind,visibility,name,status,created_at,
-                                updated_at,updated_by,local_revision,sync_state,course_relation_state)
-                            VALUES ('$id','$user','PROJECT','SHARED','同名','ACTIVE',1,1,'$user',0,'SYNCED','PRIVATE')
+                                updated_at,updated_by,local_revision,sync_state,course_relation_state,server_version)
+                            VALUES ('$id','$user','PROJECT','SHARED','同名','ACTIVE',1,1,'$user',0,'SYNCED','PRIVATE',1)
                         """)
                         assertFailsWith<SQLiteException> { shared("duplicate", owner) }
                         shared("shared", "other")
@@ -122,7 +122,7 @@ class SpaceMigrationTest {
                         writer.execSQL("""
                             INSERT INTO sync_outbox (operation_id,scope_key,entity_type,entity_id,operation_type,
                                 local_revision,payload_json,created_at,updated_at)
-                            VALUES ('op','workspace:shared','WORKSPACE','shared','WORKSPACE_UPDATE',1,'{}',2,2)
+                            VALUES ('op','workspace:shared','WORKSPACE','seed','WORKSPACE_UPDATE',1,'{}',2,2)
                         """)
                         writer.execSQL("INSERT INTO sync_scope_state VALUES ('me','90071992547409930001',2)")
                     }
@@ -141,7 +141,7 @@ class SpaceMigrationTest {
                 file.sqlite {
                     prepare("PRAGMA foreign_key_check").use { assertTrue(!it.step()) }
                     prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(7L, it.getLong(0)) }
-                    prepare("SELECT status, depends_on_json, revision FROM sync_outbox, sync_scope_state").use {
+                    prepare("SELECT status, depends_on_json, revision FROM sync_outbox, sync_scope_state WHERE operation_id='op'").use {
                         assertTrue(it.step())
                         assertEquals("PENDING", it.getText(0))
                         assertEquals("[]", it.getText(1))

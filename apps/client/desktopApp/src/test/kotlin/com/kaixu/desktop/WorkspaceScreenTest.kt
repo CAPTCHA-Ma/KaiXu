@@ -12,6 +12,14 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.*
+import androidx.room.execSQL
+import androidx.room.useWriterConnection
+import com.kaixu.core.session.SpaceContext
+import com.kaixu.data.datasource.local.entity.WorkspaceEntity
+import com.kaixu.domain.model.workspaces.CourseRelationState
+import com.kaixu.domain.model.workspaces.SyncState
+import kotlinx.serialization.json.*
+
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.kaixu.app.di.AppGraph
@@ -153,6 +161,81 @@ class WorkspaceScreenTest {
         } finally {
             runBlocking { host.shutdown() }
         }
+    }
+
+    @Test fun memberEditsDescriptionOfLongPrivateProjectWithoutCourseControlsAndKeepsDraftOnAbort() {
+        val account = LocalDataSources(database, SpaceContext.account(ACCOUNT_B, 1))
+        val long = "远".repeat(101)
+        val project = WorkspaceEntity(name = long, kind = WorkspaceKind.PROJECT, ownerUserId = ACCOUNT_A,
+            visibility = "SHARED", serverVersion = 1, syncState = SyncState.SYNCED,
+            courseRelationState = CourseRelationState.PRIVATE)
+        runBlocking {
+            database.syncDao().merge(project)
+            database.useWriterConnection {
+                it.execSQL("CREATE TRIGGER abort_insert BEFORE INSERT ON sync_outbox BEGIN SELECT RAISE(ABORT,'test'); END")
+            }
+        }
+        compose.setContent {
+            if (visible.value) {
+                CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {
+                    DesktopApp(AppGraph(account), account.workspaces, account)
+                }
+            }
+        }
+        clickTag("nav-workspaces")
+        awaitText(long)
+        clickTag("workspace-card-${project.id}")
+        awaitText("私人课程")
+        click("设置")
+        awaitText("只有所有者可以归档。")
+        click("编辑工作区")
+        compose.onNodeWithTag("workspace-course").assertDoesNotExist()
+        compose.onNodeWithTag("workspace-description").performTextInput("成员草稿")
+        click("保存")
+        awaitText("保存失败，输入已保留。请核对权限和当前版本后重试。")
+        compose.onNodeWithTag("workspace-description").assertTextContains("成员草稿")
+        runBlocking {
+            assertTrue(database.syncDao().outstanding().isEmpty())
+            database.useWriterConnection { it.execSQL("DROP TRIGGER abort_insert") }
+        }
+        save()
+        awaitText("已保存到本地 · 待同步")
+        val op = runBlocking { database.syncDao().outstanding().single() }
+        val fields = Json.parseToJsonElement(op.payloadJson).jsonObject
+        assertEquals(setOf("courseRelation", "description"), fields.keys)
+        assertEquals(JsonPrimitive("KEEP"), fields.getValue("courseRelation").jsonObject["action"])
+        assertEquals(long, runBlocking { account.workspaces.findWorkspaceById(project.id)?.name })
+    }
+
+    @Test fun ownerCanExplicitlyClearPrivateCourseFromEditor() {
+        val account = LocalDataSources(database, SpaceContext.account(ACCOUNT_A, 1))
+        val project = WorkspaceEntity(name = "交接后的项目", kind = WorkspaceKind.PROJECT, ownerUserId = ACCOUNT_A,
+            visibility = "SHARED", serverVersion = 3, syncState = SyncState.SYNCED,
+            courseRelationState = CourseRelationState.PRIVATE)
+        runBlocking { database.syncDao().merge(project) }
+        compose.setContent {
+            if (visible.value) {
+                CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {
+                    DesktopApp(AppGraph(account), account.workspaces, account)
+                }
+            }
+        }
+        clickTag("nav-workspaces")
+        awaitText(project.name)
+        clickTag("workspace-card-${project.id}")
+        awaitText("私人课程")
+        screenshot("private-owner")
+        click("设置")
+        click("编辑工作区")
+        clickTag("workspace-course")
+        click("解除关联")
+        save()
+        awaitText("已保存到本地 · 待同步")
+        screenshot("pending-owner")
+        val op = runBlocking { database.syncDao().outstanding().single() }
+        val fields = Json.parseToJsonElement(op.payloadJson).jsonObject
+        assertEquals(JsonPrimitive("CLEAR"), fields.getValue("courseRelation").jsonObject["action"])
+        assertEquals(CourseRelationState.NONE, runBlocking { account.workspaces.findWorkspaceById(project.id)?.courseRelationState })
     }
 
     @Test fun courseAndProjectManagementUseSamePersistentRecords() {

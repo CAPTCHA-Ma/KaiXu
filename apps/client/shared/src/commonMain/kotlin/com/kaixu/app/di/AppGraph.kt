@@ -10,6 +10,10 @@ import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.repository.DefaultFixedEventRepository
 import com.kaixu.data.repository.DefaultFocusRepository
 import com.kaixu.data.repository.DefaultTaskRepository
+import com.kaixu.data.repository.DefaultWorkspaceRepository
+import com.kaixu.data.repository.DefaultWorkspaceOverviewRepository
+import com.kaixu.domain.usecase.workspaces.WorkspaceOverviewUseCase
+import com.kaixu.domain.usecase.workspaces.WorkspaceUseCases
 import com.kaixu.data.repository.DefaultWorkSessionRepository
 import com.kaixu.domain.model.scheduling.FocusDuration
 import com.kaixu.domain.model.scheduling.FocusSegment
@@ -86,6 +90,16 @@ class AppGraph(
         transaction = sources.transaction,
         localRevision = localRevision,
     )
+
+    val workspaceUseCases = workspaces?.let {
+        WorkspaceUseCases(DefaultWorkspaceRepository(it, transaction, localRevision))
+    }
+
+    val workspaceOverview = if (workspaces != null && workSessions != null) {
+        WorkspaceOverviewUseCase(DefaultWorkspaceOverviewRepository(
+            source, fixedEventSource, workSessions, workspaces, transaction,
+        ))
+    } else null
 
     val taskRepository: TaskRepository = DefaultTaskRepository(
         source = source,

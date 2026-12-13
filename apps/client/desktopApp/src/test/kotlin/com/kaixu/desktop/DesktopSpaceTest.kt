@@ -183,7 +183,8 @@ class DesktopSpaceTest {
             assertEquals(setOf("退出前", "退出时"), restored.map { it.name }.toSet())
             assertEquals(restored.single { it.kind == COURSE }.id, restored.single { it.kind == PROJECT }.linkedCourseId)
             host.shutdown()
-            assertEquals(listOf("op-a"), pending(file))
+            assertEquals(3, pending(file).size)
+            assertTrue("op-a" in pending(file))
             assertTrue(pending(root.resolve("accounts/$ACCOUNT_B/kaixu.db")).isEmpty())
             assertTrue(pending(root.resolve("local/kaixu.db")).isEmpty())
         }
