@@ -573,6 +573,10 @@
 | `"KEEP"` / `"CLEAR"` | 无 | 保持不变或清除关联课程 |
 | `"SET"` | `courseId`: `Uuid` | 设置关联课程为指定课程 ID |
 
+根据 [#45](https://github.com/CAPTCHA-Ma/KaiXu/issues/45) 和 [ADR-011 D2](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7646944631)，共享项目仅 `OWNER` 可显式 `CLEAR` 或 `SET`，目标课程须可读且为 `ACTIVE`。普通成员改名或修改说明时可省略 `courseRelation` 或传 `KEEP`，保留已归档或不可见的关联。交接后，无法读取原课程的新所有者和成员仍仅见 `PRIVATE` 和“私人课程”。
+
+普通成员显式改绑或解除时，`PATCH` 返回 403 `FORBIDDEN`，不含 `scopeKey`。合法同步批次返回 200，对应的 `WORKSPACE_UPDATE` 项为 `REJECTED / FORBIDDEN`。这类拒绝不触发撤权清理，项目关联、业务版本和范围版本均保留。见 [W11-08/09 样例](examples/workspace-sync/README.md)。
+
 ---
 
 ### 8.4 `Task`

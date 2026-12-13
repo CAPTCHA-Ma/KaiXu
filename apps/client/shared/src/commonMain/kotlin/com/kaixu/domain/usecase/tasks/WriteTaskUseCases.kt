@@ -17,7 +17,7 @@ class CreateTaskUseCase(private val repository: TaskRepository) {
     suspend operator fun invoke(draft: TaskDraft, id: String? = null): Task {
         val candidate = TaskInput.toNewTask(draft = draft, createdBy = repository.ownerUserId, id = id)
         return repository.writeTransaction {
-            requireActiveTargetWorkspace(candidate.workspaceId)
+            requireActiveTargetWorkspace(candidate.workspaceId, creating = true)
             insertTask(candidate)
         }
     }

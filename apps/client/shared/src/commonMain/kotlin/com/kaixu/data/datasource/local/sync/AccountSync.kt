@@ -1,0 +1,251 @@
+package com.kaixu.data.datasource.local.sync
+
+import com.kaixu.data.datasource.local.LocalDataSources
+import com.kaixu.data.datasource.local.database.KaiXuDatabase
+import com.kaixu.data.datasource.local.entity.SyncOutboxEntity
+import com.kaixu.domain.model.workspaces.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.*
+
+enum class SyncResult { COMPLETE, NEED_LOGIN, UNAVAILABLE, FORBIDDEN, REVIEW, REVOKED }
+
+/** 一次挂载一个串行调度器。失败、退出、进程中止均不依赖内存来判定命令是否已发送。 */
+class AccountSync internal constructor(private val local: LocalDataSources, db: KaiXuDatabase) {
+    private val account = requireNotNull(local.context.accountId)
+    private val store = SyncStore(local, db)
+    private val lock = Mutex()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val revision = MutableStateFlow(0L)
+    private val inFlight = MutableStateFlow(setOf<String>())
+    private val permissions = MutableStateFlow(mapOf<String, Pair<WorkspaceStatus, Set<String>>>())
+    private val revoked = MutableStateFlow(0L)
+    val revocations = revoked.asStateFlow()
+    val changes = revision.asStateFlow()
+    val requests = wake.receiveAsFlow()
+    fun request() { wake.trySend(Unit) }
+
+    private fun changed() = revision.update { it + 1 }
+
+    internal fun allowed(workspace: Workspace, action: String): Boolean {
+        val projected = permissions.value[workspace.id]
+        if (projected?.first == workspace.status && action !in projected.second) return false
+        // 离线新建、刚归档/恢复或重开时按 #41 的角色和业务状态判断。
+        val owner = account == workspace.ownerUserId
+        return when (action) {
+            "RESTORE" -> owner && workspace.status == WorkspaceStatus.ARCHIVED
+            "ARCHIVE" -> owner && workspace.status == WorkspaceStatus.ACTIVE
+            "UPDATE", "CREATE_TASK" -> workspace.status == WorkspaceStatus.ACTIVE &&
+                (owner || workspace.visibility == "SHARED" && workspace.kind == WorkspaceKind.PROJECT)
+            else -> false
+        }
+    }
+
+    internal fun present(row: Workspace, work: List<SyncOutboxEntity>): Workspace {
+        val issue = work.firstOrNull { it.status in terminalErrors } ?: work.firstOrNull { it.lastErrorCode != null }
+        val state = when {
+            issue?.status == "CONFLICT" -> SyncState.CONFLICT
+            issue?.status == "REJECTED" -> SyncState.FAILED
+            work.any { it.operationId in inFlight.value && it.localRevision == row.localRevision } -> SyncState.SYNCING
+            issue != null -> SyncState.FAILED
+            else -> row.syncState
+        }
+        val actions = setOf("UPDATE", "ARCHIVE", "RESTORE", "CREATE_TASK").filterTo(mutableSetOf()) { allowed(row, it) }
+        val detail = issue?.let {
+            val server = it.serverRecord()
+            val version = it.serverPayloadJson?.let { data -> Json.parseToJsonElement(data).jsonObject.version("version") }
+            SyncIssue(it.lastErrorCode, version, server?.name, server?.description,
+                it.status in terminalErrors && it.lastErrorCode != "MEMBERSHIP_REVOKED" &&
+                    (it.operationType == "WORKSPACE_CREATE" ||
+                        it.operationType == "WORKSPACE_UPDATE" && server?.status == WorkspaceStatus.ACTIVE))
+        }
+        return row.copy(syncState = state, allowedActions = actions, issue = detail)
+    }
+
+    private suspend fun revoke(keys: Set<String>) {
+        if (keys.isEmpty()) return
+        store.revoke(keys)
+        permissions.update { map -> map.filterKeys { workspaceKey(it) !in keys } }
+        revoked.update { it + 1 }
+        changed()
+    }
+
+    private suspend fun reconcile(remote: SyncRemote): Map<String, String> {
+        val known = store.known()
+        val reply = remote.scopes(known.toList())
+        val scopes = mutableMapOf<String, String>()
+        for (item in reply.array("scopes")) {
+            val key = item.jsonObject.string("scopeKey").validKey()
+            val version = item.jsonObject.string("revision")
+            require(version.matches(Regex("0|[1-9][0-9]*")) && scopes.put(key, version) == null)
+        }
+        val lost = reply.array("revokedScopeKeys").map { it.jsonPrimitive.content.validKey() }.toSet()
+        require("me" !in lost && lost.none { it in scopes })
+        revoke(lost.intersect(known))
+        return scopes
+    }
+
+    private fun SyncProblem.revokes(key: String) =
+        status == 403 && code == "MEMBERSHIP_REVOKED" && scope == key && key != "me"
+
+    private suspend fun recover(remote: SyncRemote, scopes: Map<String, String>): Set<String> {
+        val paused = mutableSetOf<String>()
+        val outstanding = store.outstanding()
+        val creating = outstanding.filter { it.operationType == "WORKSPACE_CREATE" }.mapTo(mutableSetOf()) { it.scopeKey }
+        for (op in outstanding.filter { it.status == "UNKNOWN" }) {
+            if (op.scopeKey in paused || op.scopeKey !in scopes && op.scopeKey !in creating) continue
+            inFlight.value = setOf(op.operationId)
+            changed()
+            try {
+                val result = remote.receipt(op.operationId)
+                store.result(op, result, receipt = true)
+                if (result["code"]?.jsonPrimitive?.content == "MEMBERSHIP_REVOKED") paused.add(op.scopeKey)
+            } catch (error: SyncProblem) {
+                when {
+                    error.revokes(op.scopeKey) -> {
+                        revoke(setOf(op.scopeKey))
+                        paused.add(op.scopeKey)
+                    }
+                    error.status == 404 && error.code == "OPERATION_NOT_FOUND" -> store.retry(op)
+                    else -> throw error
+                }
+            }
+        }
+        inFlight.value = emptySet()
+        changed()
+        return paused
+    }
+
+    /** 只发本轮已获准的范围和本地新建链。终态失败会挡住依赖，独立范围仍能推进。 */
+    private suspend fun submit(remote: SyncRemote, scopes: Map<String, String>, initiallyPaused: Set<String>) {
+        val paused = initiallyPaused.toMutableSet()
+        val outstanding = store.outstanding()
+        val remaining = outstanding.mapTo(mutableSetOf()) { it.operationId }
+        val creating = mutableSetOf<String>()
+        val batch = mutableListOf<SyncOutboxEntity>()
+        var bytes = 0
+        suspend fun flush() {
+            if (batch.isEmpty()) return
+            store.markSending(batch)
+            inFlight.value = batch.mapTo(mutableSetOf()) { it.operationId }
+            changed()
+            try {
+                val results = remote.push(batch.map { it.envelope() }).array("results")
+                require(results.size == batch.size)
+                batch.zip(results).forEach { (op, result) ->
+                    store.result(op, result.jsonObject)
+                    if (result.jsonObject["code"]?.jsonPrimitive?.content == "MEMBERSHIP_REVOKED") {
+                        paused.add(op.scopeKey)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                store.failed(batch, if ((error as? SyncProblem)?.status == 403) "FORBIDDEN" else "UNKNOWN_RESULT")
+                throw error
+            }
+            inFlight.value = emptySet()
+            changed()
+            remaining.addAll(store.outstanding().map { it.operationId })
+            batch.clear()
+            bytes = 0
+        }
+
+        for (op in outstanding) {
+            if (op.status in terminalErrors || op.status == "UNKNOWN" || op.scopeKey in paused) continue
+            // 以实际 UTF-8 JSON 计数。换批后必须再核对依赖，前一批可能返回部分失败。
+            val size = op.envelope().toString().encodeToByteArray().size + 1
+            if (bytes + size + 17 > 1_048_576) flush()
+            if (op.scopeKey in paused || op.dependencies.any { it in remaining }) continue
+            if (size + 17 > 1_048_576) {
+                store.deny(op, "REQUEST_TOO_LARGE")
+                continue
+            }
+            if (op.operationType == "WORKSPACE_CREATE") creating.add(op.scopeKey)
+            if (op.scopeKey !in scopes && op.scopeKey !in creating) continue
+            val payload = Json.parseToJsonElement(op.payloadJson).jsonObject
+            val relation = payload["courseRelation"]?.jsonObject
+            if (relation?.string("action") in setOf("CLEAR", "SET") && op.scopeKey !in creating) {
+                // #45 所有权可能已移交，#41 的 UPDATE 不构成改绑授权。
+                val projection = remote.workspace(op.entityId).workspaceProjection()
+                require(projection.row.id == op.entityId)
+                if (projection.row.ownerUserId != account || "UPDATE" !in projection.actions) {
+                    store.deny(op)
+                    continue
+                }
+            }
+            val course = relation?.get("courseId") ?: payload["linkedCourseId"]
+            if (course != null && workspaceKey(course.jsonPrimitive.content) !in scopes &&
+                workspaceKey(course.jsonPrimitive.content) !in creating) continue
+            bytes += size
+            batch.add(op)
+            remaining.remove(op.operationId)
+            if (batch.size == 100) flush()
+        }
+        flush()
+    }
+
+    private suspend fun download(remote: SyncRemote, initial: Map<String, String>, limit: Int) {
+        var scopes = initial
+        repeat(3) { attempt ->
+            val localVersions = store.revisions()
+            val errors = store.outstanding().filter { it.status in terminalErrors }.map { it.scopeKey }.toSet()
+            val complete = mutableListOf<Snapshot>()
+            for ((key, version) in scopes) {
+                if (version == localVersions[key] && key !in errors &&
+                    (key == "me" || key.removePrefix("workspace:") in permissions.value)) continue
+                try {
+                    complete += remote.snapshot(account, key, version, limit)
+                } catch (error: SyncProblem) {
+                    when {
+                        error.revokes(key) -> revoke(setOf(key))
+                        error.status == 409 && error.code == "SNAPSHOT_CHANGED" && error.scope == key && attempt < 2 -> {
+                            scopes = reconcile(remote)
+                            return@repeat
+                        }
+                        else -> throw error
+                    }
+                }
+            }
+            store.merge(complete)
+            permissions.update { before ->
+                before + complete.mapNotNull { it.space }.associate { it.row.id to (it.row.status to it.actions) }
+            }
+            return
+        }
+    }
+
+    suspend fun synchronize(remote: SyncRemote, limit: Int = 50): SyncResult = lock.withLock {
+        require(limit in 1..200)
+        val before = revoked.value
+        try {
+            if (remote.verify() != account) return@withLock SyncResult.NEED_LOGIN
+            val scopes = reconcile(remote)
+            val paused = recover(remote, scopes)
+            submit(remote, scopes, paused)
+            // 重新对账获得新建范围及写入后的 revision；批内拒绝本身绝不清库。
+            download(remote, reconcile(remote), limit)
+            when {
+                revoked.value != before -> SyncResult.REVOKED
+                store.outstanding().isNotEmpty() -> SyncResult.REVIEW
+                else -> SyncResult.COMPLETE
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: SyncProblem) {
+            when (error.status) {
+                401 -> SyncResult.NEED_LOGIN
+                403 -> SyncResult.FORBIDDEN
+                else -> SyncResult.UNAVAILABLE
+            }
+        } catch (_: Exception) {
+            SyncResult.UNAVAILABLE
+        } finally {
+            inFlight.value = emptySet()
+            changed()
+        }
+    }
+}

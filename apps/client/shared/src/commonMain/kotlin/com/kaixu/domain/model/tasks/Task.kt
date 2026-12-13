@@ -20,7 +20,7 @@ data class Task(
 )
 
 enum class TaskStatus { TODO, IN_PROGRESS, COMPLETED }
-enum class TaskPriority { LOW, NORMAL, HIGH }
+enum class TaskPriority { LOW, NORMAL, HIGH, URGENT }
 
 @OptIn(kotlin.uuid.ExperimentalUuidApi::class)
 private fun newTaskId(): String = kotlin.uuid.Uuid.random().toString()

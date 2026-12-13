@@ -39,10 +39,11 @@ internal suspend fun TaskWriteScope.requireEditableTask(task: Task) {
     }
 }
 
-internal suspend fun TaskWriteScope.requireActiveTargetWorkspace(workspaceId: String?) {
+internal suspend fun TaskWriteScope.requireActiveTargetWorkspace(workspaceId: String?, creating: Boolean = false) {
     if (workspaceId == null) return
     val workspace = findWorkspaceById(workspaceId)
-    require(workspace != null && workspace.ownerUserId == ownerUserId && workspace.status == WorkspaceStatus.ACTIVE) {
-        "只能关联本人进行中的工作区"
+    val mayCreate = creating && workspace?.allowedActions?.contains("CREATE_TASK") == true
+    require(workspace != null && (workspace.ownerUserId == ownerUserId || mayCreate) && workspace.status == WorkspaceStatus.ACTIVE) {
+        "只能关联有权写入且进行中的工作区"
     }
 }

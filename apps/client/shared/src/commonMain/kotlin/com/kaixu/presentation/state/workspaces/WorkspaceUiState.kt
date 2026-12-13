@@ -1,6 +1,7 @@
 package com.kaixu.presentation.state.workspaces
 
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.RelationAction
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 
@@ -13,6 +14,9 @@ data class WorkspaceDraft(
     val nameError: String? = null,
     val courseError: String? = null,
     val saveError: String? = null,
+    val original: Workspace? = null,
+    val relation: RelationAction = RelationAction.KEEP,
+    val correct: Boolean = false,
 )
 
 data class WorkspaceUiState(
