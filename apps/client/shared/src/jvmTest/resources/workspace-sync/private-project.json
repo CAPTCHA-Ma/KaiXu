@@ -1,0 +1,21 @@
+{
+  "id": "66f622b1-99fd-4c31-92cd-6a8c38965683",
+  "ownerUserId": "01a26820-6097-758b-b8c6-59fbad7a0475",
+  "kind": "PROJECT",
+  "name": "共享项目",
+  "description": "初始说明",
+  "status": "ACTIVE",
+  "visibility": "SHARED",
+  "courseRelation": {
+    "state": "PRIVATE",
+    "label": "私人课程"
+  },
+  "allowedActions": [
+    "CREATE_TASK",
+    "UPDATE"
+  ],
+  "version": 1,
+  "createdAt": "2026-12-12T10:41:22.345148+08:00",
+  "updatedAt": "2026-12-12T10:41:22.415495+08:00",
+  "archivedAt": null
+}

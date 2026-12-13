@@ -5,6 +5,7 @@ import com.kaixu.data.datasource.FixedEventDataSource
 import com.kaixu.data.datasource.TaskDataSource
 import com.kaixu.data.datasource.WorkSessionDataSource
 import com.kaixu.data.datasource.WorkspaceDataSource
+import com.kaixu.data.repository.DefaultWorkspaceOverviewRepository
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
@@ -49,7 +50,7 @@ class WorkspaceOverviewViewModelTest {
         store = ViewModelStore()
         source = OverviewSources()
         windowReads = 0
-        vm = WorkspaceOverviewViewModel(WorkspaceOverviewUseCase(source, source, source, source), "me") {
+        vm = WorkspaceOverviewViewModel(WorkspaceOverviewUseCase(DefaultWorkspaceOverviewRepository(source, source, source, source)), "me") {
             windowReads++
             WorkspaceDeadlineWindow("2026-11-08", 1_794_099_600_000L, "2026-11-15", 1_794_672_000_000L)
         }

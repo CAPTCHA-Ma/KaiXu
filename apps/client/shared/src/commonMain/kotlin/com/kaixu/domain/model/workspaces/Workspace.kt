@@ -14,6 +14,22 @@ data class Workspace(
     val archivedAt: Long?,
     val courseRelationState: CourseRelationState = CourseRelationState.forLink(linkedCourseId),
     val visibility: String = "PERSONAL",
+    val syncState: SyncState = SyncState.LOCAL_ONLY,
+    val localRevision: Long = 0,
+    val serverVersion: Long? = null,
+    val allowedActions: Set<String>? = null,
+    val issue: SyncIssue? = null,
+)
+
+enum class SyncState { LOCAL_ONLY, PENDING, SYNCING, SYNCED, CONFLICT, FAILED }
+enum class RelationAction { KEEP, CLEAR, SET }
+
+data class SyncIssue(
+    val code: String?,
+    val version: Long?,
+    val serverName: String?,
+    val serverDescription: String?,
+    val canCorrect: Boolean,
 )
 
 enum class CourseRelationState {

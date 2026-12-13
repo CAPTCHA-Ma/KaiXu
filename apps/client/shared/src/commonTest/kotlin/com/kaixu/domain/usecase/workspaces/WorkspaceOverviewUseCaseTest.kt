@@ -4,6 +4,7 @@ import com.kaixu.data.datasource.FixedEventDataSource
 import com.kaixu.data.datasource.TaskDataSource
 import com.kaixu.data.datasource.WorkSessionDataSource
 import com.kaixu.data.datasource.WorkspaceDataSource
+import com.kaixu.data.repository.DefaultWorkspaceOverviewRepository
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
@@ -249,7 +250,7 @@ class WorkspaceOverviewUseCaseTest {
         val taskQueries = mutableListOf<String>()
         val eventQueries = mutableListOf<String>()
 
-        fun useCase() = WorkspaceOverviewUseCase(this, this, this, this)
+        fun useCase() = WorkspaceOverviewUseCase(DefaultWorkspaceOverviewRepository(this, this, this, this))
 
         override suspend fun listWorkspaces(status: WorkspaceStatus?) = listOf("course", "other").map {
             Workspace(it, "me", WorkspaceKind.COURSE, it, null, null, WorkspaceStatus.ACTIVE, 0L, 0L, null)

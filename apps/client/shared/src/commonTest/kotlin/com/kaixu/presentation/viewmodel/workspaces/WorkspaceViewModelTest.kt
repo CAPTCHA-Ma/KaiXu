@@ -1,6 +1,8 @@
 package com.kaixu.presentation.viewmodel.workspaces
 
 import androidx.lifecycle.ViewModelStore
+import com.kaixu.data.repository.DefaultWorkspaceRepository
+import com.kaixu.domain.usecase.workspaces.WorkspaceUseCases
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceKind
@@ -40,7 +42,7 @@ class WorkspaceViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher())
         store = ViewModelStore()
         source = FakeSource()
-        vm = WorkspaceViewModel(source)
+        vm = WorkspaceViewModel(WorkspaceUseCases(DefaultWorkspaceRepository(source)))
         store.put("workspaces", vm)
     }
 

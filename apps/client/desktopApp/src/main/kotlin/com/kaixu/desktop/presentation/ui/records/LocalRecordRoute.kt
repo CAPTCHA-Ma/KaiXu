@@ -61,9 +61,11 @@ fun LocalRecordRoute(
     val activeFixedEventUseCases = fixedEventUseCases ?: remember(sources) { localFixedEventUseCases(sources) }
     val activeWorkSessionUseCases = workSessionUseCases ?: remember(sources) { localWorkSessionUseCases(sources) }
     var retry by remember(target) { mutableIntStateOf(0) }
-    var editing by remember(target) { mutableStateOf(false) }
+    val revocations = sources.sync?.revocations?.collectAsState()?.value
+    var editing by remember(target, revocations) { mutableStateOf(false) }
     val state by produceState(
         RecordState(),
+        revocations,
         target,
         retry,
         activeTaskUseCases,
