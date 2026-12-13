@@ -20,6 +20,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kaixu_api.core.errors import AppError
+from kaixu_api.modules.resources.models import Resource
+from kaixu_api.modules.resources.repository import ResourceRepository
+from kaixu_api.modules.resources.schemas import (
+    ResourceCreateFields,
+    ResourceDeleteResponse,
+    ResourceLinkFields,
+    ResourcePatchFields,
+    ResourceResponse,
+)
+from kaixu_api.modules.resources.service import ResourceService
 from kaixu_api.modules.scheduling.models import FixedEvent, WorkSession
 from kaixu_api.modules.scheduling.repository import SchedulingRepository
 from kaixu_api.modules.scheduling.schemas import (
@@ -80,6 +90,11 @@ _ENTITY_TYPE_BY_OP: dict[SyncOperationType, str] = {
     "WORK_SESSION_CREATE": "WORK_SESSION",
     "WORK_SESSION_UPDATE": "WORK_SESSION",
     "WORK_SESSION_DELETE": "WORK_SESSION",
+    "RESOURCE_CREATE": "RESOURCE",
+    "RESOURCE_UPDATE": "RESOURCE",
+    "RESOURCE_DELETE": "RESOURCE",
+    "RESOURCE_LINK_CREATE": "RESOURCE",
+    "RESOURCE_LINK_DELETE": "RESOURCE",
 }
 
 _PATCH_OP_TYPES = frozenset(
@@ -88,6 +103,7 @@ _PATCH_OP_TYPES = frozenset(
         "TASK_UPDATE",
         "FIXED_EVENT_UPDATE",
         "WORK_SESSION_UPDATE",
+        "RESOURCE_UPDATE",
     }
 )
 _EMPTY_PAYLOAD_OP_TYPES = frozenset(
@@ -98,6 +114,7 @@ _EMPTY_PAYLOAD_OP_TYPES = frozenset(
         "TASK_REOPEN",
         "FIXED_EVENT_DELETE",
         "WORK_SESSION_DELETE",
+        "RESOURCE_DELETE",
     }
 )
 
@@ -117,6 +134,11 @@ _PAYLOAD_MODEL_BY_OP: dict[SyncOperationType, type[BaseModel]] = {
     "WORK_SESSION_CREATE": WorkSessionCreateFields,
     "WORK_SESSION_UPDATE": WorkSessionPatchFields,
     "WORK_SESSION_DELETE": EmptyPayload,
+    "RESOURCE_CREATE": ResourceCreateFields,
+    "RESOURCE_UPDATE": ResourcePatchFields,
+    "RESOURCE_DELETE": EmptyPayload,
+    "RESOURCE_LINK_CREATE": ResourceLinkFields,
+    "RESOURCE_LINK_DELETE": ResourceLinkFields,
 }
 
 _ERROR_HTTP_STATUS: dict[str, tuple[int, str, str]] = {
@@ -156,6 +178,8 @@ RestCommandResult = (
     | TaskCompleteResponse
     | FixedEventResponse
     | WorkSessionResponse
+    | ResourceResponse
+    | ResourceDeleteResponse
     | None
 )
 
@@ -283,9 +307,11 @@ class CommandExecutor:
         self._ws_repo = WorkspaceRepository(db_session)
         self._task_repo = TaskRepository(db_session)
         self._sched_repo = SchedulingRepository(db_session)
+        self._res_repo = ResourceRepository(db_session)
         self._ws_service = WorkspaceService(db_session)
         self._task_service = TaskService(db_session)
         self._sched_service = SchedulingService(db_session)
+        self._res_service = ResourceService(db_session)
 
     async def _resolve_receipt_workspace_id(self, entry: OperationLog) -> UUID | None:
         if entry.entity_type == "WORKSPACE":
@@ -301,6 +327,13 @@ class CommandExecutor:
             event = await self._sched_repo.get_event(entry.entity_id)
             if event is not None:
                 return event.workspace_id
+            scope_key = (entry.result or {}).get("scopeKey")
+            if isinstance(scope_key, str):
+                return parse_workspace_scope(scope_key)
+        if entry.entity_type == "RESOURCE":
+            resource = await self._res_repo.get(entry.entity_id)
+            if resource is not None:
+                return resource.workspace_id
             scope_key = (entry.result or {}).get("scopeKey")
             if isinstance(scope_key, str):
                 return parse_workspace_scope(scope_key)
@@ -327,9 +360,7 @@ class CommandExecutor:
                     detail="当前角色无法确认该管理操作。",
                 )
 
-    async def _check_replay(
-        self, entry: OperationLog, user_id: UUID, payload_hash: bytes
-    ) -> None:
+    async def _check_replay(self, entry: OperationLog, user_id: UUID, payload_hash: bytes) -> None:
         await self.ensure_receipt_accessible(entry, user_id)
         if entry.payload_hash != payload_hash:
             raise operation_id_reused_error()
@@ -471,6 +502,14 @@ class CommandExecutor:
         if entry.entity_type == "FIXED_EVENT":
             current_ev = await self._sched_service.get_event(user_id, entry.entity_id)
             return FixedEventResponse.model_validate(record) if record is not None else current_ev
+        if entry.entity_type == "RESOURCE":
+            if entry.operation_type == "RESOURCE_DELETE":
+                return ResourceDeleteResponse(
+                    resource_id=entry.entity_id,
+                    unlinked_task_count=int(data.get("unlinkedTaskCount", 0)),
+                )
+            current_res = await self._res_service.get(user_id, entry.entity_id)
+            return ResourceResponse.model_validate(record) if record is not None else current_res
         current_sess = await self._sched_service.get_session(user_id, entry.entity_id)
         return WorkSessionResponse.model_validate(record) if record is not None else current_sess
 
@@ -496,8 +535,13 @@ class CommandExecutor:
                 payload_model=payload_model,
             )
             sessions_summary: TaskCompleteSessionsSummary | None = None
+            unlinked_count: int | None = None
             if isinstance(dispatched, tuple):
-                entity, sessions_summary = dispatched
+                entity, extra_meta = dispatched
+                if isinstance(extra_meta, TaskCompleteSessionsSummary):
+                    sessions_summary = extra_meta
+                else:
+                    unlinked_count = int(extra_meta)
             else:
                 entity = dispatched
 
@@ -521,14 +565,18 @@ class CommandExecutor:
                 if op_type != "TASK_DELETE":
                     result_doc["record"] = TaskResponse.from_model(entity).model_dump(mode="json")
                 if sessions_summary is not None:
-                    result_doc["sessions"] = sessions_summary.model_dump(
-                        by_alias=True, mode="json"
-                    )
+                    result_doc["sessions"] = sessions_summary.model_dump(by_alias=True, mode="json")
             elif isinstance(entity, FixedEvent):
                 if op_type != "FIXED_EVENT_DELETE":
                     result_doc["record"] = FixedEventResponse.from_model(entity).model_dump(
                         mode="json"
                     )
+            elif isinstance(entity, Resource):
+                if op_type == "RESOURCE_DELETE":
+                    result_doc["unlinkedTaskCount"] = unlinked_count or 0
+                else:
+                    projected = await self._res_service.project(entity)
+                    result_doc["record"] = projected.model_dump(mode="json")
             else:
                 assert isinstance(entity, WorkSession)
                 if op_type != "WORK_SESSION_DELETE":
@@ -604,6 +652,8 @@ class CommandExecutor:
             return "ENTITY_ID_CONFLICT" if await self._sched_repo.get_event(entity_id) else None
         if op_type == "WORK_SESSION_CREATE":
             return "ENTITY_ID_CONFLICT" if await self._sched_repo.get_session(entity_id) else None
+        if op_type == "RESOURCE_CREATE":
+            return "ENTITY_ID_CONFLICT" if await self._res_repo.get(entity_id) else None
 
         workspace = await self._ws_repo.get(entity_id)
         if isinstance(payload, WorkspaceCreateFields):
@@ -631,7 +681,15 @@ class CommandExecutor:
         entity_id: UUID,
         base_version: int | None,
         payload_model: BaseModel,
-    ) -> Workspace | Task | FixedEvent | WorkSession | tuple[Task, TaskCompleteSessionsSummary]:
+    ) -> (
+        Workspace
+        | Task
+        | FixedEvent
+        | WorkSession
+        | Resource
+        | tuple[Task, TaskCompleteSessionsSummary]
+        | tuple[Resource, int]
+    ):
         if op_type == "WORKSPACE_CREATE":
             assert isinstance(payload_model, WorkspaceCreateFields)
             return await self._ws_service.create(
@@ -726,11 +784,46 @@ class CommandExecutor:
                 base_version=base_version,
                 fields=payload_model,
             )
-        assert op_type == "WORK_SESSION_DELETE"
-        return await self._sched_service.cancel_session(
+        if op_type == "WORK_SESSION_DELETE":
+            return await self._sched_service.cancel_session(
+                user_id=user_id,
+                session_id=entity_id,
+                base_version=base_version,
+            )
+        if op_type == "RESOURCE_CREATE":
+            assert isinstance(payload_model, ResourceCreateFields)
+            return await self._res_service.create(
+                user_id=user_id, resource_id=entity_id, fields=payload_model
+            )
+        if op_type == "RESOURCE_UPDATE":
+            assert isinstance(payload_model, ResourcePatchFields)
+            assert base_version is not None
+            return await self._res_service.update(
+                user_id=user_id,
+                resource_id=entity_id,
+                base_version=base_version,
+                fields=payload_model,
+            )
+        if op_type == "RESOURCE_DELETE":
+            return await self._res_service.delete(
+                user_id=user_id,
+                resource_id=entity_id,
+                base_version=base_version,
+            )
+        if op_type == "RESOURCE_LINK_CREATE":
+            assert isinstance(payload_model, ResourceLinkFields)
+            resource, _, _ = await self._res_service.link_task_in_tx(
+                user_id=user_id,
+                resource_id=entity_id,
+                task_id=payload_model.task_id,
+            )
+            return resource
+        assert op_type == "RESOURCE_LINK_DELETE"
+        assert isinstance(payload_model, ResourceLinkFields)
+        return await self._res_service.unlink_task_in_tx(
             user_id=user_id,
-            session_id=entity_id,
-            base_version=base_version,
+            resource_id=entity_id,
+            task_id=payload_model.task_id,
         )
 
     async def _persist_error_receipt(

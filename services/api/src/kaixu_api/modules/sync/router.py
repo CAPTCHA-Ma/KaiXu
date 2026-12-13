@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -101,6 +102,14 @@ async def reconcile_sync_scopes(
 
 
 @push_router.post(
+    "/sync/resolve",
+    operation_id="resolveSyncConflicts",
+    responses=problem_responses(413, 429),
+    response_model_exclude_none=True,
+    dependencies=[Depends(_limit_transfer)],
+    summary="用新的操作 ID 和修正后的基准版本提交冲突解决命令",
+)
+@push_router.post(
     "/sync/push",
     operation_id="pushOperations",
     responses=problem_responses(413, 429),
@@ -172,3 +181,17 @@ async def pull_scope_snapshot(
 
 
 router.include_router(push_router)
+
+
+@router.get("/sync/status", operation_id="getSyncStatus", summary="读取授权范围版本与同步配额")
+async def sync_status(actor: CurrentActorDep, db_session: DbSessionDep):
+    scopes = await SyncService(db_session).reconcile_scopes(
+        user_id=actor.user_id, known_scope_keys=[]
+    )
+    return {
+        "serverTime": datetime.now(UTC),
+        "scopes": scopes.scopes,
+        "maxOperations": 100,
+        "maxPushBytes": MAX_SYNC_PUSH_BYTES,
+        "transferLimitPerMinute": 120,
+    }

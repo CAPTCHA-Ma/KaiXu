@@ -1,0 +1,76 @@
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic.alias_generators import to_camel
+
+from kaixu_api.modules.scheduling.schemas import FixedEventCreateFields
+from kaixu_api.modules.tasks.schemas import TaskCreateFields
+from kaixu_api.modules.workspaces.schemas import Version
+
+SourceType = Literal["CANVAS", "WECHAT", "QQ", "TIMETABLE"]
+CandidateStatus = Literal["PENDING", "NEEDS_REVIEW", "ACCEPTED", "IGNORED", "SUPERSEDED"]
+CandidateType = Literal["NEW", "SUSPECTED_DUPLICATE", "FIELD_CHANGE"]
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", alias_generator=to_camel, str_strip_whitespace=True)
+
+
+class SourceCreate(Input):
+    source_type: SourceType
+    external_account_id: str = Field(min_length=1, max_length=256)
+    display_name: str = Field(min_length=1, max_length=120)
+    scope: dict[str, list[str]] = Field(default_factory=dict)
+    credential: SecretStr | None = None
+
+
+class SourcePatch(Input):
+    display_name: str | None = Field(default=None, min_length=1, max_length=120)
+    scope: dict[str, list[str]] | None = None
+    credential: SecretStr | None = None
+
+    @model_validator(mode="after")
+    def require_change(self):
+        if self.display_name is None and self.scope is None and self.credential is None:
+            raise ValueError("至少修改一项来源配置。")
+        return self
+
+
+class Paste(Input):
+    text: str = Field(min_length=1, max_length=32000)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class SourceRecord(Input):
+    record_id: str = Field(min_length=1, max_length=256)
+    version: str = Field(min_length=1, max_length=128)
+    original_text: str = Field(default="", max_length=32000)
+    fields: FixedEventCreateFields | TaskCreateFields
+
+    @model_validator(mode="after")
+    def forbid_destination(self):
+        if self.fields.workspace_id is not None:
+            raise ValueError("目标工作区由用户选择。")
+        return self
+
+
+class Timetable(Input):
+    csv_text: str = Field(min_length=1, max_length=1048576)
+    confirm: bool = False
+    calendar_id: str = Field(default="default", min_length=1, max_length=120)
+
+
+class Review(Input):
+    candidate_version: Version
+
+
+class Acceptance(Review):
+    target_type: Literal["TASK", "EVENT"]
+    workspace_id: UUID | None = None
+    fields: dict
+
+
+class Decisions(Review):
+    target_version: Version
+    decisions: dict[str, Literal["ACCEPT", "REJECT"]] = Field(min_length=1)

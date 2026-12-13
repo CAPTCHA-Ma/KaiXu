@@ -100,16 +100,19 @@ def test_frozen_endpoints(contract):
     assert contract.frozen["openapi"] == "3.1.0"
     assert contract.exported["openapi"].startswith("3.1.")
     assert len(contract.routes) == 20
-    assert contract.actual.keys() - contract.routes.keys() == {("PATCH", BASE + "/me")}
+    assert contract.routes.keys() <= contract.actual.keys()
+    assert ("PATCH", BASE + "/me") in contract.actual
     extra_400 = {"logout", "getWorkspace", "getTask", "getOperationReceipt"}
     for route, (op_spec, params) in contract.routes.items():
         live, live_params = contract.actual[route]
         name = op_spec["operationId"]
         assert live["operationId"] == name
         assert live.get("security", []) == op_spec.get("security", contract.frozen["security"])
-        assert {(p["in"], p["name"], p.get("required", False)) for p in params} == {
-            (p["in"], p["name"], p.get("required", False)) for p in live_params
-        }
+        frozen_params = {(p["in"], p["name"], p.get("required", False)) for p in params}
+        actual_params = {(p["in"], p["name"], p.get("required", False)) for p in live_params}
+        assert frozen_params <= actual_params
+        # 阶段 3 扩展参数必须全部为可选，不得破坏首轮调用
+        assert all(not req for _, _, req in (actual_params - frozen_params))
         expected_body = resolve(contract.frozen, op_spec.get("requestBody", {}))
         actual_body = live.get("requestBody", {})
         assert expected_body.get("required", False) == actual_body.get("required", False)

@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
+from kaixu_api.modules.resources.schemas import ResourceResponse
 from kaixu_api.modules.scheduling.schemas import FixedEventResponse, WorkSessionResponse
 from kaixu_api.modules.sync.scopes import SCOPE_KEY_PATTERN, WORKSPACE_SCOPE_KEY_PATTERN
 from kaixu_api.modules.tasks.schemas import TaskMyStateResponse, TaskResponse
@@ -33,6 +34,11 @@ SyncOperationType = Literal[
     "WORK_SESSION_CREATE",
     "WORK_SESSION_UPDATE",
     "WORK_SESSION_DELETE",
+    "RESOURCE_CREATE",
+    "RESOURCE_UPDATE",
+    "RESOURCE_DELETE",
+    "RESOURCE_LINK_CREATE",
+    "RESOURCE_LINK_DELETE",
 ]
 
 _CREATE_OP_TYPES = frozenset(
@@ -41,6 +47,9 @@ _CREATE_OP_TYPES = frozenset(
         "TASK_CREATE",
         "FIXED_EVENT_CREATE",
         "WORK_SESSION_CREATE",
+        "RESOURCE_CREATE",
+        "RESOURCE_LINK_CREATE",
+        "RESOURCE_LINK_DELETE",
     }
 )
 _VERSIONED_OP_TYPES = frozenset(
@@ -56,6 +65,8 @@ _VERSIONED_OP_TYPES = frozenset(
         "FIXED_EVENT_DELETE",
         "WORK_SESSION_UPDATE",
         "WORK_SESSION_DELETE",
+        "RESOURCE_UPDATE",
+        "RESOURCE_DELETE",
     }
 )
 
@@ -197,12 +208,18 @@ class TaskUserStateSnapshotItem(ResponseModel):
     record: TaskMyStateResponse
 
 
+class ResourceSnapshotItem(ResponseModel):
+    entity_type: Literal["RESOURCE"] = "RESOURCE"
+    record: ResourceResponse
+
+
 SnapshotItem = (
     WorkspaceSnapshotItem
     | TaskSnapshotItem
     | FixedEventSnapshotItem
     | WorkSessionSnapshotItem
     | TaskUserStateSnapshotItem
+    | ResourceSnapshotItem
 )
 
 

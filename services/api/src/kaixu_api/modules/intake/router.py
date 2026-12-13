@@ -1,0 +1,314 @@
+"""来源授权、导入、候选审核接口。"""
+
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, BackgroundTasks, Query, Request
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import StaleDataError
+
+from kaixu_api.core.errors import problem_responses
+from kaixu_api.core.ids import generate_uuid7
+from kaixu_api.core.online import Actor, Database, OperationKey, conflict, finish, reserve
+from kaixu_api.core.pagination import decode_cursor, encode_cursor, invalid_cursor, to_shanghai
+from kaixu_api.core.rate_limit import get_rate_limiter
+from kaixu_api.jobs.retrieve import endpoint, retrieve, save_secret
+from kaixu_api.modules.intake.models import Candidate, Credential, Source
+from kaixu_api.modules.intake.schemas import (
+    Acceptance,
+    CandidateStatus,
+    CandidateType,
+    Decisions,
+    Paste,
+    Review,
+    SourceCreate,
+    SourcePatch,
+    Timetable,
+)
+from kaixu_api.modules.intake.service import (
+    accept,
+    check_review,
+    decide,
+    ingest,
+    owned,
+    parse_timetable,
+    project,
+)
+
+router = APIRouter(tags=["Intake"], responses=problem_responses(400, 401, 403, 404, 409, 503))
+
+
+def source_view(row: Source):
+    return {
+        "id": row.id,
+        "sourceType": row.source_type,
+        "externalAccountId": row.external_account_id,
+        "displayName": row.display_name,
+        "scope": row.scope,
+        "status": row.status,
+        "lastSuccessAt": to_shanghai(row.last_success_at),
+        "lastErrorCode": row.last_error_code,
+        "jobId": row.job_id,
+        "version": row.version,
+    }
+
+
+@router.get("/sources", operation_id="listSources", summary="本人来源列表")
+async def sources(actor: Actor, db: Database):
+    rows = await db.scalars(
+        select(Source).where(Source.user_id == actor.user_id).order_by(Source.id)
+    )
+    return {"items": [source_view(item) for item in rows]}
+
+
+@router.post("/sources", operation_id="createSource", status_code=201, summary="连接外部来源")
+async def create_source(req: SourceCreate, request: Request, actor: Actor, db: Database):
+    source = Source(
+        id=generate_uuid7(), user_id=actor.user_id, **req.model_dump(exclude={"credential"})
+    )
+    db.add(source)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        raise conflict("SOURCE_EXISTS", "同一来源账号已存在。") from exc
+    if req.credential:
+        await save_secret(db, request.app.state.settings, source.id, req.credential)
+    await db.commit()
+    return source_view(source)
+
+
+@router.get("/sources/{sourceId}/status", operation_id="getSourceStatus", summary="查询检索状态")
+async def source_status(sourceId: UUID, actor: Actor, db: Database):
+    return source_view(await owned(db, Source, actor.user_id, sourceId))
+
+
+async def editable_source(db: Database, actor: Actor, identifier: UUID) -> Source:
+    row = await owned(db, Source, actor.user_id, identifier, lock=True)
+    if row.status == "REVOKED":
+        raise conflict("SOURCE_REVOKED", "来源授权已撤销。")
+    return row
+
+
+@router.patch(
+    "/sources/{sourceId}", operation_id="updateSource", summary="修改来源范围、名称或凭据"
+)
+async def patch_source(
+    sourceId: UUID, req: SourcePatch, request: Request, actor: Actor, db: Database
+):
+    row = await editable_source(db, actor, sourceId)
+    if req.display_name is not None:
+        row.display_name = req.display_name
+    if req.scope is not None:
+        row.scope = req.scope
+    if req.credential:
+        await save_secret(db, request.app.state.settings, row.id, req.credential)
+    row.job_id = None
+    row.queued_at = None
+    await db.commit()
+    return source_view(row)
+
+
+async def change_status(db: Database, actor: Actor, identifier: UUID, status: str):
+    row = await owned(db, Source, actor.user_id, identifier, lock=True)
+    if row.status == status:
+        return source_view(row)
+    if row.status == "REVOKED":
+        raise conflict("SOURCE_REVOKED", "来源授权已撤销。")
+    if status == "REVOKED":
+        await db.execute(delete(Credential).where(Credential.source_connection_id == identifier))
+        row.revoked_at = datetime.now(UTC)
+    row.job_id = None
+    row.queued_at = None
+    row.status = status
+    await db.commit()
+    return source_view(row)
+
+
+@router.post("/sources/{sourceId}:pause", operation_id="pauseSource", summary="暂停检索")
+async def pause(sourceId: UUID, actor: Actor, db: Database):
+    return await change_status(db, actor, sourceId, "PAUSED")
+
+
+@router.post("/sources/{sourceId}:resume", operation_id="resumeSource", summary="恢复检索")
+async def resume(sourceId: UUID, actor: Actor, db: Database):
+    return await change_status(db, actor, sourceId, "CONNECTED")
+
+
+@router.post(
+    "/sources/{sourceId}:revoke", operation_id="revokeSource", summary="撤销来源并删除凭据"
+)
+async def revoke(sourceId: UUID, actor: Actor, db: Database):
+    return await change_status(db, actor, sourceId, "REVOKED")
+
+
+@router.post(
+    "/sources/{sourceId}:retrieve",
+    operation_id="retrieveSource",
+    status_code=202,
+    summary="异步检索来源",
+)
+async def queue_retrieval(
+    sourceId: UUID, request: Request, background: BackgroundTasks, actor: Actor, db: Database
+):
+    row = await editable_source(db, actor, sourceId)
+    if row.status == "PAUSED":
+        raise conflict("SOURCE_PAUSED", "请先恢复来源。")
+    await get_rate_limiter(request).check("source-retrieve", f"{actor.user_id}:{sourceId}", 5, 60)
+    state = request.app.state
+    endpoint(state.settings, row.source_type)
+    now = datetime.now(UTC)
+    if row.job_id and row.queued_at and now - to_shanghai(row.queued_at) < timedelta(minutes=5):
+        return source_view(row)
+    row.job_id = generate_uuid7()
+    row.queued_at = now
+    row.status = "CONNECTED"
+    row.last_error_code = None
+    await db.commit()
+    background.add_task(retrieve, state.db.session_factory(), state.settings, row.id, row.job_id)
+    return source_view(row)
+
+
+@router.post(
+    "/sources:manual-paste",
+    operation_id="pasteCandidate",
+    status_code=201,
+    summary="粘贴文本生成候选",
+)
+async def paste(req: Paste, actor: Actor, db: Database, key: OperationKey):
+    receipt = await reserve(db, actor.user_id, key, "paste", req)
+    if receipt.result is not None:
+        return receipt.result
+    duplicate = await db.scalar(
+        select(Candidate.id)
+        .where(
+            Candidate.user_id == actor.user_id,
+            Candidate.original_text == req.text,
+            Candidate.source_type == "MANUAL",
+        )
+        .limit(1)
+    )
+    row = Candidate(
+        user_id=actor.user_id,
+        source_type="MANUAL",
+        original_text=req.text,
+        fields={"title": req.title or req.text.splitlines()[0][:200]},
+        candidate_type="SUSPECTED_DUPLICATE" if duplicate else "NEW",
+        status="NEEDS_REVIEW" if duplicate else "PENDING",
+    )
+    db.add(row)
+    await db.flush()
+    return await finish(db, receipt, project(row))
+
+
+@router.post("/timetable:import", operation_id="importTimetable", summary="预览或确认 CSV 课表候选")
+async def timetable(req: Timetable, actor: Actor, db: Database):
+    records = parse_timetable(req.csv_text)
+    if not req.confirm:
+        return {
+            "confirmed": False,
+            "items": [r.fields.model_dump(mode="json", by_alias=True) for r in records],
+        }
+    try:
+        rows = await ingest(db, actor.user_id, "TIMETABLE", req.calendar_id, records)
+        await db.commit()
+    except (IntegrityError, StaleDataError) as exc:
+        raise conflict("VERSION_CONFLICT", "课表正在更新，请重试。") from exc
+    return {"confirmed": True, "items": [project(row) for row in rows]}
+
+
+@router.get("/candidates", operation_id="listCandidates", summary="筛选和分页查询本人候选")
+async def candidates(
+    actor: Actor,
+    db: Database,
+    status: CandidateStatus | None = None,
+    candidate_type: Annotated[CandidateType | None, Query(alias="type")] = None,
+    sourceId: UUID | None = None,
+    cursor: str | None = Query(None, min_length=1),
+    limit: int = Query(50, ge=1, le=200),
+):
+    stmt = select(Candidate).where(Candidate.user_id == actor.user_id)
+    for column, value in [
+        (Candidate.status, status),
+        (Candidate.candidate_type, candidate_type),
+        (Candidate.source_connection_id, sourceId),
+    ]:
+        if value is not None:
+            stmt = stmt.where(column == value)
+    binding = {
+        "user": str(actor.user_id),
+        "status": status,
+        "type": candidate_type,
+        "source": str(sourceId),
+    }
+    if cursor:
+        position = decode_cursor(cursor, expected=binding)
+        try:
+            stmt = stmt.where(Candidate.id < UUID(str(position["id"])))
+        except (KeyError, ValueError) as exc:
+            raise invalid_cursor() from exc
+    rows = list(await db.scalars(stmt.order_by(Candidate.id.desc()).limit(limit + 1)))
+    more = len(rows) > limit
+    page = rows[:limit]
+    return {
+        "items": [project(item, detail=False) for item in page],
+        "hasMore": more,
+        "nextCursor": encode_cursor({**binding, "id": str(page[-1].id)}) if more else None,
+    }
+
+
+@router.get("/candidates/{candidateId}", operation_id="getCandidate", summary="查看原文和字段差异")
+async def detail(candidateId: UUID, actor: Actor, db: Database):
+    return project(await owned(db, Candidate, actor.user_id, candidateId))
+
+
+async def review(db: Database, actor: Actor, identifier: UUID, key: UUID, req: Review):
+    receipt = await reserve(db, actor.user_id, key, f"{type(req).__name__}:{identifier}", req)
+    if receipt.result is not None:
+        return receipt.result
+    row = await owned(db, Candidate, actor.user_id, identifier, lock=True)
+    try:
+        if isinstance(req, Acceptance):
+            result = await accept(db, row, req)
+        elif isinstance(req, Decisions):
+            result = await decide(db, row, req)
+        else:
+            check_review(row, req.candidate_version)
+            row.status = "IGNORED"
+            await db.flush()
+            result = project(row)
+        return await finish(db, receipt, result)
+    except (IntegrityError, StaleDataError) as exc:
+        raise conflict("VERSION_CONFLICT", "该版本已被处理。") from exc
+
+
+@router.post(
+    "/candidates/{candidateId}:accept",
+    operation_id="acceptCandidate",
+    summary="将候选确认为任务或固定事件",
+)
+async def accept_candidate(
+    candidateId: UUID, req: Acceptance, actor: Actor, db: Database, key: OperationKey
+):
+    return await review(db, actor, candidateId, key, req)
+
+
+@router.post(
+    "/candidates/{candidateId}:ignore", operation_id="ignoreCandidate", summary="忽略当前候选版本"
+)
+async def ignore_candidate(
+    candidateId: UUID, req: Review, actor: Actor, db: Database, key: OperationKey
+):
+    return await review(db, actor, candidateId, key, req)
+
+
+@router.post(
+    "/candidates/{candidateId}/field-decisions",
+    operation_id="decideCandidateFields",
+    summary="逐字段接受或拒绝来源变化",
+)
+async def decide_fields(
+    candidateId: UUID, req: Decisions, actor: Actor, db: Database, key: OperationKey
+):
+    return await review(db, actor, candidateId, key, req)
