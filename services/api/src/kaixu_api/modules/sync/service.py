@@ -1,7 +1,7 @@
 """同步应用服务：范围对账、批量推送、回执查询与多实体范围快照分页拉取。
 
 范围投影边界：
-- workspace:{id}: WORKSPACE -> TASK -> FIXED_EVENT（不含任何成员私人时段/剩余估时）
+- workspace:{id}: WORKSPACE -> TASK -> FIXED_EVENT -> RESOURCE（不含任何成员私人时段/剩余估时）
 - me: 本人无工作区 TASK -> 本人无工作区 FIXED_EVENT -> 本人 WORK_SESSION -> 本人 TASK_USER_STATE
 """
 

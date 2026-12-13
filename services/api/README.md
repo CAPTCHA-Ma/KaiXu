@@ -1,6 +1,6 @@
 # KaiXu FastAPI 服务端
 
-[设计目录](../../docs/03-design/system-design/03-api-design.md) 中的 93 个方法和路径已接入 FastAPI，覆盖健康检查、账号与会话、工作区、任务创建和读取，以及离线同步。接口定义见 [首轮 OpenAPI 契约](../../contracts/openapi-first-integration.yaml)。
+已覆盖[设计目录](../../docs/03-design/system-design/03-api-design.md)中的全部 93 个方法和路径（含同步对账/回执、附件内容传输与所有权交接查询，FastAPI 共导出 98 个 OpenAPI 操作），覆盖健康检查、账号与会话、工作区、协作、任务、日程、资料附件、番茄钟、来源候选与离线同步。首轮冻结契约见 [首轮 OpenAPI 契约](../../contracts/openapi-first-integration.yaml)。
 
 | 模块 | 已实现 |
 | --- | --- |
