@@ -3,10 +3,10 @@ info:
   title: KaiXu 阶段 B 协作与 Android 在线读取契约
   version: 0.2.0-draft.3
   description: |
-    Refs #11、#45。ADR-011 已批准，UC14 新增操作尚未实现。UC12 为冻结 v0.1 的四个 GET 视图，
+    Refs #11、#45。ADR-011 已批准，UC14 八项操作已接入服务端。UC12 为冻结 v0.1 的四个 GET 视图，
     保留原 operationId、参数和响应。构建完整契约时只追加 UC14 路径及所需组件。
     共享项目的 PATCH 和同步 WORKSPACE_UPDATE 按 #45 仅 OWNER 可显式 CLEAR / SET。
-    该变更另行实施，冻结实现与新规则的差异见同目录 workspace-stage-b.md。
+    该变更已由 PR #46 实施，冻结实现与新规则的差异见同目录 workspace-stage-b.md。
 servers:
   - url: /api/v1
 security:

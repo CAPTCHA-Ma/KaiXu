@@ -33,8 +33,21 @@
 | 乙退出、原键重试 | 204、403 MEMBERSHIP_REVOKED | req_c6aa40c815694ca7、req_3bcf6553597a46ef |
 | 另一项目并发接受、撤销 | 200、409 INVITATION_USED，仅一个生效 | req_24f2c803746e4610、req_cd711f75283440a7 |
 
+## 组合复验
+
+2026-12-13，集成 `master 6a1fcb0` 中的 #49、#46、#44 后，在代码提交 `ad145d1` 上复验。保留上面的首轮记录，以下为本次新增结果。
+
+| 范围 | 证据 |
+| --- | --- |
+| 契约与回归 | `uv run --project services/api --locked python scripts/check_stage_b_contract.py` 通过 38 次合成交换。SQLite 全量 57 项通过，仍有同一弃用提示。实测 HTTP 交换同时用阶段 B 契约和 FastAPI 导出模型验证，覆盖八项协作和四项冻结读取。首轮发现三个 204 误带 JSON 类型头，本版已明确返回无正文、无 Content-Type 并回归。旧路径误传的令牌在应用日志和 Problem 中做遮蔽。 |
+| PostgreSQL 17.12 | 在一次性独立数据库逐例安装 citext、pg_trgm，以临时数据库配置替换测试的 SQLite 地址，运行 `test_collaboration.py` 全部 8 项通过。两种加锁顺序下，先撤权则乙的同步写被拒、项目 v2，先编辑则保留 v3，二者最终均失权。另以迁移库复跑 Uvicorn 回环脚本，接受 200、并发撤邀 409 的请求编号分别为 req_765cc29c8c964a29、req_7c8999bf94564905。 |
+| 旧库升级失败与恢复 | 新隔离库迁至 0003，用注册和工作区 API 创建账号与项目。在该库创建与新索引同名的临时测试表，升级 0004 在建索引时失败。确认 Alembic 仍为 0003、新邀请表不存在、原项目读取结果完全不变。移除冲突表后升级至 0004，check 无差异，原项目可确认和邀请，接受后 revision 为 3。此项验证事务回滚，没有运行不受支持的降级。 |
+| Windows 桌面 | JBR 21.0.9、Gradle 8.13，`uv run --project services/api --locked python scripts/verify_workspace_sync.py --offline` 通过。这里的 offline 仅禁止 Gradle 下载依赖。第一次使用脚本默认的 SQLite 服务端，第二次用临时启动器改为已迁移的 PostgreSQL 连接并跳过建表，两次都通过相同的 [Room 回环断言](../../apps/client/desktopApp/src/test/kotlin/com/kaixu/desktop/CollaborationSmoke.kt)。设置 JAVA_HOME 和 JBR_HOME 为本机 JBR 21 目录，首次下载依赖时省略 --offline。 |
+
+桌面甲通过用例创建课程、项目、任务并同步。乙先建立自己的同名项目，接受邀请后按 limit=1 下载，两个 ID 同时可读，私人课程为 PRIVATE 且本地无课程外键。乙显式 CLEAR 返回 403 FORBIDDEN，KEEP 改说明后甲看到 v3 和原课程。乙离线编辑后关闭账号库，甲在此期间移除乙。乙重开后首次对账即清除授权范围、任务、outbox 及进度，没有尝试 push，自己的同名项目保留。乙用新邀请获得新资格，下载甲的已确认版本，再本人退出，受限范围再次清除。此为桌面会话和 Room 集成测试，协作管理请求通过测试内的 HTTP 客户端发起，未验收图形界面。
+
 ## 验收边界
 
-- W11-08/09/10/13/14/18 的服务端路径已覆盖。移除或退出后仅乙的已知范围进入 revokedScopeKeys，丙没有撤权提示。详情 404、批内拒绝不触发清库。共享历史、其他范围和甲的课程保留。成员显式 CLEAR / SET 依赖 [#46](https://github.com/CAPTCHA-Ma/KaiXu/pull/46)，须在其合入后组合复验再合并。
+- W11-08/09/10/13/14/18 已覆盖现有工作区与任务的服务端路径。移除或退出后仅乙的已知范围进入 revokedScopeKeys，丙没有撤权提示。详情 404、批内拒绝不触发清库。共享历史、其他范围和甲的课程保留。成员显式 CLEAR / SET 已随 [#46](https://github.com/CAPTCHA-Ma/KaiXu/pull/46) 纳入服务端回归。
 - W11-12 仍需 Android 真机安装可登录的在线只读版本，配桌面同账号独立会话，验证断网、恢复、前台重读、换号、页间失权与无业务缓存。W11-16 的来源、共同事件、资料和个人执行数据还需各模块提供同步模型、范围版本和本人脱链入口。当前只公开已同步的项目及任务，未验证生产代理、追踪系统或外部日志。
 - 交接不在八个操作内。仍需交接发起、接受及取消的已确认接口，真实交接后再验新旧所有者的权限与私人课程投影。未执行非作者审核，#11 保持开启。

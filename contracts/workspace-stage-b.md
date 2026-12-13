@@ -1,8 +1,8 @@
 # #11 阶段 B 协作授权和 Android 在线读取契约
 
-**[ADR-011](../docs/adr/ADR-011-workspace-stage-b-collaboration.md) 已于 2026-12-12 [获批](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7646944631)，新增接口待实现。** [#11 分期决定](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7642285194)由 CNnx686 负责，正式 Milestone 按项目负责人决定暂缓。Refs #11、Refs #45。以 [#41 的 7a50b674](https://github.com/CAPTCHA-Ma/KaiXu/tree/7a50b6741c8b48a73d8facbb2fdf0e5ad7fb83bd) 评审，保留 [#40 冻结的 v0.1](openapi-first-integration.yaml) 和[首轮接口文档](kaixu-first-integration-api-doc.md)。[#45](https://github.com/CAPTCHA-Ma/KaiXu/issues/45) 的新权限由独立 PR 实现。
+**[ADR-011](../docs/adr/ADR-011-workspace-stage-b-collaboration.md) 已于 2026-12-12 [获批](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7646944631)，八个协作操作已接入服务端。** [#11 分期决定](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7642285194)由 CNnx686 负责，正式 Milestone 按项目负责人决定暂缓。Refs #11、Refs #45。以 [#41 的 7a50b674](https://github.com/CAPTCHA-Ma/KaiXu/tree/7a50b6741c8b48a73d8facbb2fdf0e5ad7fb83bd) 评审，保留 [#40 冻结的 v0.1](openapi-first-integration.yaml) 和[首轮接口文档](kaixu-first-integration-api-doc.md)。[#45](https://github.com/CAPTCHA-Ma/KaiXu/issues/45) 的新权限由独立 PR 实现。
 
-[OpenAPI 3.1 增量](openapi-stage-b.yaml)列出 8 个拟新增的 UC14 操作，另将原有 4 个 GET 标为 UC12，方便客户端独立查看。导入时保持两个 YAML 同目录。合并规格时仅追加 UC14 路径及其依赖组件，冻结的 20 个操作保持原样。[逐项自动化计划](../docs/04-testing/workspace-sync-stage-b-plan.md)区分现有夹具证据与待执行验收。
+[OpenAPI 3.1 增量](openapi-stage-b.yaml)列出 8 个 UC14 操作，另将原有 4 个 GET 标为 UC12，方便客户端独立查看。导入时保持两个 YAML 同目录。合并规格时仅追加 UC14 路径及其依赖组件，冻结的 20 个操作保持原样。[逐项自动化计划](../docs/04-testing/workspace-sync-stage-b-plan.md)区分现有夹具证据与待执行验收。实际操作见[预览入口](../services/api/src/kaixu_api/modules/collaboration/README.md)和[实测记录](../docs/04-testing/workspace-collaboration-api.md)。
 
 ### 前端样例入口
 
@@ -40,7 +40,7 @@
 
 入口、代理、应用和客户端均不得记录原始令牌或接受请求正文。禁入日志、分析、追踪、审计和幂等重放记录。接受响应不回显令牌，任何 Problem 字段（含 detail、errors）均不得含令牌值。接受失败的 `Problem.instance` 固定为 `/api/v1/invitations:accept`。
 
-**共同规则。** 拟新增写操作都要求 UUID `Idempotency-Key`，不进桌面离线队列。绑定账号、动作、路径目标、查询与正文摘要。相同键不同输入返回 409 OPERATION_ID_REUSED。当前权限优先于重放。相同撤销或移除原键仅确认原动作，重试本人退出后已失权则返回带该范围的 403 MEMBERSHIP_REVOKED，不能作用于新资格。有效邀请遇到已有活跃成员时不重复建行或改角色，拟返回当前项目并消耗该邀请。旧邀请即使用户后来用新邀请加入也不能重新生效。接受和撤销并发时只允许先提交的一方改变邀请状态。
+**共同规则。** 协作写操作都要求 UUID `Idempotency-Key`，不进桌面离线队列。绑定账号、动作、路径目标、查询与正文摘要。相同键不同输入返回 409 OPERATION_ID_REUSED。当前权限优先于重放。相同撤销或移除原键仅确认原动作，重试本人退出后已失权则返回带该范围的 403 MEMBERSHIP_REVOKED，不能作用于新资格。有效邀请遇到已有活跃成员时不重复建行或改角色，返回当前项目并消耗该邀请。旧邀请即使用户后来用新邀请加入也不能重新生效。接受和撤销并发时只允许先提交的一方改变邀请状态。
 
 错误体为 `application/problem+json`，沿用 type、title、status、code、detail、instance、requestId，`X-Request-Id` 与 requestId 一致。输入无效 400 VALIDATION_FAILED，认证失败 401 UNAUTHENTICATED，角色不足 403 FORBIDDEN，未知或从未授权的对象 404 NOT_FOUND，状态不符 409 INVALID_STATE，限流 429 按 Retry-After 等待，依赖不可用 503 SERVICE_UNAVAILABLE。过期判断依据服务端时间。
 
@@ -57,7 +57,7 @@
 | 关联写入 | `PATCH P` 传 baseVersion、变更字段及可选 courseRelation。#41 的 UPDATE 允许 ACTIVE MEMBER 显式 CLEAR 或 SET，#45 将其收紧，见下表。 | 普通说明编辑发 KEEP 或省略关联字段。description 省略保留，null 清空。Room 的 PRIVATE 设 course_relation_state=PRIVATE、linked_course_id=null。先降级依赖项目再清受限课程，同事务满足外键。 |
 | 命名 | 同一 owner_user_id、kind、name 唯一，去首尾空白、区分大小写，含归档名称。冲突 409 WORKSPACE_NAME_CONFLICT。 | 不同所有者同名合法。按 ID 落库、导航和同步，不能以名称去重。 |
 
-### #45 共享项目关联写权限（已批准，另行实现）
+### #45 共享项目关联写权限（已由 #46 实现）
 
 以下均以 ACTIVE 共享项目、当前成员资格、合法输入和正确 baseVersion 为前提。桌面只向 OWNER 开放改绑或解除入口。MEMBER 的 UPDATE 动作仍允许改名和改说明。服务端对两条写入路径独立核验角色。
 
@@ -111,6 +111,6 @@
 | D1 失权 | 详情保留 404。范围清理只认对账命中或同步拉取、回执 403 MEMBERSHIP_REVOKED 且范围相符。push HTTP 200 内的单项拒绝只暂停并立即对账。 | Android 的范围级鉴权信号尚未接入，见第 3 节。 |
 | D2 课程关联 | 普通编辑省略或 KEEP，显式 CLEAR / SET 仅限 OWNER。交接后保留原关联，无课程权限者只见 PRIVATE。 | 依 #45 在独立 PR 复验两种写入及拒绝时的关联与版本。交接另验。 |
 | D3 读取字段 | 保留冻结 Task 及 WORKSPACE、TASK 两类快照。Android 仅在当前获准的上下文中展示共享标记。 | 未接入的日程、资料、私人执行数据与后续字段设计另行评审。 |
-| D4 新增协作 | 完整预览与 revision 校验、首次 201 和重放 200 区分令牌、接受请求只在正文传 token、按 membershipId 区分重新加入、归档可收回权限、提示后重读。 | 默认 7 日，`1..30` 天仅为候选。完整预览、日志脱敏与通知传输待实际验证。 |
+| D4 新增协作 | 完整预览与 revision 校验、首次 201 和重放 200 区分令牌、接受请求只在正文传 token、按 membershipId 区分重新加入、归档可收回权限、提示后重读。 | 默认 7 日，`1..30` 天仅为候选。服务端与桌面回环已验证当前公开清单。生产日志链路和通知传输待实际验证。 |
 
 [#11 的 ADR 原文](https://github.com/CAPTCHA-Ma/KaiXu/issues/11#issuecomment-7646944631)与 [type:change #45](https://github.com/CAPTCHA-Ma/KaiXu/issues/45)记录了确认结论。[PR #44](https://github.com/CAPTCHA-Ma/KaiXu/pull/44) 仅交付契约、合成样例与验证材料，#11 和 #45 继续开启。
