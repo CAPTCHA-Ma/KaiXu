@@ -1,0 +1,69 @@
+"""项目成员 ORM 模型（对应 06-lean-schema.md §3.4 workspace_member）。
+
+用于支持共享项目成员投影（含私人课程占位）以及 /sync/scopes、/sync/pull 的显式撤权判定。
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from uuid import UUID
+
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Uuid, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from kaixu_api.core.database import Base
+from kaixu_api.core.ids import generate_uuid7
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class WorkspaceMember(Base):
+    __tablename__ = "workspace_member"
+    __table_args__ = (
+        CheckConstraint("role IN ('OWNER', 'MEMBER')", name="role_valid"),
+        CheckConstraint("status IN ('ACTIVE', 'LEFT', 'REMOVED')", name="status_valid"),
+        CheckConstraint(
+            "(status = 'ACTIVE' AND left_at IS NULL) "
+            "OR (status != 'ACTIVE' AND left_at IS NOT NULL)",
+            name="left_at_sync",
+        ),
+        Index("ix_workspace_member_user_status", "user_id", "status"),
+        Index("ix_workspace_member_workspace_status", "workspace_id", "status"),
+        Index(
+            "uq_workspace_member_active",
+            "workspace_id",
+            "user_id",
+            unique=True,
+            sqlite_where=text("status = 'ACTIVE'"),
+            postgresql_where=text("status = 'ACTIVE'"),
+        ),
+        Index(
+            "uq_workspace_member_active_owner",
+            "workspace_id",
+            unique=True,
+            sqlite_where=text("role = 'OWNER' AND status = 'ACTIVE'"),
+            postgresql_where=text("role = 'OWNER' AND status = 'ACTIVE'"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=generate_uuid7)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspace.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("app_user.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    role: Mapped[str] = mapped_column(String(16), nullable=False, default="MEMBER")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE")
+    joined_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+    )
+    left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

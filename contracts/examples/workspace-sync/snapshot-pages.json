@@ -1,0 +1,386 @@
+{
+  "source": "local ASGI / SQLite",
+  "setup": "同一 A、scopeKey、字符串 revision 和 limit=1 连读两页，再改变范围并重用原游标。",
+  "exchanges": [
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "77da14d8-26f5-4acf-b174-cf069e17d9b0",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "169cfbb9-ccab-4819-95ee-0ee76021c11a",
+          "name": "分页面",
+          "kind": "PROJECT"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_5729ead607bf48a4"
+        },
+        "json": {
+          "id": "169cfbb9-ccab-4819-95ee-0ee76021c11a",
+          "ownerUserId": "01a26820-7e58-7abd-b8b1-495641163c7f",
+          "kind": "PROJECT",
+          "name": "分页面",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:29.842773+08:00",
+          "updatedAt": "2026-12-12T10:41:29.842773+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "createTask",
+      "template": "/api/v1/tasks",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/tasks",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "72482613-35ca-488c-9994-b0d0c088d2af",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "9f60fe7a-5a0f-4506-a4eb-aa7bfee3d394",
+          "title": "分页任务",
+          "workspaceId": "169cfbb9-ccab-4819-95ee-0ee76021c11a"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_bd7b8a036baf4511"
+        },
+        "json": {
+          "id": "9f60fe7a-5a0f-4506-a4eb-aa7bfee3d394",
+          "title": "分页任务",
+          "description": null,
+          "workspaceId": "169cfbb9-ccab-4819-95ee-0ee76021c11a",
+          "status": "TODO",
+          "priority": "MEDIUM",
+          "deadlineDate": null,
+          "deadlineAt": null,
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:29.993410+08:00",
+          "updatedAt": "2026-12-12T10:41:29.993410+08:00"
+        }
+      }
+    },
+    {
+      "operationId": "getTask",
+      "template": "/api/v1/tasks/{taskId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/tasks/9f60fe7a-5a0f-4506-a4eb-aa7bfee3d394",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_723031f2b13548d5"
+        },
+        "json": {
+          "id": "9f60fe7a-5a0f-4506-a4eb-aa7bfee3d394",
+          "title": "分页任务",
+          "description": null,
+          "workspaceId": "169cfbb9-ccab-4819-95ee-0ee76021c11a",
+          "status": "TODO",
+          "priority": "MEDIUM",
+          "deadlineDate": null,
+          "deadlineAt": null,
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:29.993410+08:00",
+          "updatedAt": "2026-12-12T10:41:29.993410+08:00"
+        }
+      }
+    },
+    {
+      "operationId": "listTasks",
+      "template": "/api/v1/tasks",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/tasks",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "workspaceId": "169cfbb9-ccab-4819-95ee-0ee76021c11a"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_1e22d82e137242b0"
+        },
+        "json": {
+          "items": [
+            {
+              "id": "9f60fe7a-5a0f-4506-a4eb-aa7bfee3d394",
+              "title": "分页任务",
+              "description": null,
+              "workspaceId": "169cfbb9-ccab-4819-95ee-0ee76021c11a",
+              "status": "TODO",
+              "priority": "MEDIUM",
+              "deadlineDate": null,
+              "deadlineAt": null,
+              "version": 1,
+              "createdAt": "2026-12-12T10:41:29.993410+08:00",
+              "updatedAt": "2026-12-12T10:41:29.993410+08:00"
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_45bf122f26cd44dd"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:169cfbb9-ccab-4819-95ee-0ee76021c11a",
+              "revision": "2"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:169cfbb9-ccab-4819-95ee-0ee76021c11a",
+          "revision": "2",
+          "limit": "1"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_8d973dfa1b854b63"
+        },
+        "json": {
+          "scopeKey": "workspace:169cfbb9-ccab-4819-95ee-0ee76021c11a",
+          "revision": "2",
+          "complete": false,
+          "nextCursor": "eyJhIjpudWxsLCJsIjoxLCJwIjoiVEFTSyIsInIiOiIyIiwicyI6IndvcmtzcGFjZToxNjljZmJiOS1jY2FiLTQ4MTktOTVlZS0wZWU3NjAyMWMxMWEiLCJ1IjoiMDFhMjY4MjAtN2U1OC03YWJkLWI4YjEtNDk1NjQxMTYzYzdmIn0",
+          "items": [
+            {
+              "entityType": "WORKSPACE",
+              "record": {
+                "id": "169cfbb9-ccab-4819-95ee-0ee76021c11a",
+                "ownerUserId": "01a26820-7e58-7abd-b8b1-495641163c7f",
+                "kind": "PROJECT",
+                "name": "分页面",
+                "description": null,
+                "status": "ACTIVE",
+                "visibility": "PERSONAL",
+                "courseRelation": {
+                  "state": "NONE"
+                },
+                "allowedActions": [
+                  "ARCHIVE",
+                  "CREATE_TASK",
+                  "UPDATE"
+                ],
+                "version": 1,
+                "createdAt": "2026-12-12T10:41:29.842773+08:00",
+                "updatedAt": "2026-12-12T10:41:29.842773+08:00",
+                "archivedAt": null
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:169cfbb9-ccab-4819-95ee-0ee76021c11a",
+          "revision": "2",
+          "limit": "1",
+          "cursor": "eyJhIjpudWxsLCJsIjoxLCJwIjoiVEFTSyIsInIiOiIyIiwicyI6IndvcmtzcGFjZToxNjljZmJiOS1jY2FiLTQ4MTktOTVlZS0wZWU3NjAyMWMxMWEiLCJ1IjoiMDFhMjY4MjAtN2U1OC03YWJkLWI4YjEtNDk1NjQxMTYzYzdmIn0"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_0a4972a03aa348e3"
+        },
+        "json": {
+          "scopeKey": "workspace:169cfbb9-ccab-4819-95ee-0ee76021c11a",
+          "revision": "2",
+          "complete": true,
+          "nextCursor": null,
+          "items": [
+            {
+              "entityType": "TASK",
+              "record": {
+                "id": "9f60fe7a-5a0f-4506-a4eb-aa7bfee3d394",
+                "title": "分页任务",
+                "description": null,
+                "workspaceId": "169cfbb9-ccab-4819-95ee-0ee76021c11a",
+                "status": "TODO",
+                "priority": "MEDIUM",
+                "deadlineDate": null,
+                "deadlineAt": null,
+                "version": 1,
+                "createdAt": "2026-12-12T10:41:29.993410+08:00",
+                "updatedAt": "2026-12-12T10:41:29.993410+08:00"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "updateWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/169cfbb9-ccab-4819-95ee-0ee76021c11a",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "5aed1d58-2729-48c4-ae32-4800790f2f34",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "name": "新版本",
+          "baseVersion": 1
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_0a07c72ed7bd4f0a"
+        },
+        "json": {
+          "id": "169cfbb9-ccab-4819-95ee-0ee76021c11a",
+          "ownerUserId": "01a26820-7e58-7abd-b8b1-495641163c7f",
+          "kind": "PROJECT",
+          "name": "新版本",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 2,
+          "createdAt": "2026-12-12T10:41:29.842773+08:00",
+          "updatedAt": "2026-12-12T10:41:30.350600+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:169cfbb9-ccab-4819-95ee-0ee76021c11a",
+          "revision": "2",
+          "limit": "1",
+          "cursor": "eyJhIjpudWxsLCJsIjoxLCJwIjoiVEFTSyIsInIiOiIyIiwicyI6IndvcmtzcGFjZToxNjljZmJiOS1jY2FiLTQ4MTktOTVlZS0wZWU3NjAyMWMxMWEiLCJ1IjoiMDFhMjY4MjAtN2U1OC03YWJkLWI4YjEtNDk1NjQxMTYzYzdmIn0"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_3826d35f438c4e61"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/snapshot-changed",
+          "title": "Snapshot changed",
+          "status": 409,
+          "code": "SNAPSHOT_CHANGED",
+          "detail": "范围内容已变化，请重新取得版本。",
+          "instance": "/api/v1/sync/pull",
+          "requestId": "req_3826d35f438c4e61",
+          "scopeKey": "workspace:169cfbb9-ccab-4819-95ee-0ee76021c11a"
+        }
+      }
+    }
+  ]
+}

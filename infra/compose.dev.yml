@@ -1,0 +1,45 @@
+# KaiXu 本地开发基础设施编排（阶段 1：PostgreSQL 16 + Redis 7）
+# 使用方式：
+#   1. cp infra/env.example infra/.env  并填写本地开发配置
+#   2. docker compose -f infra/compose.dev.yml --env-file infra/.env up -d
+#   3. 在 services/api 目录运行 uv run alembic upgrade head 与 uv run uvicorn kaixu_api.main:app --reload
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: kaixu-postgres-dev
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      PGTZ: Asia/Shanghai
+      POSTGRES_DB: ${POSTGRES_DB:-kaixu_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-kaixu}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 infra/.env 中设置 POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - kaixu_pgdata_dev:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-kaixu} -d ${POSTGRES_DB:-kaixu_dev}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: kaixu-redis-dev
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - kaixu_redis_dev:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  kaixu_pgdata_dev:
+  kaixu_redis_dev:
