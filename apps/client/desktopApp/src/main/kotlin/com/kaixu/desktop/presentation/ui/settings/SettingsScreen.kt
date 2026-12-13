@@ -58,7 +58,10 @@ import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, backLabel: String = "返回首页") {
+fun SettingsScreen(
+    onBack: () -> Unit, backLabel: String = "返回首页",
+    accountHost: com.kaixu.desktop.app.DesktopAppContainer? = null, accountSpace: Boolean = false,
+) {
     val activePalette = currentKaiXuPalette
     val selectedId = KaiXuThemeStore.selectedId
 
@@ -93,6 +96,8 @@ fun SettingsScreen(onBack: () -> Unit, backLabel: String = "返回首页") {
 
             SettingsBackPill(label = backLabel, palette = activePalette, onClick = onBack)
         }
+
+        if (accountHost != null) AccountPanel(accountHost, accountSpace)
 
         // 实时视觉预览横幅
         LivePalettePreviewBanner(palette = activePalette)
@@ -166,7 +171,7 @@ fun SettingsScreen(onBack: () -> Unit, backLabel: String = "返回首页") {
                     style = TextStyle(fontSize = 13.sp, color = activePalette.muted),
                 )
                 Text(
-                    text = "账号与云端同步尚未接入。",
+                    text = "独立本地数据不会随登录自动导入。账号空间支持工作区同步。",
                     style = TextStyle(fontSize = 13.sp, color = activePalette.muted),
                 )
             }

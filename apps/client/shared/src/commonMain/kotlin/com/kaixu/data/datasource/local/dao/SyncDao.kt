@@ -1,0 +1,53 @@
+package com.kaixu.data.datasource.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.Update
+import androidx.room.Upsert
+import com.kaixu.data.datasource.local.entity.*
+
+@Dao
+interface SyncDao {
+    @Insert suspend fun enqueue(row: SyncOutboxEntity)
+    @Update suspend fun update(row: SyncOutboxEntity): Int
+    @Upsert suspend fun merge(row: WorkspaceEntity)
+    @Upsert suspend fun merge(row: TaskEntity)
+    @Upsert suspend fun advance(state: SyncScopeStateEntity)
+
+    @Query("SELECT * FROM sync_scope_state")
+    suspend fun states(): List<SyncScopeStateEntity>
+
+    @Query("SELECT * FROM sync_outbox WHERE status NOT IN ('APPLIED','SUPERSEDED') ORDER BY rowid")
+    suspend fun outstanding(): List<SyncOutboxEntity>
+
+    @Query("SELECT * FROM sync_outbox WHERE operation_id = :id")
+    suspend fun operation(id: String): SyncOutboxEntity?
+
+    @Query("SELECT * FROM tasks WHERE id = :id")
+    suspend fun task(id: String): TaskEntity?
+
+    @Query("SELECT * FROM tasks WHERE workspace_id IS :workspaceId")
+    suspend fun scopedTasks(workspaceId: String?): List<TaskEntity>
+
+    @Query("DELETE FROM sync_outbox WHERE scope_key = :scope")
+    suspend fun forgetCommands(scope: String)
+
+    @Query("DELETE FROM sync_scope_state WHERE scope_key = :scope")
+    suspend fun forgetRevision(scope: String)
+
+    @Query("UPDATE workspaces SET linked_course_id = NULL, course_relation_state = 'PRIVATE' WHERE linked_course_id = :id")
+    suspend fun hideCourse(id: String)
+
+    @Query("DELETE FROM resources WHERE workspace_id = :id")
+    suspend fun removeResources(id: String)
+
+    @Query("DELETE FROM fixed_events WHERE workspace_id = :id")
+    suspend fun removeEvents(id: String)
+
+    @Query("DELETE FROM tasks WHERE id = :id")
+    suspend fun removeTask(id: String)
+
+    @Query("DELETE FROM workspaces WHERE id = :id")
+    suspend fun removeWorkspace(id: String)
+}

@@ -1,5 +1,6 @@
 package com.kaixu.data.datasource.local.database
 
+import com.kaixu.data.datasource.local.dao.SyncDao
 import androidx.room.AutoMigration
 import androidx.room.ConstructedBy
 import androidx.room.Database
@@ -34,6 +35,7 @@ import com.kaixu.data.datasource.local.database.migrations.Migration4To5Spec
 )
 @ConstructedBy(KaiXuDatabaseConstructor::class)
 abstract class KaiXuDatabase : RoomDatabase() {
+    abstract fun syncDao(): SyncDao
     abstract fun taskDao(): TaskDao
     abstract fun fixedEventDao(): FixedEventDao
     abstract fun workSessionDao(): WorkSessionDao

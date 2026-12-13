@@ -24,6 +24,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(libs.room.runtime)
+            api(libs.serialization.json)
             implementation(libs.sqlite.bundled)
             implementation(libs.lifecycle.viewmodel.core)
             implementation(libs.coroutines.core)

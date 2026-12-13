@@ -114,6 +114,7 @@ class QueryTasksUseCase(
     }
 
     private fun priorityWeight(priority: TaskPriority): Int = when (priority) {
+        TaskPriority.URGENT -> 3
         TaskPriority.HIGH -> 2
         TaskPriority.NORMAL -> 1
         TaskPriority.LOW -> 0
