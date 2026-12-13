@@ -305,6 +305,7 @@ paths:
     post:
       tags: [Collaboration]
       summary: 创建邀请（仅 OWNER）
+      description: 见 ADR-011。仅首次签发返回令牌，原始令牌不得写入日志、追踪或错误。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -313,42 +314,65 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               properties:
                 expiresInDays:
                   type: integer
                   minimum: 1
-                  maximum: 7
                   default: 7
+                  description: 1..30 天仅为候选范围，未确定上限。
       responses:
+        '200':
+          description: 原键同参重放，省略 token 键
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [invitationId, expiresAt]
+                properties:
+                  invitationId: {type: string, format: uuid}
+                  expiresAt: {type: string, format: date-time}
         '201':
           description: Created
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
+                required: [invitationId, token, expiresAt]
                 properties:
                   invitationId:
                     type: string
                     format: uuid
                   token:
                     type: string
+                    minLength: 1
                     description: 仅创建响应返回一次；服务端只存哈希
                   expiresAt:
                     type: string
                     format: date-time
 
-  /invitations/{token}:accept:
+  /invitations:accept:
     post:
       tags: [Collaboration]
       summary: 受邀人接受邀请
+      description: 见 ADR-011 与 contracts/openapi-stage-b.yaml。接受请求中的 token 不得进入 URL、日志、追踪、接受响应或 Problem。
       parameters:
-        - name: token
-          in: path
-          required: true
-          schema:
-            type: string
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: {type: string, minLength: 1, writeOnly: true}
       responses:
+        '400':
+          description: VALIDATION_FAILED
         '200':
           description: OK
           content:

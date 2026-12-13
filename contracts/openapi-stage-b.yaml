@@ -1,0 +1,335 @@
+openapi: 3.1.0
+info:
+  title: KaiXu 阶段 B 协作与 Android 在线读取契约
+  version: 0.2.0-draft.3
+  description: |
+    Refs #11、#45。ADR-011 已批准，UC14 新增操作尚未实现。UC12 为冻结 v0.1 的四个 GET 视图，
+    保留原 operationId、参数和响应。构建完整契约时只追加 UC14 路径及所需组件。
+    共享项目的 PATCH 和同步 WORKSPACE_UPDATE 按 #45 仅 OWNER 可显式 CLEAR / SET。
+    该变更另行实施，冻结实现与新规则的差异见同目录 workspace-stage-b.md。
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: UC14
+    description: 桌面登录且在线。由当前会话确定操作者，成员资格变更与范围版本、审计原子提交。
+  - name: UC12
+    description: Android 登录且在线。仅四个 GET，不能据此删除范围草稿。每次重读授权投影，禁止持久化业务缓存。
+paths:
+  /workspaces/{workspaceId}:confirm-sharing:
+    post:
+      tags: [UC14]
+      operationId: confirmWorkspaceSharing
+      summary: OWNER 确认已同步的 ACTIVE 个人项目共享范围
+      description: 核对完整公开清单的 revision，不一致则 409 SNAPSHOT_CHANGED 并重新预览。仅项目 baseVersion 落后则 409 VERSION_CONFLICT。成功转为 SHARED，尚未授权他人。
+      parameters:
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/WorkspaceId'}
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [baseVersion, revision]
+              properties:
+                baseVersion: {$ref: './openapi-first-integration.yaml#/components/schemas/Version'}
+                revision: {$ref: './openapi-first-integration.yaml#/components/schemas/Revision'}
+      responses:
+        '200': {$ref: './openapi-first-integration.yaml#/components/responses/Workspace'}
+        '400': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '401': {$ref: './openapi-first-integration.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '404': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '409': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '429': {$ref: './openapi-first-integration.yaml#/components/responses/RateLimited'}
+        '503': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+  /workspaces/{workspaceId}/invitations:
+    parameters:
+      - {$ref: './openapi-first-integration.yaml#/components/parameters/WorkspaceId'}
+    post:
+      tags: [UC14]
+      operationId: createProjectInvitation
+      summary: OWNER 为 ACTIVE 共享项目签发一次性 MEMBER 邀请
+      description: 首次 201 必含 token，禁止记录原始令牌。原键同参重放 200，不含 token 键。归档后禁止签发，返回 409 WORKSPACE_ARCHIVED。
+      parameters:
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                expiresInDays:
+                  type: integer
+                  minimum: 1
+                  default: 7
+                  description: 省略时为七天。1..30 天仅为候选范围，未确定上限。
+                  x-proposed-range: [1, 30]
+      responses:
+        '200':
+          description: 原键同参重放。仅返回同一 invitationId、expiresAt，不含 token 键
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvitationMetadata'}
+        '201':
+          description: 首次签发。令牌仅展示一次，服务端只留摘要
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssuedInvitation'}
+        '400': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '401': {$ref: './openapi-first-integration.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '404': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '409': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '429': {$ref: './openapi-first-integration.yaml#/components/responses/RateLimited'}
+        '503': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+    get:
+      tags: [UC14]
+      operationId: listProjectInvitations
+      summary: OWNER 分页读取仍可撤销的邀请，不含 token 或其摘要
+      description: 活跃 MEMBER 为 403 FORBIDDEN。失权或从未授权均为 404 NOT_FOUND。均无 scopeKey。
+      parameters:
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/Cursor'}
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: 仅该项目未使用、未到期、未撤销的邀请
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, nextCursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/InvitationMetadata'}}
+                  nextCursor: {$ref: './openapi-first-integration.yaml#/components/schemas/NextCursor'}
+        '400': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '401': {$ref: './openapi-first-integration.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '404': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '429': {$ref: './openapi-first-integration.yaml#/components/responses/RateLimited'}
+        '503': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+  /workspaces/{workspaceId}/invitations/{invitationId}:
+    delete:
+      tags: [UC14]
+      operationId: cancelProjectInvitation
+      summary: OWNER 撤销未使用邀请，不改变已加入者的资格
+      description: 归档后仍允许撤销。若接受已先提交则 409 INVITATION_USED，需另行移除成员。
+      parameters:
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/WorkspaceId'}
+        - name: invitationId
+          in: path
+          required: true
+          schema: {$ref: './openapi-first-integration.yaml#/components/schemas/Uuid'}
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/IdempotencyKey'}
+      responses:
+        '204': {description: 已撤销，无响应体}
+        '400': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '401': {$ref: './openapi-first-integration.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '404': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '409': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '429': {$ref: './openapi-first-integration.yaml#/components/responses/RateLimited'}
+        '503': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+  /invitations:accept:
+    post:
+      tags: [UC14]
+      operationId: acceptProjectInvitation
+      summary: 登录用户确认以 MEMBER 加入 ACTIVE 共享项目
+      description: |
+        接受请求仅在 JSON 正文中传入非空字符串 token。缺失、空串、类型错误或多余字段均为 400 VALIDATION_FAILED。
+        只有接受者本人且原成员资格仍有效才可重放成功。
+        过期、已用、已撤销分别为 409 INVITATION_EXPIRED、INVITATION_USED、INVITATION_REVOKED。
+        有效邀请遇到归档项目返回 409 WORKSPACE_ARCHIVED，不消耗邀请。
+        原始 token 不得进入 URL、日志、追踪、分析、重放记录、接受响应或 Problem 的任何字段。
+        Problem.instance 固定为 /api/v1/invitations:accept。
+      parameters:
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AcceptInvitationBody'}
+      responses:
+        '200': {$ref: './openapi-first-integration.yaml#/components/responses/Workspace'}
+        '400': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '401': {$ref: './openapi-first-integration.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '404': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '409': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '429': {$ref: './openapi-first-integration.yaml#/components/responses/RateLimited'}
+        '503': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+  /workspaces/{workspaceId}/members:
+    get:
+      tags: [UC14]
+      operationId: listWorkspaceMembers
+      summary: OWNER 或 MEMBER 分页查看当前共享项目的活跃成员
+      description: 失权或从未授权均为 404 NOT_FOUND，无 scopeKey。
+      parameters:
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/WorkspaceId'}
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/Cursor'}
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: 每个用户最多一条活跃资格，无邮箱、私有执行记录或历史成员
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, nextCursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/WorkspaceMember'}}
+                  nextCursor: {$ref: './openapi-first-integration.yaml#/components/schemas/NextCursor'}
+        '400': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '401': {$ref: './openapi-first-integration.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '404': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '429': {$ref: './openapi-first-integration.yaml#/components/responses/RateLimited'}
+        '503': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+  /workspaces/{workspaceId}/members/{userId}:
+    delete:
+      tags: [UC14]
+      operationId: removeWorkspaceMember
+      summary: OWNER 移除指定的活跃 MEMBER，保留项目历史
+      description: 归档后仍允许移除。核对目标项目、用户及本次加入的 membershipId。禁止移除 OWNER。已重新加入时拒绝旧操作，409 MEMBERSHIP_CHANGED。
+      parameters:
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/WorkspaceId'}
+        - name: userId
+          in: path
+          required: true
+          schema: {$ref: './openapi-first-integration.yaml#/components/schemas/Uuid'}
+        - $ref: '#/components/parameters/MembershipId'
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/IdempotencyKey'}
+      responses:
+        '204': {description: 原资格变为 REMOVED，成员访问立即失效，无响应体}
+        '400': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '401': {$ref: './openapi-first-integration.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '404': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '409': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '429': {$ref: './openapi-first-integration.yaml#/components/responses/RateLimited'}
+        '503': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+  /workspaces/{workspaceId}:leave:
+    post:
+      tags: [UC14]
+      operationId: leaveWorkspace
+      summary: MEMBER 退出当前项目，不能代他人退出
+      description: 归档后仍允许退出。OWNER 必须先完成交接，否则 403 FORBIDDEN。已重新加入时拒绝旧操作，409 MEMBERSHIP_CHANGED。
+      parameters:
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/WorkspaceId'}
+        - $ref: '#/components/parameters/MembershipId'
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/IdempotencyKey'}
+      responses:
+        '204': {description: 当前资格变为 LEFT，无响应体。停止访问并立即对账}
+        '400': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '401': {$ref: './openapi-first-integration.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '404': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '409': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '429': {$ref: './openapi-first-integration.yaml#/components/responses/RateLimited'}
+        '503': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+  /workspaces:
+    get:
+      tags: [UC12]
+      operationId: listWorkspaces
+      summary: 显示当前授权的工作区摘要，省略 status 只返回 ACTIVE
+      parameters:
+        - {$ref: './openapi-first-integration.yaml#/paths/~1workspaces/get/parameters/0'}
+        - {$ref: './openapi-first-integration.yaml#/paths/~1workspaces/get/parameters/1'}
+        - {$ref: './openapi-first-integration.yaml#/paths/~1workspaces/get/parameters/2'}
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/Cursor'}
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/Limit'}
+      responses:
+        '200': {$ref: './openapi-first-integration.yaml#/paths/~1workspaces/get/responses/200'}
+        '400': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '401': {$ref: './openapi-first-integration.yaml#/components/responses/Unauthorized'}
+        '503': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+  /workspaces/{workspaceId}:
+    parameters:
+      - {$ref: './openapi-first-integration.yaml#/components/parameters/WorkspaceId'}
+    get:
+      tags: [UC12]
+      operationId: getWorkspace
+      summary: 打开详情重新鉴权，PRIVATE 只含 state 和 label，404 时收起旧内容
+      responses:
+        '200': {$ref: './openapi-first-integration.yaml#/components/responses/Workspace'}
+        '401': {$ref: './openapi-first-integration.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '503': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+  /tasks:
+    get:
+      tags: [UC12]
+      operationId: listTasks
+      summary: 读取获准任务摘要，工作区页面须传 workspaceId
+      parameters:
+        - {$ref: './openapi-first-integration.yaml#/paths/~1tasks/get/parameters/0'}
+        - {$ref: './openapi-first-integration.yaml#/paths/~1tasks/get/parameters/1'}
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/Cursor'}
+        - {$ref: './openapi-first-integration.yaml#/components/parameters/Limit'}
+      responses:
+        '200': {$ref: './openapi-first-integration.yaml#/paths/~1tasks/get/responses/200'}
+        '400': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '401': {$ref: './openapi-first-integration.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '503': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+  /tasks/{taskId}:
+    parameters:
+      - {$ref: './openapi-first-integration.yaml#/paths/~1tasks~1%7BtaskId%7D/parameters/0'}
+    get:
+      tags: [UC12]
+      operationId: getTask
+      summary: 以同一任务 ID 读取当前已授权且已确认的任务
+      responses:
+        '200': {$ref: './openapi-first-integration.yaml#/components/responses/Task'}
+        '401': {$ref: './openapi-first-integration.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+        '503': {$ref: './openapi-first-integration.yaml#/components/responses/Problem'}
+components:
+  securitySchemes:
+    bearerAuth: {$ref: './openapi-first-integration.yaml#/components/securitySchemes/bearerAuth'}
+  parameters:
+    MembershipId:
+      name: membershipId
+      in: query
+      description: 从成员列表取得的本次加入标识，用于识别过时请求，不能作为授权证明
+      required: true
+      schema: {$ref: './openapi-first-integration.yaml#/components/schemas/Uuid'}
+  schemas:
+    AcceptInvitationBody:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token: {type: string, minLength: 1, writeOnly: true}
+    WorkspaceMember:
+      type: object
+      additionalProperties: false
+      required: [membershipId, userId, displayName, role, status, joinedAt]
+      properties:
+        membershipId: {$ref: './openapi-first-integration.yaml#/components/schemas/Uuid'}
+        userId: {$ref: './openapi-first-integration.yaml#/components/schemas/Uuid'}
+        displayName: {type: string}
+        role: {enum: [OWNER, MEMBER]}
+        status: {const: ACTIVE}
+        joinedAt: {type: string, format: date-time}
+    InvitationMetadata:
+      type: object
+      additionalProperties: false
+      required: [invitationId, expiresAt]
+      properties:
+        invitationId: {$ref: './openapi-first-integration.yaml#/components/schemas/Uuid'}
+        expiresAt: {type: string, format: date-time}
+    IssuedInvitation:
+      type: object
+      additionalProperties: false
+      required: [invitationId, expiresAt, token]
+      properties:
+        invitationId: {$ref: './openapi-first-integration.yaml#/components/schemas/Uuid'}
+        expiresAt: {type: string, format: date-time}
+        token: {type: string, minLength: 1, description: 首次签发时必返，重放使用不含此字段的独立模型}
