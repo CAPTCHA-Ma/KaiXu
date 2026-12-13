@@ -1,0 +1,373 @@
+{
+  "source": "synthetic draft / no live service",
+  "setup": "B 的桌面与手机为同账号不同会话。初始项目已共享，未关联课程。断网与会话刷新由客户端测试替身控制。",
+  "exchanges": [
+    {
+      "case": "桌面已保存修订稿，仍在本地队列。手机只读到原稿。",
+      "actor": "B-android",
+      "operationId": "listWorkspaces",
+      "template": "/api/v1/workspaces",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_16",
+          "content-type": "application/json"
+        },
+        "json": {
+          "items": [
+            {
+              "id": "11000000-0000-4000-8000-000000000003",
+              "ownerUserId": "11000000-0000-4000-8000-000000000001",
+              "kind": "PROJECT",
+              "name": "期末展示",
+              "description": "已确认原稿",
+              "status": "ACTIVE",
+              "visibility": "SHARED",
+              "courseRelation": {
+                "state": "NONE"
+              },
+              "allowedActions": [
+                "CREATE_TASK",
+                "UPDATE"
+              ],
+              "version": 2,
+              "createdAt": "2026-12-09T09:00:00+08:00",
+              "updatedAt": "2026-12-10T09:00:00+08:00",
+              "archivedAt": null
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "case": "手机按同 ID 打开详情",
+      "actor": "B-android",
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_17",
+          "content-type": "application/json"
+        },
+        "json": {
+          "id": "11000000-0000-4000-8000-000000000003",
+          "ownerUserId": "11000000-0000-4000-8000-000000000001",
+          "kind": "PROJECT",
+          "name": "期末展示",
+          "description": "已确认原稿",
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 2,
+          "createdAt": "2026-12-09T09:00:00+08:00",
+          "updatedAt": "2026-12-10T09:00:00+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "case": "桌面恢复会话，先对账",
+      "actor": "B-desktop",
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "content-type": "application/json"
+        },
+        "json": {
+          "knownScopeKeys": [
+            "workspace:11000000-0000-4000-8000-000000000003"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_18",
+          "content-type": "application/json"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:11000000-0000-4000-8000-000000000003",
+              "revision": "4"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "case": "桌面收到本次操作的服务器确认",
+      "actor": "B-desktop",
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "authorization": "Bearer [REDACTED]",
+          "content-type": "application/json"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "11000000-0000-4000-8000-000000000099",
+              "type": "WORKSPACE_UPDATE",
+              "entityId": "11000000-0000-4000-8000-000000000003",
+              "baseVersion": 2,
+              "payload": {
+                "description": "已确认修订稿",
+                "courseRelation": {
+                  "action": "KEEP"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_19",
+          "content-type": "application/json"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "11000000-0000-4000-8000-000000000099",
+              "status": "APPLIED",
+              "entityId": "11000000-0000-4000-8000-000000000003",
+              "entityVersion": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case": "无网络，立即收起业务并暂停操作，不产生 HTTP 请求或响应",
+      "actor": "B-android",
+      "event": "OFFLINE",
+      "businessVisible": false,
+      "operationsEnabled": false
+    },
+    {
+      "case": "恢复联网后请求授权目录，服务器返回 401，转重新认证",
+      "actor": "B-android",
+      "operationId": "listWorkspaces",
+      "template": "/api/v1/workspaces",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "x-request-id": "req_sample_20",
+          "content-type": "application/problem+json",
+          "www-authenticate": "Bearer"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/unauthenticated",
+          "title": "UNAUTHENTICATED",
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "detail": "会话无效或已过期。",
+          "instance": "/api/v1/workspaces",
+          "requestId": "req_sample_20"
+        }
+      }
+    },
+    {
+      "case": "重新认证成功，重读授权列表",
+      "actor": "B-android",
+      "operationId": "listWorkspaces",
+      "template": "/api/v1/workspaces",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_21",
+          "content-type": "application/json"
+        },
+        "json": {
+          "items": [
+            {
+              "id": "11000000-0000-4000-8000-000000000003",
+              "ownerUserId": "11000000-0000-4000-8000-000000000001",
+              "kind": "PROJECT",
+              "name": "期末展示",
+              "description": "已确认修订稿",
+              "status": "ACTIVE",
+              "visibility": "SHARED",
+              "courseRelation": {
+                "state": "NONE"
+              },
+              "allowedActions": [
+                "CREATE_TASK",
+                "UPDATE"
+              ],
+              "version": 3,
+              "createdAt": "2026-12-09T09:00:00+08:00",
+              "updatedAt": "2026-12-10T10:00:00+08:00",
+              "archivedAt": null
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "case": "按相同 ID 取回第 3 版",
+      "actor": "B-android",
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/11000000-0000-4000-8000-000000000003",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_22",
+          "content-type": "application/json"
+        },
+        "json": {
+          "id": "11000000-0000-4000-8000-000000000003",
+          "ownerUserId": "11000000-0000-4000-8000-000000000001",
+          "kind": "PROJECT",
+          "name": "期末展示",
+          "description": "已确认修订稿",
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 3,
+          "createdAt": "2026-12-09T09:00:00+08:00",
+          "updatedAt": "2026-12-10T10:00:00+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "case": "只加载当前项目的可见任务",
+      "actor": "B-android",
+      "operationId": "listTasks",
+      "template": "/api/v1/tasks",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/tasks",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "workspaceId": "11000000-0000-4000-8000-000000000003"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_23",
+          "content-type": "application/json"
+        },
+        "json": {
+          "items": [
+            {
+              "id": "11000000-0000-4000-8000-000000000005",
+              "workspaceId": "11000000-0000-4000-8000-000000000003",
+              "title": "整理展示稿",
+              "description": null,
+              "status": "TODO",
+              "priority": "HIGH",
+              "deadlineDate": "2026-12-15",
+              "deadlineAt": null,
+              "version": 1,
+              "createdAt": "2026-12-10T09:00:00+08:00",
+              "updatedAt": "2026-12-10T09:00:00+08:00"
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "case": "日期截止，不补零点，不返回任何成员私人执行字段",
+      "actor": "B-android",
+      "operationId": "getTask",
+      "template": "/api/v1/tasks/{taskId}",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/tasks/11000000-0000-4000-8000-000000000005",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-request-id": "req_sample_24",
+          "content-type": "application/json"
+        },
+        "json": {
+          "id": "11000000-0000-4000-8000-000000000005",
+          "workspaceId": "11000000-0000-4000-8000-000000000003",
+          "title": "整理展示稿",
+          "description": null,
+          "status": "TODO",
+          "priority": "HIGH",
+          "deadlineDate": "2026-12-15",
+          "deadlineAt": null,
+          "version": 1,
+          "createdAt": "2026-12-10T09:00:00+08:00",
+          "updatedAt": "2026-12-10T09:00:00+08:00"
+        }
+      }
+    }
+  ]
+}

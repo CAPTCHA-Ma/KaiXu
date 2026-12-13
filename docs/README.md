@@ -11,6 +11,7 @@
 | `06-reviews/` | 正式评审问题、修订、结论与PR链接，`.md` |
 | `07-delivery/` | 安装、运行、发布范围、备份恢复和答辩演示 |
 | `08-ai-and-contributions/` | AI工具用途和人审记录、真实贡献与互评 |
+| `adr/` | 架构决策记录，含 [ADR-011 工作区阶段 B 协作授权、课程关联权限与邀请令牌传递](adr/ADR-011-workspace-stage-b-collaboration.md) |
 
 目录建立不代表完成真人访谈、评审或验收。过程记录必须反映实际活动。
 

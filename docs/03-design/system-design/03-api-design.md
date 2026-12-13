@@ -188,10 +188,10 @@
 | POST | `/workspaces/{workspaceId}:restore` | 恢复 |
 | POST | `/workspaces/{workspaceId}:confirm-sharing` | 首次共享：确认全项目范围 |
 | GET | `/workspaces/{workspaceId}/members` | 成员列表 |
-| POST | `/workspaces/{workspaceId}/invitations` | 创建邀请（仅 OWNER） |
+| POST | `/workspaces/{workspaceId}/invitations` | 仅 OWNER 签发。首次 201 必含 token，原键同参重放 200 省略 token 键 |
 | GET | `/workspaces/{workspaceId}/invitations` | 邀请列表 |
 | DELETE | `/workspaces/{workspaceId}/invitations/{invitationId}` | 撤销未使用邀请 |
-| POST | `/invitations/{token}:accept` | 受邀人确认加入 |
+| POST | `/invitations:accept` | 受邀人确认加入。JSON 仅含必填非空字符串 token（writeOnly），禁止写入日志、追踪及 Problem，见 [ADR-011](../../adr/ADR-011-workspace-stage-b-collaboration.md) |
 | DELETE | `/workspaces/{workspaceId}/members/{userId}` | 移除成员（OWNER） |
 | POST | `/workspaces/{workspaceId}:leave` | 成员退出 |
 | POST | `/workspaces/{workspaceId}/ownership-transfers` | 发起交接 |
