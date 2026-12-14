@@ -5,4 +5,5 @@ object AndroidDestination {
     const val TASK_EDITOR = "task-editor"
     const val SCHEDULE = "schedule"
     const val SETTINGS = "settings"
+    const val ONLINE = "online-workspaces"
 }
