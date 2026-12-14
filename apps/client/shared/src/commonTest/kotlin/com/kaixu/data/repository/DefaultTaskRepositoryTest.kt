@@ -7,6 +7,7 @@ import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.tasks.*
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.repository.LocalDataRevisionTracker
@@ -223,7 +224,9 @@ class DefaultTaskRepositoryTest {
                 map.values.filter { status == null || it.status == status }
             override suspend fun findWorkspaceById(id: String): Workspace? = map[id]
             override suspend fun listProjectsForCourse(courseId: String, status: WorkspaceStatus?): List<Workspace> = emptyList()
-            override suspend fun createWorkspace(kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?): Workspace = error("unused")
+            override suspend fun createWorkspace(
+                kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?, details: WorkspaceDetails,
+            ): Workspace = error("unused")
             override suspend fun updateWorkspace(id: String, name: String, description: String?, linkedCourseId: String?): Boolean = false
             override suspend fun archiveWorkspace(id: String): Boolean = false
             override suspend fun restoreWorkspace(id: String): Boolean = false

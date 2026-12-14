@@ -28,6 +28,7 @@ import com.kaixu.desktop.presentation.viewmodel.home.HomeViewModel
 import com.kaixu.presentation.viewmodel.workspaces.WorkspaceViewModel
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceRoute
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceTools
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceOverviewRoute
 import com.kaixu.desktop.presentation.ui.workspaces.currentWorkspaceWindow
 import com.kaixu.desktop.presentation.ui.records.LocalRecordRoute
@@ -159,6 +160,8 @@ fun DesktopNavigation(
                     } else null
                     WorkspaceRoute(
                         workspaceViewModel, accountHost = accountHost,
+                        tools = WorkspaceTools(workspaces.actorId, graph.taskUseCases, graph.fixedEventUseCases,
+                            openRecord, onSaved = { overviewViewModel?.refresh(it) }),
                         accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,
                         overviewContent = if (overviewViewModel != null) {
                             { space ->

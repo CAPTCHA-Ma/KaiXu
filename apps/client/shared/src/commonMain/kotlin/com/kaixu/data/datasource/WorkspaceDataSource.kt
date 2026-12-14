@@ -2,6 +2,7 @@ package com.kaixu.data.datasource
 
 import com.kaixu.domain.model.workspaces.RelationAction
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import com.kaixu.domain.model.workspaces.WorkspaceKind
@@ -23,13 +24,14 @@ interface WorkspaceDataSource {
         name: String,
         description: String? = null,
         linkedCourseId: String? = null,
+        details: WorkspaceDetails = WorkspaceDetails(),
     ): Workspace
 
     /** null 可解除可见关联，PRIVATE 的空 ID 只保留投影。工作区不存在或已归档时返回 false。 */
     suspend fun updateWorkspace(id: String, name: String, description: String?, linkedCourseId: String?): Boolean
     suspend fun editWorkspace(
         original: Workspace, name: String, description: String?, relation: RelationAction,
-        courseId: String?, correct: Boolean = false,
+        courseId: String?, correct: Boolean = false, details: WorkspaceDetails = original.details,
     ): Boolean = updateWorkspace(original.id, name, description, when (relation) {
         RelationAction.KEEP -> original.linkedCourseId
         RelationAction.SET -> requireNotNull(courseId)

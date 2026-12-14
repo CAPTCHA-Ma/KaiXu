@@ -5,6 +5,7 @@ import com.kaixu.data.repository.DefaultWorkspaceRepository
 import com.kaixu.domain.usecase.workspaces.WorkspaceUseCases
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceKind.COURSE
 import com.kaixu.domain.model.workspaces.WorkspaceKind.PROJECT
@@ -319,7 +320,9 @@ class WorkspaceViewModelTest {
         override suspend fun listProjectsForCourse(courseId: String, status: WorkspaceStatus?): List<Workspace> =
             records.filter { it.linkedCourseId == courseId && (status == null || it.status == status) }
 
-        override suspend fun createWorkspace(kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?): Workspace {
+        override suspend fun createWorkspace(
+            kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?, details: WorkspaceDetails,
+        ): Workspace {
             ++createCalls
             beforeWrite()
             return workspace("new-$createCalls", name, kind, linkedCourseId = linkedCourseId)
