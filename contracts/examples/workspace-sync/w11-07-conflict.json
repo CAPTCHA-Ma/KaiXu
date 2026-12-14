@@ -1,0 +1,300 @@
+{
+  "source": "local ASGI / SQLite",
+  "setup": "A 先提交版本 2，再推送基于版本 1 的命令、其依赖项及无依赖的独立命令。",
+  "exchanges": [
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "013a72cf-8833-4dc0-b85b-2cb855142484",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "a3ec515a-c11e-4ae7-b388-599bf187c6ab",
+          "name": "版本一",
+          "kind": "PROJECT"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_80338902323b457e"
+        },
+        "json": {
+          "id": "a3ec515a-c11e-4ae7-b388-599bf187c6ab",
+          "ownerUserId": "01a26820-5c3f-7fda-b7e2-eef5850545a3",
+          "kind": "PROJECT",
+          "name": "版本一",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:21.088142+08:00",
+          "updatedAt": "2026-12-12T10:41:21.088142+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "updateWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/a3ec515a-c11e-4ae7-b388-599bf187c6ab",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "8cdaa3aa-05bd-4729-853b-73ba9c3e7eb1",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "name": "服务器版本",
+          "baseVersion": 1
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_6fea57e83cbd46dd"
+        },
+        "json": {
+          "id": "a3ec515a-c11e-4ae7-b388-599bf187c6ab",
+          "ownerUserId": "01a26820-5c3f-7fda-b7e2-eef5850545a3",
+          "kind": "PROJECT",
+          "name": "服务器版本",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 2,
+          "createdAt": "2026-12-12T10:41:21.088142+08:00",
+          "updatedAt": "2026-12-12T10:41:21.178437+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "75cf5501-046a-4aa3-81fd-1d7d75e24652",
+              "entityId": "a3ec515a-c11e-4ae7-b388-599bf187c6ab",
+              "type": "WORKSPACE_UPDATE",
+              "payload": {
+                "description": "迟到的修改"
+              },
+              "baseVersion": 1
+            },
+            {
+              "operationId": "ddadb58c-c18e-4865-9a41-23a143913ad5",
+              "entityId": "d07262f1-3165-4fe7-87ad-a983c8eb1a79",
+              "type": "TASK_CREATE",
+              "payload": {
+                "title": "依赖项"
+              },
+              "dependsOn": [
+                "75cf5501-046a-4aa3-81fd-1d7d75e24652"
+              ]
+            },
+            {
+              "operationId": "fe3d0133-481c-44f5-a5ae-d28bb9fa3bf3",
+              "entityId": "f7e2ecd3-17c8-40c6-82f1-6e5436ac8e78",
+              "type": "TASK_CREATE",
+              "payload": {
+                "title": "独立项"
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_7657ad1ed70b4231"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "75cf5501-046a-4aa3-81fd-1d7d75e24652",
+              "code": "VERSION_CONFLICT",
+              "currentVersion": 2,
+              "status": "CONFLICT"
+            },
+            {
+              "operationId": "ddadb58c-c18e-4865-9a41-23a143913ad5",
+              "code": "DEPENDENCY_UNSATISFIED",
+              "status": "SKIPPED"
+            },
+            {
+              "operationId": "fe3d0133-481c-44f5-a5ae-d28bb9fa3bf3",
+              "status": "APPLIED",
+              "entityId": "f7e2ecd3-17c8-40c6-82f1-6e5436ac8e78",
+              "entityVersion": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "getOperationReceipt",
+      "template": "/api/v1/sync/operations/{operationId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/operations/75cf5501-046a-4aa3-81fd-1d7d75e24652",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_7eb56dfd38934c07"
+        },
+        "json": {
+          "operationId": "75cf5501-046a-4aa3-81fd-1d7d75e24652",
+          "code": "VERSION_CONFLICT",
+          "currentVersion": 2,
+          "status": "CONFLICT"
+        }
+      }
+    },
+    {
+      "operationId": "getOperationReceipt",
+      "template": "/api/v1/sync/operations/{operationId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/operations/ddadb58c-c18e-4865-9a41-23a143913ad5",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_4e755778da384bf9"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/operation-not-found",
+          "title": "Operation not found",
+          "status": 404,
+          "code": "OPERATION_NOT_FOUND",
+          "detail": "未找到该操作回执，请按原命令与原操作 ID 重新提交。",
+          "instance": "/api/v1/sync/operations/ddadb58c-c18e-4865-9a41-23a143913ad5",
+          "requestId": "req_4e755778da384bf9"
+        }
+      }
+    },
+    {
+      "operationId": "updateWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/a3ec515a-c11e-4ae7-b388-599bf187c6ab",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "8bd5b676-6bf5-475d-bbe3-a6fabe7cc168",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "baseVersion": 1,
+          "description": "迟到的修改"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_6801825b00b2460e"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/version-conflict",
+          "title": "Version conflict",
+          "status": 409,
+          "code": "VERSION_CONFLICT",
+          "detail": "记录已被其他端修改，请重新读取后再提交。",
+          "instance": "/api/v1/workspaces/a3ec515a-c11e-4ae7-b388-599bf187c6ab",
+          "requestId": "req_6801825b00b2460e",
+          "currentVersion": 2
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/a3ec515a-c11e-4ae7-b388-599bf187c6ab",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_8f93d5ece62b4cab"
+        },
+        "json": {
+          "id": "a3ec515a-c11e-4ae7-b388-599bf187c6ab",
+          "ownerUserId": "01a26820-5c3f-7fda-b7e2-eef5850545a3",
+          "kind": "PROJECT",
+          "name": "服务器版本",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 2,
+          "createdAt": "2026-12-12T10:41:21.088142+08:00",
+          "updatedAt": "2026-12-12T10:41:21.178437+08:00",
+          "archivedAt": null
+        }
+      }
+    }
+  ]
+}

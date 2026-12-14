@@ -1,0 +1,534 @@
+"""固定事件与本人工作时段应用服务。
+
+写命令方法只在当前事务中暂存变更并递增范围 revision，由 CommandExecutor 统一提交与落回执，
+确保 REST 与 /sync/push 复用同一份业务逻辑与幂等保证。
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, time, timedelta
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from kaixu_api.core.errors import AppError
+from kaixu_api.core.pagination import (
+    SHANGHAI_TZ,
+    as_utc,
+    decode_cursor,
+    encode_cursor,
+    invalid_cursor,
+    to_shanghai,
+)
+from kaixu_api.modules.scheduling import policy
+from kaixu_api.modules.scheduling.models import FixedEvent, WorkSession
+from kaixu_api.modules.scheduling.repository import SchedulingRepository
+from kaixu_api.modules.scheduling.schemas import (
+    ConflictCheckRequest,
+    ConflictCheckResponse,
+    ConflictItemResponse,
+    DeadlineWarningResponse,
+    FixedEventCreateFields,
+    FixedEventListResponse,
+    FixedEventPatchFields,
+    FixedEventResponse,
+    WorkSessionCreateFields,
+    WorkSessionListResponse,
+    WorkSessionPatchFields,
+    WorkSessionResponse,
+)
+from kaixu_api.modules.sync.scopes import (
+    ME_SCOPE,
+    ScopeRevisionRepository,
+    task_scope_key,
+    workspace_scope_key,
+)
+from kaixu_api.modules.tasks import policy as task_policy
+from kaixu_api.modules.tasks.repository import TaskRepository
+from kaixu_api.modules.tasks.service import TaskService
+from kaixu_api.modules.workspaces import policy as ws_policy
+from kaixu_api.modules.workspaces.repository import WorkspaceRepository
+from kaixu_api.modules.workspaces.service import WorkspaceService
+
+
+class SchedulingService:
+    def __init__(self, db_session: AsyncSession) -> None:
+        self._db = db_session
+        self._repo = SchedulingRepository(db_session)
+        self._ws_repo = WorkspaceRepository(db_session)
+        self._workspaces = WorkspaceService(db_session)
+        self._task_repo = TaskRepository(db_session)
+        self._tasks = TaskService(db_session)
+        self._scopes = ScopeRevisionRepository(db_session)
+
+    # ------------------------------------------------------------------ FixedEvent 读取
+
+    async def find_readable_event(self, user_id: UUID, event_id: UUID) -> FixedEvent | None:
+        event = await self._repo.get_event(event_id)
+        if event is None or event.deleted_at is not None:
+            return None
+        if event.workspace_id is None:
+            return event if event.owner_user_id == user_id else None
+        ws, role = await self._workspaces.find_readable(user_id, event.workspace_id)
+        if not policy.can_read_event(event, user_id, workspace=ws, member_role=role):
+            return None
+        return event
+
+    async def get_event(self, user_id: UUID, event_id: UUID) -> FixedEventResponse:
+        event = await self.find_readable_event(user_id, event_id)
+        if event is None:
+            raise policy.event_not_found()
+        return FixedEventResponse.from_model(event)
+
+    async def list_events(
+        self,
+        *,
+        user_id: UUID,
+        workspace_id: UUID | None,
+        window_from: datetime | None,
+        window_to: datetime | None,
+        cursor: str | None,
+        limit: int,
+    ) -> FixedEventListResponse:
+        if workspace_id is not None:
+            ws, _ = await self._workspaces.find_readable(user_id, workspace_id)
+            if ws is None:
+                if await self._ws_repo.has_revoked_membership(workspace_id, user_id):
+                    raise ws_policy.membership_revoked(workspace_scope_key(workspace_id))
+                raise ws_policy.not_found()
+        if window_from is not None and window_to is not None:
+            policy.ensure_time_order(window_from, window_to)
+
+        binding = {
+            "u": str(user_id),
+            "f": {
+                "workspaceId": str(workspace_id) if workspace_id else None,
+                "from": as_utc(window_from).isoformat() if window_from else None,
+                "to": as_utc(window_to).isoformat() if window_to else None,
+            },
+        }
+        after: tuple[datetime, UUID] | None = None
+        if cursor:
+            data = decode_cursor(cursor, expected=binding)
+            try:
+                after = (as_utc(datetime.fromisoformat(data["s"])), UUID(data["i"]))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise invalid_cursor() from exc
+
+        rows = await self._repo.list_readable_events(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            window_from=as_utc(window_from) if window_from else None,
+            window_to=as_utc(window_to) if window_to else None,
+            after=after,
+            limit=limit + 1,
+        )
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        next_cursor = None
+        if has_more:
+            last = page[-1]
+            next_cursor = encode_cursor(
+                {**binding, "s": as_utc(last.starts_at).isoformat(), "i": str(last.id)}
+            )
+        return FixedEventListResponse(
+            items=[FixedEventResponse.from_model(row) for row in page],
+            next_cursor=next_cursor,
+        )
+
+    # ------------------------------------------------------------------ FixedEvent 写命令
+
+    async def _load_event_for_write(
+        self,
+        *,
+        user_id: UUID,
+        event_id: UUID,
+        base_version: int | None,
+    ) -> FixedEvent:
+        probe = await self._repo.get_event(event_id)
+        if probe is None:
+            raise policy.event_not_found()
+        if probe.workspace_id is not None:
+            await self._workspaces.ensure_write_access(
+                user_id,
+                probe.workspace_id,
+                ws_policy.ACTION_UPDATE,
+                for_update=True,
+            )
+        elif probe.owner_user_id != user_id:
+            raise policy.event_not_found()
+
+        event = await self._repo.get_event(event_id, for_update=True)
+        if event is None:
+            raise policy.event_not_found()
+        if event.deleted_at is not None:
+            raise policy.entity_deleted("固定事件")
+        if base_version is not None:
+            policy.ensure_event_version(event, base_version)
+        return event
+
+    async def create_event(
+        self,
+        *,
+        user_id: UUID,
+        event_id: UUID,
+        fields: FixedEventCreateFields,
+    ) -> FixedEvent:
+        policy.ensure_time_order(fields.starts_at, fields.ends_at)
+        if await self._repo.get_event(event_id) is not None:
+            raise AppError(
+                status_code=409,
+                code="ENTITY_ID_CONFLICT",
+                title="Entity id conflict",
+                detail="该实体 ID 已被其他操作使用，请生成新的 ID。",
+            )
+        if fields.workspace_id is not None:
+            await self._workspaces.ensure_write_access(
+                user_id,
+                fields.workspace_id,
+                ws_policy.ACTION_UPDATE,
+                for_update=True,
+            )
+
+        now = datetime.now(UTC)
+        event = FixedEvent(
+            id=event_id,
+            workspace_id=fields.workspace_id,
+            owner_user_id=user_id,
+            title=fields.title,
+            description=fields.description,
+            starts_at=as_utc(fields.starts_at),
+            ends_at=as_utc(fields.ends_at),
+            version=1,
+            last_modified_by=user_id,
+            created_at=now,
+            updated_at=now,
+        )
+        await self._repo.add_event(event)
+        await self._scopes.bump(task_scope_key(event.workspace_id), user_id=user_id)
+        return event
+
+    async def update_event(
+        self,
+        *,
+        user_id: UUID,
+        event_id: UUID,
+        base_version: int,
+        fields: FixedEventPatchFields,
+    ) -> FixedEvent:
+        event = await self._load_event_for_write(
+            user_id=user_id, event_id=event_id, base_version=base_version
+        )
+        provided = fields.model_fields_set
+        next_start = (
+            as_utc(fields.starts_at)
+            if "starts_at" in provided and fields.starts_at
+            else as_utc(event.starts_at)
+        )
+        next_end = (
+            as_utc(fields.ends_at)
+            if "ends_at" in provided and fields.ends_at
+            else as_utc(event.ends_at)
+        )
+        policy.ensure_time_order(next_start, next_end)
+
+        if "title" in provided and fields.title is not None:
+            event.title = fields.title
+        if "description" in provided:
+            event.description = fields.description
+        if "starts_at" in provided and fields.starts_at is not None:
+            event.starts_at = next_start
+        if "ends_at" in provided and fields.ends_at is not None:
+            event.ends_at = next_end
+
+        event.version += 1
+        event.last_modified_by = user_id
+        event.updated_at = datetime.now(UTC)
+        await self._db.flush()
+        await self._scopes.bump(task_scope_key(event.workspace_id), user_id=user_id)
+        return event
+
+    async def delete_event(
+        self,
+        *,
+        user_id: UUID,
+        event_id: UUID,
+        base_version: int | None = None,
+    ) -> FixedEvent:
+        event = await self._load_event_for_write(
+            user_id=user_id, event_id=event_id, base_version=base_version
+        )
+        now = datetime.now(UTC)
+        event.deleted_at = now
+        event.version += 1
+        event.last_modified_by = user_id
+        event.updated_at = now
+        await self._db.flush()
+        await self._scopes.bump(task_scope_key(event.workspace_id), user_id=user_id)
+        return event
+
+    # ------------------------------------------------------------------ WorkSession 读取（仅本人）
+
+    async def get_session(self, user_id: UUID, session_id: UUID) -> WorkSessionResponse:
+        session = await self._repo.get_session(session_id)
+        if session is None or session.owner_user_id != user_id:
+            raise policy.session_not_found()
+        return WorkSessionResponse.from_model(session)
+
+    async def list_sessions(
+        self,
+        *,
+        user_id: UUID,
+        task_id: UUID | None,
+        window_from: datetime | None,
+        window_to: datetime | None,
+        include_cancelled: bool,
+        cursor: str | None,
+        limit: int,
+    ) -> WorkSessionListResponse:
+        if window_from is not None and window_to is not None:
+            policy.ensure_time_order(window_from, window_to)
+
+        binding = {
+            "u": str(user_id),
+            "f": {
+                "taskId": str(task_id) if task_id else None,
+                "from": as_utc(window_from).isoformat() if window_from else None,
+                "to": as_utc(window_to).isoformat() if window_to else None,
+                "includeCancelled": include_cancelled,
+            },
+        }
+        after: tuple[datetime, UUID] | None = None
+        if cursor:
+            data = decode_cursor(cursor, expected=binding)
+            try:
+                after = (as_utc(datetime.fromisoformat(data["s"])), UUID(data["i"]))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise invalid_cursor() from exc
+
+        rows = await self._repo.list_own_sessions(
+            user_id=user_id,
+            task_id=task_id,
+            window_from=as_utc(window_from) if window_from else None,
+            window_to=as_utc(window_to) if window_to else None,
+            include_cancelled=include_cancelled,
+            after=after,
+            limit=limit + 1,
+        )
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        next_cursor = None
+        if has_more:
+            last = page[-1]
+            next_cursor = encode_cursor(
+                {**binding, "s": as_utc(last.starts_at).isoformat(), "i": str(last.id)}
+            )
+        return WorkSessionListResponse(
+            items=[WorkSessionResponse.from_model(row) for row in page],
+            next_cursor=next_cursor,
+        )
+
+    # ------------------------------------------------------------ WorkSession 写命令（仅本人）
+
+    async def create_session(
+        self,
+        *,
+        user_id: UUID,
+        session_id: UUID,
+        fields: WorkSessionCreateFields,
+    ) -> WorkSession:
+        policy.ensure_time_order(fields.starts_at, fields.ends_at)
+        if await self._repo.get_session(session_id) is not None:
+            raise AppError(
+                status_code=409,
+                code="ENTITY_ID_CONFLICT",
+                title="Entity id conflict",
+                detail="该实体 ID 已被其他操作使用，请生成新的 ID。",
+            )
+
+        task = await self._task_repo.get(fields.task_id)
+        if task is None or task.deleted_at is not None:
+            raise task_policy.not_found()
+        if task.workspace_id is None:
+            if task.created_by != user_id:
+                raise task_policy.not_found()
+        else:
+            await self._workspaces.ensure_write_access(
+                user_id,
+                task.workspace_id,
+                ws_policy.ACTION_UPDATE,
+                for_update=False,
+            )
+
+        now = datetime.now(UTC)
+        ws_session = WorkSession(
+            id=session_id,
+            task_id=task.id,
+            owner_user_id=user_id,
+            starts_at=as_utc(fields.starts_at),
+            ends_at=as_utc(fields.ends_at),
+            note=fields.note,
+            overlap_confirmed=fields.overlap_confirmed,
+            version=1,
+            created_at=now,
+            updated_at=now,
+        )
+        await self._repo.add_session(ws_session)
+        # 本人工作时段只推进本人 me 范围，严禁进入共享工作区范围
+        await self._scopes.bump(ME_SCOPE, user_id=user_id)
+        return ws_session
+
+    async def update_session(
+        self,
+        *,
+        user_id: UUID,
+        session_id: UUID,
+        base_version: int,
+        fields: WorkSessionPatchFields,
+    ) -> WorkSession:
+        # 归档工作区下的本人已有时段仍允许改期/备注/取消（Table 17A），只校验 owner 与版本
+        ws_session = await self._repo.get_session(session_id, for_update=True)
+        if ws_session is None or ws_session.owner_user_id != user_id:
+            raise policy.session_not_found()
+        if ws_session.cancelled_at is not None:
+            raise task_policy.invalid_state("已取消的工作时段无法再编辑。")
+        policy.ensure_session_version(ws_session, base_version)
+
+        provided = fields.model_fields_set
+        next_start = (
+            as_utc(fields.starts_at)
+            if "starts_at" in provided and fields.starts_at is not None
+            else as_utc(ws_session.starts_at)
+        )
+        next_end = (
+            as_utc(fields.ends_at)
+            if "ends_at" in provided and fields.ends_at is not None
+            else as_utc(ws_session.ends_at)
+        )
+        policy.ensure_time_order(next_start, next_end)
+
+        if "starts_at" in provided and fields.starts_at is not None:
+            ws_session.starts_at = next_start
+        if "ends_at" in provided and fields.ends_at is not None:
+            ws_session.ends_at = next_end
+        if "note" in provided:
+            ws_session.note = fields.note
+        if "overlap_confirmed" in provided and fields.overlap_confirmed is not None:
+            ws_session.overlap_confirmed = fields.overlap_confirmed
+
+        ws_session.version += 1
+        ws_session.updated_at = datetime.now(UTC)
+        await self._db.flush()
+        await self._scopes.bump(ME_SCOPE, user_id=user_id)
+        return ws_session
+
+    async def cancel_session(
+        self,
+        *,
+        user_id: UUID,
+        session_id: UUID,
+        base_version: int | None = None,
+    ) -> WorkSession:
+        ws_session = await self._repo.get_session(session_id, for_update=True)
+        if ws_session is None or ws_session.owner_user_id != user_id:
+            raise policy.session_not_found()
+        if ws_session.cancelled_at is not None:
+            raise task_policy.invalid_state("该工作时段已取消。")
+        if base_version is not None:
+            policy.ensure_session_version(ws_session, base_version)
+
+        now = datetime.now(UTC)
+        ws_session.cancelled_at = now
+        ws_session.version += 1
+        ws_session.updated_at = now
+        await self._db.flush()
+        await self._scopes.bump(ME_SCOPE, user_id=user_id)
+        return ws_session
+
+    # ------------------------------------------------------------------ 冲突检测（只读预览）
+
+    async def check_conflicts(
+        self,
+        *,
+        user_id: UUID,
+        req: ConflictCheckRequest,
+    ) -> ConflictCheckResponse:
+        policy.ensure_time_order(req.starts_at, req.ends_at)
+        start_utc = as_utc(req.starts_at)
+        end_utc = as_utc(req.ends_at)
+
+        conflicts: list[ConflictItemResponse] = []
+
+        # 1. 本人未取消的工作时段重叠（半开区间 [starts_at, ends_at)）
+        own_sessions = await self._repo.list_overlapping_own_sessions(
+            user_id=user_id,
+            starts_at=start_utc,
+            ends_at=end_utc,
+            exclude_session_id=req.exclude_session_id,
+        )
+        for sess, task_title in own_sessions:
+            conflicts.append(
+                ConflictItemResponse(
+                    kind="WORK_SESSION_OVERLAP",
+                    entity_id=sess.id,
+                    title=task_title or (sess.note or "已脱链的工作时段"),
+                    starts_at=to_shanghai(sess.starts_at),  # type: ignore[arg-type]
+                    ends_at=to_shanghai(sess.ends_at),  # type: ignore[arg-type]
+                )
+            )
+
+        # 2. 用户可见的固定事件重叠
+        events = await self._repo.list_overlapping_events(
+            user_id=user_id,
+            starts_at=start_utc,
+            ends_at=end_utc,
+        )
+        for ev in events:
+            conflicts.append(
+                ConflictItemResponse(
+                    kind="FIXED_EVENT_OVERLAP",
+                    entity_id=ev.id,
+                    title=ev.title,
+                    starts_at=to_shanghai(ev.starts_at),  # type: ignore[arg-type]
+                    ends_at=to_shanghai(ev.ends_at),  # type: ignore[arg-type]
+                )
+            )
+
+        # 3. 任务截止超期提示（仅日期截止按 Asia/Shanghai 当日结束判定，BR13）
+        deadline_warning: DeadlineWarningResponse | None = None
+        if req.task_id is not None:
+            task = await self._tasks.find_readable(user_id, req.task_id)
+            if task is None:
+                raise task_policy.not_found()
+            if task.deadline_at is not None and end_utc > as_utc(task.deadline_at):
+                deadline_warning = DeadlineWarningResponse(
+                    task_id=task.id,
+                    task_title=task.title,
+                    deadline_at=to_shanghai(task.deadline_at),
+                    message="安排时段晚于任务精确截止时间，确认后可保留且不改写任务截止。",
+                )
+            elif task.deadline_date is not None:
+                # 仅日期截止：当日结束（次日 00:00 Asia/Shanghai）才算超期
+                day_end_sh = datetime.combine(
+                    task.deadline_date + timedelta(days=1),
+                    time.min,
+                    tzinfo=SHANGHAI_TZ,
+                )
+                if end_utc > day_end_sh.astimezone(UTC):
+                    deadline_warning = DeadlineWarningResponse(
+                        task_id=task.id,
+                        task_title=task.title,
+                        deadline_date=task.deadline_date.isoformat(),
+                        message=(
+                            "安排时段晚于任务截止日期（Asia/Shanghai 当日结束），"
+                            "确认后可保留。"
+                        ),
+                    )
+
+        has_conflicts = len(conflicts) > 0
+        return ConflictCheckResponse(
+            has_conflicts=has_conflicts,
+            conflicts=conflicts,
+            deadline_warning=deadline_warning,
+            requires_confirmation=has_conflicts or deadline_warning is not None,
+        )

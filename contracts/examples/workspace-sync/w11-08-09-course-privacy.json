@@ -1,0 +1,1806 @@
+{
+  "source": "local ASGI / SQLite",
+  "setup": "A 的项目关联 A 的私人课程。夹具授权 B，最后模拟交接给 C，未实现交接端点。",
+  "exchanges": [
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "c0d40807-6052-4373-a927-84b319896797",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "c075cb6c-488f-43ab-ac72-7cb81ca22d11",
+          "name": "A 的课程",
+          "kind": "COURSE"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_957bfd646c8c4aec"
+        },
+        "json": {
+          "id": "c075cb6c-488f-43ab-ac72-7cb81ca22d11",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "COURSE",
+          "name": "A 的课程",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T15:18:26.611958+08:00",
+          "updatedAt": "2026-12-12T15:18:26.611958+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "737bbb48-8c2e-4c4d-8e02-7b20974102ec",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "df34158a-bf57-4db3-8770-8af2806266ed",
+          "name": "B 的课程",
+          "kind": "COURSE"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_4657aaf1226f4150"
+        },
+        "json": {
+          "id": "df34158a-bf57-4db3-8770-8af2806266ed",
+          "ownerUserId": "01a2691e-0b4c-7463-ae4d-ebcf5aef40fa",
+          "kind": "COURSE",
+          "name": "B 的课程",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T15:18:26.790132+08:00",
+          "updatedAt": "2026-12-12T15:18:26.790132+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "d16cb44d-4fcb-4db1-9a09-ea3a9b7d19fd",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "name": "共享项目甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲",
+          "kind": "PROJECT",
+          "description": "初始说明",
+          "linkedCourseId": "c075cb6c-488f-43ab-ac72-7cb81ca22d11"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_aeee23858e954298"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "PROJECT",
+          "name": "共享项目甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲",
+          "description": "初始说明",
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "ACCESSIBLE",
+            "courseId": "c075cb6c-488f-43ab-ac72-7cb81ca22d11",
+            "name": "A 的课程",
+            "status": "ACTIVE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:26.943071+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_672c1f32060f4ebe"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "PROJECT",
+          "name": "共享项目甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲",
+          "description": "初始说明",
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "PRIVATE",
+            "label": "私人课程"
+          },
+          "allowedActions": [
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:27.071187+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "updateWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "b@example.test",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "6d2ebe0e-0375-4d53-a163-049b1e1cc577",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "description": "成员直连说明",
+          "baseVersion": 1
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_4fd8f79621c34555"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "PROJECT",
+          "name": "共享项目甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲",
+          "description": "成员直连说明",
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "PRIVATE",
+            "label": "私人课程"
+          },
+          "allowedActions": [
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 2,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:27.230256+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_5c7fca707fb54093"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "PROJECT",
+          "name": "共享项目甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲",
+          "description": "成员直连说明",
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "ACCESSIBLE",
+            "courseId": "c075cb6c-488f-43ab-ac72-7cb81ca22d11",
+            "name": "A 的课程",
+            "status": "ACTIVE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 2,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:27.230256+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "c184ca5d-0536-4415-9239-bf42f1f5bdb1",
+              "entityId": "76492b29-573a-488d-90d7-e40805cc2d9c",
+              "type": "WORKSPACE_UPDATE",
+              "payload": {
+                "courseRelation": {
+                  "action": "KEEP"
+                },
+                "description": "成员批内说明"
+              },
+              "baseVersion": 2
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_e076eebb4ce64d49"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "c184ca5d-0536-4415-9239-bf42f1f5bdb1",
+              "status": "APPLIED",
+              "entityId": "76492b29-573a-488d-90d7-e40805cc2d9c",
+              "entityVersion": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_2b9f8ade7ee5445c"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "PROJECT",
+          "name": "共享项目甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲",
+          "description": "成员批内说明",
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "ACCESSIBLE",
+            "courseId": "c075cb6c-488f-43ab-ac72-7cb81ca22d11",
+            "name": "A 的课程",
+            "status": "ACTIVE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 3,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:27.563327+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": [
+            "workspace:76492b29-573a-488d-90d7-e40805cc2d9c"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_ea0b48239e8e43c7"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:76492b29-573a-488d-90d7-e40805cc2d9c",
+              "revision": "4"
+            },
+            {
+              "scopeKey": "workspace:df34158a-bf57-4db3-8770-8af2806266ed",
+              "revision": "1"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "updateWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "b@example.test",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "90dbbe83-ce01-4129-a8dd-3f069b26d0c8",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "baseVersion": 3,
+          "courseRelation": {
+            "action": "CLEAR"
+          },
+          "description": "不得部分写入"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_7c8f73fd18a54dac"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/forbidden",
+          "title": "Forbidden",
+          "status": 403,
+          "code": "FORBIDDEN",
+          "detail": "当前角色无法执行该操作。",
+          "instance": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+          "requestId": "req_7c8f73fd18a54dac"
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_879c4a35ebb24eee"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "PROJECT",
+          "name": "共享项目甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲",
+          "description": "成员批内说明",
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "ACCESSIBLE",
+            "courseId": "c075cb6c-488f-43ab-ac72-7cb81ca22d11",
+            "name": "A 的课程",
+            "status": "ACTIVE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 3,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:27.563327+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": [
+            "workspace:76492b29-573a-488d-90d7-e40805cc2d9c"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_5c4cfedd7dff41bb"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:76492b29-573a-488d-90d7-e40805cc2d9c",
+              "revision": "4"
+            },
+            {
+              "scopeKey": "workspace:df34158a-bf57-4db3-8770-8af2806266ed",
+              "revision": "1"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "5f681d71-80f9-4795-b890-9b5b7d9ebb0f",
+              "entityId": "76492b29-573a-488d-90d7-e40805cc2d9c",
+              "type": "WORKSPACE_UPDATE",
+              "payload": {
+                "courseRelation": {
+                  "action": "CLEAR"
+                },
+                "description": "不得部分写入"
+              },
+              "baseVersion": 3
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_f99e5eff36d64bc8"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "5f681d71-80f9-4795-b890-9b5b7d9ebb0f",
+              "code": "FORBIDDEN",
+              "status": "REJECTED"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "getOperationReceipt",
+      "template": "/api/v1/sync/operations/{operationId}",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/operations/5f681d71-80f9-4795-b890-9b5b7d9ebb0f",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_cabda6c7906e422d"
+        },
+        "json": {
+          "operationId": "5f681d71-80f9-4795-b890-9b5b7d9ebb0f",
+          "code": "FORBIDDEN",
+          "status": "REJECTED"
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_8ff4eca9462d4a53"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "PROJECT",
+          "name": "共享项目甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲",
+          "description": "成员批内说明",
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "ACCESSIBLE",
+            "courseId": "c075cb6c-488f-43ab-ac72-7cb81ca22d11",
+            "name": "A 的课程",
+            "status": "ACTIVE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 3,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:27.563327+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": [
+            "workspace:76492b29-573a-488d-90d7-e40805cc2d9c"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_0885848fd5524bd2"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:76492b29-573a-488d-90d7-e40805cc2d9c",
+              "revision": "4"
+            },
+            {
+              "scopeKey": "workspace:df34158a-bf57-4db3-8770-8af2806266ed",
+              "revision": "1"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "updateWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "b@example.test",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "664c4a16-4076-4264-9e0e-171eb4d593d1",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "baseVersion": 3,
+          "courseRelation": {
+            "action": "SET",
+            "courseId": "df34158a-bf57-4db3-8770-8af2806266ed"
+          },
+          "description": "不得部分写入"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_b11093148b2b4b03"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/forbidden",
+          "title": "Forbidden",
+          "status": 403,
+          "code": "FORBIDDEN",
+          "detail": "当前角色无法执行该操作。",
+          "instance": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+          "requestId": "req_b11093148b2b4b03"
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_f518f6de740740e7"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "PROJECT",
+          "name": "共享项目甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲",
+          "description": "成员批内说明",
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "ACCESSIBLE",
+            "courseId": "c075cb6c-488f-43ab-ac72-7cb81ca22d11",
+            "name": "A 的课程",
+            "status": "ACTIVE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 3,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:27.563327+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": [
+            "workspace:76492b29-573a-488d-90d7-e40805cc2d9c"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_bf8630b850d1434e"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:76492b29-573a-488d-90d7-e40805cc2d9c",
+              "revision": "4"
+            },
+            {
+              "scopeKey": "workspace:df34158a-bf57-4db3-8770-8af2806266ed",
+              "revision": "1"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "b446442c-8bf6-449f-bf2c-55110d1310f8",
+              "entityId": "76492b29-573a-488d-90d7-e40805cc2d9c",
+              "type": "WORKSPACE_UPDATE",
+              "payload": {
+                "courseRelation": {
+                  "action": "SET",
+                  "courseId": "df34158a-bf57-4db3-8770-8af2806266ed"
+                },
+                "description": "不得部分写入"
+              },
+              "baseVersion": 3
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_aa6d07523dd14bed"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "b446442c-8bf6-449f-bf2c-55110d1310f8",
+              "code": "FORBIDDEN",
+              "status": "REJECTED"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "getOperationReceipt",
+      "template": "/api/v1/sync/operations/{operationId}",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/operations/b446442c-8bf6-449f-bf2c-55110d1310f8",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_54232857c47f4e7a"
+        },
+        "json": {
+          "operationId": "b446442c-8bf6-449f-bf2c-55110d1310f8",
+          "code": "FORBIDDEN",
+          "status": "REJECTED"
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_2c6d4ecc08584304"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "PROJECT",
+          "name": "共享项目甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲",
+          "description": "成员批内说明",
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "ACCESSIBLE",
+            "courseId": "c075cb6c-488f-43ab-ac72-7cb81ca22d11",
+            "name": "A 的课程",
+            "status": "ACTIVE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 3,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:27.563327+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": [
+            "workspace:76492b29-573a-488d-90d7-e40805cc2d9c"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_bb07bda30ae64584"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:76492b29-573a-488d-90d7-e40805cc2d9c",
+              "revision": "4"
+            },
+            {
+              "scopeKey": "workspace:df34158a-bf57-4db3-8770-8af2806266ed",
+              "revision": "1"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "updateWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "b@example.test",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "6ef17773-99bf-4664-8b59-53b877bf48ff",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "courseRelation": {
+            "action": "SET",
+            "courseId": "c075cb6c-488f-43ab-ac72-7cb81ca22d11"
+          },
+          "baseVersion": 3
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_f6ee13c73f514897"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/forbidden",
+          "title": "Forbidden",
+          "status": 403,
+          "code": "FORBIDDEN",
+          "detail": "当前角色无法执行该操作。",
+          "instance": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+          "requestId": "req_f6ee13c73f514897"
+        }
+      }
+    },
+    {
+      "operationId": "updateWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "8a8d68e5-77df-4452-863a-2a1e5467ae86",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "courseRelation": {
+            "action": "SET",
+            "courseId": "df34158a-bf57-4db3-8770-8af2806266ed"
+          },
+          "baseVersion": 3
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_c5d01ccac6374704"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/not-found",
+          "title": "Not found",
+          "status": 404,
+          "code": "NOT_FOUND",
+          "detail": "目标资源不存在或当前账号无权访问。",
+          "instance": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+          "requestId": "req_c5d01ccac6374704"
+        }
+      }
+    },
+    {
+      "operationId": "archiveWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}:archive",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/c075cb6c-488f-43ab-ac72-7cb81ca22d11:archive",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "ff32f90f-4f8a-467e-935a-8a1630c077b3",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "baseVersion": 1
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_33f5637e1773491f"
+        },
+        "json": {
+          "id": "c075cb6c-488f-43ab-ac72-7cb81ca22d11",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "COURSE",
+          "name": "A 的课程",
+          "description": null,
+          "status": "ARCHIVED",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "RESTORE"
+          ],
+          "version": 2,
+          "createdAt": "2026-12-12T15:18:26.611958+08:00",
+          "updatedAt": "2026-12-12T15:18:29.311946+08:00",
+          "archivedAt": "2026-12-12T15:18:29.311946+08:00"
+        }
+      }
+    },
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "37ce6df2-3b41-40e7-b37f-7b72de5f94ad",
+              "entityId": "76492b29-573a-488d-90d7-e40805cc2d9c",
+              "type": "WORKSPACE_UPDATE",
+              "payload": {
+                "courseRelation": {
+                  "action": "SET",
+                  "courseId": "c075cb6c-488f-43ab-ac72-7cb81ca22d11"
+                }
+              },
+              "baseVersion": 3
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_b6db0ae204654c38"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "37ce6df2-3b41-40e7-b37f-7b72de5f94ad",
+              "code": "VALIDATION_FAILED",
+              "errors": [
+                {
+                  "field": "courseRelation.courseId",
+                  "message": "不能关联已归档的课程。"
+                }
+              ],
+              "status": "REJECTED"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "getOperationReceipt",
+      "template": "/api/v1/sync/operations/{operationId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/operations/37ce6df2-3b41-40e7-b37f-7b72de5f94ad",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_2b1426aa28a040fe"
+        },
+        "json": {
+          "operationId": "37ce6df2-3b41-40e7-b37f-7b72de5f94ad",
+          "code": "VALIDATION_FAILED",
+          "errors": [
+            {
+              "field": "courseRelation.courseId",
+              "message": "不能关联已归档的课程。"
+            }
+          ],
+          "status": "REJECTED"
+        }
+      }
+    },
+    {
+      "operationId": "updateWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "b@example.test",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "a202aacf-983c-4270-bb7e-f9d3c00fcf8c",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "name": "成员改名",
+          "courseRelation": {
+            "action": "KEEP"
+          },
+          "baseVersion": 3
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_ec24a66258904631"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "PROJECT",
+          "name": "成员改名",
+          "description": "成员批内说明",
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "PRIVATE",
+            "label": "私人课程"
+          },
+          "allowedActions": [
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 4,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:29.608432+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_5e0fdfc8a6064218"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "PROJECT",
+          "name": "成员改名",
+          "description": "成员批内说明",
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "ACCESSIBLE",
+            "courseId": "c075cb6c-488f-43ab-ac72-7cb81ca22d11",
+            "name": "A 的课程",
+            "status": "ARCHIVED"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 4,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:29.608432+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "updateWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "0dc0d35c-14d8-4f66-9010-269f83e427fa",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "courseRelation": {
+            "action": "CLEAR"
+          },
+          "description": null,
+          "baseVersion": 4
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_98e5d2f4dc11468c"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "PROJECT",
+          "name": "成员改名",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 5,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:29.803043+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "restoreWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}:restore",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/c075cb6c-488f-43ab-ac72-7cb81ca22d11:restore",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "3257a894-1677-43c9-aa2d-00c57c4d0442",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "baseVersion": 2
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_0c537b9a11924da4"
+        },
+        "json": {
+          "id": "c075cb6c-488f-43ab-ac72-7cb81ca22d11",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "COURSE",
+          "name": "A 的课程",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 3,
+          "createdAt": "2026-12-12T15:18:26.611958+08:00",
+          "updatedAt": "2026-12-12T15:18:29.944500+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "b1c933a8-048f-42b1-b8de-219aa9f13a90",
+              "entityId": "76492b29-573a-488d-90d7-e40805cc2d9c",
+              "type": "WORKSPACE_UPDATE",
+              "payload": {
+                "courseRelation": {
+                  "action": "SET",
+                  "courseId": "c075cb6c-488f-43ab-ac72-7cb81ca22d11"
+                }
+              },
+              "baseVersion": 5
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_2eaad31af6944072"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "b1c933a8-048f-42b1-b8de-219aa9f13a90",
+              "status": "APPLIED",
+              "entityId": "76492b29-573a-488d-90d7-e40805cc2d9c",
+              "entityVersion": 6
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_40f1f9cb6cfd4d1f"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-0ad5-7cf3-ae25-934046a44584",
+          "kind": "PROJECT",
+          "name": "成员改名",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "ACCESSIBLE",
+            "courseId": "c075cb6c-488f-43ab-ac72-7cb81ca22d11",
+            "name": "A 的课程",
+            "status": "ACTIVE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 6,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:30.095424+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "c@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_9469dbf6b8e44f08"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-1a62-7be2-b684-f88376f7df8e",
+          "kind": "PROJECT",
+          "name": "成员改名",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "PRIVATE",
+            "label": "私人课程"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 6,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:30.424006+08:00",
+          "archivedAt": null
+        }
+      },
+      "case": "夹具模拟交接后读取"
+    },
+    {
+      "operationId": "listWorkspaces",
+      "template": "/api/v1/workspaces",
+      "actor": "c@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "kind": "PROJECT"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_0dd6b1d1ad3e462c"
+        },
+        "json": {
+          "items": [
+            {
+              "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+              "ownerUserId": "01a2691e-1a62-7be2-b684-f88376f7df8e",
+              "kind": "PROJECT",
+              "name": "成员改名",
+              "description": null,
+              "status": "ACTIVE",
+              "visibility": "SHARED",
+              "courseRelation": {
+                "state": "PRIVATE",
+                "label": "私人课程"
+              },
+              "allowedActions": [
+                "ARCHIVE",
+                "CREATE_TASK",
+                "UPDATE"
+              ],
+              "version": 6,
+              "createdAt": "2026-12-12T15:18:26.943071+08:00",
+              "updatedAt": "2026-12-12T15:18:30.424006+08:00",
+              "archivedAt": null
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "c@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_e9fa5ecaf1de4a8d"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:76492b29-573a-488d-90d7-e40805cc2d9c",
+              "revision": "10"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "actor": "c@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:76492b29-573a-488d-90d7-e40805cc2d9c",
+          "revision": "10"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_05ccba4a14cf4178"
+        },
+        "json": {
+          "scopeKey": "workspace:76492b29-573a-488d-90d7-e40805cc2d9c",
+          "revision": "10",
+          "complete": true,
+          "nextCursor": null,
+          "items": [
+            {
+              "entityType": "WORKSPACE",
+              "record": {
+                "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+                "ownerUserId": "01a2691e-1a62-7be2-b684-f88376f7df8e",
+                "kind": "PROJECT",
+                "name": "成员改名",
+                "description": null,
+                "status": "ACTIVE",
+                "visibility": "SHARED",
+                "courseRelation": {
+                  "state": "PRIVATE",
+                  "label": "私人课程"
+                },
+                "allowedActions": [
+                  "ARCHIVE",
+                  "CREATE_TASK",
+                  "UPDATE"
+                ],
+                "version": 6,
+                "createdAt": "2026-12-12T15:18:26.943071+08:00",
+                "updatedAt": "2026-12-12T15:18:30.424006+08:00",
+                "archivedAt": null
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "getWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/76492b29-573a-488d-90d7-e40805cc2d9c",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_f799fe96bb7343ed"
+        },
+        "json": {
+          "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+          "ownerUserId": "01a2691e-1a62-7be2-b684-f88376f7df8e",
+          "kind": "PROJECT",
+          "name": "成员改名",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "PRIVATE",
+            "label": "私人课程"
+          },
+          "allowedActions": [
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 6,
+          "createdAt": "2026-12-12T15:18:26.943071+08:00",
+          "updatedAt": "2026-12-12T15:18:30.424006+08:00",
+          "archivedAt": null
+        }
+      },
+      "case": "夹具模拟交接后读取"
+    },
+    {
+      "operationId": "listWorkspaces",
+      "template": "/api/v1/workspaces",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "kind": "PROJECT"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_656cd12a9f574065"
+        },
+        "json": {
+          "items": [
+            {
+              "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+              "ownerUserId": "01a2691e-1a62-7be2-b684-f88376f7df8e",
+              "kind": "PROJECT",
+              "name": "成员改名",
+              "description": null,
+              "status": "ACTIVE",
+              "visibility": "SHARED",
+              "courseRelation": {
+                "state": "PRIVATE",
+                "label": "私人课程"
+              },
+              "allowedActions": [
+                "CREATE_TASK",
+                "UPDATE"
+              ],
+              "version": 6,
+              "createdAt": "2026-12-12T15:18:26.943071+08:00",
+              "updatedAt": "2026-12-12T15:18:30.424006+08:00",
+              "archivedAt": null
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_04e23df6435f4cf3"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:76492b29-573a-488d-90d7-e40805cc2d9c",
+              "revision": "10"
+            },
+            {
+              "scopeKey": "workspace:df34158a-bf57-4db3-8770-8af2806266ed",
+              "revision": "1"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "actor": "b@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:76492b29-573a-488d-90d7-e40805cc2d9c",
+          "revision": "10"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_9db128bd9f9148a3"
+        },
+        "json": {
+          "scopeKey": "workspace:76492b29-573a-488d-90d7-e40805cc2d9c",
+          "revision": "10",
+          "complete": true,
+          "nextCursor": null,
+          "items": [
+            {
+              "entityType": "WORKSPACE",
+              "record": {
+                "id": "76492b29-573a-488d-90d7-e40805cc2d9c",
+                "ownerUserId": "01a2691e-1a62-7be2-b684-f88376f7df8e",
+                "kind": "PROJECT",
+                "name": "成员改名",
+                "description": null,
+                "status": "ACTIVE",
+                "visibility": "SHARED",
+                "courseRelation": {
+                  "state": "PRIVATE",
+                  "label": "私人课程"
+                },
+                "allowedActions": [
+                  "CREATE_TASK",
+                  "UPDATE"
+                ],
+                "version": 6,
+                "createdAt": "2026-12-12T15:18:26.943071+08:00",
+                "updatedAt": "2026-12-12T15:18:30.424006+08:00",
+                "archivedAt": null
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

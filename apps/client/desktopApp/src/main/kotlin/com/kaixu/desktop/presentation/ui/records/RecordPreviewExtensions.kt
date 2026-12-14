@@ -1,11 +1,13 @@
 package com.kaixu.desktop.presentation.ui.records
 
 import androidx.compose.runtime.mutableStateMapOf
+import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.domain.model.resources.Resource
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.resources.isResourceHttpUrl
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.tasks.TaskStatus
+import java.util.WeakHashMap
 
 internal data class PreviewTaskStage(
     val id: String,
@@ -131,13 +133,25 @@ internal data class SessionExtensionState(
  * 临时预览数据。阶段、负责人、剩余估时、地点、步骤、资料关联尚无持久化接口。
  * 仅在本次运行中跨路由保留，正式接入时用领域数据替换示例和内存状态。
  */
-internal object RecordExtensionStore {
-    val Collaborators = listOf(
-        PreviewCollaborator("local-self", "本人"),
-        PreviewCollaborator("member-chen", "陈楠"),
-        PreviewCollaborator("member-zou", "邹世豪"),
-        PreviewCollaborator("member-lin", "林知夏"),
-    )
+internal class RecordExtensionStore private constructor(private val revision: Long) {
+    companion object {
+        val Collaborators = listOf(
+            PreviewCollaborator("local-self", "本人"),
+            PreviewCollaborator("member-chen", "陈楠"),
+            PreviewCollaborator("member-zou", "邹世豪"),
+            PreviewCollaborator("member-lin", "林知夏"),
+        )
+
+        // 各挂载独立。撤权通知不含记录 ID，丢弃该挂载的临时缓存，避免复用已撤权的数据。
+        private val stores = WeakHashMap<LocalDataSources, RecordExtensionStore>()
+
+        @Synchronized
+        fun forSources(sources: LocalDataSources): RecordExtensionStore {
+            val revision = sources.sync?.revocations?.value ?: 0L
+            return stores[sources]?.takeIf { it.revision == revision }
+                ?: RecordExtensionStore(revision).also { stores[sources] = it }
+        }
+    }
 
     private val taskStates = mutableStateMapOf<String, TaskExtensionState>()
     private val eventStates = mutableStateMapOf<String, EventExtensionState>()

@@ -97,6 +97,7 @@ internal fun FixedEventRecordView(
     nowMillis: Long,
     busy: Boolean,
     viewModel: RecordDetailViewModel,
+    extensions: RecordExtensionStore,
     onBack: () -> Unit,
     onOpenRecord: (LocalRecordTarget) -> Unit = {},
     onOpenWorkspace: (String) -> Unit,
@@ -117,7 +118,7 @@ internal fun FixedEventRecordView(
     val repeatDays = detail.series?.repeatWeekdays ?: event.repeatWeekdays
     val repeatUntil = detail.series?.repeatUntil ?: event.repeatUntil
 
-    val extState = RecordExtensionStore.eventStateFor(
+    val extState = extensions.eventStateFor(
         eventId = event.id,
         title = event.title,
         date = occurrenceDate,
@@ -136,7 +137,7 @@ internal fun FixedEventRecordView(
             when (val outcome = viewModel.saveFixedEvent(draft, editScope, confirmed)) {
                 is RecordActionOutcome.Success -> {
                     val extras = form.extras
-                    RecordExtensionStore.saveEventState(
+                    extensions.saveEventState(
                         outcome.savedRecordId ?: event.id,
                         RecordZone.localDateOf(draft.startsAt),
                         extras.copy(
@@ -448,7 +449,7 @@ internal fun FixedEventRecordView(
                 editing = edit,
                 onChange = { steps ->
                     if (edit) form = form.copy(extras = form.extras.copy(steps = steps))
-                    else RecordExtensionStore.saveEventProgress(event.id, occurrenceDate, steps)
+                    else extensions.saveEventProgress(event.id, occurrenceDate, steps)
                 },
             )
             if (edit) {

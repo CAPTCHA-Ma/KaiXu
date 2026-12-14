@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.kaixu.desktop.presentation.ui.workspaces.localMoment
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.tasks.TaskWorkspaceFilter
@@ -940,6 +942,7 @@ private fun InlineEditorContent(
     onOpenFullRecord: () -> Unit,
 ) {
     val headerTitle = when {
+        draft.occurrence != null -> "重复课次"
         draft.isCreating -> "新建事项"
         draft.kind == CalendarEditorKind.TASK -> "编辑任务"
         draft.kind == CalendarEditorKind.FIXED_EVENT -> "编辑固定事件"
@@ -1046,6 +1049,18 @@ private fun InlineEditorContent(
             style = CalendarWorkspaceStyle.HeaderTitleStyle.copy(fontSize = 17.sp),
             color = CalendarWorkspaceStyle.Text,
         )
+
+        if (draft.occurrence != null) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(draft.title, style = MaterialTheme.typography.titleMedium)
+                Text("${localMoment(draft.occurrence.startsAt)} — ${localMoment(draft.occurrence.endsAt)}")
+                if (draft.occurrence.workspaceName != null) Text(draft.occurrence.workspaceName.orEmpty())
+                Text("原定课次：${draft.occurrence.originalDate}")
+                if (draft.description.isNotBlank()) Text(draft.description)
+                Text(draft.readOnlyHint ?: "在完整详情中可修改或取消所选课次。")
+            }
+            return@Column
+        }
 
         if (draft.isCreating) {
             CalendarSlidingSegmentedPill(

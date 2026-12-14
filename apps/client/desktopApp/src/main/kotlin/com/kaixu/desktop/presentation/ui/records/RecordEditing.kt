@@ -5,7 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 每次进入编辑时用最新快照重建草稿，取消时不写回。 */
 internal class RecordEditState<T>(initial: T) {
@@ -81,7 +83,7 @@ internal fun CoroutineScope.launchRecordDelete(
     when (val result = delete()) {
         is RecordActionOutcome.Success -> {
             onDismiss()
-            if (result.navigateBack) onBack()
+            if (result.navigateBack) withContext(Dispatchers.Main.immediate) { onBack() }
         }
         is RecordActionOutcome.Failed -> {
             onDismiss()

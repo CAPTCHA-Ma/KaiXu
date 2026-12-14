@@ -20,6 +20,7 @@ import androidx.navigation.navArgument
 import androidx.savedstate.read
 import com.kaixu.app.di.AppGraph
 import com.kaixu.core.platform.LocalZone
+import com.kaixu.core.session.SpaceMode
 import com.kaixu.desktop.presentation.ui.settings.SettingsScreen
 import com.kaixu.desktop.presentation.ui.home.HomeScreen
 import com.kaixu.desktop.presentation.ui.home.HomeRoute
@@ -36,8 +37,6 @@ import com.kaixu.desktop.presentation.ui.resources.ResourceRecordRoute
 import com.kaixu.desktop.presentation.ui.resources.WorkspaceResourcesSection
 import com.kaixu.desktop.presentation.ui.scheduling.LocalScheduleRoute
 import com.kaixu.data.datasource.local.LocalDataSources
-import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
-import com.kaixu.domain.usecase.workspaces.WorkspaceOverviewUseCase
 import com.kaixu.presentation.viewmodel.workspaces.WorkspaceOverviewViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -53,6 +52,7 @@ fun DesktopNavigation(
     workspaces: WorkspaceDataSource? = null,
     sources: LocalDataSources? = null,
     titleBar: WindowsTitleBarState = remember { WindowsTitleBarState() },
+    accountHost: com.kaixu.desktop.app.DesktopAppContainer? = null,
 ) {
     val navController = rememberNavController()
     val navigator = remember(navController) { DesktopNavigator(navController) }
@@ -131,6 +131,7 @@ fun DesktopNavigation(
             composable(DesktopDestination.SETTINGS) {
                 // 纯说明页没有业务状态，不需要空壳 ViewModel。
                 SettingsScreen(
+                    accountHost = accountHost, accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,
                     onBack = navigator::back,
                     backLabel = history.previous?.destination?.let { "返回${it.title}" } ?: "返回上一页",
                 )
@@ -138,7 +139,7 @@ fun DesktopNavigation(
             if (workspaces != null) {
                 composable(DesktopDestination.WORKSPACES) { entry ->
                     val workspaceViewModel = viewModel<WorkspaceViewModel>(viewModelStoreOwner = entry) {
-                        WorkspaceViewModel(workspaces)
+                        WorkspaceViewModel(checkNotNull(graph.workspaceUseCases))
                     }
                     val workspaceState by workspaceViewModel.uiState.collectAsStateWithLifecycle()
                     LaunchedEffect(pendingWorkspaceId, workspaceState.allWorkspaces) {
@@ -151,17 +152,18 @@ fun DesktopNavigation(
                     val overviewViewModel = if (sources != null) {
                         viewModel<WorkspaceOverviewViewModel>(viewModelStoreOwner = entry) {
                             WorkspaceOverviewViewModel(
-                                WorkspaceOverviewUseCase(sources.tasks, sources.fixedEvents, sources.workSessions),
-                                LOCAL_ACTOR_ID, ::currentWorkspaceWindow,
+                                checkNotNull(graph.workspaceOverview),
+                                sources.actorId, ::currentWorkspaceWindow,
                             )
                         }
                     } else null
                     WorkspaceRoute(
-                        workspaceViewModel,
-                        overviewContent = overviewViewModel?.let { overview ->
-                            { space -> WorkspaceOverviewRoute(space, overview, openRecord) }
-                        },
-                        resourcesContent = sources?.let { localSources ->
+                        workspaceViewModel, accountHost = accountHost,
+                        accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,
+                        overviewContent = if (overviewViewModel != null) {
+                            { space -> WorkspaceOverviewRoute(space, overviewViewModel, workspaces, graph.fixedEventUseCases, openRecord) }
+                        } else null,
+                        resourcesContent = sources?.takeIf { it.context.mode == SpaceMode.LOCAL }?.let { localSources ->
                             { space, summary, openAll ->
                                 WorkspaceResourcesSection(
                                     space, localSources,

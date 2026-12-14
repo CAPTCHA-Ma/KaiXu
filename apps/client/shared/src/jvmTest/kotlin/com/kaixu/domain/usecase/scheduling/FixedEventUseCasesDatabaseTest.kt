@@ -145,7 +145,7 @@ class FixedEventUseCasesDatabaseTest {
     }
 
     @Test
-    fun sqliteAbortDuringThisAndFutureUpdateRollsBackTruncationAndOverrideCleanupAtomically() = runTest {
+    fun sqliteAbortDuringThisAndFutureUpdateRollsBackTruncationAndPreservesEarlierOverride() = runTest {
         val directory = Files.createTempDirectory("kaixu-fixed-rollback").toFile()
         val file = directory.resolve("rollback.db")
         try {
@@ -175,13 +175,13 @@ class FixedEventUseCasesDatabaseTest {
                         ),
                     ),
                 ).event
-                val futureOverride = assertIs<FixedEventSaveResult.Saved>(
+                val earlierOverride = assertIs<FixedEventSaveResult.Saved>(
                     useCases.update(
-                        target = FixedEventTarget.Occurrence(series.id, "2026-11-23"),
+                        target = FixedEventTarget.Occurrence(series.id, "2026-11-09"),
                         draft = FixedEventDraft(
                             title = "原周三补课",
-                            startsAt = at("2026-11-23", 15),
-                            endsAt = at("2026-11-23", 16),
+                            startsAt = at("2026-11-09", 15),
+                            endsAt = at("2026-11-09", 16),
                         ),
                         scope = EditScope.THIS_OCCURRENCE,
                     ),
@@ -209,9 +209,9 @@ class FixedEventUseCasesDatabaseTest {
                 }
                 assertContains(rejected.message.orEmpty(), "simulated insert failure")
 
-                // 原序列 repeatUntil、已存在的 11-23 例外、内存快照与 revision 均保持原状
+                // 原序列 repeatUntil、已存在的 11-09 例外、内存快照与 revision 均保持原状
                 assertEquals("2026-11-30", sources.fixedEvents.findEventById(series.id)?.repeatUntil)
-                assertNotNull(sources.fixedEvents.findEventById(futureOverride.id))
+                assertNotNull(sources.fixedEvents.findEventById(earlierOverride.id))
                 assertEquals("2026-11-30", useCases.observe().value.first { it.id == series.id }.repeatUntil)
                 assertEquals(revisionBeforeAbort, useCases.revision.value)
             } finally {

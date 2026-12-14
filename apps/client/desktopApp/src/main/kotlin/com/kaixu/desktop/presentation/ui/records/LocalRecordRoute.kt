@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,7 +33,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kaixu.data.datasource.local.LocalDataSources
-import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
+import com.kaixu.core.session.SpaceMode
 import com.kaixu.data.repository.DefaultFocusRepository
 import com.kaixu.data.repository.DefaultWorkSessionRepository
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
@@ -52,7 +53,7 @@ internal fun localWorkSessionUseCases(sources: LocalDataSources): WorkSessionUse
         tasks = sources.tasks,
         events = sources.fixedEvents,
         workspaces = sources.workspaces,
-        ownerUserId = LOCAL_ACTOR_ID,
+        ownerUserId = sources.actorId,
         transaction = sources.transaction,
         focus = sources.focus,
     ),
@@ -62,7 +63,7 @@ internal fun localWorkSessionUseCases(sources: LocalDataSources): WorkSessionUse
 internal fun localFocusUseCases(sources: LocalDataSources): FocusUseCases = FocusUseCases(
     DefaultFocusRepository(
         source = sources.focus,
-        ownerUserId = LOCAL_ACTOR_ID,
+        ownerUserId = sources.actorId,
         transaction = sources.transaction,
         workSessions = sources.workSessions,
         tasks = sources.tasks,
@@ -112,7 +113,8 @@ fun LocalRecordRoute(
             workSessionUseCases = activeWorkSessionUseCases,
             focusUseCases = activeFocusUseCases,
             workspaceSource = sources.workspaces,
-            resourceSource = sources.resources,
+            resourceSource = sources.resources.takeIf { sources.context.mode == SpaceMode.LOCAL },
+            revocations = sources.sync?.revocations,
             zone = RecordZone,
         )
     }
@@ -143,56 +145,62 @@ fun LocalRecordRoute(
 
     val palette = currentKaiXuPalette
     Box(Modifier.fillMaxSize()) {
-        when {
-            state.loading && state.content == null -> RecordStateScreen(onBack = onBack, loading = true)
-            state.loadError != null && state.content == null -> RecordStateScreen(
-                onBack = onBack,
-                message = state.loadError,
-                retryLabel = "重试详情",
-                onRetry = vm::refresh,
-            )
-            state.content == null -> RecordStateScreen(
-                onBack = onBack,
-                message = "记录已不可用，请返回上一页刷新。",
-            )
-            else -> when (val content = state.content) {
-                is RecordDetailContent.TaskContent -> TaskRecordView(
-                    content = content,
-                    nowMillis = state.nowMillis,
-                    busy = state.busy,
-                    viewModel = vm,
+        key(sources, state.accessRevision) {
+            val extensions = remember { RecordExtensionStore.forSources(sources) }
+            when {
+                state.loading && state.content == null -> RecordStateScreen(onBack = onBack, loading = true)
+                state.loadError != null && state.content == null -> RecordStateScreen(
                     onBack = onBack,
-                    onOpenRecord = onOpenRecord,
-                    onOpenWorkspace = onOpenWorkspace,
-                    onOpenResource = onOpenResource,
-                    onToast = showToast,
+                    message = state.loadError,
+                    retryLabel = "重试详情",
+                    onRetry = vm::refresh,
                 )
-                is RecordDetailContent.EventContent -> FixedEventRecordView(
-                    content = content,
-                    nowMillis = state.nowMillis,
-                    busy = state.busy,
-                    viewModel = vm,
+                state.content == null -> RecordStateScreen(
                     onBack = onBack,
-                    onOpenRecord = onOpenRecord,
-                    onOpenWorkspace = onOpenWorkspace,
-                    onOpenResource = onOpenResource,
-                    onLocateInSchedule = onLocateInSchedule,
-                    onToast = showToast,
+                    message = "记录已不可用，请返回上一页刷新。",
                 )
-                is RecordDetailContent.SessionContent -> WorkSessionRecordView(
-                    content = content,
-                    nowMillis = state.nowMillis,
-                    liveFocusElapsedMillis = state.liveFocusElapsedMillis(content),
-                    busy = state.busy,
-                    viewModel = vm,
-                    onBack = onBack,
-                    onOpenRecord = onOpenRecord,
-                    onOpenWorkspace = onOpenWorkspace,
-                    onOpenResource = onOpenResource,
-                    onLocateInSchedule = onLocateInSchedule,
-                    onToast = showToast,
-                )
-                null -> Unit
+                else -> when (val content = state.content) {
+                    is RecordDetailContent.TaskContent -> TaskRecordView(
+                        content = content,
+                        nowMillis = state.nowMillis,
+                        busy = state.busy,
+                        viewModel = vm,
+                        extensions = extensions,
+                        onBack = onBack,
+                        onOpenRecord = onOpenRecord,
+                        onOpenWorkspace = onOpenWorkspace,
+                        onOpenResource = onOpenResource,
+                        onToast = showToast,
+                    )
+                    is RecordDetailContent.EventContent -> FixedEventRecordView(
+                        content = content,
+                        nowMillis = state.nowMillis,
+                        busy = state.busy,
+                        viewModel = vm,
+                        extensions = extensions,
+                        onBack = onBack,
+                        onOpenRecord = onOpenRecord,
+                        onOpenWorkspace = onOpenWorkspace,
+                        onOpenResource = onOpenResource,
+                        onLocateInSchedule = onLocateInSchedule,
+                        onToast = showToast,
+                    )
+                    is RecordDetailContent.SessionContent -> WorkSessionRecordView(
+                        content = content,
+                        nowMillis = state.nowMillis,
+                        liveFocusElapsedMillis = state.liveFocusElapsedMillis(content),
+                        busy = state.busy,
+                        viewModel = vm,
+                        extensions = extensions,
+                        onBack = onBack,
+                        onOpenRecord = onOpenRecord,
+                        onOpenWorkspace = onOpenWorkspace,
+                        onOpenResource = onOpenResource,
+                        onLocateInSchedule = onLocateInSchedule,
+                        onToast = showToast,
+                    )
+                    null -> Unit
+                }
             }
         }
 

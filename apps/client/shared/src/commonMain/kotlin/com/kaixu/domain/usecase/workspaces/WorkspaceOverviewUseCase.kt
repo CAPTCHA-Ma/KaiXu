@@ -1,9 +1,10 @@
 package com.kaixu.domain.usecase.workspaces
 
-import com.kaixu.data.datasource.FixedEventDataSource
-import com.kaixu.data.datasource.TaskDataSource
-import com.kaixu.data.datasource.WorkSessionDataSource
+import com.kaixu.core.platform.LocalZone
+import com.kaixu.domain.repository.WorkspaceOverviewRepository
 import com.kaixu.domain.model.scheduling.FixedEvent
+import com.kaixu.domain.model.scheduling.Recurrence
+import com.kaixu.domain.model.scheduling.ScheduleOccurrence
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.tasks.TaskStatus
@@ -31,14 +32,11 @@ data class WorkspaceOverview(
     val upcomingTasks: List<Task>,
     val fixedEvents: List<FixedEvent>,
     val workSessions: List<WorkSession>,
+    val recurringOccurrences: List<ScheduleOccurrence> = emptyList(),
 )
 
 /** 按当前本地空间查询原记录，统计和日程不受任务列表筛选影响。读取失败交由页面呈现及重试。 */
-class WorkspaceOverviewUseCase(
-    private val tasks: TaskDataSource,
-    private val events: FixedEventDataSource,
-    private val sessions: WorkSessionDataSource,
-) {
+class WorkspaceOverviewUseCase(private val repository: WorkspaceOverviewRepository) {
     suspend operator fun invoke(
         workspaceId: String,
         ownerUserId: String,
@@ -48,14 +46,28 @@ class WorkspaceOverviewUseCase(
     ): WorkspaceOverview {
         require(workspaceId.isNotBlank()) { "请选择工作区" }
         require(ownerUserId.isNotBlank()) { "缺少当前空间的本人身份" }
-
-        val workspaceTasks = tasks.listTasksByWorkspace(workspaceId).filter { it.workspaceId == workspaceId }
-        val taskIds = workspaceTasks.mapTo(mutableSetOf()) { it.id }
-        val workspaceEvents = events.listEventsByWorkspace(workspaceId)
-            .filter { it.workspaceId == workspaceId }
-            .sortedWith(compareBy(FixedEvent::startsAt, FixedEvent::id))
-        val personalSessions = sessions.listWorkSessions()
-            .filter { it.ownerUserId == ownerUserId && it.taskId != null && it.taskId in taskIds }
+        val data = repository.load(workspaceId, ownerUserId)
+        val workspaceTasks = data.tasks
+        val workspaceEvents = data.events.filter { it.seriesId == null && it.repeatWeekdays == null }
+        // 课次可跨空间移动，按最终归属过滤前先保留可访问序列的例外。
+        val allEvents = data.visibleEvents
+        val overrides = data.overrides
+        val zone = LocalZone.of("Asia/Shanghai")
+        val recurring = Recurrence.expand(
+            events = allEvents.filter { it.isRecurring },
+            overridesIncludingCancelled = overrides,
+            windowStart = zone.startOfDayMillis(window.todayDate),
+            windowEnd = window.upcomingEndMillisExclusive,
+            zone = zone,
+        ).filter { it.workspaceId == workspaceId }
+        val records = (allEvents + overrides).associateBy { it.id }
+        val occurrenceEvents = recurring.mapNotNull { occurrence ->
+            records[occurrence.eventId]?.copy(
+                title = occurrence.title, startsAt = occurrence.startsAt, endsAt = occurrence.endsAt,
+                description = occurrence.description, workspaceId = occurrence.workspaceId,
+            )
+        }
+        val personalSessions = data.sessions
             .sortedWith(compareBy(WorkSession::startsAt, WorkSession::id))
         val completedCount = workspaceTasks.count { it.status == TaskStatus.COMPLETED }
 
@@ -70,8 +82,9 @@ class WorkspaceOverviewUseCase(
             upcomingTasks = workspaceTasks.filter {
                 it.status != TaskStatus.COMPLETED && matchesDeadline(it, WorkspaceDeadlineFilter.NEXT_SEVEN_DAYS, window)
             },
-            fixedEvents = workspaceEvents,
+            fixedEvents = (workspaceEvents + occurrenceEvents).sortedWith(compareBy(FixedEvent::startsAt, FixedEvent::id)),
             workSessions = personalSessions,
+            recurringOccurrences = recurring,
         )
     }
 

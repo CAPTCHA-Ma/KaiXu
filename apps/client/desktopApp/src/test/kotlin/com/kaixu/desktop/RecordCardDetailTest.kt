@@ -33,10 +33,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.kaixu.app.di.AppGraph
 import com.kaixu.core.platform.LocalZone
+import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.datasource.local.entity.newLocalId
+import com.kaixu.data.datasource.local.sync.SyncRemote
+import com.kaixu.data.datasource.local.sync.SyncResult
 import com.kaixu.desktop.presentation.theme.KaiXuTheme
 import com.kaixu.desktop.presentation.ui.records.LocalRecordRoute
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
@@ -61,6 +64,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.putJsonArray
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -118,6 +125,7 @@ class RecordCardDetailTest {
         onOpenResource: (String) -> Unit = {},
         onLocateInSchedule: (String) -> Unit = {},
         width: Dp = 1080.dp,
+        dataSources: LocalDataSources = sources,
     ) {
         compose.setContent {
             if (visible.value) {
@@ -126,7 +134,7 @@ class RecordCardDetailTest {
                         Box(Modifier.width(width).height(760.dp)) {
                             LocalRecordRoute(
                                 target = target,
-                                sources = sources,
+                                sources = dataSources,
                                 onBack = onBack,
                                 taskUseCases = graph.taskUseCases,
                                 fixedEventUseCases = graph.fixedEventUseCases,
@@ -429,7 +437,7 @@ class RecordCardDetailTest {
         }
         val createdSession = runBlocking { sources.workSessions.listWorkSessionsByTask(task.id).single() }
         awaitTag("task-session-row-${createdSession.id}")
-        assertEquals("${task.id}-stg-1", RecordExtensionStore.sessionStateFor(createdSession.id).selectedStageId)
+        assertEquals("${task.id}-stg-1", RecordExtensionStore.forSources(sources).sessionStateFor(createdSession.id).selectedStageId)
         assertEquals("完成 UI 联调", createdSession.note)
     }
 
@@ -498,14 +506,56 @@ class RecordCardDetailTest {
     }
 
     @Test
+    fun revokedAccountWorkspaceClosesUrgentTaskEditorAndDiscardsPreview() {
+        val account = LocalDataSources(database, SpaceContext.account(newLocalId(), 1))
+        val graph = AppGraph(account)
+        val (workspace, task) = runBlocking {
+            val workspace = account.workspaces.createWorkspace(WorkspaceKind.PROJECT, "账号工作区")
+            val task = account.tasks.createTask(
+                Task(newLocalId(), "紧急事项", workspaceId = workspace.id, priority = TaskPriority.URGENT),
+            )
+            workspace to task
+        }
+        val extensions = RecordExtensionStore.forSources(account)
+        assertTrue(extensions !== RecordExtensionStore.forSources(sources))
+        mountRecord(graph, LocalRecordTarget(RecordKind.TASK, task.id), dataSources = account)
+        awaitTag("record-title")
+        compose.onNodeWithText("紧急").assertExists()
+        clickTag("edit-record")
+        awaitTag("task-edit-priority-URGENT")
+        compose.onNode(hasText(workspace.name) and !hasTestTag("record-workspace-chip")).assertExists()
+        compose.onNodeWithTag("task-edit-title").performTextReplacement("待保存的草稿")
+
+        val remote = object : SyncRemote {
+            override suspend fun verify() = account.actorId
+            override suspend fun scopes(known: List<String>) = buildJsonObject {
+                putJsonArray("scopes") {}
+                putJsonArray("revokedScopeKeys") { add("workspace:${workspace.id}") }
+            }
+            override suspend fun receipt(operationId: String): JsonObject = error("unexpected receipt")
+            override suspend fun push(operations: List<JsonObject>): JsonObject = error("unexpected push")
+            override suspend fun pull(key: String, revision: String, limit: Int, cursor: String?): JsonObject = error("unexpected pull")
+            override suspend fun workspace(id: String): JsonObject = error("unexpected workspace")
+        }
+        assertEquals(SyncResult.REVOKED, runBlocking { requireNotNull(account.sync).synchronize(remote) })
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("记录已不可用，请返回上一页刷新。")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("task-edit-title").assertDoesNotExist()
+        compose.onNodeWithText("紧急事项").assertDoesNotExist()
+        assertTrue(extensions !== RecordExtensionStore.forSources(account))
+    }
+
+    @Test
     fun recurringEventStepProgressIsLocalToEachDate() {
         val id = newLocalId()
-        fun steps(date: String) = RecordExtensionStore.eventStateFor(id, "每周例会", date).steps
+        val extensions = RecordExtensionStore.forSources(sources)
+        fun steps(date: String) = extensions.eventStateFor(id, "每周例会", date).steps
         val first = "2026-12-07"
         val second = "2026-12-14"
-        assertEquals("B305", RecordExtensionStore.eventStateFor(newLocalId(), "数据库系统原理 · B305", first).location)
+        assertEquals("B305", extensions.eventStateFor(newLocalId(), "数据库系统原理 · B305", first).location)
         val original = steps(second)
-        RecordExtensionStore.saveEventProgress(id, first, original.map { it.copy(done = true) })
+        extensions.saveEventProgress(id, first, original.map { it.copy(done = true) })
         assertTrue(steps(first).all { it.done })
         assertEquals(original, steps(second))
     }

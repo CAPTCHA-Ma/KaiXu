@@ -9,6 +9,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kaixu.domain.model.tasks.TaskStatus
+import com.kaixu.core.platform.LocalZone
+import com.kaixu.data.datasource.WorkspaceDataSource
+import com.kaixu.desktop.presentation.ui.scheduling.FixedEventEditorDialog
+import com.kaixu.desktop.presentation.ui.scheduling.ReadOnlyOccurrenceDialog
+import com.kaixu.domain.model.scheduling.FixedEventDetail
+import com.kaixu.domain.model.scheduling.FixedEventTarget
+import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.usecase.workspaces.WorkspaceDeadlineFilter
@@ -19,6 +26,8 @@ import com.kaixu.desktop.presentation.ui.records.RecordKind
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 private val Shanghai = ZoneId.of("Asia/Shanghai")
 
@@ -37,12 +46,21 @@ internal fun localMoment(millis: Long): String =
 fun WorkspaceOverviewRoute(
     workspace: Workspace,
     viewModel: WorkspaceOverviewViewModel,
+    workspaces: WorkspaceDataSource,
+    fixedEventUseCases: FixedEventUseCases,
     onOpenRecord: (LocalRecordTarget) -> Unit,
 ) {
     val workspaceId = workspace.id
     val archived = workspace.status == WorkspaceStatus.ARCHIVED
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    LaunchedEffect(workspaceId) { viewModel.refresh(workspaceId) }
+    val scope = rememberCoroutineScope()
+    var selectedOccurrence by remember(workspaceId) { mutableStateOf<FixedEventDetail?>(null) }
+    var eventError by remember(workspaceId) { mutableStateOf<String?>(null) }
+    var openingEvent by remember(workspaceId) { mutableStateOf(false) }
+    LaunchedEffect(workspaceId, workspaces) {
+        if (workspaces.account) workspaces.changes.collect { viewModel.refresh(workspaceId) }
+        else viewModel.refresh(workspaceId)
+    }
     var showAllTasks by androidx.compose.runtime.saveable.rememberSaveable(workspaceId) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.testTag("workspace-overview")) {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -128,12 +146,44 @@ fun WorkspaceOverviewRoute(
                 Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("执行时间：日程与我的工作时段", style = MaterialTheme.typography.titleMedium)
                     Text("截止要求显示在任务列表中，不进入执行时间。", style = MaterialTheme.typography.bodySmall)
+                    if (data.recurringOccurrences.isNotEmpty()) Text("重复事件显示近七天课次", style = MaterialTheme.typography.bodySmall)
+                    eventError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (data.fixedEvents.isEmpty() && data.workSessions.isEmpty()) Text("暂无相关日程")
+                    val occurrences = remember(data.recurringOccurrences) {
+                        data.recurringOccurrences.associateBy { it.eventId to it.startsAt }
+                    }
                     data.fixedEvents.forEach { event ->
+                        val occurrence = occurrences[event.id to event.startsAt]
                         OutlinedButton(
-                            onClick = { onOpenRecord(LocalRecordTarget(RecordKind.EVENT, event.id)) },
-                            modifier = Modifier.fillMaxWidth().testTag("overview-event-${event.id}"),
-                        ) { Text("${event.title}   ${localMoment(event.startsAt)}   固定事件" + if (archived) " · 已归档" else "") }
+                            onClick = {
+                                if (occurrence == null) {
+                                    onOpenRecord(LocalRecordTarget(RecordKind.EVENT, event.id))
+                                } else if (!openingEvent) {
+                                    openingEvent = true
+                                    eventError = null
+                                    scope.launch {
+                                        try {
+                                            val target = FixedEventTarget.Occurrence(
+                                                requireNotNull(occurrence.seriesId), requireNotNull(occurrence.originalDate),
+                                            )
+                                            val detail = fixedEventUseCases.getDetail(target, LocalZone.of("Asia/Shanghai"))
+                                            if (detail == null || detail.record.workspaceId != workspaceId) {
+                                                eventError = "课次已变更，请刷新概览。"
+                                            } else {
+                                                selectedOccurrence = detail
+                                            }
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            eventError = "读取事件失败，请重试。"
+                                        } finally { openingEvent = false }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag(
+                                if (occurrence == null) "overview-event-${event.id}" else "overview-event-${occurrence.key}"
+                            ),
+                        ) { Text("${event.title}   ${localMoment(event.startsAt)}   固定事件" + (if (occurrence == null) "" else " · 重复") + if (archived) " · 已归档" else "") }
                     }
                     data.workSessions.forEach { session ->
                         OutlinedButton(
@@ -143,6 +193,17 @@ fun WorkspaceOverviewRoute(
                     }
                 }
             }
+        }
+    }
+    selectedOccurrence?.let { detail ->
+        val dismiss = { selectedOccurrence = null }
+        if (detail.canEdit) {
+            FixedEventEditorDialog(detail, workspaces, fixedEventUseCases, onDismiss = dismiss, onSaved = {
+                selectedOccurrence = null
+                viewModel.refresh(workspaceId)
+            })
+        } else {
+            ReadOnlyOccurrenceDialog(detail, onDismiss = dismiss)
         }
     }
 }

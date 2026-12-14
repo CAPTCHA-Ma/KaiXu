@@ -1,0 +1,380 @@
+{
+  "source": "local ASGI / SQLite",
+  "setup": "同一账号重放已提交命令，再通过同步和直连入口分别复用相同 ID、改变载荷。",
+  "exchanges": [
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "343337cc-433b-4c13-86c9-e8d5ba121c25",
+              "entityId": "e23823b4-4c22-420a-81f2-c21a90bb146b",
+              "type": "WORKSPACE_CREATE",
+              "payload": {
+                "kind": "PROJECT",
+                "name": "原名称"
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_b72df8be9b5c4e3a"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "343337cc-433b-4c13-86c9-e8d5ba121c25",
+              "status": "APPLIED",
+              "entityId": "e23823b4-4c22-420a-81f2-c21a90bb146b",
+              "entityVersion": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_72e951c1b9494fef"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:e23823b4-4c22-420a-81f2-c21a90bb146b",
+              "revision": "1"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "343337cc-433b-4c13-86c9-e8d5ba121c25",
+              "entityId": "e23823b4-4c22-420a-81f2-c21a90bb146b",
+              "type": "WORKSPACE_CREATE",
+              "payload": {
+                "kind": "PROJECT",
+                "name": "原名称"
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_682d1ca7e7384b37"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "343337cc-433b-4c13-86c9-e8d5ba121c25",
+              "status": "APPLIED",
+              "entityId": "e23823b4-4c22-420a-81f2-c21a90bb146b",
+              "entityVersion": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "343337cc-433b-4c13-86c9-e8d5ba121c25",
+              "entityId": "e23823b4-4c22-420a-81f2-c21a90bb146b",
+              "type": "WORKSPACE_CREATE",
+              "payload": {
+                "kind": "PROJECT",
+                "name": "原名称"
+              },
+              "dependsOn": []
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_e29f70b6288f4f77"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "343337cc-433b-4c13-86c9-e8d5ba121c25",
+              "status": "APPLIED",
+              "entityId": "e23823b4-4c22-420a-81f2-c21a90bb146b",
+              "entityVersion": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "getOperationReceipt",
+      "template": "/api/v1/sync/operations/{operationId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/operations/343337cc-433b-4c13-86c9-e8d5ba121c25",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_a91e710841584a8e"
+        },
+        "json": {
+          "operationId": "343337cc-433b-4c13-86c9-e8d5ba121c25",
+          "status": "APPLIED",
+          "entityId": "e23823b4-4c22-420a-81f2-c21a90bb146b",
+          "entityVersion": 1
+        }
+      }
+    },
+    {
+      "operationId": "pushOperations",
+      "template": "/api/v1/sync/push",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/push",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "operations": [
+            {
+              "operationId": "343337cc-433b-4c13-86c9-e8d5ba121c25",
+              "entityId": "e23823b4-4c22-420a-81f2-c21a90bb146b",
+              "type": "WORKSPACE_CREATE",
+              "payload": {
+                "kind": "PROJECT",
+                "name": "另一名称"
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_05ab2a6ad8074dc7"
+        },
+        "json": {
+          "results": [
+            {
+              "operationId": "343337cc-433b-4c13-86c9-e8d5ba121c25",
+              "code": "OPERATION_ID_REUSED",
+              "status": "REJECTED"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "343337cc-433b-4c13-86c9-e8d5ba121c25",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "e23823b4-4c22-420a-81f2-c21a90bb146b",
+          "kind": "PROJECT",
+          "name": "另一名称"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_b5c5724aa2f3496f"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/operation-id-reused",
+          "title": "Operation id reused",
+          "status": 409,
+          "code": "OPERATION_ID_REUSED",
+          "detail": "同一操作 ID / 幂等键不能用于不同内容的命令。",
+          "instance": "/api/v1/workspaces",
+          "requestId": "req_b5c5724aa2f3496f"
+        }
+      }
+    },
+    {
+      "operationId": "getOperationReceipt",
+      "template": "/api/v1/sync/operations/{operationId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/operations/343337cc-433b-4c13-86c9-e8d5ba121c25",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_f9bbeb4b39744099"
+        },
+        "json": {
+          "operationId": "343337cc-433b-4c13-86c9-e8d5ba121c25",
+          "status": "APPLIED",
+          "entityId": "e23823b4-4c22-420a-81f2-c21a90bb146b",
+          "entityVersion": 1
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_41341e5689b842ad"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:e23823b4-4c22-420a-81f2-c21a90bb146b",
+              "revision": "1"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "listWorkspaces",
+      "template": "/api/v1/workspaces",
+      "actor": "a@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_13254dd100dc4ec4"
+        },
+        "json": {
+          "items": [
+            {
+              "id": "e23823b4-4c22-420a-81f2-c21a90bb146b",
+              "ownerUserId": "01a26820-57f5-736f-97e5-ff9ee0d6d337",
+              "kind": "PROJECT",
+              "name": "原名称",
+              "description": null,
+              "status": "ACTIVE",
+              "visibility": "PERSONAL",
+              "courseRelation": {
+                "state": "NONE"
+              },
+              "allowedActions": [
+                "ARCHIVE",
+                "CREATE_TASK",
+                "UPDATE"
+              ],
+              "version": 1,
+              "createdAt": "2026-12-12T10:41:20.040046+08:00",
+              "updatedAt": "2026-12-12T10:41:20.040046+08:00",
+              "archivedAt": null
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    }
+  ]
+}

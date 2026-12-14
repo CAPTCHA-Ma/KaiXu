@@ -6,7 +6,6 @@ import com.kaixu.core.platform.CalendarDate
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.ResourceDataSource
 import com.kaixu.data.datasource.WorkspaceDataSource
-import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.domain.model.resources.Resource
@@ -37,6 +36,7 @@ import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
 import com.kaixu.domain.usecase.tasks.TaskUseCases
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
@@ -57,6 +57,7 @@ class RecordDetailViewModel(
     private val focusUseCases: FocusUseCases,
     private val workspaceSource: WorkspaceDataSource? = null,
     private val resourceSource: ResourceDataSource? = null,
+    private val revocations: StateFlow<Long>? = null,
     private val zone: LocalZone = LocalZone.of("Asia/Shanghai"),
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
@@ -70,6 +71,17 @@ class RecordDetailViewModel(
     private val snapshotMutex = Mutex()
 
     init {
+        // 撤权会直接清理 Room，可能没有用例修订通知。丢弃旧详情和草稿后重新核验。
+        if (revocations != null) viewModelScope.launch {
+            revocations.collect { revision ->
+                if (revision != mutableState.value.accessRevision) {
+                    mutableState.update {
+                        it.copy(accessRevision = revision, loading = true, content = null, loadError = null)
+                    }
+                    refresh()
+                }
+            }
+        }
         viewModelScope.launch {
             combine(
                 taskUseCases.revision,
@@ -92,6 +104,7 @@ class RecordDetailViewModel(
     }
 
     private suspend fun loadSnapshot() {
+        val revision = mutableState.value.accessRevision
         val now = clock()
         try {
             val loaded = when (target.kind) {
@@ -100,6 +113,7 @@ class RecordDetailViewModel(
                 RecordKind.SESSION -> loadSession()
             }
             mutableState.update { current ->
+                if (current.accessRevision != revision) return@update current
                 val activeSegStart = resolveActiveFocusSegmentStart(loaded, current.activeFocusSegmentStartMillis, now)
                 current.copy(
                     loading = false,
@@ -112,7 +126,10 @@ class RecordDetailViewModel(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            mutableState.update { it.copy(loading = false, loadError = "读取详情失败，请重试。", nowMillis = now) }
+            mutableState.update {
+                if (it.accessRevision != revision) it
+                else it.copy(loading = false, loadError = "读取详情失败，请重试。", nowMillis = now)
+            }
         }
     }
 
@@ -261,7 +278,7 @@ class RecordDetailViewModel(
         val source = workspaceSource ?: return emptyList()
         return runCatching {
             source.listWorkspaces(null)
-                .filter { it.ownerUserId == LOCAL_ACTOR_ID && it.status == WorkspaceStatus.ACTIVE }
+                .filter { it.ownerUserId == source.actorId && it.status == WorkspaceStatus.ACTIVE }
                 .sortedBy { it.name }
         }.getOrDefault(emptyList())
     }

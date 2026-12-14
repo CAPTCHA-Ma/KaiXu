@@ -1,0 +1,295 @@
+"""日程模块（固定事件、工作时段与冲突检测）请求/响应 DTO。"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic.alias_generators import to_camel
+
+from kaixu_api.core.pagination import to_shanghai
+from kaixu_api.modules.scheduling.models import FixedEvent, WorkSession
+from kaixu_api.modules.workspaces.schemas import Version
+
+TIMESTAMP_PATTERN = (
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})"
+)
+
+
+def _validate_rfc3339(value: object, field_name: str) -> object:
+    if value is not None and (
+        not isinstance(value, str) or not re.fullmatch(TIMESTAMP_PATTERN, value)
+    ):
+        raise ValueError(f"{field_name} 必须包含时区偏移（RFC 3339）。")
+    return value
+
+
+def _normalize_title(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("标题不能为空白。")
+    if len(cleaned) > 200:
+        raise ValueError("标题不能超过 200 个字符。")
+    return cleaned
+
+
+class StrictRequestModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ResponseModel(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, alias_generator=to_camel)
+
+
+# ------------------------------------------------------------------ FixedEvent
+
+
+class FixedEventCreateFields(StrictRequestModel):
+    """固定事件创建载荷（REST POST 与同步命令 FIXED_EVENT_CREATE 共用）。"""
+
+    title: str = Field(min_length=1, max_length=200)
+    workspace_id: UUID | None = Field(default=None, alias="workspaceId")
+    description: str | None = None
+    starts_at: datetime = Field(alias="startsAt")
+    ends_at: datetime = Field(alias="endsAt")
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str) -> str:
+        return _normalize_title(v)
+
+    @field_validator("starts_at", mode="before")
+    @classmethod
+    def validate_starts_at(cls, v: object) -> object:
+        return _validate_rfc3339(v, "startsAt")
+
+    @field_validator("ends_at", mode="before")
+    @classmethod
+    def validate_ends_at(cls, v: object) -> object:
+        return _validate_rfc3339(v, "endsAt")
+
+
+class FixedEventCreate(FixedEventCreateFields):
+    id: UUID
+
+
+class FixedEventPatchFields(StrictRequestModel):
+    """固定事件编辑载荷（REST PATCH 与同步命令 FIXED_EVENT_UPDATE 共用）。"""
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = None
+    starts_at: datetime | None = Field(default=None, alias="startsAt")
+    ends_at: datetime | None = Field(default=None, alias="endsAt")
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str | None) -> str:
+        if v is None:
+            raise ValueError("title 不能为 null。")
+        return _normalize_title(v)
+
+    @field_validator("starts_at", mode="before")
+    @classmethod
+    def validate_starts_at(cls, v: object) -> object:
+        if v is None:
+            raise ValueError("startsAt 不能为 null。")
+        return _validate_rfc3339(v, "startsAt")
+
+    @field_validator("ends_at", mode="before")
+    @classmethod
+    def validate_ends_at(cls, v: object) -> object:
+        if v is None:
+            raise ValueError("endsAt 不能为 null。")
+        return _validate_rfc3339(v, "endsAt")
+
+    @model_validator(mode="after")
+    def require_at_least_one(self) -> FixedEventPatchFields:
+        if not ({"title", "description", "starts_at", "ends_at"} & self.model_fields_set):
+            raise ValueError("至少需要提供一个可修改的固定事件字段。")
+        return self
+
+
+class FixedEventUpdate(FixedEventPatchFields):
+    base_version: Version = Field(alias="baseVersion")
+
+
+class FixedEventResponse(ResponseModel):
+    id: UUID
+    workspace_id: UUID | None
+    owner_user_id: UUID
+    title: str
+    description: str | None
+    starts_at: datetime
+    ends_at: datetime
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_model(cls, event: FixedEvent) -> FixedEventResponse:
+        return cls(
+            id=event.id,
+            workspace_id=event.workspace_id,
+            owner_user_id=event.owner_user_id,
+            title=event.title,
+            description=event.description,
+            starts_at=to_shanghai(event.starts_at),  # type: ignore[arg-type]
+            ends_at=to_shanghai(event.ends_at),  # type: ignore[arg-type]
+            version=event.version,
+            created_at=to_shanghai(event.created_at),  # type: ignore[arg-type]
+            updated_at=to_shanghai(event.updated_at),  # type: ignore[arg-type]
+        )
+
+
+class FixedEventListResponse(ResponseModel):
+    items: list[FixedEventResponse]
+    next_cursor: str | None
+
+
+# ------------------------------------------------------------------ WorkSession（仅本人）
+
+
+class WorkSessionCreateFields(StrictRequestModel):
+    """本人工作时段创建载荷（REST POST 与同步命令 WORK_SESSION_CREATE 共用）。"""
+
+    task_id: UUID = Field(alias="taskId")
+    starts_at: datetime = Field(alias="startsAt")
+    ends_at: datetime = Field(alias="endsAt")
+    note: str | None = None
+    overlap_confirmed: bool = Field(default=False, alias="overlapConfirmed")
+
+    @field_validator("starts_at", mode="before")
+    @classmethod
+    def validate_starts_at(cls, v: object) -> object:
+        return _validate_rfc3339(v, "startsAt")
+
+    @field_validator("ends_at", mode="before")
+    @classmethod
+    def validate_ends_at(cls, v: object) -> object:
+        return _validate_rfc3339(v, "endsAt")
+
+
+class WorkSessionCreate(WorkSessionCreateFields):
+    id: UUID
+
+
+class WorkSessionPatchFields(StrictRequestModel):
+    """本人工作时段编辑载荷（REST PATCH 与同步命令 WORK_SESSION_UPDATE 共用）。"""
+
+    starts_at: datetime | None = Field(default=None, alias="startsAt")
+    ends_at: datetime | None = Field(default=None, alias="endsAt")
+    note: str | None = None
+    overlap_confirmed: bool | None = Field(default=None, alias="overlapConfirmed")
+
+    @field_validator("starts_at", mode="before")
+    @classmethod
+    def validate_starts_at(cls, v: object) -> object:
+        if v is None:
+            raise ValueError("startsAt 不能为 null。")
+        return _validate_rfc3339(v, "startsAt")
+
+    @field_validator("ends_at", mode="before")
+    @classmethod
+    def validate_ends_at(cls, v: object) -> object:
+        if v is None:
+            raise ValueError("endsAt 不能为 null。")
+        return _validate_rfc3339(v, "endsAt")
+
+    @field_validator("overlap_confirmed")
+    @classmethod
+    def overlap_confirmed_not_null(cls, v: bool | None) -> bool:
+        if v is None:
+            raise ValueError("overlapConfirmed 不能为 null。")
+        return v
+
+    @model_validator(mode="after")
+    def require_at_least_one(self) -> WorkSessionPatchFields:
+        if not ({"starts_at", "ends_at", "note", "overlap_confirmed"} & self.model_fields_set):
+            raise ValueError("至少需要提供一个可修改的工作时段字段。")
+        return self
+
+
+class WorkSessionUpdate(WorkSessionPatchFields):
+    base_version: Version = Field(alias="baseVersion")
+
+
+class WorkSessionResponse(ResponseModel):
+    id: UUID
+    task_id: UUID | None
+    starts_at: datetime
+    ends_at: datetime
+    note: str | None
+    overlap_confirmed: bool
+    cancelled_at: datetime | None
+    detached_at: datetime | None
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_model(cls, session: WorkSession) -> WorkSessionResponse:
+        return cls(
+            id=session.id,
+            task_id=session.task_id,
+            starts_at=to_shanghai(session.starts_at),  # type: ignore[arg-type]
+            ends_at=to_shanghai(session.ends_at),  # type: ignore[arg-type]
+            note=session.note,
+            overlap_confirmed=session.overlap_confirmed,
+            cancelled_at=to_shanghai(session.cancelled_at),
+            detached_at=to_shanghai(session.detached_at),
+            version=session.version,
+            created_at=to_shanghai(session.created_at),  # type: ignore[arg-type]
+            updated_at=to_shanghai(session.updated_at),  # type: ignore[arg-type]
+        )
+
+
+class WorkSessionListResponse(ResponseModel):
+    items: list[WorkSessionResponse]
+    next_cursor: str | None
+
+
+# ------------------------------------------------------------------ 冲突检测
+
+
+class ConflictCheckRequest(StrictRequestModel):
+    task_id: UUID | None = Field(default=None, alias="taskId")
+    starts_at: datetime = Field(alias="startsAt")
+    ends_at: datetime = Field(alias="endsAt")
+    exclude_session_id: UUID | None = Field(default=None, alias="excludeSessionId")
+
+    @field_validator("starts_at", mode="before")
+    @classmethod
+    def validate_starts_at(cls, v: object) -> object:
+        return _validate_rfc3339(v, "startsAt")
+
+    @field_validator("ends_at", mode="before")
+    @classmethod
+    def validate_ends_at(cls, v: object) -> object:
+        return _validate_rfc3339(v, "endsAt")
+
+
+class ConflictItemResponse(ResponseModel):
+    kind: Literal["WORK_SESSION_OVERLAP", "FIXED_EVENT_OVERLAP"]
+    entity_id: UUID
+    title: str
+    starts_at: datetime
+    ends_at: datetime
+
+
+class DeadlineWarningResponse(ResponseModel):
+    task_id: UUID
+    task_title: str
+    deadline_date: str | None = None
+    deadline_at: datetime | None = None
+    message: str
+
+
+class ConflictCheckResponse(ResponseModel):
+    has_conflicts: bool
+    conflicts: list[ConflictItemResponse]
+    deadline_warning: DeadlineWarningResponse | None
+    requires_confirmation: bool

@@ -6,37 +6,43 @@ import com.kaixu.data.mapper.toDomain
 import com.kaixu.data.mapper.toEntity
 import com.kaixu.domain.model.scheduling.FixedEvent
 
-class RoomFixedEventDataSource(private val dao: FixedEventDao) : FixedEventDataSource {
-    override suspend fun listEvents(): List<FixedEvent> = dao.list().map { it.toDomain() }
-    override suspend fun findEventById(id: String): FixedEvent? = dao.findById(id)?.toDomain()
+class RoomFixedEventDataSource(
+    private val dao: FixedEventDao,
+    private val access: SpaceAccess = SpaceAccess(),
+) : FixedEventDataSource {
+    override suspend fun listEvents(): List<FixedEvent> =
+        access.read { dao.list().map { it.toDomain() } }
+    override suspend fun findEventById(id: String): FixedEvent? =
+        access.read { dao.findById(id)?.toDomain() }
 
     //创建
-    override suspend fun createEvent(value: FixedEvent): FixedEvent {
+    override suspend fun createEvent(value: FixedEvent): FixedEvent = access.write {
         val entity = value.toEntity()
         dao.insert(entity)
-        return entity.toDomain()
+        entity.toDomain()
     }
 
     //更新
-    override suspend fun updateEvent(value: FixedEvent): Boolean {
-        val original = dao.findById(value.id) ?: return false
-        return dao.update(value.toEntity(original)) == 1
+    override suspend fun updateEvent(value: FixedEvent): Boolean = access.write {
+        val original = dao.findById(value.id) ?: return@write false
+        dao.update(value.toEntity(original)) == 1
     }
 
     //通过id删除固定事件
-    override suspend fun deleteEventById(id: String): Boolean = dao.deleteById(id) == 1
+    override suspend fun deleteEventById(id: String): Boolean =
+        access.write { dao.deleteById(id) == 1 }
 
     //通过工作空间列出固定事件
     override suspend fun listEventsByWorkspace(workspaceId: String): List<FixedEvent> =
-        dao.listByWorkspace(workspaceId).map { it.toDomain() }
+        access.read { dao.listByWorkspace(workspaceId).map { it.toDomain() } }
 
     //按顺序列出固定事件
     override suspend fun listEventsInRange(ownerId: String, start: Long, end: Long): List<FixedEvent> =
-        dao.listInRange(ownerId, start, end).map { it.toDomain() }
+        access.read { dao.listInRange(ownerId, start, end).map { it.toDomain() } }
 
     override suspend fun listOverridesIncludingDeleted(): List<FixedEvent> =
-        dao.listOverridesIncludingDeleted().map { it.toDomain() }
+        access.read { dao.listOverridesIncludingDeleted().map { it.toDomain() } }
 
     override suspend fun truncateSeriesUntil(id: String, until: String?): Boolean =
-        dao.truncateSeries(id, until) == 1
+        access.write { dao.truncateSeries(id, until) == 1 }
 }

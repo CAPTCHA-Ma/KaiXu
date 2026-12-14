@@ -130,6 +130,7 @@ internal fun WorkSessionRecordView(
     liveFocusElapsedMillis: Long,
     busy: Boolean,
     viewModel: RecordDetailViewModel,
+    extensions: RecordExtensionStore,
     onBack: () -> Unit,
     onOpenRecord: (LocalRecordTarget) -> Unit,
     onOpenWorkspace: (String) -> Unit,
@@ -148,8 +149,8 @@ internal fun WorkSessionRecordView(
     val sessionDate = remember(session.startsAt) { RecordZone.localDateOf(session.startsAt) }
     val today = remember(nowMillis) { RecordZone.localDateOf(nowMillis) }
 
-    val sessionExt = RecordExtensionStore.sessionStateFor(session.id)
-    val taskExt = linkedTask?.let { RecordExtensionStore.taskStateFor(it) }
+    val sessionExt = extensions.sessionStateFor(session.id)
+    val taskExt = linkedTask?.let { extensions.taskStateFor(it) }
     val inherited = taskExt?.links?.resolve(content.workspaceResources).orEmpty()
 
     val editor = remember(session.id) { RecordEditState(SessionEditFormState.from(session, sessionExt)) }
@@ -165,7 +166,7 @@ internal fun WorkSessionRecordView(
         scope.launch {
             when (val outcome = viewModel.saveWorkSession(draft, confirmed)) {
                 is RecordActionOutcome.Success -> {
-                    RecordExtensionStore.updateSessionState(session.id, sessionExt) {
+                    extensions.updateSessionState(session.id, sessionExt) {
                         form.extras.copy(
                             steps = form.extras.steps.normalizedSteps(),
                             links = form.extras.links.normalized(),
@@ -426,8 +427,9 @@ internal fun WorkSessionRecordView(
                                         style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
                                         color = palette.primary,
                                     )
-                                    if (linkedTask.priority == TaskPriority.HIGH) {
-                                        Text("· 高优先级", style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium), color = palette.liveAccent)
+                                    if (linkedTask.priority == TaskPriority.HIGH || linkedTask.priority == TaskPriority.URGENT) {
+                                        val label = if (linkedTask.priority == TaskPriority.URGENT) "紧急" else "高优先级"
+                                        Text("· $label", style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium), color = palette.liveAccent)
                                     }
                                     taskDeadline?.let { dl ->
                                         Text(
@@ -587,7 +589,7 @@ internal fun WorkSessionRecordView(
                 editing = edit,
                 onChange = { steps ->
                     if (edit) form = form.copy(extras = form.extras.copy(steps = steps))
-                    else RecordExtensionStore.updateSessionState(session.id, sessionExt) { it.copy(steps = steps) }
+                    else extensions.updateSessionState(session.id, sessionExt) { it.copy(steps = steps) }
                 },
             )
             if (edit) {

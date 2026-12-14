@@ -1,0 +1,556 @@
+{
+  "source": "local ASGI / SQLite",
+  "setup": "两个所有者的同名项目通过夹具共享给同一成员。归档项目继续占用其所有者的名称。",
+  "exchanges": [
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "31e695e2-2410-4d97-a6b6-99ab5cacf59f",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "df04378c-a910-4766-bf18-5a9db2f6c353",
+          "name": "同名项目",
+          "kind": "PROJECT"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_30be6e3ad90f42ff"
+        },
+        "json": {
+          "id": "df04378c-a910-4766-bf18-5a9db2f6c353",
+          "ownerUserId": "01a26820-6cfb-7047-8dd2-1321ec066af4",
+          "kind": "PROJECT",
+          "name": "同名项目",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:25.650819+08:00",
+          "updatedAt": "2026-12-12T10:41:25.650819+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "b@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "6a17e30a-b8a2-4d24-a95f-e81aa7f90d71",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "0c9d3eb9-d7ff-4afd-bfe0-a0aebd2e94b3",
+          "name": "同名项目",
+          "kind": "PROJECT"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_5490351b04e748c6"
+        },
+        "json": {
+          "id": "0c9d3eb9-d7ff-4afd-bfe0-a0aebd2e94b3",
+          "ownerUserId": "01a26820-6d37-7594-80ec-c3ed67375bc7",
+          "kind": "PROJECT",
+          "name": "同名项目",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:25.730650+08:00",
+          "updatedAt": "2026-12-12T10:41:25.730650+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "listWorkspaces",
+      "template": "/api/v1/workspaces",
+      "actor": "viewer@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "q": "同名项目"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_1651975e00ec4803"
+        },
+        "json": {
+          "items": [
+            {
+              "id": "0c9d3eb9-d7ff-4afd-bfe0-a0aebd2e94b3",
+              "ownerUserId": "01a26820-6d37-7594-80ec-c3ed67375bc7",
+              "kind": "PROJECT",
+              "name": "同名项目",
+              "description": null,
+              "status": "ACTIVE",
+              "visibility": "SHARED",
+              "courseRelation": {
+                "state": "NONE"
+              },
+              "allowedActions": [
+                "CREATE_TASK",
+                "UPDATE"
+              ],
+              "version": 1,
+              "createdAt": "2026-12-12T10:41:25.730650+08:00",
+              "updatedAt": "2026-12-12T10:41:25.834037+08:00",
+              "archivedAt": null
+            },
+            {
+              "id": "df04378c-a910-4766-bf18-5a9db2f6c353",
+              "ownerUserId": "01a26820-6cfb-7047-8dd2-1321ec066af4",
+              "kind": "PROJECT",
+              "name": "同名项目",
+              "description": null,
+              "status": "ACTIVE",
+              "visibility": "SHARED",
+              "courseRelation": {
+                "state": "NONE"
+              },
+              "allowedActions": [
+                "CREATE_TASK",
+                "UPDATE"
+              ],
+              "version": 1,
+              "createdAt": "2026-12-12T10:41:25.650819+08:00",
+              "updatedAt": "2026-12-12T10:41:25.798630+08:00",
+              "archivedAt": null
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "operationId": "reconcileSyncScopes",
+      "template": "/api/v1/sync/scopes",
+      "actor": "viewer@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/sync/scopes",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "knownScopeKeys": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_c99d27dd5b6144f5"
+        },
+        "json": {
+          "scopes": [
+            {
+              "scopeKey": "me",
+              "revision": "0"
+            },
+            {
+              "scopeKey": "workspace:0c9d3eb9-d7ff-4afd-bfe0-a0aebd2e94b3",
+              "revision": "2"
+            },
+            {
+              "scopeKey": "workspace:df04378c-a910-4766-bf18-5a9db2f6c353",
+              "revision": "2"
+            }
+          ],
+          "revokedScopeKeys": []
+        }
+      }
+    },
+    {
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "actor": "viewer@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:0c9d3eb9-d7ff-4afd-bfe0-a0aebd2e94b3",
+          "revision": "2"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_fc9ecb5bf73743f1"
+        },
+        "json": {
+          "scopeKey": "workspace:0c9d3eb9-d7ff-4afd-bfe0-a0aebd2e94b3",
+          "revision": "2",
+          "complete": true,
+          "nextCursor": null,
+          "items": [
+            {
+              "entityType": "WORKSPACE",
+              "record": {
+                "id": "0c9d3eb9-d7ff-4afd-bfe0-a0aebd2e94b3",
+                "ownerUserId": "01a26820-6d37-7594-80ec-c3ed67375bc7",
+                "kind": "PROJECT",
+                "name": "同名项目",
+                "description": null,
+                "status": "ACTIVE",
+                "visibility": "SHARED",
+                "courseRelation": {
+                  "state": "NONE"
+                },
+                "allowedActions": [
+                  "CREATE_TASK",
+                  "UPDATE"
+                ],
+                "version": 1,
+                "createdAt": "2026-12-12T10:41:25.730650+08:00",
+                "updatedAt": "2026-12-12T10:41:25.834037+08:00",
+                "archivedAt": null
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "pullScopeSnapshot",
+      "template": "/api/v1/sync/pull",
+      "actor": "viewer@example.test",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/sync/pull",
+        "headers": {
+          "authorization": "Bearer [REDACTED]"
+        },
+        "query": {
+          "scopeKey": "workspace:df04378c-a910-4766-bf18-5a9db2f6c353",
+          "revision": "2"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_0079edadb0be47e9"
+        },
+        "json": {
+          "scopeKey": "workspace:df04378c-a910-4766-bf18-5a9db2f6c353",
+          "revision": "2",
+          "complete": true,
+          "nextCursor": null,
+          "items": [
+            {
+              "entityType": "WORKSPACE",
+              "record": {
+                "id": "df04378c-a910-4766-bf18-5a9db2f6c353",
+                "ownerUserId": "01a26820-6cfb-7047-8dd2-1321ec066af4",
+                "kind": "PROJECT",
+                "name": "同名项目",
+                "description": null,
+                "status": "ACTIVE",
+                "visibility": "SHARED",
+                "courseRelation": {
+                  "state": "NONE"
+                },
+                "allowedActions": [
+                  "CREATE_TASK",
+                  "UPDATE"
+                ],
+                "version": 1,
+                "createdAt": "2026-12-12T10:41:25.650819+08:00",
+                "updatedAt": "2026-12-12T10:41:25.798630+08:00",
+                "archivedAt": null
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "7511b468-f4d0-4ec4-91ee-95ee586f295b",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "91f2eb3f-1c69-4665-9f9e-6b117b91f13a",
+          "kind": "PROJECT",
+          "name": "同名项目"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_c2f781b2aea54185"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/workspace-name-conflict",
+          "title": "Workspace name conflict",
+          "status": 409,
+          "code": "WORKSPACE_NAME_CONFLICT",
+          "detail": "同类型下已存在同名工作区（含已归档），请更换名称。",
+          "instance": "/api/v1/workspaces",
+          "requestId": "req_c2f781b2aea54185"
+        }
+      }
+    },
+    {
+      "operationId": "archiveWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}:archive",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/df04378c-a910-4766-bf18-5a9db2f6c353:archive",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "2cf51c85-d723-405e-b7d8-9f2719fa305f",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "baseVersion": 1
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_f453c9e303dc435b"
+        },
+        "json": {
+          "id": "df04378c-a910-4766-bf18-5a9db2f6c353",
+          "ownerUserId": "01a26820-6cfb-7047-8dd2-1321ec066af4",
+          "kind": "PROJECT",
+          "name": "同名项目",
+          "description": null,
+          "status": "ARCHIVED",
+          "visibility": "SHARED",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "RESTORE"
+          ],
+          "version": 2,
+          "createdAt": "2026-12-12T10:41:25.650819+08:00",
+          "updatedAt": "2026-12-12T10:41:26.195024+08:00",
+          "archivedAt": "2026-12-12T10:41:26.195024+08:00"
+        }
+      }
+    },
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "a34e8bdf-0838-4aaf-90a4-614e955f4b7d",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "593009d5-d0f6-4606-b98a-0d4935683285",
+          "kind": "PROJECT",
+          "name": "同名项目"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_64e44c4d885d4b8d"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/workspace-name-conflict",
+          "title": "Workspace name conflict",
+          "status": 409,
+          "code": "WORKSPACE_NAME_CONFLICT",
+          "detail": "同类型下已存在同名工作区（含已归档），请更换名称。",
+          "instance": "/api/v1/workspaces",
+          "requestId": "req_64e44c4d885d4b8d"
+        }
+      }
+    },
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "1ebb5dcb-e3a1-439e-9de0-641bd4e73dd3",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "b5ec2b87-7cbb-4b3f-8f52-4f10e0262731",
+          "name": "待编辑",
+          "kind": "PROJECT"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_3be792d3cec844db"
+        },
+        "json": {
+          "id": "b5ec2b87-7cbb-4b3f-8f52-4f10e0262731",
+          "ownerUserId": "01a26820-6cfb-7047-8dd2-1321ec066af4",
+          "kind": "PROJECT",
+          "name": "待编辑",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:26.334982+08:00",
+          "updatedAt": "2026-12-12T10:41:26.334982+08:00",
+          "archivedAt": null
+        }
+      }
+    },
+    {
+      "operationId": "updateWorkspace",
+      "template": "/api/v1/workspaces/{workspaceId}",
+      "actor": "a@example.test",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/b5ec2b87-7cbb-4b3f-8f52-4f10e0262731",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "204c4da2-8832-400f-a6a5-faf3a6888932",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "name": "同名项目",
+          "baseVersion": 1
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "content-type": "application/problem+json",
+          "x-request-id": "req_b47315cb60c2477b"
+        },
+        "json": {
+          "type": "https://kaixu.example/errors/workspace-name-conflict",
+          "title": "Workspace name conflict",
+          "status": 409,
+          "code": "WORKSPACE_NAME_CONFLICT",
+          "detail": "同类型下已存在同名工作区（含已归档），请更换名称。",
+          "instance": "/api/v1/workspaces/b5ec2b87-7cbb-4b3f-8f52-4f10e0262731",
+          "requestId": "req_b47315cb60c2477b"
+        }
+      }
+    },
+    {
+      "operationId": "createWorkspace",
+      "template": "/api/v1/workspaces",
+      "actor": "a@example.test",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workspaces",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "633828bd-2ad3-4182-b7b9-7e6b65bc6b35",
+          "authorization": "Bearer [REDACTED]"
+        },
+        "json": {
+          "id": "9a863956-e046-4b24-92fd-8f10124fe1b4",
+          "name": "同名项目",
+          "kind": "COURSE"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json",
+          "x-request-id": "req_8b485cefc76a4f66"
+        },
+        "json": {
+          "id": "9a863956-e046-4b24-92fd-8f10124fe1b4",
+          "ownerUserId": "01a26820-6cfb-7047-8dd2-1321ec066af4",
+          "kind": "COURSE",
+          "name": "同名项目",
+          "description": null,
+          "status": "ACTIVE",
+          "visibility": "PERSONAL",
+          "courseRelation": {
+            "state": "NONE"
+          },
+          "allowedActions": [
+            "ARCHIVE",
+            "CREATE_TASK",
+            "UPDATE"
+          ],
+          "version": 1,
+          "createdAt": "2026-12-12T10:41:26.474387+08:00",
+          "updatedAt": "2026-12-12T10:41:26.474387+08:00",
+          "archivedAt": null
+        }
+      }
+    }
+  ]
+}

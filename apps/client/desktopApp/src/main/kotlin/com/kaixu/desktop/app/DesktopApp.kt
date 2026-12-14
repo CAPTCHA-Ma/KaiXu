@@ -1,9 +1,17 @@
 package com.kaixu.desktop.app
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kaixu.desktop.presentation.navigation.DesktopNavigation
 import com.kaixu.desktop.presentation.theme.KaiXuTheme
@@ -20,14 +28,32 @@ fun DesktopApp(
     workspaces: WorkspaceDataSource? = null,
     localDataSources: LocalDataSources? = null,
     titleBar: WindowsTitleBarState = remember { WindowsTitleBarState() },
+    container: DesktopAppContainer? = null,
 ) {
-    val container = if (graph == null) viewModel { DesktopAppContainer() } else null
-    val activeGraph = graph ?: requireNotNull(container).graph
-    val sources = localDataSources ?: container?.localDataSources
-    val workspaceSource = workspaces ?: sources?.workspaces
     KaiXuTheme {
         Surface(Modifier.fillMaxSize()) {
-            DesktopNavigation(graph = activeGraph, workspaces = workspaceSource, sources = sources, titleBar = titleBar)
+            if (graph != null) {
+                DesktopNavigation(
+                    graph = graph, workspaces = workspaces ?: localDataSources?.workspaces,
+                    sources = localDataSources, titleBar = titleBar,
+                )
+            } else {
+                val host = container ?: viewModel { DesktopAppContainer() }
+                when (val space = host.state.collectAsState().value) {
+                    is DesktopSpace -> key(space.context) {
+                        CompositionLocalProvider(LocalViewModelStoreOwner provides space) {
+                            DesktopNavigation(
+                                graph = space.graph, workspaces = space.sources.workspaces,
+                                sources = space.sources, titleBar = titleBar, accountHost = host,
+                            )
+                        }
+                    }
+                    DesktopSpaceState.Failed -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        TextButton(onClick = host::retry) { Text("空间打开失败，点击重试") }
+                    }
+                    DesktopSpaceState.Switching, DesktopSpaceState.Closed -> Unit
+                }
+            }
         }
     }
 }

@@ -61,6 +61,7 @@ data class RecordDetailUiState(
     val loadError: String? = null,
     val nowMillis: Long = System.currentTimeMillis(),
     val activeFocusSegmentStartMillis: Long? = null,
+    val accessRevision: Long = 0L,
 ) {
     /** 当前运行中专注片段尚未落库的实时毫秒数（仅 ACTIVE 态累计）。 */
     fun liveFocusElapsedMillis(content: RecordDetailContent.SessionContent): Long {

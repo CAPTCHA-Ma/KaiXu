@@ -151,6 +151,7 @@ internal fun TaskRecordView(
     nowMillis: Long,
     busy: Boolean,
     viewModel: RecordDetailViewModel,
+    extensions: RecordExtensionStore,
     onBack: () -> Unit,
     onOpenRecord: (LocalRecordTarget) -> Unit,
     onOpenWorkspace: (String) -> Unit,
@@ -167,7 +168,7 @@ internal fun TaskRecordView(
     val isCompleted = task.status == TaskStatus.COMPLETED
 
     val focusedMins = (sessions.totalFocusDuration.totalMillis / 60_000L).toInt()
-    val extState = RecordExtensionStore.taskStateFor(task, focusedMinutes = focusedMins)
+    val extState = extensions.taskStateFor(task, focusedMinutes = focusedMins)
     val editor = remember(task.id) { RecordEditState(TaskEditFormState.from(task, today, extState)) }
     var form by editor.draft
     val editing = editor.editing
@@ -181,7 +182,7 @@ internal fun TaskRecordView(
     var confirmDeleteTask by remember(task.id) { mutableStateOf(false) }
 
     var aiModalOpen by remember(task.id) { mutableStateOf(false) }
-    var aiItems by remember(task.id) { mutableStateOf(RecordExtensionStore.buildAiSuggestions()) }
+    var aiItems by remember(task.id) { mutableStateOf(extensions.buildAiSuggestions()) }
 
     fun saveEdit() {
         val tErr = TaskTitle.errorOrNull(form.title)
@@ -239,7 +240,7 @@ internal fun TaskRecordView(
         scope.launch {
             when (val outcome = viewModel.saveTaskDraft(draft, nextStatus = form.status)) {
                 is RecordActionOutcome.Success -> {
-                    RecordExtensionStore.updateTaskState(task.id, extState) {
+                    extensions.updateTaskState(task.id, extState) {
                         it.copy(
                             stages = form.stages.map { stage -> stage.copy(name = stage.name.trim()) },
                             personalRemainingMinutes = remaining,
@@ -296,8 +297,8 @@ internal fun TaskRecordView(
                     val stageId = newSessionForm.stageId
                     val sessionId = outcome.savedRecordId
                     if (stageId != null && sessionId != null) {
-                        val extras = RecordExtensionStore.sessionStateFor(sessionId)
-                        RecordExtensionStore.updateSessionState(sessionId, extras) { it.copy(selectedStageId = stageId) }
+                        val extras = extensions.sessionStateFor(sessionId)
+                        extensions.updateSessionState(sessionId, extras) { it.copy(selectedStageId = stageId) }
                     }
                     pendingSessionConflict = null
                     rightView = TaskRightView.LIST
@@ -538,12 +539,15 @@ internal fun TaskRecordView(
                         RecordMetricItem(
                             label = "优先级",
                             value = when (task.priority) {
+                                TaskPriority.URGENT -> "紧急"
                                 TaskPriority.HIGH -> "高优先级"
                                 TaskPriority.NORMAL -> "普通优先级"
                                 TaskPriority.LOW -> "低优先级"
                             },
                             icon = RecordMenuIconKind.ALERT_FLAG,
-                            valueColor = if (task.priority == TaskPriority.HIGH) palette.liveAccent else palette.ink,
+                            valueColor = if (task.priority == TaskPriority.HIGH || task.priority == TaskPriority.URGENT) {
+                                palette.liveAccent
+                            } else palette.ink,
                         ),
                         RecordMetricItem(
                             label = "个人剩余估时",
@@ -572,7 +576,7 @@ internal fun TaskRecordView(
                     canEdit = detail.canEdit,
                     onOpenAiSuggest = { aiModalOpen = true },
                     onToggleStage = { stageId ->
-                        RecordExtensionStore.updateTaskState(task.id, extState) { it.toggleStage(stageId) }
+                        extensions.updateTaskState(task.id, extState) { it.toggleStage(stageId) }
                     },
                 )
                 RecordLinkedResourcesSection(
@@ -699,7 +703,7 @@ internal fun TaskRecordView(
                     enabled = aiItems.any { it.selected },
                     onClick = {
                         val chosen = aiItems.filter { it.selected }.map { it.id }.toSet()
-                        RecordExtensionStore.updateTaskState(task.id, extState) { it.adoptSuggestions(task.id, chosen) }
+                        extensions.updateTaskState(task.id, extState) { it.adoptSuggestions(task.id, chosen) }
                         aiModalOpen = false
                         onToast("已采纳 ${chosen.size} 项 AI 规划建议")
                     },
@@ -954,6 +958,7 @@ private fun TaskInlineAttributesEditor(
             Text("优先级", style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium), color = palette.muted)
             RecordOptionChipRow(
                 options = listOf(
+                    TaskPriority.URGENT to "紧急",
                     TaskPriority.HIGH to "高优先级",
                     TaskPriority.NORMAL to "普通",
                     TaskPriority.LOW to "低优先级",

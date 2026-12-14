@@ -15,8 +15,7 @@ fun currentTimeMillis(): Long = Clock.System.now().toEpochMilliseconds()
 typealias TaskStatus = com.kaixu.domain.model.tasks.TaskStatus
 typealias TaskPriority = com.kaixu.domain.model.tasks.TaskPriority
 typealias WorkSessionStatus = com.kaixu.domain.model.scheduling.WorkSessionStatus
-// 当前仅实现 LOCAL_ONLY；其余值为后续同步字段预留，不代表已实现同步。
-enum class SyncState { LOCAL_ONLY, PENDING, SYNCED, CONFLICT, FAILED }
+typealias SyncState = com.kaixu.domain.model.workspaces.SyncState
 
 internal fun isValidDate(value: String): Boolean {
     if (!value.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))) return false

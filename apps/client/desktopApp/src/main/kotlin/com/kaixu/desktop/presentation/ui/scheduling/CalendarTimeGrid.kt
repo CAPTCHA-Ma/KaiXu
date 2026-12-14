@@ -1067,13 +1067,13 @@ internal fun CalendarStreamPreview(
     val windowKey = remember(scopeMode, columns) {
         "${scopeMode.name}:${columns.firstOrNull()?.date.orEmpty()}:${columns.size}"
     }
-    var settledWindowKey by remember { mutableStateOf(windowKey) }
+    var settledWindowKey by remember { mutableStateOf<String?>(null) }
     var handledFocusSeq by remember { mutableIntStateOf(focusRequestSeq) }
 
     var pulseTargetDate by remember { mutableStateOf<String?>(null) }
     val arrivalPulse = remember { Animatable(0f) }
 
-    // 切换日/周范围或切换周次时，直接对齐至当前锚点日期
+    // 首次布局和切换日期范围后，先记录实际滚动位置。周末内容不足以填满视口时，列表会向前补齐。
     LaunchedEffect(windowKey) {
         if (settledWindowKey != windowKey) {
             val targetIndex = columns.indexOfFirst { it.date == anchorDate }.coerceAtLeast(0)

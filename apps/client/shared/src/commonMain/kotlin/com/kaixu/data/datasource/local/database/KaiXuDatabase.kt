@@ -1,5 +1,6 @@
 package com.kaixu.data.datasource.local.database
 
+import com.kaixu.data.datasource.local.dao.SyncDao
 import androidx.room.AutoMigration
 import androidx.room.ConstructedBy
 import androidx.room.Database
@@ -13,6 +14,8 @@ import com.kaixu.data.datasource.local.dao.FixedEventDao
 import com.kaixu.data.datasource.local.dao.WorkSessionDao
 import com.kaixu.data.datasource.local.dao.WorkspaceDao
 import com.kaixu.data.datasource.local.entity.WorkspaceEntity
+import com.kaixu.data.datasource.local.entity.SyncOutboxEntity
+import com.kaixu.data.datasource.local.entity.SyncScopeStateEntity
 import com.kaixu.data.datasource.local.entity.ResourceEntity
 import com.kaixu.data.datasource.local.dao.ResourceDao
 import com.kaixu.data.datasource.local.dao.FocusSessionDao
@@ -23,14 +26,16 @@ import com.kaixu.data.datasource.local.database.migrations.Migration4To5Spec
 
 @Database(
     entities = [TaskEntity::class, FixedEventEntity::class, WorkSessionEntity::class, WorkspaceEntity::class,
-        ResourceEntity::class, FocusSessionEntity::class, FocusSegmentEntity::class],
-    version = 6,
+        ResourceEntity::class, FocusSessionEntity::class, FocusSegmentEntity::class,
+        SyncOutboxEntity::class, SyncScopeStateEntity::class],
+    version = 7,
     autoMigrations = [AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5, spec = Migration4To5Spec::class), AutoMigration(from = 5, to = 6)],
     exportSchema = true,
 )
 @ConstructedBy(KaiXuDatabaseConstructor::class)
 abstract class KaiXuDatabase : RoomDatabase() {
+    abstract fun syncDao(): SyncDao
     abstract fun taskDao(): TaskDao
     abstract fun fixedEventDao(): FixedEventDao
     abstract fun workSessionDao(): WorkSessionDao

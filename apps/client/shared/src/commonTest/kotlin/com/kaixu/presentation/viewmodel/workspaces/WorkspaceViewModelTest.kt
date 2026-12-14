@@ -1,6 +1,8 @@
 package com.kaixu.presentation.viewmodel.workspaces
 
 import androidx.lifecycle.ViewModelStore
+import com.kaixu.data.repository.DefaultWorkspaceRepository
+import com.kaixu.domain.usecase.workspaces.WorkspaceUseCases
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceKind
@@ -40,7 +42,7 @@ class WorkspaceViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher())
         store = ViewModelStore()
         source = FakeSource()
-        vm = WorkspaceViewModel(source)
+        vm = WorkspaceViewModel(WorkspaceUseCases(DefaultWorkspaceRepository(source)))
         store.put("workspaces", vm)
     }
 
@@ -288,7 +290,21 @@ class WorkspaceViewModelTest {
         assertFalse(vm.uiState.value.isLoading)
     }
 
+    @Test
+    fun anotherOwnersArchivedProjectDoesNotBlockMyName() = runTest {
+        source.records += workspace("shared", "同名", PROJECT, ARCHIVED).copy(ownerUserId = "other")
+        vm.refresh()
+        advanceUntilIdle()
+        vm.beginCreate()
+        vm.onDraftKindChanged(PROJECT)
+        vm.onDraftNameChanged("同名")
+        vm.saveDraft()
+        advanceUntilIdle()
+        assertEquals("new-1", vm.uiState.value.selectedId)
+    }
+
     private class FakeSource : WorkspaceDataSource {
+        override val actorId = "local"
         val records = mutableListOf<Workspace>()
         var read: (suspend () -> List<Workspace>)? = null
         var beforeWrite: suspend () -> Unit = { }

@@ -2,8 +2,9 @@ package com.kaixu.presentation.viewmodel.workspaces
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.kaixu.data.datasource.WorkspaceDataSource
+import com.kaixu.domain.usecase.workspaces.WorkspaceUseCases
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.RelationAction
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.presentation.state.workspaces.WorkspaceDraft
@@ -15,26 +16,44 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class WorkspaceViewModel(private val source: WorkspaceDataSource) : ViewModel() {
+class WorkspaceViewModel(private val useCases: WorkspaceUseCases) : ViewModel() {
     private val _uiState = MutableStateFlow(WorkspaceUiState())
     val uiState = _uiState.asStateFlow()
     private var loadJob: Job? = null
     private var loadGeneration = 0L
+    private var refreshAfterWrite = false
 
     init {
-        refresh()
+        if (useCases.account) viewModelScope.launch { useCases.changes.collect { refresh() } } else refresh()
     }
 
+    fun canChangeCourse(record: Workspace?) = useCases.canChangeCourse(record)
+
     fun refresh() {
-        if (_uiState.value.isSaving) return
+        if (_uiState.value.isSaving) {
+            refreshAfterWrite = true
+            return
+        }
+        refreshAfterWrite = false
         loadJob?.cancel()
         val generation = ++loadGeneration
         _uiState.update { it.copy(isLoading = true, loadError = null) }
         loadJob = viewModelScope.launch {
             try {
-                val records = source.listWorkspaces(null)
+                val records = useCases.directory(null)
                 if (generation == loadGeneration) {
-                    _uiState.update { it.copy(allWorkspaces = sorted(records), loadError = null) }
+                    val ids = records.mapTo(mutableSetOf()) { it.id }
+                    _uiState.update { state ->
+                        val draft = state.draft?.takeIf { it.workspaceId == null || it.workspaceId in ids }
+                        state.copy(allWorkspaces = sorted(records), loadError = null,
+                            selectedId = state.selectedId?.takeIf { it in ids },
+                            archiveConfirmationId = state.archiveConfirmationId?.takeIf { it in ids },
+                            draft = draft?.let {
+                                if (it.linkedCourseId != null && it.linkedCourseId !in ids && useCases.account)
+                                    it.copy(linkedCourseId = null, relation = RelationAction.KEEP, original = null)
+                                else it
+                            })
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -97,14 +116,16 @@ class WorkspaceViewModel(private val source: WorkspaceDataSource) : ViewModel() 
         _uiState.update { it.copy(draft = draft, actionError = null, archiveConfirmationId = null) }
     }
 
-    fun beginEdit(id: String) {
+    fun beginEdit(id: String, correct: Boolean = false) {
         val state = _uiState.value
         if (state.isSaving || state.draft != null) return
         val record = state.allWorkspaces.find { it.id == id } ?: return
-        if (record.status != WorkspaceStatus.ACTIVE) return
+        if (record.status != WorkspaceStatus.ACTIVE || record.allowedActions?.contains("UPDATE") == false) return
+        if (correct && record.issue?.canCorrect != true) return
         _uiState.update {
             it.copy(
-                draft = WorkspaceDraft(record.id, record.kind, record.name, record.description.orEmpty(), record.linkedCourseId),
+                draft = WorkspaceDraft(record.id, record.kind, record.name, record.description.orEmpty(), record.linkedCourseId,
+                    original = record, correct = correct),
                 actionError = null,
                 archiveConfirmationId = null,
             )
@@ -128,8 +149,9 @@ class WorkspaceViewModel(private val source: WorkspaceDataSource) : ViewModel() 
 
     fun onDraftCourseChanged(value: String?) {
         changeDraft {
-            if (it.kind == WorkspaceKind.COURSE) it
-            else it.copy(linkedCourseId = value, courseError = null, saveError = null)
+            if (it.kind == WorkspaceKind.COURSE || !canChangeCourse(it.original)) it
+            else it.copy(linkedCourseId = value, courseError = null, saveError = null,
+                relation = if (value == null) RelationAction.CLEAR else RelationAction.SET)
         }
     }
 
@@ -142,17 +164,9 @@ class WorkspaceViewModel(private val source: WorkspaceDataSource) : ViewModel() 
         val state = _uiState.value
         val draft = state.draft ?: return
         if (state.isSaving) return
-        val name = draft.name.trim()
-        val pairs = (1 until name.length).count { name[it - 1].isHighSurrogate() && name[it].isLowSurrogate() }
-        val nameError = when {
-            name.isEmpty() -> "请输入工作区名称"
-            name.length - pairs > 100 -> "工作区名称最多 100 个字符"
-            state.allWorkspaces.any { it.kind == draft.kind && it.name == name && it.id != draft.workspaceId } ->
-                "该类型的工作区已使用这个名称"
-            else -> null
-        }
-        val original = state.allWorkspaces.find { it.id == draft.workspaceId }
-        val keepsOriginalLink = original != null && original.linkedCourseId == draft.linkedCourseId
+        val original = draft.original ?: state.allWorkspaces.find { it.id == draft.workspaceId }
+        val nameError = useCases.nameError(draft.name, draft.kind, original, state.allWorkspaces)
+        val keepsOriginalLink = original != null && draft.relation == RelationAction.KEEP
         val courseError = if (draft.linkedCourseId != null && !keepsOriginalLink &&
             state.activeCourses.none { it.id == draft.linkedCourseId }
         ) "请选择进行中的课程，或设为独立项目。" else null
@@ -163,15 +177,13 @@ class WorkspaceViewModel(private val source: WorkspaceDataSource) : ViewModel() 
         beginWrite()
         viewModelScope.launch {
             try {
-                val description = draft.description.takeUnless { it.isBlank() }
+                val description = if (useCases.account && draft.description == original?.description) original.description
+                    else draft.description.takeUnless { it.isBlank() }
                 val saved = if (draft.workspaceId == null) {
-                    source.createWorkspace(draft.kind, name, description, draft.linkedCourseId)
+                    useCases.create(draft.kind, draft.name, description, draft.linkedCourseId)
                 } else {
                     checkNotNull(original) { "工作区已不可用，请关闭表单并刷新。" }
-                    check(source.updateWorkspace(original.id, name, description, draft.linkedCourseId)) {
-                        "工作区已归档或不可用，请关闭表单并刷新。"
-                    }
-                    original.copy(name = name, description = description, linkedCourseId = draft.linkedCourseId)
+                    useCases.edit(original, draft.name, description, draft.relation, draft.linkedCourseId, draft.correct)
                 }
                 _uiState.update {
                     it.copy(
@@ -184,7 +196,8 @@ class WorkspaceViewModel(private val source: WorkspaceDataSource) : ViewModel() 
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                val message = if (error is IllegalArgumentException || error is IllegalStateException) {
+                val message = if (useCases.account) "保存失败，输入已保留。请核对权限和当前版本后重试。"
+                else if (error is IllegalArgumentException || error is IllegalStateException) {
                     error.message ?: "保存失败，输入已保留。请重试。"
                 } else "保存失败，输入已保留。请重试。"
                 _uiState.update { it.copy(draft = draft.copy(saveError = message)) }
@@ -192,14 +205,15 @@ class WorkspaceViewModel(private val source: WorkspaceDataSource) : ViewModel() 
                 _uiState.update { it.copy(isSaving = false) }
             }
             // 写成功先退出表单；后续读取失败只重试读取，避免重复创建。
-            if (_uiState.value.draft == null) refresh()
+            if (_uiState.value.draft == null || refreshAfterWrite) refresh()
         }
     }
 
     fun requestArchive(id: String) {
         val state = _uiState.value
         if (state.isSaving || state.draft != null) return
-        if (state.allWorkspaces.none { it.id == id && it.status == WorkspaceStatus.ACTIVE }) return
+        if (state.allWorkspaces.none { it.id == id && it.status == WorkspaceStatus.ACTIVE &&
+                it.allowedActions?.contains("ARCHIVE") != false }) return
         _uiState.update { it.copy(archiveConfirmationId = id, actionError = null) }
     }
 
@@ -237,14 +251,12 @@ class WorkspaceViewModel(private val source: WorkspaceDataSource) : ViewModel() 
         if (state.isSaving || state.draft != null) return
         val record = state.allWorkspaces.find { it.id == id } ?: return
         val expected = if (archive) WorkspaceStatus.ACTIVE else WorkspaceStatus.ARCHIVED
-        if (record.status != expected) return
+        if (record.status != expected || record.allowedActions?.contains(if (archive) "ARCHIVE" else "RESTORE") == false) return
         beginWrite()
         viewModelScope.launch {
             var committed = false
             try {
-                val changed = if (archive) source.archiveWorkspace(id) else source.restoreWorkspace(id)
-                check(changed) { "工作区状态已变化，请刷新后重试。" }
-                val saved = record.copy(status = if (archive) WorkspaceStatus.ARCHIVED else WorkspaceStatus.ACTIVE)
+                val saved = if (archive) useCases.archive(id) else useCases.restore(id)
                 _uiState.update {
                     it.copy(allWorkspaces = replacing(it.allWorkspaces, saved), archiveConfirmationId = null)
                 }
@@ -256,7 +268,7 @@ class WorkspaceViewModel(private val source: WorkspaceDataSource) : ViewModel() 
             } finally {
                 _uiState.update { it.copy(isSaving = false) }
             }
-            if (committed) refresh()
+            if (committed || refreshAfterWrite) refresh()
         }
     }
 
