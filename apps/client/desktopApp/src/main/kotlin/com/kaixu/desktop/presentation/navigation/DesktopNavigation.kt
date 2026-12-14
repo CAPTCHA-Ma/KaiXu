@@ -186,6 +186,7 @@ fun DesktopNavigation(
                         onOpenRecord = openRecord,
                         fixedEventUseCases = graph.fixedEventUseCases,
                         taskUseCases = graph.taskUseCases,
+                        workSessionUseCases = graph.workSessionUseCases,
                         focusDateRequest = scheduleFocusDate,
                     )
                 }

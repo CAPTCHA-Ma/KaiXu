@@ -1,13 +1,17 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
 import com.kaixu.core.platform.CalendarDate
+import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
+import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.domain.model.scheduling.CalendarBlockKind
 import com.kaixu.domain.model.scheduling.CalendarDaySlice
 import com.kaixu.domain.model.scheduling.CalendarDeadlineItem
-import com.kaixu.domain.model.scheduling.CalendarEventBlock
 import com.kaixu.domain.model.scheduling.CalendarViewMode
 import com.kaixu.domain.model.scheduling.CalendarWindowSnapshot
+import com.kaixu.domain.model.scheduling.FixedEventDetail
+import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.tasks.TaskDeadline
 import com.kaixu.domain.model.tasks.TaskDeadlineFilter
 import com.kaixu.domain.model.tasks.TaskListItem
@@ -117,10 +121,9 @@ internal data class CalendarWorkspaceChipModel(
 internal data class CalendarBlockCardModel(
     val key: String,
     val recordId: String,
+    val target: LocalRecordTarget,
     val kind: CalendarBlockKindUi,
     val title: String,
-    val description: String? = null,
-    val date: String,
     val sliceStartMillis: Long,
     val sliceEndMillis: Long,
     val startMinuteOfDay: Int,
@@ -129,12 +132,8 @@ internal data class CalendarBlockCardModel(
     val columnCount: Int = 1,
     val continuesFromPreviousDay: Boolean = false,
     val continuesToNextDay: Boolean = false,
-    val workspaceId: String? = null,
     val workspaceName: String? = null,
-    val workspaceArchived: Boolean = false,
     val isRecurring: Boolean = false,
-    val occurrence: CalendarEventBlock? = null,
-    val taskId: String? = null,
     val isOngoing: Boolean = false,
     val isCompleted: Boolean = false,
 )
@@ -143,13 +142,8 @@ internal data class CalendarDeadlineChipModel(
     val key: String,
     val taskId: String,
     val title: String,
-    val date: String,
     val timeLabel: String,
     val isOverdue: Boolean = false,
-    val priority: TaskPriority = TaskPriority.NORMAL,
-    val workspaceId: String? = null,
-    val workspaceName: String? = null,
-    val workspaceArchived: Boolean = false,
 )
 
 internal data class CalendarDayUiColumn(
@@ -163,10 +157,9 @@ internal data class CalendarDayUiColumn(
 internal data class CalendarTaskCardModel(
     val id: String,
     val title: String,
-    val description: String? = null,
     val workspaceId: String? = null,
     val workspaceName: String? = null,
-    val workspaceArchived: Boolean = false,
+    val canEdit: Boolean,
     val priority: TaskPriority = TaskPriority.NORMAL,
     val status: TaskStatus = TaskStatus.TODO,
     val deadlineDate: String? = null,
@@ -186,14 +179,15 @@ internal data class CalendarSlotSelection(
 )
 
 internal data class CalendarEditorDraft(
-    val isCreating: Boolean = true,
-    val editingRecordId: String? = null,
-    val occurrence: CalendarEventBlock? = null,
-    val editingRecordType: String? = null, // "TASK" | "EVENT" | "SESSION"
+    val target: LocalRecordTarget? = null,
+    val event: FixedEventDetail? = null,
+    val task: Task? = null,
+    val session: WorkSession? = null,
     val kind: CalendarEditorKind = CalendarEditorKind.TASK,
     val title: String = "",
     val description: String = "",
     val date: String = "",
+    val endDate: String? = null,
     val startTimeText: String = "14:00",
     val endTimeText: String = "15:00",
     val deadlineDateText: String = "",
@@ -202,11 +196,20 @@ internal data class CalendarEditorDraft(
     val workspaceId: String? = null,
     val priority: TaskPriority = TaskPriority.NORMAL,
     val repeatEnabled: Boolean = false,
-    val repeatWeekdays: Set<Int> = setOf(1, 3),
+    val repeatWeekdays: Set<Int> = emptySet(),
+    val repeatUntil: String = "",
+    val reminderMinutes: Int? = null,
+    val workspaceName: String? = null,
     val linkedTaskId: String? = null,
     val linkedTaskTitle: String? = null,
     val readOnlyHint: String? = null,
-)
+    val draftId: String = java.util.UUID.randomUUID().toString(),
+) {
+    val isCreating get() = target == null
+    val isOccurrence get() = event?.supportsScopeSelection == true
+    val ruleChanged get() = isOccurrence &&
+        (repeatWeekdays != event?.initialDraft?.repeatWeekdays || repeatUntil.trim() != event?.initialDraft?.repeatUntil)
+}
 
 internal data class CalendarSnapshotUiModel(
     val dates: List<String>,
@@ -240,10 +243,13 @@ internal fun CalendarDaySlice.toUiModel(nowMillis: Long): CalendarBlockCardModel
     return CalendarBlockCardModel(
         key = sliceKey,
         recordId = block.recordId,
+        target = LocalRecordTarget(
+            kind = if (block.kind == CalendarBlockKind.WORK_SESSION) RecordKind.SESSION else RecordKind.EVENT,
+            id = block.seriesId ?: block.recordId,
+            occurrenceDate = block.originalDate,
+        ),
         kind = mappedKind,
         title = block.title,
-        description = block.description,
-        date = date,
         sliceStartMillis = sliceStartMillis,
         sliceEndMillis = sliceEndMillis,
         startMinuteOfDay = startMinuteOfDay,
@@ -252,12 +258,8 @@ internal fun CalendarDaySlice.toUiModel(nowMillis: Long): CalendarBlockCardModel
         columnCount = columnCount,
         continuesFromPreviousDay = continuesFromPreviousDay,
         continuesToNextDay = continuesToNextDay,
-        workspaceId = block.workspaceId,
         workspaceName = block.workspaceName,
-        workspaceArchived = block.workspaceArchived,
         isRecurring = block.isRecurring,
-        occurrence = block.takeIf { it.seriesId != null && it.originalDate != null },
-        taskId = block.taskId,
         isOngoing = ongoing,
         isCompleted = completed,
     )
@@ -273,13 +275,8 @@ internal fun CalendarDeadlineItem.toUiModel(): CalendarDeadlineChipModel {
         key = key,
         taskId = taskId,
         title = title,
-        date = date,
         timeLabel = label,
         isOverdue = isOverdue,
-        priority = priority,
-        workspaceId = workspaceId,
-        workspaceName = workspaceName,
-        workspaceArchived = workspaceArchived,
     )
 }
 
@@ -301,10 +298,9 @@ internal fun TaskListItem.toUiModel(): CalendarTaskCardModel {
     return CalendarTaskCardModel(
         id = task.id,
         title = task.title,
-        description = task.description,
         workspaceId = task.workspaceId,
         workspaceName = workspaceName,
-        workspaceArchived = workspaceArchived,
+        canEdit = canEdit,
         priority = task.priority,
         status = task.status,
         deadlineDate = dlDate,

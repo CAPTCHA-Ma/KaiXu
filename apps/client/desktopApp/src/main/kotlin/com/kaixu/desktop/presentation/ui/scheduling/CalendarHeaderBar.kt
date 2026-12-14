@@ -45,6 +45,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -604,6 +605,7 @@ private fun WorkspaceFilterPill(
             .border(1.dp, border, pillShape)
             .pointerSpotlight(fx, glow = Color.White, cornerRadius = 13.dp, radius = 56.dp, glowAlpha = if (selected) .24f else .65f, rimAlpha = 0f)
             .trackPointer(fx)
+            .semantics { this.selected = selected }
             .hoverable(fx.interaction)
             .clickable(
                 interactionSource = fx.interaction,
