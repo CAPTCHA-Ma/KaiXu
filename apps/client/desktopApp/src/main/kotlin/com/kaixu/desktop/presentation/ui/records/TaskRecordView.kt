@@ -60,6 +60,9 @@ import com.kaixu.desktop.presentation.components.DesktopRecordGlyphKind
 import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
 import com.kaixu.desktop.presentation.components.desktopInteractive
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.ui.scheduling.SessionManagementDialog
+import com.kaixu.desktop.presentation.ui.scheduling.SessionOperation
+import com.kaixu.desktop.presentation.ui.scheduling.SessionRequest
 import com.kaixu.desktop.presentation.ui.scheduling.WorkSessionPlannerDialog
 import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailContent
@@ -69,6 +72,7 @@ import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
 import com.kaixu.domain.model.scheduling.WorkSessionDraft
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.domain.model.tasks.CompleteTaskResult
 import com.kaixu.domain.model.tasks.FutureSessionPolicy
 import com.kaixu.domain.model.resources.isResourceHttpUrl
 import com.kaixu.domain.model.tasks.Task
@@ -181,13 +185,20 @@ internal fun TaskRecordView(
     var planning by remember(task.id) { mutableStateOf(false) }
     var newSessionForm by remember(task.id) { mutableStateOf(NewSessionFormState(date = today)) }
 
-    var futureSessionsPrompt by remember(task.id) { mutableStateOf<List<WorkSession>?>(null) }
+    var futureSessionsPrompt by remember(task.id) { mutableStateOf<CompleteTaskResult.NeedsFutureSessionDecision?>(null) }
     var pendingSessionConflict by remember(task.id) { mutableStateOf<Pair<WorkSessionDraft, WorkSessionConfirmation>?>(null) }
     var confirmDeleteTask by remember(task.id) { mutableStateOf(false) }
 
     var aiModalOpen by remember(task.id) { mutableStateOf(false) }
     var aiItems by remember(task.id) { mutableStateOf(extensions.buildAiSuggestions()) }
 
+    var sessionRequest by remember(task.id) { mutableStateOf<SessionRequest?>(null) }
+    sessionRequest?.let { request ->
+        SessionManagementDialog(request, workSessionUseCases, onDismiss = { sessionRequest = null }) { operation, _ ->
+            sessionRequest = null
+            onToast(operation.feedback)
+        }
+    }
     if (planning) {
         WorkSessionPlannerDialog(task.id, workSessionUseCases, onDismiss = { planning = false },
             onSaved = { saved ->
@@ -271,8 +282,8 @@ internal fun TaskRecordView(
 
     fun triggerComplete(policy: FutureSessionPolicy? = null) {
         scope.launch {
-            when (val outcome = viewModel.completeTask(policy)) {
-                is RecordActionOutcome.NeedsFutureSessionDecision -> futureSessionsPrompt = outcome.futureSessions
+            when (val outcome = viewModel.completeTask(policy, futureSessionsPrompt)) {
+                is RecordActionOutcome.NeedsFutureSessionDecision -> futureSessionsPrompt = outcome.decision
                 is RecordActionOutcome.Success -> {
                     futureSessionsPrompt = null
                     editor.close()
@@ -620,10 +631,10 @@ internal fun TaskRecordView(
                         },
                         onOpenSession = { onOpenRecord(LocalRecordTarget(RecordKind.SESSION, it.id)) },
                         onCompleteSession = { session ->
-                            scope.launchRecordAction(onToast) { viewModel.quickChangeWorkSessionStatus(session, WorkSessionStatus.COMPLETED) }
+                            sessionRequest = SessionRequest(session, SessionOperation.COMPLETE)
                         },
                         onCancelSession = { session ->
-                            scope.launchRecordAction(onToast) { viewModel.quickChangeWorkSessionStatus(session, WorkSessionStatus.CANCELLED) }
+                            sessionRequest = SessionRequest(session, SessionOperation.CANCEL)
                         },
                     )
                     TaskRightView.SCHEDULE_NEW -> TaskScheduleNewSessionPanel(
@@ -727,33 +738,8 @@ internal fun TaskRecordView(
     }
 
     // L4：UC11 未来时段去留决策弹窗
-    futureSessionsPrompt?.let { future ->
-        RecordChoiceModal(
-            title = "完成任务",
-            subtitle = "该任务还有 ${future.size} 个计划中的未来工作时段，请选择处理方式：",
-            summaryLines = future.take(4).map { s ->
-                "${RecordTimeFormatter.formatDateTimeCompact(s.startsAt)} – ${RecordTimeFormatter.formatClock(s.endsAt)}" to
-                    s.note.orEmpty()
-            },
-            options = listOf(
-                RecordChoiceOption(
-                    title = "取消未来时段并完成任务",
-                    subtitle = "历史已完成时段与专注记录仍完整保留",
-                    highlighted = true,
-                    tag = "task-complete-cancel-future",
-                    onClick = { triggerComplete(FutureSessionPolicy.CANCEL_FUTURE) },
-                ),
-                RecordChoiceOption(
-                    title = "保留未来时段并完成任务",
-                    subtitle = "未来时段继续留在日程中供复盘或收尾",
-                    tag = "task-complete-keep-future",
-                    onClick = { triggerComplete(FutureSessionPolicy.KEEP_FUTURE) },
-                ),
-            ),
-            cancelLabel = "暂不完成",
-            busy = busy,
-            onDismiss = { futureSessionsPrompt = null },
-        )
+    futureSessionsPrompt?.let { decision ->
+        FutureSessionsDialog(decision, busy, onDismiss = { futureSessionsPrompt = null }, onChoose = ::triggerComplete)
     }
 
     // L4：新建工作时段冲突 / 超截止确认弹窗
@@ -1340,7 +1326,7 @@ private fun TaskSessionRowCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "${RecordTimeFormatter.formatDateTimeCompact(session.startsAt)} – ${RecordTimeFormatter.formatClock(session.endsAt)}",
+                    text = session.displayRange(),
                     style = TextStyle(
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1458,7 +1444,7 @@ private fun TaskScheduleNewSessionPanel(
                 .verticalScroll(scroll),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            RecordTimeRangeEditor(form.time, "new-session", !busy) {
+            RecordTimeRangeEditor(form.time, "new-session", !busy, overnight = true) {
                 onFormChange(form.copy(time = it, error = null))
             }
             if (stages.isNotEmpty()) {

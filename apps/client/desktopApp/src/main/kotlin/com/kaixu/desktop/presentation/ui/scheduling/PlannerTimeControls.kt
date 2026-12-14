@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
@@ -27,7 +28,7 @@ import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.records.RecordCompactInput
 import com.kaixu.desktop.presentation.ui.records.RecordModalShell
 import com.kaixu.desktop.presentation.ui.records.RecordOptionChipRow
-import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
+import com.kaixu.desktop.presentation.ui.records.SessionPreviewRow
 import com.kaixu.domain.usecase.scheduling.DailyWorkWindow
 import com.kaixu.domain.usecase.scheduling.WorkSessionSlot
 import com.kaixu.domain.usecase.scheduling.WorkSessionSuggestions
@@ -35,16 +36,21 @@ import com.kaixu.domain.usecase.scheduling.splitSession
 
 @Composable
 internal fun TimeControls(planner: SessionPlanner, enabled: Boolean) {
-    val part = planner.active
+    val part = planner.displayed
     val slot = part.slot
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        NumberControl("开始时间", part.start, "plan-start", enabled, Modifier.weight(1f),
+    Row(Modifier.fillMaxWidth().background(DesktopSurfaceTokens.SubCardBg, RoundedCornerShape(12.dp))
+        .padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        @Composable fun separator() {
+            Box(Modifier.size(1.dp, 34.dp).background(DesktopSurfaceTokens.NeutralBorder))
+        }
+        NumberControl("开始", part.start, "plan-start", enabled, Modifier.weight(1f),
             onInput = { planner.edit(part.startAt(it)) },
             onStep = { delta ->
                 val at = (slot?.startsAt ?: part.date.atMinute(540)) + delta * MINUTE_MS
                 planner.choose(WorkSessionSlot(at, at + (part.minutes ?: 60) * MINUTE_MS))
             })
-        NumberControl("结束时间", part.end, "plan-end", enabled, Modifier.weight(1f),
+        separator()
+        NumberControl("结束", part.end, "plan-end", enabled, Modifier.weight(1f),
             onInput = { planner.edit(part.finishAt(it)) },
             onStep = { delta ->
                 val length = ((part.minutes ?: 60) + delta).coerceAtLeast(1)
@@ -53,10 +59,13 @@ internal fun TimeControls(planner: SessionPlanner, enabled: Boolean) {
             trailing = {
                 DesktopPillButton(if (part.endDays == 0L) "当天" else if (part.endDays == 1L) "次日" else "+${part.endDays} 天",
                     { planner.edit(part.finishAt(part.end, if (part.endDays > 0) 0 else 1)) },
-                    Modifier.testTag("plan-overnight"), DesktopPillTone.SOFT, enabled = enabled,
+                    Modifier.testTag("plan-overnight").semantics {
+                        contentDescription = if (part.endDays == 0L) "切换到次日结束" else "切换到当天结束"
+                    }, DesktopPillTone.GHOST, enabled = enabled,
                     padding = PaddingValues(horizontal = 8.dp, vertical = 2.dp))
             })
-        NumberControl("时长（分钟）", part.duration, "plan-duration", enabled, Modifier.weight(1f),
+        separator()
+        NumberControl("时长 · 分钟", part.duration, "plan-duration", enabled, Modifier.weight(1f),
             onInput = { planner.edit(part.resize(it)) },
             onStep = { delta -> planner.edit(part.resize(((part.minutes ?: 0) + delta).coerceAtLeast(1).toString())) })
     }
@@ -80,20 +89,20 @@ private fun NumberControl(
         clockMillis(value)?.let { minuteToClock((it / MINUTE_MS).toInt()) } ?: value
     } else value
     val text = if (editor.text == display) editor else TextFieldValue(display, TextRange(display.length))
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier.padding(horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.height(23.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), color = palette.muted, fontSize = 12.sp)
+            Text(label, color = palette.muted, fontSize = 12.sp)
             trailing?.invoke()
         }
         Row(Modifier.fillMaxWidth().background(DesktopSurfaceTokens.SubCardBg, RoundedCornerShape(11.dp))
-            .border(1.dp, if (focused) palette.primary else DesktopSurfaceTokens.NeutralBorder, RoundedCornerShape(11.dp))
-            .padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            .border(1.dp, if (focused) palette.primary else Color.Transparent, RoundedCornerShape(11.dp))
+            .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             @Composable fun step(delta: Int) {
                 val plus = delta > 0
                 DesktopPillButton(if (plus) "＋" else "−", { onStep(delta) },
                     Modifier.size(30.dp).testTag(if (plus) "$tag-up" else "$tag-down")
                         .semantics { contentDescription = label + if (plus) "加五分钟" else "减五分钟" },
-                    enabled = enabled, padding = PaddingValues(0.dp))
+                    tone = DesktopPillTone.GHOST, enabled = enabled, padding = PaddingValues(0.dp))
             }
             step(-5)
             BasicTextField(
@@ -122,7 +131,7 @@ private fun NumberControl(
                             else -> false
                         }
                     },
-                textStyle = TextStyle(color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                textStyle = TextStyle(color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = "tnum", textAlign = TextAlign.Center),
                 cursorBrush = SolidColor(palette.primary),
                 decorationBox = { field ->
@@ -182,7 +191,7 @@ internal fun SplitPreview(planner: SessionPlanner, data: WorkSessionSuggestions,
     }
     RecordModalShell(
         "拆分第 ${planner.index + 1} 段  ·  $minutes 分钟",
-        "在当前 7 天的「${planner.period.label}」空档里优先均分，首段保留备注。",
+        "优先均分到这 7 天的「${planner.period.label}」空档，首段保留备注。",
         onDismiss = onClose,
     ) {
         RecordOptionChipRow(
@@ -204,15 +213,12 @@ internal fun SplitPreview(planner: SessionPlanner, data: WorkSessionSuggestions,
             }
             Text(reason, fontSize = 13.sp, color = palette.liveAccent, modifier = Modifier.testTag("plan-split-empty"))
         }
-        proposals.forEachIndexed { i, slot ->
-            DesktopSubSurface(Modifier.fillMaxWidth().testTag("plan-preview-$i")) {
-                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    DesktopRecordGlyph(DesktopRecordGlyphKind.SESSION_PILL, palette.sessionAccent, modifier = Modifier.size(13.dp))
-                    Text(RecordTimeFormatter.formatMonthDay(dayOf(slot.startsAt).toString()), fontSize = 12.sp, color = palette.muted)
-                    Text(RecordTimeFormatter.formatClockRange(slot.startsAt, slot.endsAt), Modifier.weight(1f),
-                        fontWeight = FontWeight.SemiBold, color = palette.ink, fontSize = 15.sp)
-                    Text("${slot.minutes} 分钟", fontSize = 12.sp, color = palette.muted)
+        if (proposals.isNotEmpty()) {
+            Column {
+                DesktopHairlineDivider()
+                proposals.forEachIndexed { i, slot ->
+                    SessionPreviewRow(slot.startsAt, slot.endsAt, Modifier.testTag("plan-preview-$i"))
+                    DesktopHairlineDivider()
                 }
             }
         }

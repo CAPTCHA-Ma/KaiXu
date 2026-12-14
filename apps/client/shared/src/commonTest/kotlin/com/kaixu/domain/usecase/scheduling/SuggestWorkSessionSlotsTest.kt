@@ -191,4 +191,21 @@ class SuggestWorkSessionSlotsTest {
             }
         }
     }
+
+    @Test
+    fun editingExcludesOnlyTheReviewedSessionAndDoesNotDoubleCountItsTime() = runTest {
+        store.putTask(task.copy(estimatedMinutes = 90))
+        val original = WorkSession("edit", task.id, at("09:00"), at("10:00"), note = "草稿")
+        val sibling = WorkSession("keep", task.id, at("10:00"), at("10:30"))
+        store.putWorkSession(original)
+        store.putWorkSession(sibling)
+        val result = plans.suggestSlots(task.id, at("09:00"), editing = original)
+        assertEquals(30L, result.alreadyPlannedMinutes)
+        assertEquals(60, result.durationMinutes)
+        assertEquals(WorkSessionSlot(at("09:00"), at("10:00")), result.slots.first())
+        assertEquals(listOf(WorkSessionSlot(at("10:00"), at("10:30"))), result.occupied)
+        assertEquals(result.occupied, result.sameTaskSlots)
+        assertFailsWith<IllegalArgumentException> { plans.suggestSlots(task.id, at("09:00"), editing = original.copy(note = "旧版")) }
+        assertFailsWith<IllegalArgumentException> { plans.suggestSlots(task.id, at("09:00"), editing = sibling.copy(taskId = "other")) }
+    }
 }

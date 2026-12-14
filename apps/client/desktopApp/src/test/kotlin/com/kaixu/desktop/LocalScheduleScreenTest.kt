@@ -140,6 +140,79 @@ class LocalScheduleScreenTest {
     }
 
     @Test
+    fun lifecycleCalendarMovesTheSameCardAndRejectsStaleEdits() {
+        val original = runBlocking {
+            val task = sources.tasks.createTask("整理实验结论")
+            sources.workSessions.createWorkSession(WorkSession(newLocalId(), task.id, at(9), at(10), note = "核对图表"))
+        }
+        startApp()
+        clickTag("nav-schedule")
+        val entry = "schedule-entry-${original.id}"
+        awaitTag(entry)
+        clickTag(entry)
+        awaitTag("schedule-manage-session")
+        clickTag("schedule-manage-session")
+        awaitTag("session-manage-edit")
+        clickTag("session-manage-edit")
+        awaitTag("plan-start")
+        compose.onNodeWithTag("plan-start").performTextReplacement("2100")
+        clickTag("plan-save")
+        awaitTagGone("plan-dialog")
+        awaitTag(entry)
+        compose.waitUntil(5_000) { compose.onNodeWithTag(entry).isDisplayed() }
+        val moved = original.copy(startsAt = at(21), endsAt = at(22))
+        assertEquals(moved, runBlocking { sources.workSessions.findWorkSessionById(original.id) })
+        clickTag(entry)
+        awaitTag("schedule-manage-session")
+        clickTag("schedule-manage-session")
+        awaitTag("session-manage-edit")
+        clickTag("session-manage-edit")
+        awaitTag("plan-note")
+        compose.onNodeWithTag("plan-note").performTextReplacement("本地修改")
+        val latest = moved.copy(note = "已从另一视图调整")
+        runBlocking { sources.workSessions.updateWorkSession(latest) }
+        clickTag("plan-save")
+        awaitTag("plan-error")
+        compose.onNodeWithTag("plan-note").assertTextContains("本地修改")
+        assertEquals(latest, runBlocking { sources.workSessions.findWorkSessionById(original.id) })
+        clickTag("plan-dismiss")
+        clickTag("plan-discard")
+        awaitTag("session-manage-close")
+        clickTag("session-manage-close")
+    }
+
+    @Test
+    fun lifecycleCalendarUsesSameFutureDecisionAndClosesRetainedSession() {
+        val (task, session) = runBlocking {
+            val task = sources.tasks.createTask("完成课程汇报")
+            task to sources.workSessions.createWorkSession(WorkSession(
+                newLocalId(), task.id, at(10) + 86_400_000L, at(11) + 86_400_000L, note = "回顾课堂反馈",
+            ))
+        }
+        startApp()
+        clickTag("nav-schedule")
+        val check = "schedule-task-check-${task.id}"
+        awaitTag(check)
+        clickTag(check)
+        awaitTag("task-future-${session.id}")
+        clickTag("task-complete-keep-future")
+        awaitTagGone(check)
+        assertEquals(session, runBlocking { sources.workSessions.findWorkSessionById(session.id) })
+        if (LocalDate.now(zone).dayOfWeek.value == 7) clickTag("schedule-next-week")
+        val entry = "schedule-entry-${session.id}"
+        awaitTag(entry)
+        clickTag(entry)
+        awaitTag("schedule-manage-session")
+        clickTag("schedule-manage-session")
+        awaitTag("session-manage-cancel")
+        compose.onNodeWithTag("session-manage-edit").assertDoesNotExist()
+        clickTag("session-manage-cancel")
+        clickTag("session-cancel-confirm")
+        awaitTagGone(entry)
+        assertEquals(TaskStatus.COMPLETED, runBlocking { sources.tasks.findTaskById(task.id) }?.status)
+    }
+
+    @Test
     fun calendarSlotPreservesSelectedHourAndDoesNotOfferArchivedTasks() {
         val (active, archived) = runBlocking {
             val project = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "旧项目")

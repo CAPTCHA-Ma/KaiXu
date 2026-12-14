@@ -315,11 +315,14 @@ class RecordDetailViewModel(
         RecordActionOutcome.Success("已保存任务修改")
     }
 
-    suspend fun completeTask(policy: FutureSessionPolicy? = null): RecordActionOutcome = runAction {
+    suspend fun completeTask(
+        policy: FutureSessionPolicy? = null,
+        reviewed: CompleteTaskResult.NeedsFutureSessionDecision? = null,
+    ): RecordActionOutcome = runAction {
         val task = currentTask() ?: return@runAction RecordActionOutcome.Failed("任务已不可用，请刷新后重试。")
-        when (val result = taskUseCases.complete(taskId = task.id, nowMillis = clock(), policy = policy)) {
+        when (val result = taskUseCases.complete(task.id, clock(), policy, reviewed)) {
             is CompleteTaskResult.NeedsFutureSessionDecision ->
-                RecordActionOutcome.NeedsFutureSessionDecision(result.futureSessions)
+                RecordActionOutcome.NeedsFutureSessionDecision(result)
             is CompleteTaskResult.Completed -> {
                 val msg = when {
                     result.cancelledFutureCount > 0 -> "任务已完成，已取消 ${result.cancelledFutureCount} 个未来时段"
@@ -408,12 +411,13 @@ class RecordDetailViewModel(
     suspend fun saveWorkSession(
         draft: WorkSessionEditDraft,
         confirmed: WorkSessionConfirmation? = null,
+        original: WorkSession? = null,
     ): RecordActionOutcome = runAction {
         val detail = currentSessionDetail() ?: return@runAction RecordActionOutcome.Failed("工作时段已不可用，请刷新后重试。")
         val result = workSessionUseCases.update(
             sessionId = detail.session.id,
             draft = draft,
-            expectedOriginal = detail.session,
+            expectedOriginal = original ?: detail.session,
             confirmed = confirmed,
             zone = zone,
         )
@@ -428,13 +432,14 @@ class RecordDetailViewModel(
         startsAt: Long,
         endsAt: Long,
         confirmed: WorkSessionConfirmation? = null,
+        original: WorkSession? = null,
     ): RecordActionOutcome = runAction {
         val detail = currentSessionDetail() ?: return@runAction RecordActionOutcome.Failed("工作时段已不可用，请刷新后重试。")
         val result = workSessionUseCases.reschedule(
             sessionId = detail.session.id,
             startsAt = startsAt,
             endsAt = endsAt,
-            expectedOriginal = detail.session,
+            expectedOriginal = original ?: detail.session,
             confirmed = confirmed,
             zone = zone,
         )

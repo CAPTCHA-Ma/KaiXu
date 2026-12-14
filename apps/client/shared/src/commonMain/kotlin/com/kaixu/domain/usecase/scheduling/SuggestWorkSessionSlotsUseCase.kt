@@ -2,6 +2,7 @@ package com.kaixu.domain.usecase.scheduling
 
 import com.kaixu.core.platform.CalendarDate
 import com.kaixu.core.platform.LocalZone
+import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.scheduling.plannedDurationMillis
 import com.kaixu.domain.model.tasks.Task
@@ -30,6 +31,7 @@ data class WorkSessionSuggestions(
     val nowMillis: Long,
     val alreadyPlannedMinutes: Long,
     private val zone: LocalZone,
+    val sameTaskSlots: List<WorkSessionSlot> = emptyList(),
 ) {
     val slots: List<WorkSessionSlot> get() = freeTime().fitSessions(durationMinutes)
 
@@ -151,19 +153,27 @@ class SuggestWorkSessionSlotsUseCase(
         fromDate: String? = null,
         durationMinutes: Int? = null,
         zone: LocalZone = defaultZone,
+        editing: WorkSession? = null,
     ): WorkSessionSuggestions {
         val (task, _) = repository.requirePlannableTask(taskId)
-        val planned = repository.listByTask(taskId)
+        val sessions = repository.listByTask(taskId)
             .filter { it.status != WorkSessionStatus.CANCELLED && it.ownerUserId == repository.ownerUserId }
-            .sumOf { it.plannedDurationMillis } / MINUTE
+        if (editing != null) {
+            require(editing.taskId == taskId && editing.status == WorkSessionStatus.PLANNED &&
+                editing.detachedAt == null && editing in sessions) { "时段已变更，请返回重新打开" }
+        }
+        val planned = sessions.filterNot { it == editing }.sumOf { it.plannedDurationMillis } / MINUTE
         val remaining = (task.estimatedMinutes ?: 0) - planned
-        val minutes = durationMinutes ?: remaining.takeIf { it > 0 }?.toInt() ?: 60
+        val minutes = durationMinutes ?: editing?.let { (it.plannedDurationMillis / MINUTE).coerceAtLeast(1).toInt() }
+            ?: remaining.takeIf { it > 0 }?.toInt() ?: 60
         require(minutes > 0) { "请选择有效时长" }
         val date = fromDate ?: zone.localDateOf(nowMillis)
         require(CalendarDate.isValidDate(date)) { "请选择有效日期" }
         val personal = schedule(zone.startOfDayMillis(date), zone.startOfDayMillis(CalendarDate.plusDays(date, 7)), zone)
+        val others = personal.workSessions.filterNot { it == editing }
         val busy = (personal.events.map { WorkSessionSlot(it.startsAt, it.endsAt) } +
-            personal.workSessions.map { WorkSessionSlot(it.startsAt, it.endsAt) }).sortedBy { it.startsAt }
-        return WorkSessionSuggestions(task, date, minutes, busy, nowMillis, planned, zone)
+            others.map { WorkSessionSlot(it.startsAt, it.endsAt) }).sortedBy { it.startsAt }
+        val related = others.filter { it.taskId == taskId }.map { WorkSessionSlot(it.startsAt, it.endsAt) }
+        return WorkSessionSuggestions(task, date, minutes, busy, nowMillis, planned, zone, related)
     }
 }

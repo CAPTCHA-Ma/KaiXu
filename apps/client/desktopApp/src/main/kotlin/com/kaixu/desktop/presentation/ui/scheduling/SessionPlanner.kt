@@ -3,6 +3,7 @@ package com.kaixu.desktop.presentation.ui.scheduling
 import androidx.compose.runtime.*
 import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
 import com.kaixu.desktop.presentation.ui.records.RecordZone
+import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionDraft
 import com.kaixu.domain.model.tasks.deadline
 import com.kaixu.domain.usecase.scheduling.*
@@ -94,15 +95,26 @@ private data class Batch(val parts: List<PlanPart>, val index: Int)
 
 /** 选择、增删、拆分只改变本地批次；写入集中在弹窗的保存操作。 */
 @Stable
-internal class SessionPlanner(initialDate: LocalDate, private val initialDraft: WorkSessionDraft?) {
+internal class SessionPlanner(
+    initialDate: LocalDate,
+    private val initialDraft: WorkSessionDraft?,
+    val original: WorkSession? = null,
+) {
     var page by mutableStateOf(initialDate)
         private set
     private var batch by mutableStateOf(Batch(emptyList(), 0))
+    private var baseline: PlanPart? = null
     private var undo by mutableStateOf<Batch?>(null)
     val canUndo get() = undo != null
     val parts get() = batch.parts
     val index get() = batch.index
     val active get() = parts[index]
+
+    // 拖动时只有视图读取预览。松手才写入批次，取消手势不会改变草稿或撤销记录。
+    var dragPreview by mutableStateOf<WorkSessionSlot?>(null)
+    val displayed get() = dragPreview?.let(active::place) ?: active
+    val displayedParts get() = if (dragPreview == null) parts else parts.toMutableList().also { it[index] = displayed }
+
     val remainingDrafts get() = parts.filterIndexed { i, _ -> i != index }.mapNotNull { it.slot }
     val total get() = parts.sumOf { it.slot?.minutes ?: 0L }
     var period by mutableStateOf(PlanPeriod.USUAL)
@@ -122,13 +134,17 @@ internal class SessionPlanner(initialDate: LocalDate, private val initialDraft: 
         val first = initialDraft?.let {
             part.copy(id = it.id, note = it.note.orEmpty()).place(WorkSessionSlot(it.startsAt, it.endsAt))
         } ?: data.slots.firstOrNull()?.let(part::place) ?: part
+        baseline = first
         batch = Batch(listOf(first), 0)
     }
 
     private fun set(next: Batch, reversible: Boolean = false) {
         undo = if (reversible) batch else null
         batch = next
-        dirty = true
+        dirty = if (original == null) true else {
+            val current = active
+            current.slot != baseline?.slot || current.note != baseline?.note
+        }
         message = null
         reveal(active.date)
     }
@@ -160,6 +176,7 @@ internal class SessionPlanner(initialDate: LocalDate, private val initialDraft: 
     }
 
     fun add(data: WorkSessionSuggestions) {
+        if (original != null) return
         val rest = (data.task.estimatedMinutes ?: 0) - data.alreadyPlannedMinutes - total
         val length = if (rest > 0) minOf(rest.toInt(), active.minutes ?: 60) else active.minutes ?: 60
         val occupied = parts.mapNotNull { it.slot }
@@ -178,12 +195,17 @@ internal class SessionPlanner(initialDate: LocalDate, private val initialDraft: 
     }
 
     fun split(slots: List<WorkSessionSlot>) {
+        if (original != null) return
         if (slots.size < 2 || slots.sumOf { it.minutes } != active.minutes?.toLong()) return
         val pieces = slots.mapIndexed { i, range ->
             val part = if (i == 0) active else PlanPart(active.date, range.minutes.toString())
             part.place(range)
         }
         set(Batch(parts.take(index) + pieces + parts.drop(index + 1), index), reversible = true)
+    }
+
+    fun revertAdjustment() {
+        if (original != null) baseline?.let { edit(it) }
     }
 
     fun restore() {

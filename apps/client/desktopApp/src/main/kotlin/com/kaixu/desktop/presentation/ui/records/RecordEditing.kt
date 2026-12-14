@@ -3,6 +3,7 @@ package com.kaixu.desktop.presentation.ui.records
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.kaixu.core.platform.CalendarDate
 import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,15 +35,29 @@ internal class RecordEditState<T>(initial: T) {
     }
 }
 
-internal data class RecordTimeInput(val date: String, val startClock: String, val endClock: String) {
+internal data class RecordTimeInput(
+    val date: String,
+    val startClock: String,
+    val endClock: String,
+    val endDays: Long = 0,
+) {
     constructor(start: Long, end: Long) : this(
         RecordZone.localDateOf(start), RecordTimeFormatter.formatClock(start), RecordTimeFormatter.formatClock(end),
     )
 
     fun parse(): Pair<Long, Long>? {
         val start = RecordTimeFormatter.parseDateAndClock(date, startClock) ?: return null
-        val end = RecordTimeFormatter.parseDateAndClock(date, endClock) ?: return null
+        val endDate = CalendarDate.plusDays(date.trim(), endDays)
+        val end = RecordTimeFormatter.parseDateAndClock(endDate, endClock) ?: return null
         return start to end
+    }
+
+    fun withDuration(minutes: Int): RecordTimeInput {
+        val from = RecordTimeFormatter.parseClockToMillisOfDay(startClock) ?: return this
+        val end = from / 60_000L + minutes
+        val hour = ((end / 60) % 24).toString().padStart(2, '0')
+        val minute = (end % 60).toString().padStart(2, '0')
+        return copy(endClock = "$hour:$minute", endDays = end / 1440)
     }
 
     inline fun validated(onError: (String) -> Nothing): Pair<Long, Long> =

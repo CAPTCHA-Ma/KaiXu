@@ -59,20 +59,20 @@ internal object RecordTimeFormatter {
     fun formatClockRange(startsAt: Long, endsAt: Long, zone: LocalZone = RecordZone): String =
         "${formatClock(startsAt, zone)} – ${formatClock(endsAt, zone)}"
 
-    fun formatDurationMinutes(totalMinutes: Int): String {
+    fun formatDurationMinutes(totalMinutes: Int, compact: Boolean = true): String {
         val clamped = totalMinutes.coerceAtLeast(0)
         val hours = clamped / 60
         val mins = clamped % 60
         return when {
-            hours > 0 && mins > 0 -> "${hours}h ${mins}m"
+            hours > 0 && mins > 0 -> if (compact) "${hours}h ${mins}m" else "$hours 小时 $mins 分钟"
             hours > 0 -> "$hours 小时"
             else -> "$mins 分钟"
         }
     }
 
-    fun formatDurationMillis(millis: Long): String {
+    fun formatDurationMillis(millis: Long, compact: Boolean = true): String {
         val totalMinutes = (millis / 60_000L).toInt().coerceAtLeast(0)
-        return if (totalMinutes == 0 && millis > 0L) "< 1 分钟" else formatDurationMinutes(totalMinutes)
+        return if (totalMinutes == 0 && millis > 0L) "< 1 分钟" else formatDurationMinutes(totalMinutes, compact)
     }
 
     fun formatCompactMinutes(millis: Long): String = "${(millis / 60_000L).coerceAtLeast(0L)}m"

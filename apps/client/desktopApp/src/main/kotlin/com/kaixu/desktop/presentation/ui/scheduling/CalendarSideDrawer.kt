@@ -135,6 +135,7 @@ internal fun CalendarSideDrawer(
                         error = editor.error,
                         onDraftChange = editor::change,
                         onPlanDraft = editor::planDraft,
+                        onManage = editor::manageSession,
                         onBack = onEditorBackToList,
                         onLeave = { editor.leave(onEditorBackToList) },
                         onSave = onEditorSave,
@@ -925,6 +926,7 @@ private fun InlineEditorContent(
     error: String?,
     onDraftChange: (CalendarEditorDraft) -> Unit,
     onPlanDraft: () -> Unit,
+    onManage: () -> Unit,
     onBack: () -> Unit,
     onLeave: () -> Unit,
     onSave: () -> Unit,
@@ -958,6 +960,12 @@ private fun InlineEditorContent(
                 style = CalendarWorkspaceStyle.HeaderTitleStyle.copy(fontSize = 17.sp),
                 color = CalendarWorkspaceStyle.Text,
             )
+            if (isSession && draft.session != null) {
+                Spacer(Modifier.weight(1f))
+                DesktopPillButton("管理时段", onManage, Modifier.testTag("schedule-manage-session"),
+                    tone = DesktopPillTone.SOFT, enabled = !busy && !changed,
+                    padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp))
+            }
             if (draft.isOccurrence) {
                 MiniTagPill("每周重复", CalendarWorkspaceStyle.FixedEventTint, CalendarWorkspaceStyle.FixedEventAccent)
             }
