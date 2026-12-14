@@ -206,6 +206,9 @@ internal class AccountTasks(
     private val sync: AccountSync,
     private val source: TaskDataSource,
 ) : TaskDataSource by source {
+    // 账号协议不传递预估，不能沿用底层 Room 数据源的编辑能力。
+    override val supportsEstimateUpdates = false
+
     // v0.1 没有任务更新或删除命令。本人的后续本地编辑不能被拉取覆盖或被旧回执确认。
     private suspend fun writable(id: String?): Boolean = id == null || db.workspaceDao().findById(id)?.let {
         it.ownerUserId == local.actorId && it.status == WorkspaceStatus.ACTIVE

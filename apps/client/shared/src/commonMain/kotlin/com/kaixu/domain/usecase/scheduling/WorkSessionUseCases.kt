@@ -21,6 +21,10 @@ class WorkSessionUseCases(
 
     val revision: StateFlow<Long> get() = repository.revision
 
+    suspend fun saveEstimate(change: TaskEstimateChange) = repository.writeTransaction {
+        change.applyTo(this)
+    }
+
     suspend fun findById(id: String): WorkSession? = repository.findById(id)
 
     suspend fun listByTask(taskId: String): List<WorkSession> = repository.listByTask(taskId)

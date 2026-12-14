@@ -25,14 +25,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaixu.desktop.presentation.components.*
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
-import com.kaixu.desktop.presentation.ui.records.RecordCompactInput
 import com.kaixu.desktop.presentation.ui.records.RecordModalShell
-import com.kaixu.desktop.presentation.ui.records.RecordOptionChipRow
-import com.kaixu.desktop.presentation.ui.records.SessionPreviewRow
 import com.kaixu.domain.usecase.scheduling.DailyWorkWindow
 import com.kaixu.domain.usecase.scheduling.WorkSessionSlot
-import com.kaixu.domain.usecase.scheduling.WorkSessionSuggestions
-import com.kaixu.domain.usecase.scheduling.splitSession
 
 @Composable
 internal fun TimeControls(planner: SessionPlanner, enabled: Boolean) {
@@ -65,14 +60,14 @@ internal fun TimeControls(planner: SessionPlanner, enabled: Boolean) {
                     padding = PaddingValues(horizontal = 8.dp, vertical = 2.dp))
             })
         separator()
-        NumberControl("时长 · 分钟", part.duration, "plan-duration", enabled, Modifier.weight(1f),
+        NumberControl("时长 · 分钟", part.duration, "plan-duration", enabled, Modifier.weight(1f), duration = true,
             onInput = { planner.edit(part.resize(it)) },
             onStep = { delta -> planner.edit(part.resize(((part.minutes ?: 0) + delta).coerceAtLeast(1).toString())) })
     }
 }
 
 @Composable
-private fun NumberControl(
+internal fun NumberControl(
     label: String,
     value: String,
     tag: String,
@@ -80,12 +75,13 @@ private fun NumberControl(
     modifier: Modifier,
     onInput: (String) -> Unit,
     onStep: (Int) -> Unit,
+    duration: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val palette = currentKaiXuPalette
     var focused by remember { mutableStateOf(false) }
     var editor by remember { mutableStateOf(TextFieldValue(value)) }
-    val display = if (!focused && tag != "plan-duration") {
+    val display = if (!focused && !duration) {
         clockMillis(value)?.let { minuteToClock((it / MINUTE_MS).toInt()) } ?: value
     } else value
     val text = if (editor.text == display) editor else TextFieldValue(display, TextRange(display.length))
@@ -109,7 +105,7 @@ private fun NumberControl(
                 value = text,
                 onValueChange = { next ->
                     val input = next.text
-                    val valid = if (tag == "plan-duration") input.length <= 6 && input.all(Char::isDigit)
+                    val valid = if (duration) input.length <= 6 && input.all(Char::isDigit)
                         else input.length <= 5 && input.all { it.isDigit() || it == ':' || it == '：' }
                     if (valid) {
                         editor = next
@@ -136,7 +132,7 @@ private fun NumberControl(
                 cursorBrush = SolidColor(palette.primary),
                 decorationBox = { field ->
                     Box(contentAlignment = Alignment.Center) {
-                        if (value.isEmpty()) Text(if (tag == "plan-duration") "分钟" else "00:00",
+                        if (value.isEmpty()) Text(if (duration) "分钟" else "00:00",
                             color = palette.subtle, fontSize = 14.sp)
                         field()
                     }
@@ -169,64 +165,6 @@ internal fun CustomWindowDialog(planner: SessionPlanner, onClose: () -> Unit) {
             DesktopPillButton("返回", onClose)
             DesktopPillButton("查找空档", { range?.let { planner.filter(PlanPeriod.CUSTOM, it); onClose() } },
                 Modifier.testTag("plan-window-apply"), DesktopPillTone.PRIMARY, enabled = range != null)
-        }
-    }
-}
-
-@Composable
-internal fun SplitPreview(planner: SessionPlanner, data: WorkSessionSuggestions, onClose: () -> Unit) {
-    val palette = currentKaiXuPalette
-    val active = planner.active
-    val minutes = active.minutes ?: return
-    var limit by remember { mutableStateOf(minOf(45, (minutes + 1) / 2).toString()) }
-    var rest by remember { mutableStateOf("10") }
-    val cap = limit.toIntOrNull()?.takeIf { it in 1 until minutes }
-    val pause = rest.toIntOrNull()?.takeIf { it >= 0 }
-    var earliest by remember { mutableStateOf(false) }
-    val start = if (earliest) data.nowMillis else active.slot?.startsAt ?: active.date.atMinute(0)
-    val proposals = remember(data, limit, rest, start) {
-        if (cap == null || pause == null || (minutes - 1) / cap >= 50) emptyList()
-        else data.freeTime(planner.window, planner.remainingDrafts, start).splitSession(minutes, cap, pause)
-            .takeIf { it.size <= 50 }.orEmpty()
-    }
-    RecordModalShell(
-        "拆分第 ${planner.index + 1} 段  ·  $minutes 分钟",
-        "优先均分到这 7 天的「${planner.period.label}」空档，首段保留备注。",
-        onDismiss = onClose,
-    ) {
-        RecordOptionChipRow(
-            options = listOf(false to "从所选时间开始", true to "从本页最早空档开始"),
-            selected = earliest, onSelect = { earliest = it }, tagPrefix = "plan-split-from",
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            RecordCompactInput("每段最长（分钟）", limit, { limit = it }, modifier = Modifier.weight(1f),
-                inputTag = "plan-split-limit")
-            RecordCompactInput("至少休息（分钟）", rest, { rest = it }, modifier = Modifier.weight(1f),
-                inputTag = "plan-split-break")
-        }
-        if (proposals.isEmpty()) {
-            val reason = when {
-                cap == null -> "每段时长需在 1 到 ${minutes - 1} 分钟之间。"
-                pause == null -> "休息时间需为非负整数。"
-                (minutes - 1) / cap >= 50 -> "本次自动拆分最多预览 50 段，请增大每段时长。"
-                else -> "没有可完整安排 $minutes 分钟的方案。可提前开始、减少休息或放宽时段偏好。"
-            }
-            Text(reason, fontSize = 13.sp, color = palette.liveAccent, modifier = Modifier.testTag("plan-split-empty"))
-        }
-        if (proposals.isNotEmpty()) {
-            Column {
-                DesktopHairlineDivider()
-                proposals.forEachIndexed { i, slot ->
-                    SessionPreviewRow(slot.startsAt, slot.endsAt, Modifier.testTag("plan-preview-$i"))
-                    DesktopHairlineDivider()
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
-            DesktopPillButton("返回", onClose, Modifier.testTag("plan-split-back"))
-            DesktopPillButton(if (proposals.isEmpty()) "应用拆分" else "应用 ${proposals.size} 段",
-                { planner.split(proposals); onClose() }, Modifier.testTag("plan-split-apply"),
-                DesktopPillTone.PRIMARY, enabled = proposals.isNotEmpty())
         }
     }
 }

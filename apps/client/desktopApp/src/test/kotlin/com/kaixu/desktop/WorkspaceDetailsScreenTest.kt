@@ -167,6 +167,13 @@ class WorkspaceDetailsScreenTest {
         val command = runBlocking { database.syncDao().outstanding().single { it.operationType == "TASK_CREATE" } }
         assertEquals(task.id, command.entityId)
         assertFalse("estimatedMinutes" in Json.parseToJsonElement(command.payloadJson).jsonObject)
+        val plan = "overview-plan-${task.id}"
+        waitFor(plan)
+        tag(plan).performScrollTo().performSemanticsAction(SemanticsActions.OnClick) { it() }
+        waitFor("estimate-value")
+        tag("estimate-open").assertDoesNotExist()
+        tag("plan-duration").assertIsEnabled()
+        tag("plan-save").assertIsEnabled()
     }
 
     @Test fun activeCourseCreatesTaskAndWeeklyEventThenReopensFromDisk() {

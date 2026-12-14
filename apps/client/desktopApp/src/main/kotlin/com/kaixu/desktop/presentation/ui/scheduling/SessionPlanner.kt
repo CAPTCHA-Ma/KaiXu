@@ -91,7 +91,7 @@ internal enum class PlanPeriod(val label: String, val window: DailyWorkWindow) {
     CUSTOM("自定", DailyWorkWindow()),
 }
 
-private data class Batch(val parts: List<PlanPart>, val index: Int)
+private data class Batch(val parts: List<PlanPart>, val index: Int, val estimate: Int?)
 
 /** 选择、增删、拆分只改变本地批次；写入集中在弹窗的保存操作。 */
 @Stable
@@ -102,8 +102,36 @@ internal class SessionPlanner(
 ) {
     var page by mutableStateOf(initialDate)
         private set
-    private var batch by mutableStateOf(Batch(emptyList(), 0))
+    private var batch by mutableStateOf(Batch(emptyList(), 0, null))
     private var baseline: PlanPart? = null
+    private var originalEstimate: Int? = null
+    val estimate get() = batch.estimate
+    val estimateChanged get() = originalEstimate != estimate
+    fun estimateChange(taskId: String) = TaskEstimateChange(taskId, originalEstimate, estimate)
+
+    fun reviseEstimate(minutes: Int?, next: List<PlanPart>) {
+        val selected = next.indexOfFirst { it.id == active.id }.takeIf { it >= 0 } ?: next.lastIndex
+        set(Batch(next, selected, minutes), reversible = true)
+    }
+
+    /** 只有草稿工时全部有效时才能按时间顺序精简，避免把重叠、超期或未填完整的时段误删。 */
+    fun trimPreview(data: WorkSessionSuggestions, target: Int): List<PlanPart>? {
+        if (original != null || parts.size < 2) return null
+        val slots = parts.map { it.slot ?: return null }
+        val work = data.workload(slots)
+        if (work.draftMinutes != slots.sumOf { it.minutes }) return null
+        var remaining = target - work.savedMinutes
+        if (remaining <= 0 || remaining >= work.draftMinutes) return null
+        val result = mutableListOf<PlanPart>()
+        for (i in parts.indices.sortedBy { slots[it].startsAt }) {
+            if (remaining <= 0) break
+            val length = minOf(remaining, slots[i].minutes)
+            result += if (length == slots[i].minutes) parts[i] else parts[i].resize(length.toString())
+            remaining -= length
+        }
+        return result
+    }
+
     private var undo by mutableStateOf<Batch?>(null)
     val canUndo get() = undo != null
     val parts get() = batch.parts
@@ -116,7 +144,6 @@ internal class SessionPlanner(
     val displayedParts get() = if (dragPreview == null) parts else parts.toMutableList().also { it[index] = displayed }
 
     val remainingDrafts get() = parts.filterIndexed { i, _ -> i != index }.mapNotNull { it.slot }
-    val total get() = parts.sumOf { it.slot?.minutes ?: 0L }
     var period by mutableStateOf(PlanPeriod.USUAL)
         private set
     var customWindow by mutableStateOf(DailyWorkWindow(540, 1080))
@@ -135,16 +162,14 @@ internal class SessionPlanner(
             part.copy(id = it.id, note = it.note.orEmpty()).place(WorkSessionSlot(it.startsAt, it.endsAt))
         } ?: data.slots.firstOrNull()?.let(part::place) ?: part
         baseline = first
-        batch = Batch(listOf(first), 0)
+        originalEstimate = data.task.estimatedMinutes
+        batch = Batch(listOf(first), 0, originalEstimate)
     }
 
     private fun set(next: Batch, reversible: Boolean = false) {
         undo = if (reversible) batch else null
         batch = next
-        dirty = if (original == null) true else {
-            val current = active
-            current.slot != baseline?.slot || current.note != baseline?.note
-        }
+        dirty = estimateChanged || parts.size != 1 || active != baseline
         message = null
         reveal(active.date)
     }
@@ -160,7 +185,7 @@ internal class SessionPlanner(
     }
 
     fun edit(part: PlanPart) {
-        if (part != active) set(Batch(parts.toMutableList().also { it[index] = part }, index))
+        if (part != active) set(batch.copy(parts = parts.toMutableList().also { it[index] = part }))
     }
 
     fun move(date: LocalDate) = edit(active.copy(date = date))
@@ -177,31 +202,33 @@ internal class SessionPlanner(
 
     fun add(data: WorkSessionSuggestions) {
         if (original != null) return
-        val rest = (data.task.estimatedMinutes ?: 0) - data.alreadyPlannedMinutes - total
-        val length = if (rest > 0) minOf(rest.toInt(), active.minutes ?: 60) else active.minutes ?: 60
         val occupied = parts.mapNotNull { it.slot }
+        val rest = data.workload(occupied).remainingMinutes ?: 0
+        val length = if (rest > 0) minOf(rest, active.minutes ?: 60) else active.minutes ?: 60
         val after = active.slot?.endsAt ?: active.date.atMinute(0)
         val available = data.freeTime(window, occupied, after + 10 * MINUTE_MS).fitSessions(length)
         val next = available.firstOrNull() ?: data.freeTime(window, occupied).fitSessions(length).firstOrNull()
         val added = PlanPart(active.date, length.toString())
-        set(Batch(parts + (next?.let(added::place) ?: added), parts.size), reversible = true)
+        set(batch.copy(parts + (next?.let(added::place) ?: added), parts.size), reversible = true)
     }
 
     fun remove(i: Int) {
         if (parts.size == 1) return
         val left = parts.toMutableList().also { it.removeAt(i) }
         val target = if (i < index) index - 1 else index.coerceAtMost(left.lastIndex)
-        set(Batch(left, target), reversible = true)
+        set(batch.copy(left, target), reversible = true)
     }
 
-    fun split(slots: List<WorkSessionSlot>) {
-        if (original != null) return
-        if (slots.size < 2 || slots.sumOf { it.minutes } != active.minutes?.toLong()) return
-        val pieces = slots.mapIndexed { i, range ->
-            val part = if (i == 0) active else PlanPart(active.date, range.minutes.toString())
+    /** 补齐只追加，拆分只替换选中项；部分方案同样保留可一键撤销的完整批次。 */
+    fun applyAllocation(allocation: SessionAllocation, append: Boolean) {
+        if (original != null || allocation.slots.isEmpty()) return
+        val pieces = allocation.slots.mapIndexed { i, range ->
+            val part = if (!append && i == 0) active else PlanPart(active.date, range.minutes.toString())
             part.place(range)
         }
-        set(Batch(parts.take(index) + pieces + parts.drop(index + 1), index), reversible = true)
+        val next = if (append) batch.copy(parts + pieces, parts.size)
+            else batch.copy(parts.take(index) + pieces + parts.drop(index + 1), index)
+        set(next, reversible = true)
     }
 
     fun revertAdjustment() {

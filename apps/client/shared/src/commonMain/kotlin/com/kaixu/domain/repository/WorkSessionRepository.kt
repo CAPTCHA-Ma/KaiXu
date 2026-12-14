@@ -26,6 +26,7 @@ interface WorkSessionWriteScope {
     suspend fun listFocusSessions(workSessionId: String): List<FocusSession>
     suspend fun getFocusDuration(workSessionId: String): FocusDuration
 
+    suspend fun updateEstimate(task: Task, minutes: Int?): Boolean
     suspend fun insertSessions(values: List<WorkSession>): List<WorkSession>
     suspend fun replaceSession(value: WorkSession): Boolean
     suspend fun removeSessionById(id: String): Boolean
@@ -34,6 +35,7 @@ interface WorkSessionWriteScope {
 /** 绑定当前本地空间的本人身份；查询不暴露其他人的私人时段，通过共享修订号通知下游按需重算。 */
 interface WorkSessionRepository {
     val ownerUserId: String
+    val supportsEstimateUpdates: Boolean
 
     /** 本地已确认排期及关联实体变更的递增修订号，初始为 0。 */
     val revision: StateFlow<Long>
