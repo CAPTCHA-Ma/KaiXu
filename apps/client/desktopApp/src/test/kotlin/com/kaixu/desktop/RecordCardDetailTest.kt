@@ -1,0 +1,775 @@
+package com.kaixu.desktop
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import com.kaixu.app.di.AppGraph
+import com.kaixu.core.platform.LocalZone
+import com.kaixu.data.datasource.local.LocalDataSources
+import com.kaixu.data.datasource.local.database.openDesktopDatabase
+import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
+import com.kaixu.data.datasource.local.entity.newLocalId
+import com.kaixu.desktop.presentation.theme.KaiXuTheme
+import com.kaixu.desktop.presentation.ui.records.LocalRecordRoute
+import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
+import com.kaixu.desktop.presentation.ui.records.RecordExtensionStore
+import com.kaixu.desktop.presentation.ui.records.RecordKind
+import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
+import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailContent
+import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailViewModel
+import com.kaixu.domain.model.resources.ResourceKind
+import com.kaixu.domain.model.scheduling.EditScope
+import com.kaixu.domain.model.scheduling.FixedEvent
+import com.kaixu.domain.model.scheduling.FocusSessionStatus
+import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.scheduling.WorkSessionDraft
+import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.domain.model.tasks.FutureSessionPolicy
+import com.kaixu.domain.model.tasks.Task
+import com.kaixu.domain.model.tasks.TaskPriority
+import com.kaixu.domain.model.tasks.TaskStatus
+import com.kaixu.domain.model.workspaces.WorkspaceKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import java.nio.file.Files
+
+private class RecordDetailTestOwner : LifecycleOwner, ViewModelStoreOwner {
+    override val lifecycle = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+    override val viewModelStore = ViewModelStore()
+}
+
+class RecordCardDetailTest {
+    @get:Rule val compose = createComposeRule()
+    private val owner = RecordDetailTestOwner()
+    private val visible = mutableStateOf(true)
+    private val directory = Files.createTempDirectory("kaixu-record-card").toFile()
+    private val database = openDesktopDatabase(directory.resolve("test.db"))
+    private val sources = LocalDataSources(database)
+    private val zone = LocalZone.of("Asia/Shanghai")
+
+    @After
+    fun tearDown() {
+        compose.runOnUiThread {
+            visible.value = false
+            owner.lifecycle.currentState = Lifecycle.State.DESTROYED
+            owner.viewModelStore.clear()
+        }
+        compose.waitForIdle()
+        database.close()
+        directory.deleteRecursively()
+    }
+
+    private fun at(date: String, hour: Int, minute: Int = 0): Long =
+        zone.atLocalDateTimeMillis(date, (hour * 60L + minute) * 60_000L)
+
+    private fun clickTag(tag: String) {
+        compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.waitForIdle()
+    }
+
+    private fun awaitTag(tag: String) {
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun mountRecord(
+        graph: AppGraph,
+        target: LocalRecordTarget,
+        onBack: () -> Unit = {},
+        onOpenRecord: (LocalRecordTarget) -> Unit = {},
+        onOpenWorkspace: (String) -> Unit = {},
+        onOpenResource: (String) -> Unit = {},
+        onLocateInSchedule: (String) -> Unit = {},
+        width: Dp = 1080.dp,
+    ) {
+        compose.setContent {
+            if (visible.value) {
+                CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {
+                    KaiXuTheme {
+                        Box(Modifier.width(width).height(760.dp)) {
+                            LocalRecordRoute(
+                                target = target,
+                                sources = sources,
+                                onBack = onBack,
+                                taskUseCases = graph.taskUseCases,
+                                fixedEventUseCases = graph.fixedEventUseCases,
+                                workSessionUseCases = graph.workSessionUseCases,
+                                focusUseCases = graph.focusUseCases,
+                                onOpenRecord = onOpenRecord,
+                                onOpenWorkspace = onOpenWorkspace,
+                                onOpenResource = onOpenResource,
+                                onLocateInSchedule = onLocateInSchedule,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun awaitContent(vm: RecordDetailViewModel): RecordDetailContent {
+        repeat(60) {
+            vm.uiState.value.content?.let { return it }
+            delay(25)
+        }
+        error("RecordDetailViewModel did not load content in time")
+    }
+
+    @Test
+    fun taskViewModelSupportsStatusToggleScheduleConflictUc11AndReopen() = runBlocking {
+        val graph = AppGraph(sources)
+        var now = at("2026-12-10", 9, 0)
+        val workspace = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "软件工程")
+        val task = sources.tasks.createTask(
+            Task(
+                id = newLocalId(),
+                title = "高保真原型",
+                description = "输出三块面板规范",
+                workspaceId = workspace.id,
+                priority = TaskPriority.HIGH,
+                deadlineDate = "2026-12-12",
+                estimatedMinutes = 120,
+            ),
+        )
+        sources.fixedEvents.createEvent(
+            FixedEvent(
+                id = newLocalId(),
+                title = "冲突例会",
+                startsAt = at("2026-12-11", 14, 0),
+                endsAt = at("2026-12-11", 15, 0),
+                workspaceId = workspace.id,
+            ),
+        )
+
+        val store = ViewModelStore()
+        val vm = RecordDetailViewModel(
+            target = LocalRecordTarget(RecordKind.TASK, task.id),
+            taskUseCases = graph.taskUseCases,
+            fixedEventUseCases = graph.fixedEventUseCases,
+            workSessionUseCases = graph.workSessionUseCases,
+            focusUseCases = graph.focusUseCases,
+            workspaceSource = sources.workspaces,
+            zone = zone,
+            clock = { now },
+        )
+        store.put("record-task", vm)
+        try {
+            val loaded = awaitContent(vm) as RecordDetailContent.TaskContent
+            assertEquals("高保真原型", loaded.detail.task.title)
+            assertEquals(TaskStatus.TODO, loaded.detail.task.status)
+
+            val toggled = vm.toggleTaskTodoInProgress()
+            assertTrue(toggled is RecordActionOutcome.Success)
+            assertEquals(TaskStatus.IN_PROGRESS, sources.tasks.findTaskById(task.id)?.status)
+
+            val overlappingDraft = WorkSessionDraft(
+                taskId = task.id,
+                startsAt = at("2026-12-11", 14, 30),
+                endsAt = at("2026-12-11", 15, 30),
+                note = "梳理交互状态",
+            )
+            val needsConfirm = vm.scheduleWorkSessionForTask(overlappingDraft)
+            assertTrue(needsConfirm is RecordActionOutcome.NeedsWorkSessionConfirmation)
+            val confirmation = (needsConfirm as RecordActionOutcome.NeedsWorkSessionConfirmation).confirmation
+            assertTrue(confirmation.hasConflicts)
+
+            val savedSession = vm.scheduleWorkSessionForTask(overlappingDraft, confirmed = confirmation)
+            assertTrue(savedSession is RecordActionOutcome.Success)
+
+            val needsDecision = vm.completeTask(policy = null)
+            assertTrue(needsDecision is RecordActionOutcome.NeedsFutureSessionDecision)
+            assertEquals(1, (needsDecision as RecordActionOutcome.NeedsFutureSessionDecision).futureSessions.size)
+
+            val completed = vm.completeTask(policy = FutureSessionPolicy.CANCEL_FUTURE)
+            assertTrue(completed is RecordActionOutcome.Success)
+            assertEquals(TaskStatus.COMPLETED, sources.tasks.findTaskById(task.id)?.status)
+            assertEquals(
+                WorkSessionStatus.CANCELLED,
+                sources.workSessions.listWorkSessionsByTask(task.id).single().status,
+            )
+
+            val reopened = vm.reopenTask(TaskStatus.IN_PROGRESS)
+            assertTrue(reopened is RecordActionOutcome.Success)
+            assertEquals(TaskStatus.IN_PROGRESS, sources.tasks.findTaskById(task.id)?.status)
+        } finally {
+            withContext(Dispatchers.Main) { store.clear() }
+        }
+    }
+
+    @Test
+    fun sessionViewModelRunsFocusLifecycleAndPreservesTaskStatus() = runBlocking {
+        val graph = AppGraph(sources)
+        var now = at("2026-12-10", 14, 0)
+        val task = sources.tasks.createTask(
+            Task(
+                id = newLocalId(),
+                title = "专注核心任务",
+                status = TaskStatus.IN_PROGRESS,
+            ),
+        )
+        val session = sources.workSessions.createWorkSession(
+            WorkSession(
+                id = newLocalId(),
+                taskId = task.id,
+                startsAt = at("2026-12-10", 14, 0),
+                endsAt = at("2026-12-10", 15, 0),
+                ownerUserId = LOCAL_ACTOR_ID,
+                note = "第一轮专注",
+            ),
+        )
+        val store = ViewModelStore()
+        val vm = RecordDetailViewModel(
+            target = LocalRecordTarget(RecordKind.SESSION, session.id),
+            taskUseCases = graph.taskUseCases,
+            fixedEventUseCases = graph.fixedEventUseCases,
+            workSessionUseCases = graph.workSessionUseCases,
+            focusUseCases = graph.focusUseCases,
+            workspaceSource = sources.workspaces,
+            zone = zone,
+            clock = { now },
+        )
+        store.put("record-session", vm)
+        try {
+            awaitContent(vm)
+            assertTrue(vm.startOrResumeFocus() is RecordActionOutcome.Success)
+            now += 10 * 60_000L
+            vm.tick()
+            assertTrue(vm.pauseFocus() is RecordActionOutcome.Success)
+            now += 5 * 60_000L
+            assertTrue(vm.startOrResumeFocus() is RecordActionOutcome.Success)
+            now += 15 * 60_000L
+            assertTrue(vm.finishFocus("完成全部交互梳理") is RecordActionOutcome.Success)
+
+            val duration = graph.focusUseCases.getDuration(session.id)
+            assertEquals(25 * 60_000L, duration.foregroundMillis)
+            val focusRecord = graph.focusUseCases.listSessions(session.id).single()
+            assertEquals(FocusSessionStatus.ENDED, focusRecord.status)
+            assertEquals("完成全部交互梳理", focusRecord.feedback)
+
+            assertTrue(vm.changeCurrentWorkSessionStatus(WorkSessionStatus.COMPLETED) is RecordActionOutcome.Success)
+            assertEquals(WorkSessionStatus.COMPLETED, sources.workSessions.findWorkSessionById(session.id)?.status)
+            assertEquals(TaskStatus.IN_PROGRESS, sources.tasks.findTaskById(task.id)?.status)
+        } finally {
+            withContext(Dispatchers.Main) { store.clear() }
+        }
+    }
+
+    @Test
+    fun recurringEventViewModelSupportsOccurrenceScopeEdit() = runBlocking {
+        val graph = AppGraph(sources)
+        val series = sources.fixedEvents.createEvent(
+            FixedEvent(
+                id = newLocalId(),
+                title = "每周系统设计课",
+                startsAt = at("2026-12-07", 10, 0),
+                endsAt = at("2026-12-07", 11, 30),
+                repeatWeekdays = setOf(1, 3),
+                repeatUntil = "2026-12-30",
+                reminderOffsetMinutes = 15,
+            ),
+        )
+        val store = ViewModelStore()
+        val vm = RecordDetailViewModel(
+            target = LocalRecordTarget(RecordKind.EVENT, series.id, occurrenceDate = "2026-12-09"),
+            taskUseCases = graph.taskUseCases,
+            fixedEventUseCases = graph.fixedEventUseCases,
+            workSessionUseCases = graph.workSessionUseCases,
+            focusUseCases = graph.focusUseCases,
+            workspaceSource = sources.workspaces,
+            zone = zone,
+        )
+        store.put("record-event", vm)
+        try {
+            val loaded = awaitContent(vm) as RecordDetailContent.EventContent
+            assertTrue(loaded.detail.supportsScopeSelection)
+            val updatedDraft = loaded.detail.initialDraft.copy(title = "周三专题研讨")
+            val res = vm.saveFixedEvent(updatedDraft, scope = EditScope.THIS_OCCURRENCE)
+            assertTrue(res is RecordActionOutcome.Success)
+            assertEquals("每周系统设计课", sources.fixedEvents.findEventById(series.id)?.title)
+            val overrides = sources.fixedEvents.listEvents().filter { it.seriesId == series.id }
+            assertEquals(1, overrides.size)
+            assertEquals("周三专题研讨", overrides.single().title)
+            val after = awaitContent(vm) as RecordDetailContent.EventContent
+            assertEquals(overrides.single().id, after.detail.record.id)
+            assertEquals("周三专题研讨", after.detail.record.title)
+        } finally {
+            withContext(Dispatchers.Main) { store.clear() }
+        }
+    }
+
+    @Test
+    fun taskCardUiShowsThreePanelsWithoutNoiseAndSupportsDrillDownScheduling() {
+        val graph = AppGraph(sources)
+        val (workspaceId, task) = runBlocking {
+            val ws = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "开序桌面端")
+            val t = sources.tasks.createTask(
+                Task(
+                    id = newLocalId(),
+                    title = "事项详情卡片重写",
+                    description = "三块浮动白板 + 右栏二级钻取",
+                    workspaceId = ws.id,
+                    priority = TaskPriority.HIGH,
+                    deadlineDate = "2026-12-20",
+                    estimatedMinutes = 180,
+                    blockedNote = "等待样式走查",
+                    sourceExcerpt = "原始事项要求",
+                ),
+            )
+            ws.id to t
+        }
+        var openedWorkspaceId: String? = null
+        mountRecord(
+            graph = graph,
+            target = LocalRecordTarget(RecordKind.TASK, task.id),
+            onOpenWorkspace = { openedWorkspaceId = it },
+        )
+
+        awaitTag("record-title")
+        compose.onNodeWithTag("record-banner-panel").assertIsDisplayed()
+        compose.onNodeWithTag("record-left-panel").assertIsDisplayed()
+        compose.onNodeWithTag("record-right-panel").assertIsDisplayed()
+        compose.onNodeWithTag("record-title").assertTextEquals("事项详情卡片重写")
+        compose.onNodeWithTag("task-blocked-strip").assertExists()
+
+        // 克制性核验：不渲染「仅我」「未同步」等冗余标签
+        compose.onNodeWithText("仅我", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("未同步", substring = true).assertDoesNotExist()
+
+        // 扩展模块展示与交互核验：阶段拆分、个人剩余估时、协作负责人、关联资料、来源原文与 AI 建议
+        compose.onNodeWithTag("task-stage-row-1").assertExists()
+        compose.onNodeWithTag("task-remaining-metric").assertExists()
+        compose.onNodeWithTag("task-assignee-metric").assertExists()
+        clickTag("task-source-toggle-excerpt")
+        awaitTag("task-source-excerpt-card")
+        compose.onNodeWithText("原始事项要求").assertExists()
+        compose.onNodeWithText("本地已保存", substring = true).assertDoesNotExist()
+        clickTag("edit-record")
+        clickTag("task-assignee-member-chen")
+        compose.onNodeWithTag("task-stage-name-0").performTextReplacement("核对交付清单")
+        compose.onNodeWithTag("task-edit-remaining").performTextReplacement("45")
+        clickTag("task-resources-add-note")
+        compose.onNodeWithTag("task-resources-name-1").performTextReplacement("任务参考笔记")
+        clickTag("task-edit-save")
+        awaitTag("task-assignee-metric")
+        compose.onNodeWithText("陈楠").assertExists()
+        compose.onNodeWithText("核对交付清单").assertExists()
+        compose.onNodeWithText("任务参考笔记").assertExists()
+        clickTag("task-ai-suggest-btn")
+        awaitTag("task-ai-adopt-confirm")
+        clickTag("task-ai-adopt-confirm")
+
+        // 顶部三个点精致悬浮菜单核验
+        clickTag("record-overflow-menu")
+        awaitTag("record-overflow-popover")
+        compose.onNodeWithTag("task-delete-action").assertExists()
+        // 再次点击触发器收起悬浮菜单
+        clickTag("record-overflow-menu")
+
+        // 点击工作区胶囊直达工作区概览
+        clickTag("record-workspace-chip")
+        assertEquals(workspaceId, openedWorkspaceId)
+
+        // 一键切换状态：待办 → 进行中
+        clickTag("task-status-pill")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("task-status-pill") and hasText("进行中"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // 右栏二级钻取：安排新时段
+        clickTag("task-schedule-session")
+        awaitTag("task-new-session-panel")
+        compose.onNodeWithTag("new-session-date").performTextReplacement("2026-12-18")
+        compose.onNodeWithTag("new-session-start").performTextReplacement("19:00")
+        compose.onNodeWithTag("new-session-end").performTextReplacement("20:30")
+        clickTag("new-session-stage-${task.id}-stg-1")
+        compose.onNodeWithTag("new-session-note").assertTextEquals("核对交付清单")
+        compose.onNodeWithTag("new-session-note").performTextReplacement("完成 UI 联调")
+        clickTag("task-new-session-save")
+
+        compose.waitUntil(5_000) {
+            runBlocking { sources.workSessions.listWorkSessionsByTask(task.id).size == 1 }
+        }
+        val createdSession = runBlocking { sources.workSessions.listWorkSessionsByTask(task.id).single() }
+        awaitTag("task-session-row-${createdSession.id}")
+        assertEquals("${task.id}-stg-1", RecordExtensionStore.sessionStateFor(createdSession.id).selectedStageId)
+        assertEquals("完成 UI 联调", createdSession.note)
+    }
+
+    @Test
+    fun sessionCardUiLinksToTaskAndSupportsFocusAndQuickReschedule() {
+        val graph = AppGraph(sources)
+        val (task, session) = runBlocking {
+            val ws = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "系统分析")
+            val t = sources.tasks.createTask(
+                Task(id = newLocalId(), title = "完成架构文档", workspaceId = ws.id, priority = TaskPriority.HIGH),
+            )
+            val s = sources.workSessions.createWorkSession(
+                WorkSession(
+                    id = newLocalId(),
+                    taskId = t.id,
+                    startsAt = at("2026-12-15", 14, 0),
+                    endsAt = at("2026-12-15", 15, 30),
+                    ownerUserId = LOCAL_ACTOR_ID,
+                    note = "整理核心模块交互图",
+                ),
+            )
+            t to s
+        }
+        var openedTarget: LocalRecordTarget? = null
+        var locatedDate: String? = null
+        mountRecord(
+            graph = graph,
+            target = LocalRecordTarget(RecordKind.SESSION, session.id),
+            onOpenRecord = { openedTarget = it },
+            onLocateInSchedule = { locatedDate = it },
+        )
+
+        awaitTag("record-title")
+        compose.onNodeWithTag("record-title").assertTextEquals("完成架构文档")
+        compose.onNodeWithText("仅我", substring = true).assertDoesNotExist()
+
+        // 点击关联任务卡跳转任务详情
+        clickTag("session-open-task")
+        assertEquals(LocalRecordTarget(RecordKind.TASK, task.id), openedTarget)
+
+        // 点击在日程视图中定位
+        clickTag("session-locate-schedule")
+        assertEquals("2026-12-15", locatedDate)
+
+        compose.onNodeWithTag("session-custom-reschedule").assertDoesNotExist()
+        compose.onNodeWithText("专注流水实时保存").assertDoesNotExist()
+        clickTag("session-shift-30m")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.workSessions.findWorkSessionById(session.id)?.startsAt == at("2026-12-15", 14, 30) }
+        }
+        compose.waitForIdle()
+
+        // 启动专注并进入结束记录二级面板
+        clickTag("session-focus-start")
+        awaitTag("session-focus-pause")
+        clickTag("session-focus-finish")
+        awaitTag("session-finish-focus-panel")
+        compose.onNodeWithTag("session-focus-feedback-input").performTextReplacement("模块图已收尾")
+        clickTag("session-focus-confirm-finish")
+
+        compose.waitUntil(5_000) {
+            runBlocking { graph.focusUseCases.listSessions(session.id).singleOrNull()?.status == FocusSessionStatus.ENDED }
+        }
+        awaitTag("session-open-focus-history")
+        assertNotNull(runBlocking { graph.focusUseCases.listSessions(session.id).singleOrNull()?.feedback })
+    }
+
+    @Test
+    fun recurringEventStepProgressIsLocalToEachDate() {
+        val id = newLocalId()
+        fun steps(date: String) = RecordExtensionStore.eventStateFor(id, "每周例会", date).steps
+        val first = "2026-12-07"
+        val second = "2026-12-14"
+        assertEquals("B305", RecordExtensionStore.eventStateFor(newLocalId(), "数据库系统原理 · B305", first).location)
+        val original = steps(second)
+        RecordExtensionStore.saveEventProgress(id, first, original.map { it.copy(done = true) })
+        assertTrue(steps(first).all { it.done })
+        assertEquals(original, steps(second))
+    }
+
+    @Test
+    fun sharedFixedEventCardDisplaysReadOnlyBannerAndHidesEditAction() {
+        val graph = AppGraph(sources)
+        val sharedEvent = runBlocking {
+            val ws = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "协作项目")
+            sources.fixedEvents.createEvent(
+                FixedEvent(
+                    id = newLocalId(),
+                    title = "团队共享评审",
+                    startsAt = at("2026-12-16", 10, 0),
+                    endsAt = at("2026-12-16", 11, 0),
+                    description = "共享只读议程",
+                    workspaceId = ws.id,
+                    createdBy = "other-member",
+                ),
+            )
+        }
+        var locatedDate: String? = null
+        mountRecord(
+            graph = graph,
+            target = LocalRecordTarget(RecordKind.EVENT, sharedEvent.id),
+            onLocateInSchedule = { locatedDate = it },
+        )
+
+        awaitTag("record-title")
+        compose.onNodeWithTag("record-title").assertTextEquals("团队共享评审")
+        compose.onNodeWithTag("record-readonly-banner").assertExists()
+        compose.onNodeWithTag("edit-record").assertDoesNotExist()
+        compose.onNodeWithTag("event-steps-item-${sharedEvent.id}-ag-1").assertHasNoClickAction()
+        compose.onNodeWithTag("event-resources-add-note").assertDoesNotExist()
+        clickTag("event-locate-schedule")
+        assertEquals("2026-12-16", locatedDate)
+    }
+
+    @Test
+    fun singleColumnEventEditorScrollsWithPageAndValidatesTimes() {
+        val event = runBlocking {
+            sources.fixedEvents.createEvent(
+                FixedEvent(
+                    id = newLocalId(), title = "小组研讨",
+                    startsAt = at("2026-12-16", 14), endsAt = at("2026-12-16", 15),
+                ),
+            )
+        }
+        mountRecord(AppGraph(sources), LocalRecordTarget(RecordKind.EVENT, event.id), width = 760.dp)
+        awaitTag("edit-record")
+        clickTag("edit-record")
+        val end = compose.onNodeWithTag("event-edit-end")
+        end.performScrollTo().assertIsDisplayed()
+        end.performTextReplacement("14:00")
+        clickTag("event-edit-save")
+        compose.onNodeWithText("请输入有效日期，且结束时间需晚于开始时间").assertExists()
+        end.performTextReplacement("16:00")
+        compose.onNodeWithText("请输入有效日期，且结束时间需晚于开始时间").assertDoesNotExist()
+        clickTag("event-edit-cancel")
+        assertEquals(event.endsAt, runBlocking { sources.fixedEvents.findEventById(event.id)?.endsAt })
+    }
+
+    @Test
+    fun fixedEventUnifiedEditActivatesBannerLeftAndRightTimeEditorTogether() {
+        val graph = AppGraph(sources)
+        val event = runBlocking {
+            val ws = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "软件架构")
+            sources.fixedEvents.createEvent(
+                FixedEvent(
+                    id = newLocalId(),
+                    title = "架构研讨课",
+                    startsAt = at("2026-12-16", 14, 0),
+                    endsAt = at("2026-12-16", 15, 30),
+                    description = "原教室 B204",
+                    workspaceId = ws.id,
+                    reminderOffsetMinutes = 15,
+                ),
+            )
+        }
+        val resource = runBlocking {
+            sources.resources.createResource(
+                requireNotNull(event.workspaceId), "课程大纲", null, ResourceKind.TEXT, textContent = "课程内容",
+            )
+        }
+        var openedResource: String? = null
+        mountRecord(
+            graph = graph,
+            target = LocalRecordTarget(RecordKind.EVENT, event.id),
+            onOpenResource = { openedResource = it },
+        )
+
+        awaitTag("record-title")
+        compose.onNodeWithTag("record-title").assertTextEquals("架构研讨课")
+        compose.onNodeWithTag("record-editing-badge").assertDoesNotExist()
+        compose.onNodeWithTag("event-right-editor").assertDoesNotExist()
+
+        // 核验已移除重复的「调整时间与重复」按钮，且标题更新为「时间」并显示扩展模块
+        compose.onNodeWithTag("event-adjust-time").assertDoesNotExist()
+        compose.onNodeWithText("调整时间与重复").assertDoesNotExist()
+        compose.onNodeWithText("时间与节奏").assertDoesNotExist()
+        compose.onNodeWithText("时间").assertExists()
+        compose.onNodeWithText("步骤").assertExists()
+        compose.onNodeWithText("重复时间").assertExists()
+        listOf("本地日程已保护", "议程与准备要点", "线下固定空间", "议程资料", "标准课表", "日程轴联动").forEach {
+            compose.onNodeWithText(it, substring = true).assertDoesNotExist()
+        }
+        compose.onNodeWithText("调整").assertDoesNotExist()
+        compose.onNodeWithText("设置").assertDoesNotExist()
+        val resourceCard = "event-resources-card-real-${resource.id}"
+        compose.onNodeWithTag(resourceCard).assertDoesNotExist()
+        clickTag("record-overflow-menu")
+        awaitTag("event-copy-summary")
+        compose.onNodeWithText("修改地点与空间").assertDoesNotExist()
+        compose.onNodeWithText("从本地日程轴", substring = true).assertDoesNotExist()
+        clickTag("record-overflow-menu")
+
+        clickTag("edit-record")
+        compose.onNodeWithTag("event-steps-text-0").performTextReplacement("放弃这一步")
+        clickTag("event-resources-remove-0")
+        clickTag("event-edit-cancel")
+        compose.onNodeWithText("放弃这一步").assertDoesNotExist()
+        compose.onNodeWithTag("event-resources-card-evt-res-1-${event.id}").assertExists()
+
+        // 点击顶栏唯一编辑入口「编辑事件」统一激活顶栏、左栏与右栏时间重复面板
+        clickTag("edit-record")
+        awaitTag("record-editing-badge")
+        awaitTag("event-edit-title")
+        awaitTag("event-edit-description")
+        awaitTag("event-right-editor")
+
+        compose.onNodeWithTag("event-edit-title").performTextReplacement("架构评审课")
+        compose.onNodeWithTag("event-edit-description").performTextReplacement("改至教研楼 C301")
+        compose.onNodeWithTag("event-edit-start").performTextReplacement("15:00")
+        compose.onNodeWithTag("event-edit-end").performTextReplacement("16:30")
+        compose.onNodeWithTag("event-edit-location").performTextReplacement("C301")
+        compose.onNodeWithTag("event-steps-text-0").performTextReplacement("核对版本")
+        clickTag("event-steps-remove-1")
+        clickTag("event-steps-add")
+        compose.onNodeWithTag("event-steps-text-2").performTextReplacement("整理笔记")
+        awaitTag("event-resources-workspace-${resource.id}")
+        clickTag("event-resources-workspace-${resource.id}")
+        clickTag("event-resources-add-link")
+        compose.onNodeWithTag("event-resources-name-1").performTextReplacement("参考链接")
+        compose.onNodeWithTag("event-resources-content-1").performTextReplacement("invalid")
+        clickTag("event-edit-save")
+        compose.onNodeWithTag("record-editing-badge").assertExists()
+        assertEquals("架构研讨课", runBlocking { sources.fixedEvents.findEventById(event.id)?.title })
+        compose.onNodeWithTag("event-resources-content-1").performTextReplacement("https://example.org")
+        clickTag("event-edit-save")
+
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("record-title") and hasText("架构评审课"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("record-editing-badge").assertDoesNotExist()
+        compose.onNodeWithTag("event-right-editor").assertDoesNotExist()
+        val updated = requireNotNull(runBlocking { sources.fixedEvents.findEventById(event.id) })
+        assertEquals("架构评审课", updated.title)
+        assertEquals("改至教研楼 C301", updated.description)
+        assertEquals(at("2026-12-16", 15, 0), updated.startsAt)
+        assertEquals(at("2026-12-16", 16, 30), updated.endsAt)
+        listOf("核对版本", "整理笔记", "C301", "参考链接").forEach { compose.onNodeWithText(it).assertExists() }
+        clickTag(resourceCard)
+        assertEquals(resource.id, openedResource)
+        clickTag("edit-record")
+        awaitTag("event-resources-workspace-${resource.id}")
+        clickTag("event-resources-workspace-${resource.id}")
+        clickTag("event-edit-save")
+        awaitTag("edit-record")
+        compose.onNodeWithTag(resourceCard).assertDoesNotExist()
+        assertNotNull(runBlocking { sources.resources.findResourceById(resource.id) })
+    }
+
+    @Test
+    fun sessionStepHoverStaysBetweenRestingAndHoveredBackgrounds() {
+        val session = runBlocking {
+            val task = sources.tasks.createTask(Task(id = newLocalId(), title = "核对步骤"))
+            sources.workSessions.createWorkSession(
+                WorkSession(
+                    id = newLocalId(), taskId = task.id, ownerUserId = LOCAL_ACTOR_ID,
+                    startsAt = at("2026-12-17", 10), endsAt = at("2026-12-17", 11),
+                ),
+            )
+        }
+        mountRecord(AppGraph(sources), LocalRecordTarget(RecordKind.SESSION, session.id))
+        val tag = "session-steps-item-${session.id}-mc-2"
+        awaitTag(tag)
+        compose.waitForIdle()
+        val step = compose.onNodeWithTag(tag)
+        // 在步骤右侧的空白处逐帧采样，避免文字和勾选图标干扰。
+        fun backgroundRed(): Float {
+            val pixels = step.captureToImage().toPixelMap()
+            return pixels[pixels.width * 3 / 4, pixels.height / 2].red
+        }
+        fun frames() = List(12) {
+            compose.mainClock.advanceTimeByFrame()
+            backgroundRed()
+        }
+        val resting = backgroundRed()
+        compose.mainClock.autoAdvance = false
+        try {
+            step.performMouseInput { moveTo(center) }
+            val enter = frames()
+            compose.onNodeWithTag("session-status-pill").performMouseInput { moveTo(center) }
+            val exit = frames()
+            val hovered = enter.last()
+            assertTrue("悬停应有浅色反馈", hovered < resting)
+            assertEquals(resting, exit.last(), .005f)
+            assertTrue("过渡中出现深色闪烁 $enter $exit", (enter + exit).all { it >= hovered - .005f })
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        clickTag(tag)
+        compose.onNodeWithText("2 / 3").assertExists()
+    }
+
+    @Test
+    fun workSessionUnifiedEditUpdatesTimeNoteAndTargetInOneSave() {
+        val graph = AppGraph(sources)
+        val session = runBlocking {
+            val t = sources.tasks.createTask(Task(id = newLocalId(), title = "统一编辑验证任务"))
+            sources.workSessions.createWorkSession(
+                WorkSession(
+                    id = newLocalId(),
+                    taskId = t.id,
+                    startsAt = at("2026-12-17", 10, 0),
+                    endsAt = at("2026-12-17", 11, 0),
+                    ownerUserId = LOCAL_ACTOR_ID,
+                    note = "初始备注",
+                ),
+            )
+        }
+        mountRecord(
+            graph = graph,
+            target = LocalRecordTarget(RecordKind.SESSION, session.id),
+        )
+
+        awaitTag("record-title")
+        clickTag("edit-record")
+        awaitTag("record-editing-badge")
+        awaitTag("session-edit-note")
+        awaitTag("session-edit-start")
+        awaitTag("session-edit-target")
+
+        compose.onNodeWithTag("session-edit-note").performTextReplacement("更新后的时段目标")
+        compose.onNodeWithTag("session-edit-start").performTextReplacement("10:30")
+        compose.onNodeWithTag("session-edit-end").performTextReplacement("12:00")
+        compose.onNodeWithTag("session-steps-text-0").performTextReplacement("准备时段资料")
+        clickTag("session-resources-add-note")
+        compose.onNodeWithTag("session-resources-name-0").performTextReplacement("时段资料")
+        clickTag("session-target-preset-25")
+        compose.onNodeWithTag("session-edit-target").assertTextEquals("25")
+        compose.onNodeWithTag("session-edit-target").performTextReplacement("75")
+        clickTag("session-edit-save")
+
+        compose.waitUntil(5_000) {
+            runBlocking { sources.workSessions.findWorkSessionById(session.id)?.note == "更新后的时段目标" }
+        }
+        awaitTag("edit-record")
+        compose.onNodeWithText("准备时段资料").assertExists()
+        compose.onNodeWithText("时段资料").assertExists()
+        val updated = requireNotNull(runBlocking { sources.workSessions.findWorkSessionById(session.id) })
+        assertEquals(at("2026-12-17", 10, 30), updated.startsAt)
+        assertEquals(at("2026-12-17", 12, 0), updated.endsAt)
+        assertEquals(75 * 60L, updated.focusTargetSeconds)
+    }
+}

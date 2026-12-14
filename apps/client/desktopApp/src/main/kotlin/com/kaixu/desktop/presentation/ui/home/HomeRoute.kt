@@ -11,6 +11,7 @@ import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.desktop.presentation.viewmodel.home.HomeViewModel
 import com.kaixu.domain.usecase.scheduling.AgendaKind
+import com.kaixu.domain.validation.scheduling.ShanghaiTime
 import kotlinx.coroutines.delay
 
 @Composable
@@ -35,16 +36,17 @@ fun HomeRoute(
         onRefresh = viewModel::refresh,
         onOpenSchedule = onOpenSchedule,
         onOpenEntry = { entry ->
-            onOpenRecord(
-                LocalRecordTarget(
-                    when (entry.kind) {
-                        AgendaKind.TASK_DEADLINE -> RecordKind.TASK
-                        AgendaKind.FIXED_EVENT -> RecordKind.EVENT
-                        AgendaKind.WORK_SESSION -> RecordKind.SESSION
-                    },
-                    entry.recordId,
-                ),
-            )
+            val kind = when (entry.kind) {
+                AgendaKind.TASK_DEADLINE -> RecordKind.TASK
+                AgendaKind.FIXED_EVENT -> RecordKind.EVENT
+                AgendaKind.WORK_SESSION -> RecordKind.SESSION
+            }
+            val occurrenceDate = if (kind == RecordKind.EVENT && '@' in entry.key) {
+                ShanghaiTime.localDateOf(entry.time)
+            } else {
+                null
+            }
+            onOpenRecord(LocalRecordTarget(kind, entry.recordId, occurrenceDate))
         },
         onQuickCreate = { request, confirmed -> viewModel.createQuickItem(request, confirmed) },
     )

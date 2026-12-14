@@ -15,8 +15,8 @@ sealed class DesktopDestination(val title: String) {
     data class TaskRecord(val id: String) : DesktopDestination("任务详情") {
         override val route = "record/TASK/$id"
     }
-    data class EventRecord(val id: String) : DesktopDestination("事件详情") {
-        override val route = "record/EVENT/$id"
+    data class EventRecord(val id: String, val occurrenceDate: String? = null) : DesktopDestination("事件详情") {
+        override val route = if (occurrenceDate != null) "record/EVENT/$id?date=$occurrenceDate" else "record/EVENT/$id"
     }
     data class SessionRecord(val id: String) : DesktopDestination("工作时段详情") {
         override val route = "record/SESSION/$id"
@@ -31,7 +31,7 @@ sealed class DesktopDestination(val title: String) {
         const val SETTINGS = "settings"
         const val WORKSPACES = "workspaces"
         const val SCHEDULE = "schedule"
-        const val RECORD = "record/{kind}/{id}"
+        const val RECORD = "record/{kind}/{id}?date={date}"
         const val RESOURCE = "resource/{id}"
     }
 }

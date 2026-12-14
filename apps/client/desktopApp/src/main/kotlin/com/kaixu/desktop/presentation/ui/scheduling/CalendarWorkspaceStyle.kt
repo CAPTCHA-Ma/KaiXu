@@ -41,6 +41,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kaixu.desktop.presentation.components.DesktopPanelSurface
+import com.kaixu.desktop.presentation.components.DesktopRecordGlyph
+import com.kaixu.desktop.presentation.components.DesktopRecordGlyphKind
 import com.kaixu.desktop.presentation.theme.DesktopChromeColors
 import com.kaixu.desktop.presentation.theme.KaiXuThemeStore
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
@@ -342,23 +345,7 @@ internal fun CalendarPanelSurface(
     modifier: Modifier = Modifier,
     elevation: Dp = DesktopChromeColors.ContentElevation,
     content: @Composable BoxScope.() -> Unit,
-) {
-    val shape = RoundedCornerShape(CalendarWorkspaceStyle.PanelRadius)
-    Surface(
-        modifier = modifier.shadow(
-            elevation = elevation,
-            shape = shape,
-            clip = false,
-            ambientColor = DesktopChromeColors.ContentAmbientShadow,
-            spotColor = DesktopChromeColors.ContentSpotShadow,
-        ),
-        shape = shape,
-        color = CalendarWorkspaceStyle.PanelBg,
-        border = BorderStroke(1.dp, CalendarWorkspaceStyle.PanelBorder),
-    ) {
-        Box(Modifier.fillMaxSize(), content = content)
-    }
-}
+) = DesktopPanelSurface(modifier = modifier, elevation = elevation, content = content)
 
 internal enum class CalendarGlyphType { EVENT_DOT, SESSION_PILL, DEADLINE_DIAMOND }
 
@@ -368,41 +355,16 @@ internal fun CalendarKindGlyph(
     color: Color,
     filled: Boolean = true,
     modifier: Modifier = Modifier,
-) {
-    Canvas(modifier) {
-        val strokeWidth = 1.5.dp.toPx()
-        val inset = if (filled) 0f else strokeWidth / 2f
-        val style = if (filled) Fill else Stroke(width = strokeWidth, join = StrokeJoin.Round)
-        when (type) {
-            CalendarGlyphType.EVENT_DOT -> {
-                val r = (size.minDimension / 2f - inset).coerceAtLeast(1f)
-                drawCircle(color, r, center, style = style)
-            }
-            CalendarGlyphType.SESSION_PILL -> {
-                val halfW = (size.width / 2f - inset).coerceAtLeast(1f)
-                val halfH = (size.height * .32f - inset).coerceAtLeast(1f)
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(center.x - halfW, center.y - halfH),
-                    size = Size(halfW * 2f, halfH * 2f),
-                    cornerRadius = CornerRadius(halfH, halfH),
-                    style = style,
-                )
-            }
-            CalendarGlyphType.DEADLINE_DIAMOND -> {
-                val r = (size.minDimension / 2f - inset).coerceAtLeast(1f)
-                val diamond = Path().apply {
-                    moveTo(center.x, center.y - r)
-                    lineTo(center.x + r, center.y)
-                    lineTo(center.x, center.y + r)
-                    lineTo(center.x - r, center.y)
-                    close()
-                }
-                drawPath(diamond, color, style = style)
-            }
-        }
-    }
-}
+) = DesktopRecordGlyph(
+    kind = when (type) {
+        CalendarGlyphType.EVENT_DOT -> DesktopRecordGlyphKind.EVENT_DOT
+        CalendarGlyphType.SESSION_PILL -> DesktopRecordGlyphKind.SESSION_PILL
+        CalendarGlyphType.DEADLINE_DIAMOND -> DesktopRecordGlyphKind.TASK_DIAMOND
+    },
+    color = color,
+    filled = filled,
+    modifier = modifier,
+)
 
 @Composable
 internal fun CalendarChevronGlyph(

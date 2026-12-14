@@ -271,7 +271,7 @@ class LocalScheduleScreenTest {
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals("我的课程")
-        click("← 返回列表")
+        clickTag("record-back")
         awaitTag("schedule-create")
 
         clickTag("schedule-deadline-${fixture.deadlineTask.id}")
@@ -279,14 +279,14 @@ class LocalScheduleScreenTest {
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals("本周报告")
-        click("← 返回列表")
+        clickTag("record-back")
         awaitTag("schedule-create")
 
         clickTag("schedule-entry-${fixture.session.id}")
         awaitTag("schedule-drawer-editor")
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
-        compose.onNodeWithTag("record-title").assertTextEquals("我的工作时段")
+        compose.onNodeWithTag("record-title").assertTextEquals("本周报告")
     }
 
     @Test

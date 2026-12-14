@@ -1,27 +1,50 @@
 package com.kaixu.desktop.presentation.ui.records
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.kaixu.core.platform.LocalZone
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
+import com.kaixu.data.repository.DefaultFocusRepository
 import com.kaixu.data.repository.DefaultWorkSessionRepository
-import com.kaixu.domain.model.tasks.TaskStatus
-import com.kaixu.domain.model.tasks.Task
-import com.kaixu.domain.model.scheduling.FixedEventTarget
-import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.scheduling.localFixedEventUseCases
-import com.kaixu.desktop.presentation.ui.workspaces.localMoment
+import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailContent
+import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailViewModel
+import com.kaixu.domain.model.scheduling.FocusSessionStatus
 import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
+import com.kaixu.domain.usecase.scheduling.FocusUseCases
 import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
 import com.kaixu.domain.usecase.tasks.TaskUseCases
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 internal fun localWorkSessionUseCases(sources: LocalDataSources): WorkSessionUseCases = WorkSessionUseCases(
     DefaultWorkSessionRepository(
@@ -33,19 +56,33 @@ internal fun localWorkSessionUseCases(sources: LocalDataSources): WorkSessionUse
         transaction = sources.transaction,
         focus = sources.focus,
     ),
-    defaultZone = LocalZone.of("Asia/Shanghai"),
+    defaultZone = RecordZone,
+)
+
+internal fun localFocusUseCases(sources: LocalDataSources): FocusUseCases = FocusUseCases(
+    DefaultFocusRepository(
+        source = sources.focus,
+        ownerUserId = LOCAL_ACTOR_ID,
+        transaction = sources.transaction,
+        workSessions = sources.workSessions,
+        tasks = sources.tasks,
+        workspaces = sources.workspaces,
+    ),
+    defaultZone = RecordZone,
 )
 
 enum class RecordKind { TASK, EVENT, SESSION }
-data class LocalRecordTarget(val kind: RecordKind, val id: String)
-private data class RecordDetails(
-    val title: String,
-    val fields: List<Pair<String, String>>,
-    val editableTask: Task? = null,
-)
-private data class RecordState(val loading: Boolean = true, val details: RecordDetails? = null, val error: String? = null)
 
-/** 全局和工作区入口共用同一原记录详情和编辑入口。 */
+data class LocalRecordTarget(
+    val kind: RecordKind,
+    val id: String,
+    val occurrenceDate: String? = null,
+)
+
+/**
+ * 桌面端统一事项详情路由（首页、日程、工作区概览共用同一原记录详情与原地编辑入口）。
+ * 由 RecordDetailViewModel 统一驱动修订订阅与四类领域用例，视图层复用三块浮动白板与二级钻取组件。
+ */
 @Composable
 fun LocalRecordRoute(
     target: LocalRecordTarget,
@@ -54,119 +91,137 @@ fun LocalRecordRoute(
     taskUseCases: TaskUseCases? = null,
     fixedEventUseCases: FixedEventUseCases? = null,
     workSessionUseCases: WorkSessionUseCases? = null,
+    focusUseCases: FocusUseCases? = null,
+    onOpenRecord: (LocalRecordTarget) -> Unit = {},
+    onOpenWorkspace: (String) -> Unit = {},
+    onOpenResource: (String) -> Unit = {},
+    onLocateInSchedule: (String) -> Unit = {},
+    recordViewModel: RecordDetailViewModel? = null,
 ) {
     val activeTaskUseCases = taskUseCases ?: remember(sources) { localTaskUseCases(sources) }
     val activeFixedEventUseCases = fixedEventUseCases ?: remember(sources) { localFixedEventUseCases(sources) }
     val activeWorkSessionUseCases = workSessionUseCases ?: remember(sources) { localWorkSessionUseCases(sources) }
-    var retry by remember(target) { mutableIntStateOf(0) }
-    var editing by remember(target) { mutableStateOf(false) }
-    val state by produceState(
-        RecordState(),
-        target,
-        retry,
-        activeTaskUseCases,
-        activeFixedEventUseCases,
-        activeWorkSessionUseCases,
-    ) {
-        value = RecordState()
-        try {
-            val details = when (target.kind) {
-                RecordKind.TASK -> activeTaskUseCases.getDetail(target.id)?.let { detail ->
-                    val task = detail.task
-                    val workspace = detail.workspace
-                    RecordDetails(task.title, listOfNotNull(
-                        task.description?.let { "说明" to it },
-                        "状态" to when (task.status) {
-                            TaskStatus.TODO -> "待办"
-                            TaskStatus.IN_PROGRESS -> "进行中"
-                            TaskStatus.COMPLETED -> "已完成"
-                        },
-                        "截止要求" to (task.deadlineDate ?: task.deadlineAt?.let(::localMoment) ?: "无截止"),
-                        "所属工作区" to (workspace?.name ?: if (task.workspaceId == null) "独立任务" else "关联工作区暂不可用"),
-                    ), editableTask = task.takeIf { detail.canEdit })
-                }
-                RecordKind.EVENT -> activeFixedEventUseCases.getDetail(
-                    FixedEventTarget.SingleOrSeries(target.id),
-                    zone = LocalZone.of("Asia/Shanghai"),
-                )?.let { detail ->
-                    val event = detail.record
-                    val workspace = detail.workspace
-                    val repeatDays = detail.series?.repeatWeekdays ?: event.repeatWeekdays
-                    val repeatUntil = detail.series?.repeatUntil ?: event.repeatUntil
-                    RecordDetails(event.title, listOfNotNull(
-                        "记录类型" to if (detail.isSharedReadOnly) "共享事件（只读）" else "固定事件",
-                        "执行时间" to "${localMoment(detail.occurrenceStart)} — ${localMoment(detail.occurrenceEnd)}",
-                        event.description?.let { "说明" to it },
-                        "所属工作区" to (workspace?.name ?: if (event.workspaceId == null) "独立事件" else "关联工作区暂不可用"),
-                        repeatDays?.let { days ->
-                            "重复" to days.sorted().joinToString("、") { "周" + "一二三四五六日"[it - 1] } +
-                                "，至 $repeatUntil"
-                        },
-                        event.reminderOffsetMinutes?.let { "站内提醒" to "提前 $it 分钟" },
-                        detail.workspaceArchived.takeIf { it }?.let { "工作区状态" to "已归档，事件只读" },
-                    ))
-                }
-                RecordKind.SESSION -> activeWorkSessionUseCases.getDetail(target.id)?.let { detail ->
-                    val session = detail.session
-                    val task = detail.task
-                    val workspace = detail.workspace
-                    RecordDetails("我的工作时段", listOfNotNull(
-                        "执行时间" to "${localMoment(session.startsAt)} — ${localMoment(session.endsAt)}",
-                        "状态" to when (session.status) {
-                            WorkSessionStatus.PLANNED -> "已安排"
-                            WorkSessionStatus.COMPLETED -> "已完成"
-                            WorkSessionStatus.CANCELLED -> "已取消"
-                        },
-                        session.note?.let { "说明" to it },
-                        "截止要求" to (task?.let {
-                            it.deadlineDate ?: it.deadlineAt?.let(::localMoment) ?: "无截止"
-                        } ?: "无关联任务"),
-                        task?.let { "关联任务" to it.title },
-                        "所属工作区" to (workspace?.name ?: when {
-                            task == null -> "无关联任务"
-                            task.workspaceId == null -> "独立任务"
-                            else -> "关联工作区暂不可用"
-                        }),
-                        detail.workspaceArchived.takeIf { it }?.let {
-                            "工作区状态" to "已归档，安排只读"
-                        },
-                    ))
-                }
-            }
-            value = RecordState(loading = false, details = details)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            value = RecordState(loading = false, error = "读取详情失败，请重试。")
+    val activeFocusUseCases = focusUseCases ?: remember(sources) { localFocusUseCases(sources) }
+
+    val vmKey = remember(target) { "${target.kind.name}:${target.id}:${target.occurrenceDate.orEmpty()}" }
+    val vm = recordViewModel ?: viewModel<RecordDetailViewModel>(key = vmKey) {
+        RecordDetailViewModel(
+            target = target,
+            taskUseCases = activeTaskUseCases,
+            fixedEventUseCases = activeFixedEventUseCases,
+            workSessionUseCases = activeWorkSessionUseCases,
+            focusUseCases = activeFocusUseCases,
+            workspaceSource = sources.workspaces,
+            resourceSource = sources.resources,
+            zone = RecordZone,
+        )
+    }
+
+    val state by vm.uiState.collectAsStateWithLifecycle()
+    val hasRunningFocus = (state.content as? RecordDetailContent.SessionContent)
+        ?.openFocusSession?.status == FocusSessionStatus.ACTIVE
+
+    LaunchedEffect(vm, hasRunningFocus) {
+        while (true) {
+            delay(if (hasRunningFocus) 1_000L else 30_000L)
+            vm.tick()
         }
     }
-    Column(Modifier.fillMaxSize().padding(28.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        TextButton(onClick = onBack) { Text("← 返回列表") }
+
+    var toastText by remember(target) { mutableStateOf<String?>(null) }
+    var toastSeq by remember(target) { mutableLongStateOf(0L) }
+    val showToast: (String) -> Unit = { msg ->
+        toastText = msg
+        toastSeq += 1L
+    }
+    LaunchedEffect(toastSeq) {
+        if (toastText != null) {
+            delay(2_400L)
+            toastText = null
+        }
+    }
+
+    val palette = currentKaiXuPalette
+    Box(Modifier.fillMaxSize()) {
         when {
-            state.loading -> CircularProgressIndicator()
-            state.error != null -> {
-                Text(state.error.orEmpty(), color = MaterialTheme.colorScheme.error)
-                Button(onClick = { retry++ }) { Text("重试详情") }
-            }
-            state.details == null -> Text("记录已不可用，请返回列表刷新。")
-            else -> state.details?.let { details ->
-                Text(details.title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.testTag("record-title"))
-                if (details.editableTask != null) {
-                    OutlinedButton(onClick = { editing = true }, modifier = Modifier.testTag("edit-record")) {
-                        Text("编辑任务")
-                    }
-                }
-                details.fields.forEach { (label, value) ->
-                    Text(label, style = MaterialTheme.typography.labelLarge)
-                    Text(value)
-                }
+            state.loading && state.content == null -> RecordStateScreen(onBack = onBack, loading = true)
+            state.loadError != null && state.content == null -> RecordStateScreen(
+                onBack = onBack,
+                message = state.loadError,
+                retryLabel = "重试详情",
+                onRetry = vm::refresh,
+            )
+            state.content == null -> RecordStateScreen(
+                onBack = onBack,
+                message = "记录已不可用，请返回上一页刷新。",
+            )
+            else -> when (val content = state.content) {
+                is RecordDetailContent.TaskContent -> TaskRecordView(
+                    content = content,
+                    nowMillis = state.nowMillis,
+                    busy = state.busy,
+                    viewModel = vm,
+                    onBack = onBack,
+                    onOpenRecord = onOpenRecord,
+                    onOpenWorkspace = onOpenWorkspace,
+                    onOpenResource = onOpenResource,
+                    onToast = showToast,
+                )
+                is RecordDetailContent.EventContent -> FixedEventRecordView(
+                    content = content,
+                    nowMillis = state.nowMillis,
+                    busy = state.busy,
+                    viewModel = vm,
+                    onBack = onBack,
+                    onOpenRecord = onOpenRecord,
+                    onOpenWorkspace = onOpenWorkspace,
+                    onOpenResource = onOpenResource,
+                    onLocateInSchedule = onLocateInSchedule,
+                    onToast = showToast,
+                )
+                is RecordDetailContent.SessionContent -> WorkSessionRecordView(
+                    content = content,
+                    nowMillis = state.nowMillis,
+                    liveFocusElapsedMillis = state.liveFocusElapsedMillis(content),
+                    busy = state.busy,
+                    viewModel = vm,
+                    onBack = onBack,
+                    onOpenRecord = onOpenRecord,
+                    onOpenWorkspace = onOpenWorkspace,
+                    onOpenResource = onOpenResource,
+                    onLocateInSchedule = onLocateInSchedule,
+                    onToast = showToast,
+                )
+                null -> Unit
             }
         }
-    }
-    if (editing) {
-        val onSaved: () -> Unit = { editing = false; retry++ }
-        val onDismiss: () -> Unit = { editing = false }
-        state.details?.editableTask?.let { TaskRecordEditor(it, sources, onDismiss, onSaved, taskUseCases = activeTaskUseCases) }
+
+        var lastToastMessage by remember(target) { mutableStateOf("") }
+        if (toastText != null) lastToastMessage = toastText.orEmpty()
+
+        AnimatedVisibility(
+            visible = toastText != null,
+            enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { it / 2 },
+            exit = fadeOut(tween(120)) + slideOutVertically(tween(140)) { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 18.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(palette.ink)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("record-toast"),
+            ) {
+                Text(
+                    text = toastText ?: lastToastMessage,
+                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
