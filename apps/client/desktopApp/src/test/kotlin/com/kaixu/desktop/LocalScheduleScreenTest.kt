@@ -129,6 +129,11 @@ class LocalScheduleScreenTest {
 
     private fun openOccurrenceRecord(captureDrawer: Boolean = false) {
         awaitTag("schedule-drawer-editor")
+        compose.onNodeWithTag("schedule-editor-date").assertExists()
+        compose.onNodeWithTag("schedule-editor-repeat-until").assertExists()
+        compose.onNodeWithTag("schedule-editor-save").assertIsNotEnabled()
+        compose.onNodeWithTag("schedule-editor-save").assertExists()
+        compose.onNodeWithText("重复课次").assertDoesNotExist()
         if (captureDrawer) screenshot("recurring-drawer")
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
@@ -157,6 +162,12 @@ class LocalScheduleScreenTest {
         val occurrenceTag = "schedule-entry-${exception.id}"
         awaitTag(occurrenceTag)
         clickTag(occurrenceTag)
+        awaitTag("schedule-editor-title")
+        compose.onNodeWithTag("schedule-editor-title").assertTextEquals("本次课程")
+        compose.onNodeWithTag("schedule-editor-description").assertTextEquals("本次说明")
+        compose.onNodeWithTag("schedule-editor-reminder-30").assertIsSelected()
+        compose.onNodeWithTag("schedule-editor-weekday-${today.dayOfWeek.value}").assertIsSelected()
+        compose.onNodeWithTag("schedule-editor-repeat-until").assertTextEquals(today.plusWeeks(1).toString())
         openOccurrenceRecord(captureDrawer = true)
         compose.onNodeWithText("提前 30 分钟").assertExists()
         clickTag("edit-record")
@@ -244,6 +255,12 @@ class LocalScheduleScreenTest {
         val archivedTag = "schedule-entry-${archived.id}"
         awaitTag(archivedTag)
         clickTag(archivedTag)
+        awaitTag("schedule-editor-title")
+        compose.onNodeWithTag("schedule-editor-title").assertTextEquals("归档重复课程")
+        compose.onNodeWithTag("schedule-editor-title").assert(!hasSetTextAction())
+        compose.onNodeWithTag("schedule-editor-reminder-15").assertHasNoClickAction()
+        compose.onNodeWithTag("schedule-editor-save").assertDoesNotExist()
+        screenshot("archived-drawer")
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithText("工作区已归档，事件只读").assertExists()
@@ -255,10 +272,265 @@ class LocalScheduleScreenTest {
         val sharedTag = "schedule-entry-${shared.id}"
         awaitTag(sharedTag)
         clickTag(sharedTag)
+        awaitTag("schedule-editor-title")
+        compose.onNodeWithTag("schedule-editor-start").assert(!hasSetTextAction())
+        compose.onNodeWithTag("schedule-editor-weekday-${today.dayOfWeek.value}").assertHasNoClickAction()
+        compose.onNodeWithTag("schedule-editor-save").assertDoesNotExist()
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithText("只读 · 仅创建者可编辑").assertExists()
         compose.onNodeWithTag("edit-record").assertDoesNotExist()
+    }
+
+    @Test
+    fun movedOccurrenceKeepsOriginalDateAcrossDrawerSaveAndDetails() {
+        val today = LocalDate.now(zone)
+        val original = today.minusDays(1)
+        val first = original.minusWeeks(1).atTime(8, 0).atZone(zone).toInstant().toEpochMilli()
+        val (series, moved) = runBlocking {
+            val ws = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "数据库系统原理")
+            val series = sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "数据库系统原理 · B305", first, first + 3_600_000L,
+                workspaceId = ws.id, repeatWeekdays = setOf(original.dayOfWeek.value),
+                repeatUntil = today.plusWeeks(3).toString(), reminderOffsetMinutes = 15,
+            ))
+            val moved = sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "数据库系统原理 · B305", at(10), at(11), description = "索引优化",
+                workspaceId = ws.id, seriesId = series.id, originalDate = original.toString(),
+                isOverride = true, reminderOffsetMinutes = 30,
+            ))
+            series to moved
+        }
+        startApp()
+        clickTag("nav-schedule")
+        val tag = "schedule-entry-${moved.id}"
+        awaitTag(tag)
+        clickTag(tag)
+        awaitTag("schedule-editor-title")
+        compose.onNodeWithTag("schedule-editor-date").assertTextEquals(today.toString())
+        compose.onNodeWithText("原定 $original").assertExists()
+        compose.onNodeWithTag("schedule-editor-start").assertTextEquals("10:00")
+        compose.onNodeWithTag("schedule-editor-weekday-${original.dayOfWeek.value}").assertIsSelected()
+        compose.onNodeWithTag("schedule-editor-weekday-${today.dayOfWeek.value}").assertIsNotSelected()
+        screenshot("moved-occurrence")
+        compose.onNodeWithTag("schedule-editor-title").performTextReplacement("数据库实验")
+        clickTag("schedule-editor-reminder-10")
+        clickTag("schedule-editor-save")
+        awaitTag("event-scope-this")
+        compose.onNodeWithTag("event-scope-future").assertExists()
+        clickTag("event-scope-this")
+        awaitTag("schedule-drawer-task-list")
+        assertEquals(moved.copy(title = "数据库实验", reminderOffsetMinutes = 10),
+            runBlocking { sources.fixedEvents.findEventById(moved.id) })
+        assertEquals(series, runBlocking { sources.fixedEvents.findEventById(series.id) })
+        awaitTag(tag)
+        clickTag(tag)
+        openOccurrenceRecord()
+        compose.onNodeWithTag("record-title").assertTextEquals("数据库实验")
+        compose.onNodeWithText("提前 10 分钟").assertExists()
+    }
+
+    @Test
+    fun drawerRuleChangeAppliesOnlyToSelectedAndFutureOccurrences() {
+        val today = LocalDate.now(zone)
+        val first = today.minusWeeks(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        val series = runBlocking {
+            sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "周例会", first, first + 3_600_000L,
+                repeatWeekdays = setOf(today.dayOfWeek.value), repeatUntil = today.plusWeeks(1).toString(),
+            ))
+        }
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-entry-${series.id}")
+        clickTag("schedule-entry-${series.id}")
+        awaitTag("schedule-editor-repeat-until")
+        compose.onNodeWithTag("schedule-editor-title").performTextReplacement("新例会")
+        compose.onNodeWithTag("schedule-editor-repeat-until").performTextReplacement(today.plusWeeks(4).toString())
+        clickTag("schedule-editor-save")
+        awaitTag("event-scope-future")
+        compose.onNodeWithTag("event-scope-this").assertDoesNotExist()
+        clickTag("event-scope-future")
+        awaitTag("schedule-drawer-task-list")
+        val events = runBlocking { sources.fixedEvents.listEvents() }
+        assertEquals(today.minusDays(1).toString(), events.single { it.id == series.id }.repeatUntil)
+        val next = events.single { it.title == "新例会" }
+        assertEquals(at(9), next.startsAt)
+        assertEquals(today.plusWeeks(4).toString(), next.repeatUntil)
+    }
+
+    @Test
+    fun drawerRequiresConflictConfirmationAndRetainsInvalidDraft() {
+        val original = runBlocking {
+            sources.fixedEvents.createEvent(FixedEvent(newLocalId(), "另一安排", at(11), at(12)))
+            sources.fixedEvents.createEvent(FixedEvent(newLocalId(), "原安排", at(9), at(10)))
+        }
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-entry-${original.id}")
+        clickTag("schedule-entry-${original.id}")
+        awaitTag("schedule-editor-end")
+        val end = compose.onNodeWithTag("schedule-editor-end")
+        end.performTextReplacement("08:00")
+        clickTag("schedule-editor-save")
+        awaitTag("schedule-editor-error")
+        end.assertTextEquals("08:00")
+        end.performTextReplacement("11:30")
+        clickTag("schedule-editor-save")
+        awaitTag("record-conflict-confirm")
+        assertEquals(original, runBlocking { sources.fixedEvents.findEventById(original.id) })
+        clickTag("record-conflict-confirm")
+        awaitTag("schedule-drawer-task-list")
+        assertEquals(at(11) + 1_800_000L, runBlocking { sources.fixedEvents.findEventById(original.id)?.endsAt })
+    }
+
+    @Test
+    fun drawerSavesTaskAndSessionWithoutLosingOtherFields() {
+        val (task, session) = runBlocking {
+            val task = sources.tasks.createTask(Task(
+                newLocalId(), "整理笔记", deadlineAt = at(18) + 1000L, blockedNote = "等待资料", estimatedMinutes = 75,
+            ))
+            val session = sources.workSessions.createWorkSession(WorkSession(
+                newLocalId(), task.id, at(9), at(10), isLocked = true, focusTargetSeconds = 1800L,
+            ))
+            task to session
+        }
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-task-${task.id}")
+        clickTag("schedule-task-${task.id}")
+        awaitTag("schedule-editor-deadline-time")
+        compose.onNodeWithTag("schedule-editor-deadline-time").assertTextEquals("18:00")
+        compose.onNodeWithTag("schedule-editor-title").performTextReplacement("提交笔记")
+        clickTag("schedule-editor-save")
+        awaitTag("schedule-drawer-task-list")
+        assertEquals(task.copy(title = "提交笔记"), runBlocking { sources.tasks.findTaskById(task.id) })
+        awaitTag("schedule-entry-${session.id}")
+        clickTag("schedule-entry-${session.id}")
+        awaitTag("schedule-editor-description")
+        compose.onNodeWithTag("schedule-editor-description").performTextReplacement("复核图表")
+        clickTag("schedule-editor-save")
+        awaitTag("schedule-drawer-task-list")
+        assertEquals(session.copy(note = "复核图表"), runBlocking { sources.workSessions.findWorkSessionById(session.id) })
+    }
+
+    @Test
+    fun crossMidnightDrawerUsesFullIntervalAndDiscardDoesNotWrite() {
+        val today = LocalDate.now(zone)
+        val event = runBlocking {
+            sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "夜间维护", at(23), at(23) + 2 * 3_600_000L,
+            ))
+        }
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-create")
+        clickTag("schedule-mode-day")
+        awaitTag("schedule-entry-${event.id}")
+        clickTag("schedule-entry-${event.id}")
+        awaitTag("schedule-editor-end-date")
+        compose.onNodeWithTag("schedule-editor-start").assertTextEquals("23:00")
+        compose.onNodeWithTag("schedule-editor-end-date").assertTextEquals(today.plusDays(1).toString())
+        compose.onNodeWithTag("schedule-editor-end").assertTextEquals("01:00")
+        compose.onNodeWithTag("schedule-editor-title").performTextReplacement("放弃的修改")
+        clickTag("schedule-editor-open-record")
+        awaitTag("schedule-editor-discard")
+        clickTag("schedule-editor-discard")
+        awaitTag("record-title")
+        compose.onNodeWithTag("record-title").assertTextEquals(event.title)
+        assertEquals(event, runBlocking { sources.fixedEvents.findEventById(event.id) })
+    }
+
+    @Test
+    fun drawerCreatesRecurringEventTaskAndSessionThroughUseCases() {
+        val today = LocalDate.now(zone)
+        val until = today.plusWeeks(3).toString()
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-create")
+        clickTag("schedule-create")
+        compose.onNodeWithTag("schedule-editor-title").performTextReplacement("读书会")
+        clickTag("schedule-editor-repeat-true")
+        compose.onNodeWithTag("schedule-editor-repeat-until").performTextReplacement(until)
+        clickTag("schedule-editor-save")
+        awaitTag("schedule-drawer-task-list")
+        val event = runBlocking { sources.fixedEvents.listEvents().single() }
+        assertEquals(setOf(today.dayOfWeek.value), event.repeatWeekdays)
+        assertEquals(until, event.repeatUntil)
+        assertEquals("读书会", event.title)
+
+        clickTag("schedule-drawer-new-task")
+        compose.onNodeWithTag("schedule-editor-title").performTextReplacement("整理提纲")
+        clickTag("schedule-editor-save")
+        awaitTag("schedule-drawer-task-list")
+        val task = runBlocking { sources.tasks.listTasks().single() }
+        assertEquals("整理提纲", task.title)
+        awaitTag("schedule-task-schedule-${task.id}")
+        clickTag("schedule-task-schedule-${task.id}")
+        compose.onNodeWithTag("schedule-editor-save").assertIsEnabled()
+        compose.onNodeWithTag("schedule-editor-description").performTextReplacement("选取案例")
+        clickTag("schedule-editor-save")
+        awaitTag("schedule-drawer-task-list")
+        val session = runBlocking { sources.workSessions.listWorkSessionsByTask(task.id).single() }
+        assertEquals("选取案例", session.note)
+        assertEquals(at(19), session.startsAt)
+    }
+
+    @Test
+    fun streamOccurrenceUsesSameEditorAndKeepsWeekdayAndWorkspaceAfterReturn() {
+        val today = LocalDate.now(zone)
+        val event = runBlocking {
+            val ws = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "筛选项目")
+            sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "项目周会", at(9), at(10), workspaceId = ws.id,
+                repeatWeekdays = setOf(today.dayOfWeek.value), repeatUntil = today.plusWeeks(2).toString(),
+            ))
+        }
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-filter-${event.workspaceId}")
+        clickTag("schedule-filter-${event.workspaceId}")
+        clickTag("schedule-mode-day")
+        clickTag("schedule-next-week")
+        val next = today.plusWeeks(1)
+        awaitTag("schedule-day-$next")
+        clickTag("schedule-view-stream")
+        awaitTag("schedule-entry-${event.id}")
+        clickTag("schedule-entry-${event.id}")
+        awaitTag("schedule-editor-date")
+        compose.onNodeWithTag("schedule-editor-date").assertTextEquals(next.toString())
+        openOccurrenceRecord()
+        clickTag("record-back")
+        awaitTag("schedule-stream-view")
+        awaitTag("schedule-day-$next")
+        compose.onNodeWithTag("schedule-filter-${event.workspaceId}").assertIsSelected()
+        compose.onNodeWithTag("schedule-editor-title").assertDoesNotExist()
+    }
+
+    @Test
+    fun drawerPreservesTaskFiltersAfterDetailsAndUpdatesCompletion() {
+        val task = runBlocking { sources.tasks.createTask(Task(newLocalId(), "筛选回归")) }
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-task-${task.id}")
+        clickTag("schedule-task-filter-trigger")
+        clickTag("schedule-task-due-no_deadline")
+        clickTag("schedule-task-filter-done")
+        clickTag("schedule-task-${task.id}")
+        awaitTag("schedule-editor-open-record")
+        clickTag("schedule-editor-open-record")
+        awaitTag("record-title")
+        clickTag("record-back")
+        awaitTag("schedule-task-active-filters")
+        awaitTag("schedule-task-check-${task.id}")
+        clickTag("schedule-task-check-${task.id}")
+        awaitTagGone("schedule-task-${task.id}")
+        assertEquals(TaskStatus.COMPLETED, runBlocking { sources.tasks.findTaskById(task.id)?.status })
+        clickTag("schedule-task-bucket-completed")
+        awaitTag("schedule-task-check-${task.id}")
+        clickTag("schedule-task-check-${task.id}")
+        awaitTagGone("schedule-task-${task.id}")
+        assertEquals(TaskStatus.TODO, runBlocking { sources.tasks.findTaskById(task.id)?.status })
     }
 
     @Test
@@ -402,6 +674,10 @@ class LocalScheduleScreenTest {
         // 点击日程块/截止项进入抽屉详情，并可从完整详情跳转原记录页返回
         clickTag("schedule-entry-${fixture.ownEvent.id}")
         awaitTag("schedule-drawer-editor")
+        compose.onNodeWithTag("schedule-editor-title").assertTextEquals("我的课程")
+        compose.onNodeWithTag("schedule-editor-repeat-false").assertIsSelected()
+        compose.onNodeWithTag("schedule-editor-reminder-null").assertIsSelected()
+        screenshot("single-drawer")
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals("我的课程")
@@ -410,6 +686,8 @@ class LocalScheduleScreenTest {
 
         clickTag("schedule-deadline-${fixture.deadlineTask.id}")
         awaitTag("schedule-drawer-editor")
+        compose.onNodeWithTag("schedule-editor-title").assertTextEquals("本周报告")
+        screenshot("task-drawer")
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals("本周报告")
@@ -418,6 +696,8 @@ class LocalScheduleScreenTest {
 
         clickTag("schedule-entry-${fixture.session.id}")
         awaitTag("schedule-drawer-editor")
+        compose.onNodeWithTag("schedule-editor-description").assertTextEquals("专注复习")
+        screenshot("session-drawer")
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals("本周报告")

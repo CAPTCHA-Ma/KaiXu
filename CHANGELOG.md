@@ -4,7 +4,9 @@
 
 客户端行为、依赖版本或数据库结构发生变化时，在同一个 PR 更新本文件。每条写明日期、涉及范围、改动及原因、升级影响和已完成的验证，并链接到 PR、提交或验收记录。编号只递增，已有编号不改号、不复用。回退或替换时追加条目并引用原编号。数据库升级须同时提交新结构快照、迁移及旧库升级验证。
 
-**下一条编号为 V23。**
+**下一条编号为 V24。**
+
+- **V23 · 2026-12-14 · 桌面日程侧栏统一事项编辑（[Issue #55](https://github.com/CAPTCHA-Ma/KaiXu/issues/55)）**。修复 V20 接入重复课次后侧栏只显示文字的问题。固定事件共用表单，按序列 ID 和原定日期定位，按实际起止时间展示。侧栏通过已有用例保存事件、任务和个人时段，保留范围选择、冲突确认及只读限制。完整详情仍负责取消和删除。沿用 Room v7，无需迁移。Windows / JDK 21 离线验证通过，桌面端 95 项、共享 JVM 208 项，均无跳过。[日程侧栏回归用例](apps/client/desktopApp/src/test/kotlin/com/kaixu/desktop/LocalScheduleScreenTest.kt)
 
 - **V22 · 2026-12-13 · 桌面按周平铺保留初始选中日期**。进入按周平铺时，列表在周末补入前几天以填满视口，日期胶囊与日程分区仍选中初始日期。主动滚动列表时，选中日期继续随视口更新。沿用 Room v7。macOS/JBR 21 下 `check` 通过，包括 193 项共享 JVM 测试和 73 项桌面测试。[桌面回归用例](apps/client/desktopApp/src/test/kotlin/com/kaixu/desktop/LocalScheduleScreenTest.kt)
 
