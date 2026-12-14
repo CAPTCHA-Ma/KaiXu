@@ -12,3 +12,8 @@ data class FocusSession(
 )
 
 enum class FocusSessionStatus { ACTIVE, PAUSED, ENDED, INTERRUPTED }
+
+/** 将暂停和运行中的同一次专注视为同一项，供终止时段前复核影响范围。 */
+fun List<FocusSession>.openFocusIds(): Set<String> = mapNotNullTo(mutableSetOf()) {
+    if (it.status == FocusSessionStatus.ACTIVE || it.status == FocusSessionStatus.PAUSED) it.id else null
+}

@@ -5,9 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.kaixu.core.platform.CalendarDate
+import com.kaixu.desktop.presentation.ui.records.FutureSessionsDialog
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
-import com.kaixu.desktop.presentation.ui.records.RecordChoiceModal
-import com.kaixu.desktop.presentation.ui.records.RecordChoiceOption
 import com.kaixu.desktop.presentation.ui.records.RecordConfirmModal
 import com.kaixu.desktop.presentation.ui.records.RecordEventScopeModal
 import com.kaixu.desktop.presentation.ui.records.RecordFixedEventConflictModal
@@ -56,6 +55,8 @@ internal class CalendarDrawerEditor(
         private set
     var planning by mutableStateOf<CalendarPlanRequest?>(null)
         private set
+    var managing by mutableStateOf<SessionRequest?>(null)
+        private set
     private var initial by mutableStateOf(draft)
     private var loading: Job? = null
     private var writing: Job? = null
@@ -71,8 +72,18 @@ internal class CalendarDrawerEditor(
         error = null
         prompt = null
         planning = null
+        managing = null
         draft = value
         initial = value
+    }
+
+    fun manageSession() {
+        if (busy || changed) return
+        draft.session?.let { managing = SessionRequest(it) }
+    }
+
+    fun dismissSession() {
+        managing = null
     }
 
     fun planTask(task: CalendarTaskCardModel) {
@@ -196,14 +207,18 @@ internal class CalendarDrawerEditor(
         }
     }
 
-    fun toggleTask(task: CalendarTaskCardModel, policy: FutureSessionPolicy? = null) {
+    fun toggleTask(
+        task: CalendarTaskCardModel,
+        policy: FutureSessionPolicy? = null,
+        reviewed: CompleteTaskResult.NeedsFutureSessionDecision? = null,
+    ) {
         if (!task.canEdit) return
         submit("任务状态未更新，请刷新后重试。") {
             if (task.isCompleted) tasks.reopen(task.id)
             else {
-                val result = tasks.complete(task.id, policy = policy)
+                val result = tasks.complete(task.id, policy = policy, reviewed = reviewed)
                 if (result is CompleteTaskResult.NeedsFutureSessionDecision) {
-                    prompt = DrawerPrompt.Complete(task, result.futureSessions.size)
+                    prompt = DrawerPrompt.Complete(task, result)
                 }
             }
         }
@@ -231,19 +246,9 @@ internal class CalendarDrawerEditor(
                 onConfirm = { persist(onSaved, sessionConfirmation = action.confirmation) },
                 onDismiss = dismiss,
             )
-            is DrawerPrompt.Complete -> RecordChoiceModal(
-                title = "完成任务",
-                subtitle = "还有 ${action.count} 个未来工作时段，请选择处理方式。",
-                options = listOf(
-                    RecordChoiceOption("保留未来时段", "继续保留日程安排") {
-                        toggleTask(action.task, FutureSessionPolicy.KEEP_FUTURE)
-                    },
-                    RecordChoiceOption("取消未来时段", "保留历史时段和专注记录") {
-                        toggleTask(action.task, FutureSessionPolicy.CANCEL_FUTURE)
-                    },
-                ),
-                onDismiss = dismiss,
-            )
+            is DrawerPrompt.Complete -> FutureSessionsDialog(action.decision, busy, dismiss) {
+                toggleTask(action.task, it, action.decision)
+            }
             is DrawerPrompt.Discard -> RecordConfirmModal(
                 title = "放弃未保存的修改？",
                 message = "离开后将丢弃当前草稿。",
@@ -430,7 +435,7 @@ private sealed interface DrawerPrompt {
     data object Scope : DrawerPrompt
     data class EventConflict(val scope: EditScope, val confirmation: FixedEventConfirmation) : DrawerPrompt
     data class SessionConflict(val confirmation: WorkSessionConfirmation) : DrawerPrompt
-    data class Complete(val task: CalendarTaskCardModel, val count: Int) : DrawerPrompt
+    data class Complete(val task: CalendarTaskCardModel, val decision: CompleteTaskResult.NeedsFutureSessionDecision) : DrawerPrompt
     data class Discard(val proceed: () -> Unit) : DrawerPrompt
     data class Failure(val message: String) : DrawerPrompt
 }

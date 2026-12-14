@@ -94,10 +94,11 @@ internal fun CalendarTimeGrid(
         scrollState.scrollTo(initialPx)
     }
 
-    LaunchedEffect(selectedBlockKey) {
-        val key = selectedBlockKey ?: return@LaunchedEffect
-        val block = snapshot.columns.firstNotNullOfOrNull { day -> day.slices.find { it.key == key } }
-            ?: return@LaunchedEffect
+    val selectedBlock = selectedBlockKey?.let { key ->
+        snapshot.columns.firstNotNullOfOrNull { day -> day.slices.find { it.key == key } }
+    }
+    LaunchedEffect(selectedBlockKey, selectedBlock?.startMinuteOfDay, selectedBlock?.endMinuteOfDay) {
+        val block = selectedBlock ?: return@LaunchedEffect
         val hour = with(density) { CalendarWorkspaceStyle.HourHeight.toPx() }
         val top = (hour * block.startMinuteOfDay / 60).toInt()
         val bottom = (hour * block.endMinuteOfDay / 60).toInt()

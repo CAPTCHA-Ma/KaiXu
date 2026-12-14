@@ -164,7 +164,7 @@ fun DesktopNavigation(
                             { space ->
                                 WorkspaceOverviewRoute(
                                     space, overviewViewModel, workspaces, graph.fixedEventUseCases,
-                                    graph.workSessionUseCases, openRecord,
+                                    graph.workSessionUseCases, graph.taskUseCases, openRecord,
                                 )
                             }
                         } else null,

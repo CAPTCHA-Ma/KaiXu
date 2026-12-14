@@ -330,6 +330,57 @@ class TaskDomainUseCasesTest {
     }
 
     @Test
+    fun completionReviewsTheExactFutureSessionsAgainInsideTheTransaction() = runTest {
+        val (repo, cases) = newFixture()
+        val task = cases.createFromDraft(TaskDraft("整理访谈记录"), "interview")
+        val first = WorkSession("first", task.id, now + 60_000, now + 120_000, ownerUserId = "alice")
+        val second = first.copy(id = "second", startsAt = now + 120_000, endsAt = now + 180_000)
+        repo.putWorkSession(first)
+        val initial = assertIs<CompleteTaskResult.NeedsFutureSessionDecision>(cases.complete(task.id, now))
+        repo.putWorkSession(second)
+        val changed = assertIs<CompleteTaskResult.NeedsFutureSessionDecision>(
+            cases.complete(task.id, now, FutureSessionPolicy.CANCEL_FUTURE, initial),
+        )
+        assertTrue(changed.refreshed)
+        assertEquals(listOf(first, second), changed.futureSessions)
+        assertEquals(task, repo.findById(task.id))
+        assertEquals(first, repo.storedWorkSession(first.id))
+        assertEquals(second, repo.storedWorkSession(second.id))
+
+        // 数量、ID 相同，备注变化也必须再确认，不能把旧选择应用到新内容。
+        repo.putWorkSession(second.copy(note = "与老师讨论"))
+        val revised = assertIs<CompleteTaskResult.NeedsFutureSessionDecision>(
+            cases.complete(task.id, now, FutureSessionPolicy.CANCEL_FUTURE, changed),
+        )
+        val boundary = assertIs<CompleteTaskResult.NeedsFutureSessionDecision>(
+            cases.complete(task.id, first.startsAt, FutureSessionPolicy.CANCEL_FUTURE, revised),
+        )
+        assertEquals(listOf(second.id), boundary.futureSessions.map { it.id })
+        val saved = assertIs<CompleteTaskResult.Completed>(
+            cases.complete(task.id, first.startsAt, FutureSessionPolicy.CANCEL_FUTURE, boundary),
+        )
+        assertEquals(1, saved.cancelledFutureCount)
+        assertEquals(first, repo.storedWorkSession(first.id))
+        assertEquals(WorkSessionStatus.CANCELLED, repo.storedWorkSession(second.id)?.status)
+    }
+
+    @Test
+    fun completionRequiresAnotherChoiceWhenLastFutureBlockHasStarted() = runTest {
+        val (repo, cases) = newFixture()
+        val task = cases.createFromDraft(TaskDraft("课程小结"), "t")
+        val session = WorkSession("only", task.id, now + 1, now + 20, ownerUserId = "alice")
+        repo.putWorkSession(session)
+        val before = assertIs<CompleteTaskResult.NeedsFutureSessionDecision>(cases.complete(task.id, now))
+        val empty = assertIs<CompleteTaskResult.NeedsFutureSessionDecision>(
+            cases.complete(task.id, now + 1, FutureSessionPolicy.CANCEL_FUTURE, before),
+        )
+        assertTrue(empty.futureSessions.isEmpty())
+        assertEquals(task, repo.findById(task.id))
+        assertIs<CompleteTaskResult.Completed>(cases.complete(task.id, now + 1, FutureSessionPolicy.KEEP_FUTURE, empty))
+        assertEquals(session, repo.storedWorkSession(session.id))
+    }
+
+    @Test
     fun completeReopenAndDeleteEnforceFutureSessionPolicyAndPermissions() = runTest {
         val (repo, useCases) = newFixture()
         repo.putWorkspace(

@@ -285,6 +285,17 @@ internal fun LocalScheduleRoute(
         }
     }
 
+    editor.managing?.let { request ->
+        SessionManagementDialog(request, activeSessions, onDismiss = editor::dismissSession) { action, session ->
+            editor.reset()
+            closeEditorToList()
+            if (action == SessionOperation.EDIT) {
+                anchorDate = ScheduleLocalZone.localDateOf(session.startsAt)
+                savedSessionId = session.id
+                dateFocusSeq++
+            }
+        }
+    }
     editor.planning?.let { request ->
         WorkSessionPlannerDialog(
             taskId = request.taskId,

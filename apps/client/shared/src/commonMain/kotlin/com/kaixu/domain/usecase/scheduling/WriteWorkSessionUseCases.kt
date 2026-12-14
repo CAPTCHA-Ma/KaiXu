@@ -8,8 +8,10 @@ import com.kaixu.domain.model.scheduling.WorkSessionEditDraft
 import com.kaixu.domain.model.scheduling.WorkSessionReschedule
 import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.domain.model.scheduling.openFocusIds
 import com.kaixu.domain.repository.FocusRepository
 import com.kaixu.domain.repository.WorkSessionRepository
+import com.kaixu.domain.repository.WorkSessionWriteScope
 import com.kaixu.domain.validation.scheduling.SchedulingInput
 
 /**
@@ -235,6 +237,11 @@ class RescheduleWorkSessionCommandUseCase(
     }
 }
 
+private suspend fun WorkSessionWriteScope.verifyOpenFocus(id: String, reviewed: Set<String>?) {
+    if (reviewed == null) return
+    require(listFocusSessions(id).openFocusIds() == reviewed) { "专注计时已变化，请返回重新打开时段再确认。" }
+}
+
 /**
  * 变更个人工作时段状态（仅允许 `PLANNED -> COMPLETED | CANCELLED`）：
  * 不自动恢复为 `PLANNED`，且绝不自动完成关联任务；结束时段会由 DAO 原子中断运行或暂停中的计时。
@@ -246,6 +253,7 @@ class ChangeWorkSessionStatusCommandUseCase(
         sessionId: String,
         status: WorkSessionStatus,
         expectedOriginal: WorkSession? = null,
+        reviewedFocusIds: Set<String>? = null,
     ): WorkSession {
         SchedulingInput.requireId(sessionId)
         require(status != WorkSessionStatus.PLANNED) { "不自动恢复已结束或取消的安排，请另行创建" }
@@ -260,6 +268,7 @@ class ChangeWorkSessionStatusCommandUseCase(
             requireTransitionableSession(current)
             if (current.status == status) return@writeTransaction current
             require(current.status == WorkSessionStatus.PLANNED) { "只能结束计划中的时段" }
+            verifyOpenFocus(sessionId, reviewedFocusIds)
             val saved = current.copy(status = status)
             check(replaceSession(saved)) { "计划时段保存失败" }
             saved
@@ -274,6 +283,7 @@ class DeleteWorkSessionCommandUseCase(
     suspend operator fun invoke(
         sessionId: String,
         expectedOriginal: WorkSession? = null,
+        reviewedFocusIds: Set<String>? = null,
     ): Boolean {
         if (sessionId.isBlank()) return false
         if (expectedOriginal != null) {
@@ -284,6 +294,7 @@ class DeleteWorkSessionCommandUseCase(
             if (expectedOriginal != null) {
                 require(current == expectedOriginal) { "计划时段已变更，请刷新后重新确认删除" }
             }
+            verifyOpenFocus(sessionId, reviewedFocusIds)
             removeSessionById(current.id)
         }
     }

@@ -1,6 +1,8 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,7 +16,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -30,6 +34,8 @@ import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
 import com.kaixu.domain.model.scheduling.WorkSessionDraft
 import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
+import com.kaixu.domain.model.scheduling.toDraftOrNull
+import com.kaixu.domain.model.scheduling.toEditDraft
 import com.kaixu.domain.model.tasks.deadline
 import com.kaixu.domain.usecase.scheduling.WorkSessionSuggestions
 import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
@@ -44,14 +50,16 @@ internal fun WorkSessionPlannerDialog(
     useCases: WorkSessionUseCases,
     fromDate: String? = null,
     initialDraft: WorkSessionDraft? = null,
+    original: WorkSession? = null,
     onDismiss: () -> Unit,
     onSaved: (List<WorkSession>) -> Unit,
-) = key(taskId, useCases) {
+) = key(taskId, useCases, original?.id) {
     val scope = rememberCoroutineScope()
     val planner = remember {
         val today = dayOf(System.currentTimeMillis())
-        val first = initialDraft?.let { dayOf(it.startsAt) } ?: maxOf(today, fromDate?.let(LocalDate::parse) ?: today)
-        SessionPlanner(first, initialDraft)
+        val seed = original?.toDraftOrNull() ?: initialDraft
+        val first = seed?.let { dayOf(it.startsAt) } ?: maxOf(today, fromDate?.let(LocalDate::parse) ?: today)
+        SessionPlanner(first, seed, original)
     }
     var retry by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
@@ -61,7 +69,7 @@ internal fun WorkSessionPlannerDialog(
     val lookup by produceState<Result<WorkSessionSuggestions>?>(null, page, retry) {
         value = null
         value = try {
-            val data = useCases.suggestSlots(taskId, System.currentTimeMillis(), page.toString(), zone = RecordZone)
+            val data = useCases.suggestSlots(taskId, System.currentTimeMillis(), page.toString(), zone = RecordZone, editing = original)
             planner.loaded(data)
             Result.success(data)
         } catch (cancelled: CancellationException) {
@@ -83,7 +91,16 @@ internal fun WorkSessionPlannerDialog(
         planner.message = null
         scope.launch {
             try {
-                when (val result = useCases.create(drafts, review, RecordZone)) {
+                val result = if (original == null) useCases.create(drafts, review, RecordZone) else {
+                    val input = drafts.single()
+                    val draft = original.toEditDraft().copy(
+                        startsAt = preservePrecision(input.startsAt, original.startsAt),
+                        endsAt = preservePrecision(input.endsAt, original.endsAt),
+                        note = input.note,
+                    )
+                    useCases.update(original.id, draft, original, review, RecordZone)
+                }
+                when (result) {
                     is WorkSessionSaveResult.Saved -> onSaved(result.sessions)
                     is WorkSessionSaveResult.NeedsConfirmation -> confirmation = result.confirmation
                 }
@@ -110,7 +127,9 @@ internal fun WorkSessionPlannerDialog(
             }
         }
         discard -> RecordConfirmModal(
-            "放弃这次安排？", "还有 ${planner.parts.size} 段没有保存。", "放弃草稿",
+            if (original == null) "放弃这次安排？" else "放弃本次调整？",
+            if (original == null) "还有 ${planner.parts.size} 段没有保存。" else "原时段和备注将保持不变。",
+            "放弃草稿",
             confirmTag = "plan-discard", onConfirm = onDismiss, onDismiss = { discard = false },
         )
         else -> Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -148,14 +167,15 @@ private fun PlannerContent(
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Box(Modifier.size(42.dp).background(palette.sessionTint, RoundedCornerShape(13.dp)),
-                contentAlignment = Alignment.Center) {
-                DesktopRecordGlyph(DesktopRecordGlyphKind.SESSION_PILL, palette.sessionAccent, modifier = Modifier.size(21.dp))
+            Canvas(Modifier.size(38.dp).background(palette.sessionTint, RoundedCornerShape(12.dp)).padding(9.dp)) {
+                drawCircle(palette.sessionAccent, size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.8.dp.toPx()))
+                drawLine(palette.sessionAccent, center, center - Offset(0f, 5.dp.toPx()), 1.8.dp.toPx())
+                drawLine(palette.sessionAccent, center, center + Offset(4.dp.toPx(), 2.dp.toPx()), 1.8.dp.toPx())
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(data.task.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.ink,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(listOfNotNull("安排工作时段", deadline?.label ?: "无截止时间", deadline?.hint,
+                Text(listOfNotNull(if (planner.original == null) "安排工作时段" else "调整工作时段", deadline?.label ?: "无截止时间", deadline?.hint,
                     estimate?.let { "预计 $it 分钟" }).joinToString("   ·   "), fontSize = 12.sp,
                     color = if (deadline?.isOverdue == true) palette.liveAccent else palette.muted)
             }
@@ -165,33 +185,121 @@ private fun PlannerContent(
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 514.dp)) {
             if (maxWidth >= 775.dp) {
                 Row(Modifier.fillMaxSize()) {
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SlotPicker(planner, data, !saving)
                     }
-                    BatchSummary(planner, data, !saving, Modifier.width(284.dp).fillMaxHeight())
+                    PlanSummary(planner, data, !saving, Modifier.width(284.dp).fillMaxHeight())
                 }
             } else {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SlotPicker(planner, data, !saving)
                     }
-                    BatchSummary(planner, data, !saving, Modifier.fillMaxWidth().height(320.dp))
+                    PlanSummary(planner, data, !saving, Modifier.fillMaxWidth().height(320.dp))
                 }
             }
         }
         DesktopHairlineDivider()
         Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val tip = planner.message ?: planner.warning(planner.active, data)
+            val tip = planner.message ?: planner.warning(planner.displayed, data)
             Text(tip ?: "上海时间   ·   保存前会再次检查冲突",
                 modifier = Modifier.weight(1f).testTag(if (planner.message != null) "plan-error" else "plan-summary"),
                 color = if (tip != null) palette.liveAccent else palette.muted, fontSize = 12.sp)
             if (planner.canUndo) DesktopPillButton("撤销", planner::restore, Modifier.testTag("plan-undo"), enabled = !saving)
             DesktopPillButton("取消", onClose, Modifier.testTag("plan-dismiss"), DesktopPillTone.GHOST, enabled = !saving)
-            DesktopPillButton(if (saving) "保存中…" else "保存 ${planner.parts.size} 个时段", onSubmit,
-                Modifier.testTag("plan-save"), DesktopPillTone.PRIMARY, enabled = !saving,
+            val label = when {
+                saving -> "保存中…"
+                planner.original != null -> "保存调整"
+                else -> "保存 ${planner.parts.size} 个时段"
+            }
+            DesktopPillButton(label, onSubmit,
+                Modifier.testTag("plan-save"), DesktopPillTone.PRIMARY,
+                enabled = !saving && (planner.original == null || planner.dirty),
                 padding = PaddingValues(horizontal = 20.dp, vertical = 10.dp))
+        }
+    }
+}
+
+// 时间选择器精确到分钟。只修改备注或单个端点时保留另一个端点原有的秒与毫秒。
+private fun preservePrecision(value: Long, original: Long) =
+    if (value == original - original.mod(MINUTE_MS)) original else value
+
+@Composable
+private fun PlanSummary(planner: SessionPlanner, data: WorkSessionSuggestions, enabled: Boolean, modifier: Modifier) {
+    val original = planner.original
+    if (original == null) {
+        BatchSummary(planner, data, enabled, modifier)
+        return
+    }
+    val palette = currentKaiXuPalette
+    val part = planner.displayed
+    val slot = part.slot
+    Column(modifier.background(DesktopSurfaceTokens.SubCardBg).verticalScroll(rememberScrollState())
+        .padding(horizontal = 22.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("调整预览", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = palette.ink)
+            DesktopPillButton("还原", planner::revertAdjustment,
+                Modifier.testTag("plan-edit-reset").semantics { contentDescription = "还原时间与备注" },
+                DesktopPillTone.GHOST, enabled = enabled && planner.dirty)
+        }
+        @Composable fun preview(label: String, start: Long, end: Long, note: String?, active: Boolean) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Canvas(Modifier.width(12.dp).fillMaxHeight()) {
+                    val dot = Offset(center.x, 10.dp.toPx())
+                    if (!active) drawLine(palette.subtle.copy(alpha = .45f), dot,
+                        Offset(center.x, size.height + dot.y), 1.dp.toPx())
+                    drawCircle(DesktopSurfaceTokens.SubCardBg, 5.dp.toPx(), dot)
+                    if (active) drawCircle(palette.sessionAccent, 5.dp.toPx(), dot)
+                    else drawCircle(palette.subtle, 4.dp.toPx(), dot, style = Stroke(1.5.dp.toPx()))
+                }
+                Column(Modifier.weight(1f).padding(bottom = if (active) 0.dp else 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(label, fontSize = 12.sp, color = if (active) palette.sessionAccent else palette.muted,
+                        fontWeight = FontWeight.SemiBold)
+                    val days = dayOf(end).toEpochDay() - dayOf(start).toEpochDay()
+                    Text(RecordTimeFormatter.formatClockRange(start, end) + if (days > 0) " +${days}天" else "",
+                        fontWeight = FontWeight.SemiBold, fontSize = if (active) 22.sp else 17.sp,
+                        color = if (active) palette.ink else palette.muted)
+                    val date = if (dayOf(start).year != dayOf(data.nowMillis).year)
+                        RecordTimeFormatter.formatFullDateWithWeekday(RecordZone.localDateOf(start))
+                    else RecordTimeFormatter.formatDateWithWeekday(RecordZone.localDateOf(start), RecordZone.localDateOf(data.nowMillis))
+                    val length = end / MINUTE_MS - start / MINUTE_MS
+                    Text("$date  ·  $length 分钟",
+                        color = palette.muted, fontSize = 12.sp)
+                    if (!note.isNullOrBlank()) Text(note, fontSize = 13.sp, color = palette.muted,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        Column {
+            preview("原安排", original.startsAt, original.endsAt, original.note, false)
+            if (slot == null) Text("补全时间后即可预览。", color = palette.muted, fontSize = 13.sp)
+            else preview("调整后", slot.startsAt, slot.endsAt, part.note, true)
+        }
+        if (slot != null) {
+            DesktopHairlineDivider()
+            val diff = slot.minutes - (original.endsAt / MINUTE_MS - original.startsAt / MINUTE_MS)
+            val shift = slot.startsAt / MINUTE_MS - original.startsAt / MINUTE_MS
+            val summary = when {
+                diff > 0 -> "延长 $diff 分钟"
+                diff < 0 -> "缩短 ${-diff} 分钟"
+                else -> "时长不变"
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val moved = when {
+                    shift > 0 -> "推迟 " + RecordTimeFormatter.formatDurationMillis(shift * MINUTE_MS, false)
+                    shift < 0 -> "提前 " + RecordTimeFormatter.formatDurationMillis(-shift * MINUTE_MS, false)
+                    else -> "开始时间不变"
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(moved, color = palette.ink, fontSize = 13.sp)
+                    Text("·", color = palette.muted, fontSize = 13.sp)
+                    Text(summary, Modifier.testTag("plan-edit-summary"), color = palette.ink, fontSize = 13.sp)
+                }
+                Text("仅修改这一段，保留专注目标和记录。", color = palette.muted, fontSize = 12.sp)
+            }
         }
     }
 }
@@ -200,7 +308,8 @@ private fun PlannerContent(
 private fun BatchSummary(planner: SessionPlanner, data: WorkSessionSuggestions, enabled: Boolean, modifier: Modifier) {
     val palette = currentKaiXuPalette
     val estimate = data.task.estimatedMinutes?.takeIf { it > 0 }
-    val total = planner.total
+    val displayed = planner.displayedParts
+    val total = displayed.sumOf { it.slot?.minutes ?: 0L }
     val planned = data.alreadyPlannedMinutes
     val listState = rememberLazyListState()
     var split by remember { mutableStateOf(false) }
@@ -238,14 +347,17 @@ private fun BatchSummary(planner: SessionPlanner, data: WorkSessionSuggestions, 
             } else if (planned > 0) Text("原有安排 $planned 分钟", color = palette.muted, fontSize = 12.sp)
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(planner.parts, key = { _, part -> part.id }) { i, part ->
+            itemsIndexed(displayed, key = { _, part -> part.id }) { i, part ->
                 val active = i == planner.index
                 val warning = planner.warning(part, data)
-                DesktopSubSurface(Modifier.fillMaxWidth(), backgroundColor = if (active) palette.primarySoft else Color.White,
-                    borderColor = if (active) palette.primary else DesktopSurfaceTokens.NeutralBorder) {
+                val interaction = remember { MutableInteractionSource() }
+                val hovered by interaction.collectIsHoveredAsState()
+                val background = if (active) Color.White else if (hovered) palette.primarySoft else Color.Transparent
+                Box(Modifier.fillMaxWidth().background(background, RoundedCornerShape(12.dp))) {
                     Row(Modifier.fillMaxWidth().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(3.dp, 36.dp).background(if (active) palette.sessionAccent else Color.Transparent, CircleShape))
                         Column(Modifier.weight(1f).testTag("plan-part-$i").semantics { selected = active }
-                            .desktopInteractive(remember { MutableInteractionSource() }, enabled) { planner.select(i) }
+                            .desktopInteractive(interaction, enabled) { planner.select(i) }
                             .padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text("第 ${i + 1} 段  ·  " + RecordTimeFormatter.formatDateWithWeekday(part.date.toString(),
                                 RecordZone.localDateOf(data.nowMillis)), fontSize = 12.sp, lineHeight = 15.sp,
@@ -267,7 +379,7 @@ private fun BatchSummary(planner: SessionPlanner, data: WorkSessionSuggestions, 
         DesktopPillButton("＋  添加时段", { planner.add(data) }, Modifier.fillMaxWidth().testTag("plan-add"),
             DesktopPillTone.SOFT, enabled = enabled && planner.active.slot != null, padding = PaddingValues(vertical = 10.dp))
         DesktopPillButton("按空档拆分第 ${planner.index + 1} 段", { split = true },
-            Modifier.fillMaxWidth().testTag("plan-split"), enabled = enabled && (planner.active.minutes ?: 0) > 1)
+            Modifier.fillMaxWidth().testTag("plan-split"), DesktopPillTone.GHOST, enabled = enabled && (planner.active.minutes ?: 0) > 1)
     }
     if (split) SplitPreview(planner, data) { split = false }
 }

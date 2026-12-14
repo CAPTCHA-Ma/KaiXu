@@ -188,6 +188,7 @@ fun LocalRecordRoute(
                     )
                     is RecordDetailContent.SessionContent -> WorkSessionRecordView(
                         content = content,
+                        workSessionUseCases = activeWorkSessionUseCases,
                         nowMillis = state.nowMillis,
                         liveFocusElapsedMillis = state.liveFocusElapsedMillis(content),
                         busy = state.busy,
