@@ -111,6 +111,7 @@ class TestWorkSessionRepository(
     override val ownerUserId: String = "00000000-0000-0000-0000-000000000001",
     private val revisionTracker: LocalDataRevision = LocalDataRevisionTracker(),
 ) : WorkSessionRepository {
+    override val supportsEstimateUpdates = true
     override val revision: StateFlow<Long> = revisionTracker.version
 
     override suspend fun findById(id: String): WorkSession? {

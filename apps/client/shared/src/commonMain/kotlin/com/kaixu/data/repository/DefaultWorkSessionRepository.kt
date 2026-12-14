@@ -45,6 +45,7 @@ class DefaultWorkSessionRepository(
     }
 
     override val revision: StateFlow<Long> = revisionTracker.version
+    override val supportsEstimateUpdates: Boolean get() = tasks?.supportsEstimateUpdates == true
     private val mutex = Mutex()
 
     override suspend fun findById(id: String): WorkSession? {
@@ -163,6 +164,7 @@ class DefaultWorkSessionRepository(
                 this@DefaultWorkSessionRepository.getFocusDuration(workSessionId)
 
             override suspend fun updateEstimate(task: Task, minutes: Int?): Boolean {
+                require(supportsEstimateUpdates) { "当前空间暂不支持修改任务预估" }
                 require(task.createdBy == ownerUserId && task == findTaskById(task.id)) { "任务已变化，请重新打开" }
                 val changed = task.copy(estimatedMinutes = minutes)
                 TaskInput.normalized(changed)

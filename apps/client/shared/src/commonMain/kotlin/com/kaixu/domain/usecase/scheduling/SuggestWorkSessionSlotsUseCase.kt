@@ -135,6 +135,6 @@ class SuggestWorkSessionSlotsUseCase(
             others.map { WorkSessionSlot(it.startsAt, it.endsAt) }).sortedBy { it.startsAt }
         val related = others.filter { it.taskId == taskId }.map { WorkSessionSlot(it.startsAt, it.endsAt) }
         return WorkSessionSuggestions(task, date, minutes, busy, nowMillis, saved, zone, related,
-            canEditEstimate = canEditTask(task, repository.ownerUserId, workspace))
+            canEditEstimate = repository.supportsEstimateUpdates && canEditTask(task, repository.ownerUserId, workspace))
     }
 }
