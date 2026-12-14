@@ -47,6 +47,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -339,6 +341,7 @@ internal fun <T> RecordOptionChipRow(
                         onClick = { onSelect(value) },
                     )
                     .padding(horizontal = 11.dp, vertical = 5.dp)
+                    .semantics { this.selected = active }
                     .then(if (tagPrefix != null) Modifier.testTag("$tagPrefix-$value") else Modifier),
             ) {
                 Text(

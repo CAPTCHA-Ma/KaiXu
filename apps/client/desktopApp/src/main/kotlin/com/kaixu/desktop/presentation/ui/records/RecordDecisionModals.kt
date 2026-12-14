@@ -283,6 +283,11 @@ internal fun RecordWorkSessionConflictModal(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val positions = confirmation.proposed.mapIndexed { i, session -> session.id to i + 1 }.toMap()
+    fun affected(ids: List<String>): String {
+        if (positions.size < 2) return ""
+        return ids.mapNotNull(positions::get).joinToString("、", prefix = "第 ", postfix = " 段 · ")
+    }
     val items = buildList {
         confirmation.conflicts.forEach { c ->
             val kind = when (c.kind) {
@@ -293,8 +298,8 @@ internal fun RecordWorkSessionConflictModal(
             add(
                 Triple(
                     kind,
-                    c.title,
-                    "${RecordTimeFormatter.formatDateTimeCompact(c.startsAt)} – ${RecordTimeFormatter.formatClock(c.endsAt)}",
+                    affected(c.proposedSessionIds) + c.title,
+                    "${RecordTimeFormatter.formatDateTimeCompact(c.startsAt)} – ${RecordTimeFormatter.formatDateTimeCompact(c.endsAt)}",
                 ),
             )
         }
@@ -304,7 +309,7 @@ internal fun RecordWorkSessionConflictModal(
                 is TaskDeadline.DateOnly -> "任务截止：${RecordTimeFormatter.formatMonthDay(d.date)}"
                 is TaskDeadline.ExactTime -> "任务截止：${RecordTimeFormatter.formatDateTimeCompact(d.epochMillis)}"
             }
-            add(Triple("晚于关联任务截止", w.taskTitle, dl))
+            add(Triple("晚于关联任务截止", affected(listOf(w.sessionId)) + w.taskTitle, dl))
         }
     }
     RecordConflictDialogBody(
@@ -316,7 +321,7 @@ internal fun RecordWorkSessionConflictModal(
             "时段晚于任务截止"
         },
         items = items,
-        confirmLabel = "确认保存",
+        confirmLabel = if (positions.size == 1) "确认保存" else "确认保存 ${positions.size} 段",
         busy = busy,
         onConfirm = onConfirm,
         onDismiss = onDismiss,

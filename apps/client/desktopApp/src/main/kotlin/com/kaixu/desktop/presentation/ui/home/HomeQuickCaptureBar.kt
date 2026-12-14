@@ -1390,13 +1390,14 @@ private fun NumericSegmentInput(
 }
 
 @Composable
-private fun MiniMonthCalendar(
+internal fun MiniMonthCalendar(
     year: Int,
     month: Int,
     selectedDate: String?,
     today: String,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
+    tagPrefix: String = "home-capture",
     onSelectDate: (String) -> Unit,
 ) {
     val cells = remember(year, month) { buildMonthGrid(year, month) }
@@ -1409,7 +1410,7 @@ private fun MiniMonthCalendar(
             .background(Color.White.copy(alpha = .92f))
             .border(1.dp, HomeAgendaStyle.CardBorderTop, RoundedCornerShape(12.dp))
             .padding(horizontal = 8.dp, vertical = 8.dp)
-            .testTag("home-capture-calendar-grid"),
+            .testTag("$tagPrefix-calendar-grid"),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
@@ -1417,13 +1418,13 @@ private fun MiniMonthCalendar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            StepArrowButton(forward = false, tag = "home-capture-cal-prev-month", onClick = onPrevMonth)
+            StepArrowButton(forward = false, tag = "$tagPrefix-cal-prev-month", onClick = onPrevMonth)
             Text(
                 text = "${year}年 ${month}月",
                 style = CapsuleChipStyle.copy(fontWeight = FontWeight.SemiBold),
                 color = HomeAgendaStyle.Text,
             )
-            StepArrowButton(forward = true, tag = "home-capture-cal-next-month", onClick = onNextMonth)
+            StepArrowButton(forward = true, tag = "$tagPrefix-cal-next-month", onClick = onNextMonth)
         }
 
         Row(modifier = Modifier.fillMaxWidth()) {
@@ -1464,7 +1465,7 @@ private fun MiniMonthCalendar(
                                     role = Role.Button,
                                     onClick = { onSelectDate(iso) },
                                 )
-                                .testTag("home-capture-cal-day-$iso"),
+                                .testTag("$tagPrefix-cal-day-$iso"),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(

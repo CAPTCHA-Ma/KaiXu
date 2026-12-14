@@ -39,6 +39,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+internal data class CalendarPlanRequest(
+    val taskId: String,
+    val workspaceId: String?,
+    val draft: WorkSessionDraft? = null,
+)
+
 /** 时间轴只提供入口。使用详情快照，避免读到跨天切片的时间或被任务筛选隐藏的字段。 */
 internal class CalendarDrawerEditor(
     private val scope: CoroutineScope,
@@ -47,6 +53,8 @@ internal class CalendarDrawerEditor(
     private val sessions: WorkSessionUseCases,
 ) {
     var draft by mutableStateOf(CalendarEditorDraft())
+        private set
+    var planning by mutableStateOf<CalendarPlanRequest?>(null)
         private set
     private var initial by mutableStateOf(draft)
     private var loading: Job? = null
@@ -62,8 +70,34 @@ internal class CalendarDrawerEditor(
         loading?.cancel()
         error = null
         prompt = null
+        planning = null
         draft = value
         initial = value
+    }
+
+    fun planTask(task: CalendarTaskCardModel) {
+        if (task.canEdit && !task.isCompleted) leave {
+            planning = CalendarPlanRequest(task.id, task.workspaceId)
+        }
+    }
+
+    // 复制侧栏当前值。放弃多段编辑时，侧栏仍保留切换前的输入。
+    fun planDraft() {
+        if (busy || !draft.isCreating || draft.kind != CalendarEditorKind.WORK_SESSION || draft.readOnlyHint != null) return
+        val taskId = draft.linkedTaskId ?: return
+        try {
+            val (start, end) = draft.times(null, null)
+            error = null
+            planning = CalendarPlanRequest(
+                taskId, draft.workspaceId, WorkSessionDraft(taskId, start, end, id = draft.draftId, note = draft.description),
+            )
+        } catch (invalid: IllegalArgumentException) {
+            error = invalid.message
+        }
+    }
+
+    fun dismissPlanner() {
+        planning = null
     }
 
     fun cancel() = reset(initial)

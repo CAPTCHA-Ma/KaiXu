@@ -1,0 +1,221 @@
+package com.kaixu.desktop.presentation.ui.scheduling
+
+import androidx.compose.runtime.*
+import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
+import com.kaixu.desktop.presentation.ui.records.RecordZone
+import com.kaixu.domain.model.scheduling.WorkSessionDraft
+import com.kaixu.domain.model.tasks.deadline
+import com.kaixu.domain.usecase.scheduling.*
+import com.kaixu.domain.validation.scheduling.SchedulingInput
+import java.time.LocalDate
+import java.util.UUID
+
+internal const val MINUTE_MS = 60_000L
+internal fun dayOf(millis: Long): LocalDate = LocalDate.parse(RecordZone.localDateOf(millis))
+internal fun LocalDate.atMinute(minute: Int): Long =
+    if (minute == 1440) RecordZone.startOfDayMillis(plusDays(1).toString())
+    else RecordZone.atLocalDateTimeMillis(toString(), minute * MINUTE_MS)
+
+internal fun clockMillis(raw: String): Long? {
+    val text = raw.trim().replace('：', ':')
+    val clock = when {
+        text.length in 3..4 && text.all(Char::isDigit) -> text.dropLast(2) + ":" + text.takeLast(2)
+        else -> text
+    }
+    return RecordTimeFormatter.parseClockToMillisOfDay(clock)
+}
+
+/** 保存原始键盘输入，未输入完整的某一段不影响其余草稿。每段 ID 在编辑与冲突复核间保持不变。 */
+internal data class PlanPart(
+    val date: LocalDate,
+    val duration: String,
+    val id: String = UUID.randomUUID().toString(),
+    val start: String = "",
+    val end: String = "",
+    val endDays: Long = 0,
+    val note: String = "",
+) {
+    val minutes get() = duration.toIntOrNull()?.takeIf { it > 0 }
+    private val startMillis get() = clockMillis(start)?.let { RecordZone.atLocalDateTimeMillis(date.toString(), it) }
+    private val endMillis get() = clockMillis(end)?.let { RecordZone.atLocalDateTimeMillis(date.plusDays(endDays).toString(), it) }
+
+    fun interval(): WorkSessionSlot {
+        val from = requireNotNull(startMillis) { "请选择开始时间，或输入 0930" }
+        val until = requireNotNull(endMillis) { "请填写有效的结束时间" }
+        SchedulingInput.requireRange(from, until)
+        require(minutes?.toLong() == (until - from) / MINUTE_MS) { "时长需要是正整数分钟" }
+        return WorkSessionSlot(from, until)
+    }
+
+    val slot: WorkSessionSlot? get() = try { interval() } catch (_: IllegalArgumentException) { null }
+
+    fun place(range: WorkSessionSlot): PlanPart {
+        val day = dayOf(range.startsAt)
+        return copy(
+            date = day, start = RecordTimeFormatter.formatClock(range.startsAt),
+            end = RecordTimeFormatter.formatClock(range.endsAt), duration = range.minutes.toString(),
+            endDays = dayOf(range.endsAt).toEpochDay() - day.toEpochDay(),
+        )
+    }
+
+    fun resize(text: String): PlanPart {
+        val changed = copy(duration = text)
+        val from = startMillis ?: return changed
+        val until = from + (changed.minutes ?: return changed) * MINUTE_MS
+        return changed.copy(end = RecordTimeFormatter.formatClock(until),
+            endDays = dayOf(until).toEpochDay() - date.toEpochDay())
+    }
+
+    fun startAt(text: String): PlanPart = copy(start = text).resize(duration)
+
+    fun finishAt(text: String, days: Long = endDays): PlanPart {
+        val changed = copy(end = text, endDays = days)
+        val from = startMillis ?: return changed
+        val until = changed.endMillis ?: return changed
+        return if (until > from) changed.copy(duration = ((until - from) / MINUTE_MS).toString()) else changed
+    }
+
+    fun draft(taskId: String): WorkSessionDraft {
+        val range = interval()
+        return WorkSessionDraft(taskId, range.startsAt, range.endsAt, id = id, note = note)
+    }
+}
+
+internal enum class PlanPeriod(val label: String, val window: DailyWorkWindow) {
+    USUAL("常用", DailyWorkWindow()),
+    MORNING("上午", DailyWorkWindow(360, 720)),
+    AFTERNOON("下午", DailyWorkWindow(720, 1080)),
+    EVENING("晚上", DailyWorkWindow(1080, 1440)),
+    ALL("全天", DailyWorkWindow(0, 1440)),
+    CUSTOM("自定", DailyWorkWindow()),
+}
+
+private data class Batch(val parts: List<PlanPart>, val index: Int)
+
+/** 选择、增删、拆分只改变本地批次；写入集中在弹窗的保存操作。 */
+@Stable
+internal class SessionPlanner(initialDate: LocalDate, private val initialDraft: WorkSessionDraft?) {
+    var page by mutableStateOf(initialDate)
+        private set
+    private var batch by mutableStateOf(Batch(emptyList(), 0))
+    private var undo by mutableStateOf<Batch?>(null)
+    val canUndo get() = undo != null
+    val parts get() = batch.parts
+    val index get() = batch.index
+    val active get() = parts[index]
+    val remainingDrafts get() = parts.filterIndexed { i, _ -> i != index }.mapNotNull { it.slot }
+    val total get() = parts.sumOf { it.slot?.minutes ?: 0L }
+    var period by mutableStateOf(PlanPeriod.USUAL)
+        private set
+    var customWindow by mutableStateOf(DailyWorkWindow(540, 1080))
+        private set
+    val window get() = if (period == PlanPeriod.CUSTOM) customWindow else period.window
+    var message by mutableStateOf<String?>(null)
+    var dirty by mutableStateOf(false)
+        private set
+    private val snapshots = mutableStateMapOf<LocalDate, WorkSessionSuggestions>()
+
+    fun loaded(data: WorkSessionSuggestions) {
+        snapshots[LocalDate.parse(data.fromDate)] = data
+        if (parts.isNotEmpty()) return
+        val part = PlanPart(page, data.durationMinutes.toString())
+        val first = initialDraft?.let {
+            part.copy(id = it.id, note = it.note.orEmpty()).place(WorkSessionSlot(it.startsAt, it.endsAt))
+        } ?: data.slots.firstOrNull()?.let(part::place) ?: part
+        batch = Batch(listOf(first), 0)
+    }
+
+    private fun set(next: Batch, reversible: Boolean = false) {
+        undo = if (reversible) batch else null
+        batch = next
+        dirty = true
+        message = null
+        reveal(active.date)
+    }
+
+    private fun reveal(date: LocalDate) {
+        if (date < page || date >= page.plusDays(7)) page = date
+    }
+
+    fun select(i: Int) {
+        message = null
+        batch = batch.copy(index = i)
+        reveal(active.date)
+    }
+
+    fun edit(part: PlanPart) {
+        if (part != active) set(Batch(parts.toMutableList().also { it[index] = part }, index))
+    }
+
+    fun move(date: LocalDate) = edit(active.copy(date = date))
+    fun choose(slot: WorkSessionSlot) = edit(active.place(slot))
+
+    fun gaps(data: WorkSessionSuggestions): List<WorkSessionSlot> =
+        data.freeTime(window, remainingDrafts)
+
+    fun filter(value: PlanPeriod, range: DailyWorkWindow = customWindow) {
+        customWindow = range
+        period = value
+        message = null
+    }
+
+    fun add(data: WorkSessionSuggestions) {
+        val rest = (data.task.estimatedMinutes ?: 0) - data.alreadyPlannedMinutes - total
+        val length = if (rest > 0) minOf(rest.toInt(), active.minutes ?: 60) else active.minutes ?: 60
+        val occupied = parts.mapNotNull { it.slot }
+        val after = active.slot?.endsAt ?: active.date.atMinute(0)
+        val available = data.freeTime(window, occupied, after + 10 * MINUTE_MS).fitSessions(length)
+        val next = available.firstOrNull() ?: data.freeTime(window, occupied).fitSessions(length).firstOrNull()
+        val added = PlanPart(active.date, length.toString())
+        set(Batch(parts + (next?.let(added::place) ?: added), parts.size), reversible = true)
+    }
+
+    fun remove(i: Int) {
+        if (parts.size == 1) return
+        val left = parts.toMutableList().also { it.removeAt(i) }
+        val target = if (i < index) index - 1 else index.coerceAtMost(left.lastIndex)
+        set(Batch(left, target), reversible = true)
+    }
+
+    fun split(slots: List<WorkSessionSlot>) {
+        if (slots.size < 2 || slots.sumOf { it.minutes } != active.minutes?.toLong()) return
+        val pieces = slots.mapIndexed { i, range ->
+            val part = if (i == 0) active else PlanPart(active.date, range.minutes.toString())
+            part.place(range)
+        }
+        set(Batch(parts.take(index) + pieces + parts.drop(index + 1), index), reversible = true)
+    }
+
+    fun restore() {
+        undo?.let { set(it) }
+    }
+
+    fun warning(part: PlanPart, data: WorkSessionSuggestions): String? {
+        val slot = part.slot ?: return "时间未填完整"
+        val late = SchedulingInput.exceedsDeadline(slot.startsAt, slot.endsAt, data.task.deadline, RecordZone)
+        val other = parts.any { it.id != part.id && it.slot?.overlaps(slot) == true }
+        val busy = snapshots.values.any { snapshot -> snapshot.occupied.any { slot.overlaps(it) } }
+        return when {
+            other -> "与本次其他时段重叠"
+            late && busy -> "与日程重叠，且晚于截止时间"
+            late -> "晚于截止时间"
+            busy -> "与已有日程重叠"
+            slot.endsAt <= data.nowMillis -> "已过去"
+            else -> null
+        }
+    }
+
+    fun drafts(taskId: String): List<WorkSessionDraft>? {
+        val result = mutableListOf<WorkSessionDraft>()
+        for ((i, part) in parts.withIndex()) {
+            try {
+                result += part.draft(taskId)
+            } catch (invalid: IllegalArgumentException) {
+                select(i)
+                message = "第 ${i + 1} 段 · ${invalid.message}"
+                return null
+            }
+        }
+        return result
+    }
+}

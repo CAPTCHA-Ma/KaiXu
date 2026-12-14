@@ -161,7 +161,12 @@ fun DesktopNavigation(
                         workspaceViewModel, accountHost = accountHost,
                         accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,
                         overviewContent = if (overviewViewModel != null) {
-                            { space -> WorkspaceOverviewRoute(space, overviewViewModel, workspaces, graph.fixedEventUseCases, openRecord) }
+                            { space ->
+                                WorkspaceOverviewRoute(
+                                    space, overviewViewModel, workspaces, graph.fixedEventUseCases,
+                                    graph.workSessionUseCases, openRecord,
+                                )
+                            }
                         } else null,
                         resourcesContent = sources?.takeIf { it.context.mode == SpaceMode.LOCAL }?.let { localSources ->
                             { space, summary, openAll ->

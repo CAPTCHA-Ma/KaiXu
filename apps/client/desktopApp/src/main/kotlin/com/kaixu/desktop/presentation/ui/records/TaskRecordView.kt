@@ -60,6 +60,7 @@ import com.kaixu.desktop.presentation.components.DesktopRecordGlyphKind
 import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
 import com.kaixu.desktop.presentation.components.desktopInteractive
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.ui.scheduling.WorkSessionPlannerDialog
 import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailContent
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailViewModel
@@ -79,6 +80,7 @@ import com.kaixu.domain.model.tasks.deadline
 import com.kaixu.domain.model.tasks.toDraft
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
+import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
 import com.kaixu.domain.validation.tasks.TaskInput
 import com.kaixu.domain.validation.tasks.TaskTitle
 import kotlinx.coroutines.launch
@@ -148,6 +150,7 @@ private data class NewSessionFormState(
 @Composable
 internal fun TaskRecordView(
     content: RecordDetailContent.TaskContent,
+    workSessionUseCases: WorkSessionUseCases,
     nowMillis: Long,
     busy: Boolean,
     viewModel: RecordDetailViewModel,
@@ -175,6 +178,7 @@ internal fun TaskRecordView(
 
     var rightView by remember(task.id) { mutableStateOf(TaskRightView.LIST) }
     var showCancelled by remember(task.id) { mutableStateOf(false) }
+    var planning by remember(task.id) { mutableStateOf(false) }
     var newSessionForm by remember(task.id) { mutableStateOf(NewSessionFormState(date = today)) }
 
     var futureSessionsPrompt by remember(task.id) { mutableStateOf<List<WorkSession>?>(null) }
@@ -183,6 +187,14 @@ internal fun TaskRecordView(
 
     var aiModalOpen by remember(task.id) { mutableStateOf(false) }
     var aiItems by remember(task.id) { mutableStateOf(extensions.buildAiSuggestions()) }
+
+    if (planning) {
+        WorkSessionPlannerDialog(task.id, workSessionUseCases, onDismiss = { planning = false },
+            onSaved = { saved ->
+                planning = false
+                onToast("已保存 ${saved.size} 个个人时段")
+            })
+    }
 
     fun saveEdit() {
         val tErr = TaskTitle.errorOrNull(form.title)
@@ -601,6 +613,7 @@ internal fun TaskRecordView(
                         busy = busy || editing,
                         showCancelled = showCancelled,
                         onToggleCancelled = { showCancelled = !showCancelled },
+                        onPlan = { planning = true },
                         onOpenNewSession = {
                             newSessionForm = NewSessionFormState(date = today)
                             rightView = TaskRightView.SCHEDULE_NEW
@@ -1071,6 +1084,7 @@ private fun TaskSessionsListPanel(
     busy: Boolean,
     showCancelled: Boolean,
     onToggleCancelled: () -> Unit,
+    onPlan: () -> Unit,
     onOpenNewSession: () -> Unit,
     onOpenSession: (WorkSession) -> Unit,
     onCompleteSession: (WorkSession) -> Unit,
@@ -1116,14 +1130,12 @@ private fun TaskSessionsListPanel(
                 }
             }
             if (sessions.canScheduleMore && canEdit) {
-                DesktopPillButton(
-                    text = "+ 安排时段",
-                    tone = DesktopPillTone.SOFT,
-                    enabled = !busy,
-                    padding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
-                    onClick = onOpenNewSession,
-                    modifier = Modifier.testTag("task-schedule-session"),
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DesktopPillButton("单段安排", onOpenNewSession, Modifier.testTag("task-schedule-session"),
+                        enabled = !busy, padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp))
+                    DesktopPillButton("智能排期", onPlan, Modifier.testTag("task-plan-batch"), DesktopPillTone.SOFT,
+                        enabled = !busy, padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp))
+                }
             }
         }
 
