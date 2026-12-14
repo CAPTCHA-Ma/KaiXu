@@ -712,41 +712,19 @@ internal fun FixedEventRecordView(
 
     // L4：重复事件作用域选择弹窗
     scopePrompt?.let { req ->
-        val isDelete = req is EventScopeRequest.Delete
-        val ruleChanged = req is EventScopeRequest.Save &&
-            (req.draft.repeatWeekdays != repeatDays || req.draft.repeatUntil != repeatUntil)
-        RecordChoiceModal(
-            title = if (isDelete) "删除重复事件" else "应用修改范围",
-            subtitle = if (ruleChanged) "重复时间的修改将应用于本次及后续安排。" else "请选择范围",
-            options = listOfNotNull(
-                if (ruleChanged) null else RecordChoiceOption(
-                    title = "仅本次（$occurrenceDate）",
-                    subtitle = "其余重复安排保持原计划不变",
-                    tag = "event-scope-this",
-                    onClick = {
-                        when (req) {
-                            is EventScopeRequest.Save -> executeSave(req.draft, EditScope.THIS_OCCURRENCE)
-                            EventScopeRequest.Delete -> executeDelete(EditScope.THIS_OCCURRENCE)
-                        }
-                    },
-                ),
-                RecordChoiceOption(
-                    title = "本次及后续所有安排",
-                    subtitle = "历史安排不受影响",
-                    highlighted = !isDelete,
-                    danger = isDelete,
-                    tag = "event-scope-future",
-                    onClick = {
-                        when (req) {
-                            is EventScopeRequest.Save -> executeSave(req.draft, EditScope.THIS_AND_FUTURE)
-                            EventScopeRequest.Delete -> executeDelete(EditScope.THIS_AND_FUTURE)
-                        }
-                    },
-                ),
-            ),
+        RecordEventScopeModal(
+            date = event.originalDate ?: occurrenceDate,
+            ruleChanged = req is EventScopeRequest.Save &&
+                (req.draft.repeatWeekdays != repeatDays || req.draft.repeatUntil != repeatUntil),
             busy = busy,
+            isDelete = req is EventScopeRequest.Delete,
             onDismiss = { scopePrompt = null },
-        )
+        ) { editScope ->
+            when (req) {
+                is EventScopeRequest.Save -> executeSave(req.draft, editScope)
+                EventScopeRequest.Delete -> executeDelete(editScope)
+            }
+        }
     }
 
     // L4：固定事件冲突确认

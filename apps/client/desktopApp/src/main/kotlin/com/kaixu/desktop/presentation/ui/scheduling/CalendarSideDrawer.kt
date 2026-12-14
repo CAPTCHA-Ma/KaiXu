@@ -34,7 +34,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,6 +49,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -60,8 +60,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import com.kaixu.desktop.presentation.ui.workspaces.localMoment
+import com.kaixu.core.platform.CalendarDate
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.tasks.TaskWorkspaceFilter
 
@@ -78,16 +79,15 @@ internal fun CalendarSideDrawer(
     taskFilterCriteria: CalendarTaskFilterCriteria,
     searchKeyword: String,
     workspaces: List<CalendarWorkspaceChipModel>,
-    editorDraft: CalendarEditorDraft,
-    canOpenFullRecord: Boolean,
+    editor: CalendarDrawerEditor,
+    availableTasks: List<CalendarTaskCardModel>,
     onTaskBucketChange: (CalendarTaskBucket) -> Unit,
     onTaskFilterCriteriaChange: (CalendarTaskFilterCriteria) -> Unit,
     onSearchKeywordChange: (String) -> Unit,
-    onToggleTaskComplete: (String) -> Unit,
+    onToggleTaskComplete: (CalendarTaskCardModel) -> Unit,
     onOpenTaskEditor: (CalendarTaskCardModel) -> Unit,
     onScheduleTask: (CalendarTaskCardModel) -> Unit,
     onStartCreateTask: () -> Unit,
-    onEditorDraftChange: (CalendarEditorDraft) -> Unit,
     onEditorBackToList: () -> Unit,
     onEditorSave: () -> Unit,
     onOpenFullRecord: () -> Unit,
@@ -122,15 +122,21 @@ internal fun CalendarSideDrawer(
                     onScheduleTask = onScheduleTask,
                     onStartCreateTask = onStartCreateTask,
                 )
-                CalendarDrawerMode.EDITOR -> InlineEditorContent(
-                    draft = editorDraft,
-                    workspaces = workspaces,
-                    canOpenFullRecord = canOpenFullRecord,
-                    onDraftChange = onEditorDraftChange,
-                    onBack = onEditorBackToList,
-                    onSave = onEditorSave,
-                    onOpenFullRecord = onOpenFullRecord,
-                )
+                CalendarDrawerMode.EDITOR -> key(editor.draft.target, editor.draft.draftId) {
+                    InlineEditorContent(
+                        draft = editor.draft,
+                        workspaces = workspaces,
+                        availableTasks = availableTasks,
+                        busy = editor.busy,
+                        changed = editor.changed,
+                        error = editor.error,
+                        onDraftChange = editor::change,
+                        onBack = onEditorBackToList,
+                        onLeave = { editor.leave(onEditorBackToList) },
+                        onSave = onEditorSave,
+                        onOpenFullRecord = onOpenFullRecord,
+                    )
+                }
             }
         }
     }
@@ -147,7 +153,7 @@ private fun TaskDrawerListContent(
     onBucketChange: (CalendarTaskBucket) -> Unit,
     onFilterCriteriaChange: (CalendarTaskFilterCriteria) -> Unit,
     onKeywordChange: (String) -> Unit,
-    onToggleComplete: (String) -> Unit,
+    onToggleComplete: (CalendarTaskCardModel) -> Unit,
     onClickTask: (CalendarTaskCardModel) -> Unit,
     onScheduleTask: (CalendarTaskCardModel) -> Unit,
     onStartCreateTask: () -> Unit,
@@ -422,7 +428,7 @@ private fun TaskDrawerListContent(
                     items(tasks, key = { it.id }) { task ->
                         DrawerTaskCard(
                             task = task,
-                            onToggleComplete = { onToggleComplete(task.id) },
+                            onToggleComplete = { onToggleComplete(task) },
                             onClick = { onClickTask(task) },
                             onSchedule = { onScheduleTask(task) },
                         )
@@ -794,6 +800,7 @@ private fun DrawerTaskCard(
                     .border(1.2.dp, checkBorder, RoundedCornerShape(6.dp))
                     .hoverable(checkFx.interaction)
                     .clickable(
+                        enabled = task.canEdit,
                         interactionSource = checkFx.interaction,
                         indication = null,
                         role = Role.Checkbox,
@@ -815,7 +822,7 @@ private fun DrawerTaskCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (task.priority == TaskPriority.HIGH && !task.isCompleted) {
+                    if ((task.priority == TaskPriority.HIGH || task.priority == TaskPriority.URGENT) && !task.isCompleted) {
                         Box(
                             Modifier
                                 .size(6.dp)
@@ -868,7 +875,7 @@ private fun DrawerTaskCard(
                     }
 
                     AnimatedVisibility(
-                        visible = !task.isCompleted && (hovered || !task.isScheduled),
+                        visible = task.canEdit && !task.isCompleted && (hovered || !task.isScheduled),
                         enter = fadeIn(tween(140)),
                         exit = fadeOut(tween(120)),
                     ) {
@@ -935,18 +942,23 @@ private fun MiniTagPill(text: String, bg: Color, fg: Color) {
 private fun InlineEditorContent(
     draft: CalendarEditorDraft,
     workspaces: List<CalendarWorkspaceChipModel>,
-    canOpenFullRecord: Boolean,
+    availableTasks: List<CalendarTaskCardModel>,
+    busy: Boolean,
+    changed: Boolean,
+    error: String?,
     onDraftChange: (CalendarEditorDraft) -> Unit,
     onBack: () -> Unit,
+    onLeave: () -> Unit,
     onSave: () -> Unit,
     onOpenFullRecord: () -> Unit,
 ) {
+    val editable = draft.readOnlyHint == null
+    val isSession = draft.kind == CalendarEditorKind.WORK_SESSION
     val headerTitle = when {
-        draft.occurrence != null -> "重复课次"
         draft.isCreating -> "新建事项"
-        draft.kind == CalendarEditorKind.TASK -> "编辑任务"
-        draft.kind == CalendarEditorKind.FIXED_EVENT -> "编辑固定事件"
-        else -> "个人工作时段"
+        draft.kind == CalendarEditorKind.TASK -> if (editable) "编辑任务" else "任务"
+        isSession -> "个人工作时段"
+        else -> if (editable) "编辑固定事件" else "固定事件"
     }
 
     Column(
@@ -956,110 +968,21 @@ private fun InlineEditorContent(
             .testTag("schedule-drawer-editor"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        EditorNavigation(draft.isCreating, busy, onLeave, onOpenFullRecord)
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val backFx = rememberCalendarPointerFx()
-            val backBg by animateColorAsState(
-                targetValue = if (backFx.isHovered) CalendarWorkspaceStyle.PrimarySoft else CalendarWorkspaceStyle.PillTrackBg,
-                animationSpec = CalendarMotion.colorTween(160),
-                label = "editor-back-bg",
+            Text(
+                text = headerTitle,
+                style = CalendarWorkspaceStyle.HeaderTitleStyle.copy(fontSize = 17.sp),
+                color = CalendarWorkspaceStyle.Text,
             )
-            val backFg by animateColorAsState(
-                targetValue = if (backFx.isHovered) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.Muted,
-                animationSpec = CalendarMotion.colorTween(160),
-                label = "editor-back-fg",
-            )
-            Row(
-                modifier = Modifier
-                    .calendarPressBounce(backFx, pressScale = .94f)
-                    .height(28.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(backBg)
-                    .hoverable(backFx.interaction)
-                    .clickable(
-                        interactionSource = backFx.interaction,
-                        indication = null,
-                        role = Role.Button,
-                        onClick = onBack,
-                    )
-                    .padding(horizontal = 10.dp)
-                    .testTag("schedule-editor-back"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                CalendarArrowGlyph(
-                    forward = false,
-                    color = backFg,
-                    modifier = Modifier
-                        .size(11.dp)
-                        .graphicsLayer { translationX = -2.dp.toPx() * backFx.hover },
-                )
-                Text(
-                    text = "任务列表",
-                    style = CalendarWorkspaceStyle.SmallPillTextStyle,
-                    color = backFg,
-                )
+            if (draft.isOccurrence) {
+                MiniTagPill("每周重复", CalendarWorkspaceStyle.FixedEventTint, CalendarWorkspaceStyle.FixedEventAccent)
             }
-
-            if (canOpenFullRecord && !draft.isCreating) {
-                val openFx = rememberCalendarPointerFx()
-                Row(
-                    modifier = Modifier
-                        .calendarPressBounce(openFx, pressScale = .94f)
-                        .height(28.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(CalendarWorkspaceStyle.PrimarySoft)
-                        .border(1.dp, CalendarWorkspaceStyle.PrimaryBorder, RoundedCornerShape(999.dp))
-                        .hoverable(openFx.interaction)
-                        .clickable(
-                            interactionSource = openFx.interaction,
-                            indication = null,
-                            role = Role.Button,
-                            onClick = onOpenFullRecord,
-                        )
-                        .padding(horizontal = 9.dp)
-                        .testTag("schedule-editor-open-record"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "完整详情",
-                        style = CalendarWorkspaceStyle.SmallPillTextStyle,
-                        color = CalendarWorkspaceStyle.PrimaryAccent,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    CalendarExternalArrowGlyph(
-                        color = CalendarWorkspaceStyle.PrimaryAccent,
-                        modifier = Modifier
-                            .size(10.dp)
-                            .graphicsLayer {
-                                translationX = 1.5.dp.toPx() * openFx.hover
-                                translationY = -1.5.dp.toPx() * openFx.hover
-                            },
-                    )
-                }
-            }
-        }
-
-        Text(
-            text = headerTitle,
-            style = CalendarWorkspaceStyle.HeaderTitleStyle.copy(fontSize = 17.sp),
-            color = CalendarWorkspaceStyle.Text,
-        )
-
-        if (draft.occurrence != null) {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(draft.title, style = MaterialTheme.typography.titleMedium)
-                Text("${localMoment(draft.occurrence.startsAt)} — ${localMoment(draft.occurrence.endsAt)}")
-                if (draft.occurrence.workspaceName != null) Text(draft.occurrence.workspaceName.orEmpty())
-                Text("原定课次：${draft.occurrence.originalDate}")
-                if (draft.description.isNotBlank()) Text(draft.description)
-                Text(draft.readOnlyHint ?: "在完整详情中可修改或取消所选课次。")
-            }
-            return@Column
         }
 
         if (draft.isCreating) {
@@ -1101,216 +1024,49 @@ private fun InlineEditorContent(
                 }
             }
 
-            EditorFieldBlock(label = "名称") {
-                EditorTextInput(
-                    value = draft.title,
-                    placeholder = when (draft.kind) {
-                        CalendarEditorKind.TASK -> "输入任务标题…"
-                        CalendarEditorKind.FIXED_EVENT -> "输入课程、会议或事件名…"
-                        CalendarEditorKind.WORK_SESSION -> "输入专注安排内容…"
-                    },
-                    tag = "schedule-editor-title",
-                    onValueChange = { onDraftChange(draft.copy(title = it)) },
-                )
-            }
-
-            if (draft.kind == CalendarEditorKind.WORK_SESSION && draft.linkedTaskTitle != null) {
-                EditorFieldBlock(label = "关联任务") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(CalendarWorkspaceStyle.WorkSessionTint)
-                            .border(1.dp, CalendarWorkspaceStyle.WorkSessionAccent.copy(alpha = .22f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        CalendarKindGlyph(
-                            type = CalendarGlyphType.SESSION_PILL,
-                            color = CalendarWorkspaceStyle.WorkSessionAccent,
-                            modifier = Modifier.size(10.dp, 6.dp),
-                        )
-                        Text(
-                            text = draft.linkedTaskTitle,
-                            style = CalendarWorkspaceStyle.PillTextStyle,
-                            color = CalendarWorkspaceStyle.WorkSessionAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+            if (isSession) {
+                LinkedTaskField(draft, availableTasks, editable, onDraftChange)
+            } else {
+                EditorFieldBlock("名称") {
+                    EditorTextInput(
+                        value = draft.title,
+                        placeholder = if (draft.kind == CalendarEditorKind.TASK) "输入任务标题…" else "输入课程、会议或事件名…",
+                        tag = "schedule-editor-title",
+                        enabled = editable,
+                        onValueChange = { onDraftChange(draft.copy(title = it)) },
+                    )
                 }
             }
 
-            when (draft.kind) {
-                CalendarEditorKind.TASK -> {
-                    EditorFieldBlock(label = "截止要求（可选）") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.weight(1.3f)) {
-                                EditorTextInput(
-                                    value = draft.deadlineDateText,
-                                    placeholder = "YYYY-MM-DD",
-                                    tag = "schedule-editor-deadline-date",
-                                    onValueChange = { onDraftChange(draft.copy(deadlineDateText = it)) },
-                                )
-                            }
-                            Box(Modifier.weight(1f)) {
-                                EditorTextInput(
-                                    value = draft.deadlineTimeText,
-                                    placeholder = "HH:mm",
-                                    tag = "schedule-editor-deadline-time",
-                                    onValueChange = { onDraftChange(draft.copy(deadlineTimeText = it)) },
-                                )
-                            }
-                        }
-                    }
-
-                    EditorFieldBlock(label = "预计时长") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (mins in listOf(30, 45, 60, 90)) {
-                                val selected = draft.estimatedMinutes == mins
-                                EditorChoicePill(
-                                    label = "${mins}m",
-                                    selected = selected,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        onDraftChange(
-                                            draft.copy(estimatedMinutes = if (selected) null else mins),
-                                        )
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    EditorFieldBlock(label = "优先级") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for ((p, label) in listOf(
-                                TaskPriority.LOW to "低",
-                                TaskPriority.NORMAL to "普通",
-                                TaskPriority.HIGH to "高",
-                            )) {
-                                EditorChoicePill(
-                                    label = label,
-                                    selected = draft.priority == p,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onDraftChange(draft.copy(priority = p)) },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                CalendarEditorKind.FIXED_EVENT, CalendarEditorKind.WORK_SESSION -> {
-                    EditorFieldBlock(label = "日期与起止时间") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            EditorTextInput(
-                                value = draft.date,
-                                placeholder = "YYYY-MM-DD",
-                                tag = "schedule-editor-date",
-                                onValueChange = { onDraftChange(draft.copy(date = it)) },
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Box(Modifier.weight(1f)) {
-                                    EditorTextInput(
-                                        value = draft.startTimeText,
-                                        placeholder = "09:00",
-                                        tag = "schedule-editor-start",
-                                        onValueChange = { onDraftChange(draft.copy(startTimeText = it)) },
-                                    )
-                                }
-                                Text("–", style = CalendarWorkspaceStyle.HeaderSubStyle, color = CalendarWorkspaceStyle.Muted)
-                                Box(Modifier.weight(1f)) {
-                                    EditorTextInput(
-                                        value = draft.endTimeText,
-                                        placeholder = "10:00",
-                                        tag = "schedule-editor-end",
-                                        onValueChange = { onDraftChange(draft.copy(endTimeText = it)) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (draft.kind == CalendarEditorKind.FIXED_EVENT) {
-                        EditorFieldBlock(label = "每周重复") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    EditorChoicePill(
-                                        label = if (draft.repeatEnabled) "已开启每周重复" else "不重复（单次）",
-                                        selected = draft.repeatEnabled,
-                                        onClick = { onDraftChange(draft.copy(repeatEnabled = !draft.repeatEnabled)) },
-                                    )
-                                }
-                                AnimatedVisibility(visible = draft.repeatEnabled) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        val labels = listOf(1 to "一", 2 to "二", 3 to "三", 4 to "四", 5 to "五", 6 to "六", 7 to "日")
-                                        for ((dayVal, label) in labels) {
-                                            val chosen = dayVal in draft.repeatWeekdays
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(30.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        if (chosen) CalendarWorkspaceStyle.PrimaryAccent
-                                                        else CalendarWorkspaceStyle.CardSurface,
-                                                    )
-                                                    .border(
-                                                        1.dp,
-                                                        if (chosen) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.CardBorderTop,
-                                                        CircleShape,
-                                                    )
-                                                    .clickable(
-                                                        interactionSource = remember { MutableInteractionSource() },
-                                                        indication = null,
-                                                        onClick = {
-                                                            val next = if (chosen) draft.repeatWeekdays - dayVal else draft.repeatWeekdays + dayVal
-                                                            onDraftChange(draft.copy(repeatWeekdays = next))
-                                                        },
-                                                    ),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text(
-                                                    text = label,
-                                                    style = CalendarWorkspaceStyle.SmallPillTextStyle,
-                                                    color = if (chosen) Color.White else CalendarWorkspaceStyle.Muted,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            if (draft.kind == CalendarEditorKind.TASK) {
+                TaskScheduleFields(draft, editable, onDraftChange)
+            } else {
+                DrawerTimeFields(draft, editable, onDraftChange)
+                if (!isSession) EventScheduleFields(draft, editable, onDraftChange)
             }
 
             EditorFieldBlock(label = "工作区归属") {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    EditorChoicePill(
-                        label = "独立事项",
-                        selected = draft.workspaceId == null,
-                        onClick = { onDraftChange(draft.copy(workspaceId = null)) },
-                    )
-                    for (ws in workspaces.filterNot { it.isArchived }) {
+                if (!editable || isSession) {
+                    val workspace = draft.workspaceName ?: if (draft.workspaceId == null) "独立事项" else "工作区不可用"
+                    EditorChoicePill(workspace, true, enabled = false, onClick = {})
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         EditorChoicePill(
-                            label = ws.name,
-                            selected = draft.workspaceId == ws.id,
-                            onClick = { onDraftChange(draft.copy(workspaceId = ws.id)) },
+                            label = "独立事项",
+                            selected = draft.workspaceId == null,
+                            onClick = { onDraftChange(draft.copy(workspaceId = null, workspaceName = null)) },
                         )
+                        for (ws in workspaces.filterNot { it.isArchived }) {
+                            EditorChoicePill(
+                                label = ws.name,
+                                selected = draft.workspaceId == ws.id,
+                                modifier = Modifier.testTag("schedule-editor-workspace-${ws.id}"),
+                                onClick = { onDraftChange(draft.copy(workspaceId = ws.id, workspaceName = ws.name)) },
+                            )
+                        }
                     }
                 }
             }
@@ -1320,111 +1076,23 @@ private fun InlineEditorContent(
                     value = draft.description,
                     placeholder = "补充地点、参考资料或要点…",
                     singleLine = false,
+                    enabled = editable,
                     tag = "schedule-editor-description",
                     onValueChange = { onDraftChange(draft.copy(description = it)) },
                 )
             }
         }
 
-        val canSave = draft.title.isNotBlank() && draft.readOnlyHint == null
-        val primary = CalendarWorkspaceStyle.PrimaryAccent
-        val primaryDeep = CalendarWorkspaceStyle.PrimaryDeep
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val cancelFx = rememberCalendarPointerFx()
-            val cancelBg by animateColorAsState(
-                targetValue = if (cancelFx.isHovered) Color.White else CalendarWorkspaceStyle.PillTrackBg,
-                animationSpec = CalendarMotion.colorTween(160),
-                label = "editor-cancel-bg",
+        if (!editable) return@Column
+        if (error != null) {
+            Text(
+                error, style = CalendarWorkspaceStyle.PillTextStyle,
+                color = CalendarWorkspaceStyle.HighlightOngoing,
+                modifier = Modifier.testTag("schedule-editor-error"),
             )
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .calendarPressBounce(cancelFx, pressScale = .96f)
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(cancelBg)
-                    .border(
-                        1.dp,
-                        if (cancelFx.isHovered) CalendarWorkspaceStyle.CardBorderBottom else CalendarWorkspaceStyle.CardBorderTop,
-                        RoundedCornerShape(999.dp),
-                    )
-                    .hoverable(cancelFx.interaction)
-                    .clickable(
-                        interactionSource = cancelFx.interaction,
-                        indication = null,
-                        role = Role.Button,
-                        onClick = onBack,
-                    )
-                    .testTag("schedule-editor-cancel"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "取消",
-                    style = CalendarWorkspaceStyle.PillTextStyle,
-                    color = if (cancelFx.isHovered) CalendarWorkspaceStyle.Text else CalendarWorkspaceStyle.Muted,
-                )
-            }
-
-            val saveFx = rememberCalendarPointerFx()
-            val saveShape = RoundedCornerShape(999.dp)
-            Box(
-                modifier = Modifier
-                    .weight(1.4f)
-                    .then(
-                        if (canSave) {
-                            Modifier.calendarLift(
-                                fx = saveFx,
-                                shape = saveShape,
-                                shadowTint = primary,
-                                lift = 1.5.dp,
-                                restElevation = 3.dp,
-                                hoverElevation = 9.dp,
-                                pressScale = .96f,
-                                restShadowAlpha = .20f,
-                                hoverShadowAlpha = .36f,
-                            )
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .height(36.dp)
-                    .clip(saveShape)
-                    .background(
-                        if (canSave) Brush.verticalGradient(listOf(primary, primaryDeep))
-                        else Brush.verticalGradient(listOf(CalendarWorkspaceStyle.PillTrackBg, CalendarWorkspaceStyle.PillTrackBg)),
-                    )
-                    .then(
-                        if (canSave) {
-                            Modifier
-                                .pointerSpotlight(saveFx, glow = Color.White, cornerRadius = 18.dp, radius = 90.dp, glowAlpha = .25f, rimAlpha = .36f)
-                                .trackPointer(saveFx)
-                                .hoverable(saveFx.interaction)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .clickable(
-                        enabled = canSave,
-                        interactionSource = saveFx.interaction,
-                        indication = null,
-                        role = Role.Button,
-                        onClick = onSave,
-                    )
-                    .testTag("schedule-editor-save"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = if (draft.isCreating) "确认添加" else "保存",
-                    style = CalendarWorkspaceStyle.PillTextStyle,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (canSave) Color.White else CalendarWorkspaceStyle.AxisText,
-                )
-            }
         }
+        val valid = if (isSession) draft.linkedTaskId != null else draft.title.isNotBlank()
+        EditorActions(draft.isCreating, busy, valid && (draft.isCreating || changed) && !busy, onBack, onSave)
     }
 }
 
@@ -1498,6 +1166,7 @@ private fun EditorTextInput(
     value: String,
     placeholder: String,
     tag: String,
+    enabled: Boolean,
     singleLine: Boolean = true,
     onValueChange: (String) -> Unit,
 ) {
@@ -1518,6 +1187,10 @@ private fun EditorTextInput(
             .padding(horizontal = 11.dp, vertical = if (singleLine) 0.dp else 9.dp),
         contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
     ) {
+        if (!enabled) {
+            Text(value.ifBlank { "—" }, style = inputStyle, modifier = Modifier.testTag(tag))
+            return@Box
+        }
         if (value.isEmpty()) {
             Text(
                 text = placeholder,
@@ -1541,6 +1214,7 @@ private fun EditorChoicePill(
     label: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val fx = rememberCalendarPointerFx()
@@ -1570,12 +1244,14 @@ private fun EditorChoicePill(
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
             .border(1.dp, border, RoundedCornerShape(999.dp))
-            .hoverable(fx.interaction)
-            .clickable(
-                interactionSource = fx.interaction,
-                indication = null,
-                role = Role.Tab,
-                onClick = onClick,
+            .semantics { this.selected = selected }
+            .then(
+                if (enabled) Modifier.hoverable(fx.interaction).clickable(
+                    interactionSource = fx.interaction,
+                    indication = null,
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                ) else Modifier,
             )
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
@@ -1591,5 +1267,452 @@ private fun EditorChoicePill(
             },
             maxLines = 1,
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EventScheduleFields(
+    draft: CalendarEditorDraft,
+    editable: Boolean,
+    onChange: (CalendarEditorDraft) -> Unit,
+) {
+    val originalDate = draft.target?.occurrenceDate
+    if (originalDate != null && originalDate != draft.date) {
+        MiniTagPill("原定 $originalDate", CalendarWorkspaceStyle.PillTrackBg, CalendarWorkspaceStyle.Muted)
+    }
+    EditorFieldBlock("重复时间") {
+        if (!draft.isOccurrence) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((enabled, label) in listOf(false to "不重复", true to "每周重复")) {
+                    EditorChoicePill(
+                        label, draft.repeatEnabled == enabled, enabled = editable,
+                        modifier = Modifier.testTag("schedule-editor-repeat-$enabled"),
+                    ) {
+                        if (draft.repeatEnabled == enabled) return@EditorChoicePill
+                        val validDate = draft.date.trim().takeIf { CalendarDate.isValidDate(it) }
+                        val days = draft.repeatWeekdays.ifEmpty {
+                            validDate?.let { setOf(CalendarDate.isoWeekday(it)) }.orEmpty()
+                        }
+                        onChange(draft.copy(repeatEnabled = enabled, repeatWeekdays = days))
+                    }
+                }
+            }
+        }
+        if (draft.repeatEnabled) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                for (day in 1..7) {
+                    val chosen = day in draft.repeatWeekdays
+                    val accent = CalendarWorkspaceStyle.PrimaryAccent
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(if (chosen) accent else CalendarWorkspaceStyle.CardSurface)
+                            .border(1.dp, if (chosen) accent else CalendarWorkspaceStyle.CardBorderTop, CircleShape)
+                            .semantics { selected = chosen }
+                            .then(if (editable) Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Checkbox,
+                            ) {
+                                val days = if (chosen) draft.repeatWeekdays - day else draft.repeatWeekdays + day
+                                onChange(draft.copy(repeatWeekdays = days))
+                            } else Modifier)
+                            .testTag("schedule-editor-weekday-$day"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            RecordTimeFormatter.weekdayShortChar(day),
+                            style = CalendarWorkspaceStyle.SmallPillTextStyle,
+                            color = if (chosen) Color.White else CalendarWorkspaceStyle.Muted,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("重复至", style = CalendarWorkspaceStyle.SmallPillTextStyle, color = CalendarWorkspaceStyle.Muted)
+                EditorTextInput(
+                    draft.repeatUntil, "YYYY-MM-DD", "schedule-editor-repeat-until", enabled = editable,
+                    onValueChange = { onChange(draft.copy(repeatUntil = it)) },
+                )
+            }
+        }
+    }
+    EditorFieldBlock("站内提醒") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val choices = listOf(null, 5, 10, 15, 30, 60)
+            for (minutes in (choices + draft.reminderMinutes).distinct()) {
+                if (!editable && minutes != draft.reminderMinutes) continue
+                val label = when (minutes) {
+                    null -> "不提醒"
+                    0 -> "准时"
+                    60 -> "1 小时前"
+                    else -> "$minutes 分钟前"
+                }
+                EditorChoicePill(
+                    label, draft.reminderMinutes == minutes, enabled = editable,
+                    modifier = Modifier.testTag("schedule-editor-reminder-$minutes"),
+                ) { onChange(draft.copy(reminderMinutes = minutes)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorNavigation(isCreating: Boolean, busy: Boolean, onBack: () -> Unit, onOpenFullRecord: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        val backFx = rememberCalendarPointerFx()
+        val backBg by animateColorAsState(
+            targetValue = if (backFx.isHovered) CalendarWorkspaceStyle.PrimarySoft else CalendarWorkspaceStyle.PillTrackBg,
+            animationSpec = CalendarMotion.colorTween(160),
+            label = "editor-back-bg",
+        )
+        val backFg by animateColorAsState(
+            targetValue = if (backFx.isHovered) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.Muted,
+            animationSpec = CalendarMotion.colorTween(160),
+            label = "editor-back-fg",
+        )
+        Row(
+            modifier = Modifier
+                .calendarPressBounce(backFx, pressScale = .94f)
+                .height(28.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(backBg)
+                .hoverable(backFx.interaction)
+                .clickable(
+                    enabled = !busy,
+                    interactionSource = backFx.interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onBack,
+                )
+                .padding(horizontal = 10.dp)
+                .testTag("schedule-editor-back"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            CalendarArrowGlyph(
+                forward = false,
+                color = backFg,
+                modifier = Modifier
+                    .size(11.dp)
+                    .graphicsLayer { translationX = -2.dp.toPx() * backFx.hover },
+            )
+            Text(
+                text = "任务列表",
+                style = CalendarWorkspaceStyle.SmallPillTextStyle,
+                color = backFg,
+            )
+        }
+
+        if (!isCreating) {
+            val openFx = rememberCalendarPointerFx()
+            Row(
+                modifier = Modifier
+                    .calendarPressBounce(openFx, pressScale = .94f)
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(CalendarWorkspaceStyle.PrimarySoft)
+                    .border(1.dp, CalendarWorkspaceStyle.PrimaryBorder, RoundedCornerShape(999.dp))
+                    .hoverable(openFx.interaction)
+                    .clickable(
+                        enabled = !busy,
+                        interactionSource = openFx.interaction,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onOpenFullRecord,
+                    )
+                    .padding(horizontal = 9.dp)
+                    .testTag("schedule-editor-open-record"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "完整详情",
+                    style = CalendarWorkspaceStyle.SmallPillTextStyle,
+                    color = CalendarWorkspaceStyle.PrimaryAccent,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                CalendarExternalArrowGlyph(
+                    color = CalendarWorkspaceStyle.PrimaryAccent,
+                    modifier = Modifier
+                        .size(10.dp)
+                        .graphicsLayer {
+                            translationX = 1.5.dp.toPx() * openFx.hover
+                            translationY = -1.5.dp.toPx() * openFx.hover
+                        },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorActions(isCreating: Boolean, busy: Boolean, canSave: Boolean, onBack: () -> Unit, onSave: () -> Unit) {
+    val primary = CalendarWorkspaceStyle.PrimaryAccent
+    val primaryDeep = CalendarWorkspaceStyle.PrimaryDeep
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val cancelFx = rememberCalendarPointerFx()
+        val cancelBg by animateColorAsState(
+            targetValue = if (cancelFx.isHovered) Color.White else CalendarWorkspaceStyle.PillTrackBg,
+            animationSpec = CalendarMotion.colorTween(160),
+            label = "editor-cancel-bg",
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .calendarPressBounce(cancelFx, pressScale = .96f)
+                .height(36.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(cancelBg)
+                .border(
+                    1.dp,
+                    if (cancelFx.isHovered) CalendarWorkspaceStyle.CardBorderBottom else CalendarWorkspaceStyle.CardBorderTop,
+                    RoundedCornerShape(999.dp),
+                )
+                .hoverable(cancelFx.interaction)
+                .clickable(
+                    enabled = !busy,
+                    interactionSource = cancelFx.interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onBack,
+                )
+                .testTag("schedule-editor-cancel"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "取消",
+                style = CalendarWorkspaceStyle.PillTextStyle,
+                color = if (cancelFx.isHovered) CalendarWorkspaceStyle.Text else CalendarWorkspaceStyle.Muted,
+            )
+        }
+
+        val saveFx = rememberCalendarPointerFx()
+        val saveShape = RoundedCornerShape(999.dp)
+        Box(
+            modifier = Modifier
+                .weight(1.4f)
+                .then(
+                    if (canSave) {
+                        Modifier.calendarLift(
+                            fx = saveFx,
+                            shape = saveShape,
+                            shadowTint = primary,
+                            lift = 1.5.dp,
+                            restElevation = 3.dp,
+                            hoverElevation = 9.dp,
+                            pressScale = .96f,
+                            restShadowAlpha = .20f,
+                            hoverShadowAlpha = .36f,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .height(36.dp)
+                .clip(saveShape)
+                .background(
+                    if (canSave) Brush.verticalGradient(listOf(primary, primaryDeep))
+                    else Brush.verticalGradient(listOf(CalendarWorkspaceStyle.PillTrackBg, CalendarWorkspaceStyle.PillTrackBg)),
+                )
+                .then(
+                    if (canSave) {
+                        Modifier
+                            .pointerSpotlight(saveFx, glow = Color.White, cornerRadius = 18.dp, radius = 90.dp, glowAlpha = .25f, rimAlpha = .36f)
+                            .trackPointer(saveFx)
+                            .hoverable(saveFx.interaction)
+                    } else {
+                        Modifier
+                    },
+                )
+                .clickable(
+                    enabled = canSave,
+                    interactionSource = saveFx.interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onSave,
+                )
+                .testTag("schedule-editor-save"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = if (busy) "保存中…" else if (isCreating) "确认添加" else "保存",
+                style = CalendarWorkspaceStyle.PillTextStyle,
+                fontWeight = FontWeight.SemiBold,
+                color = if (canSave) Color.White else CalendarWorkspaceStyle.AxisText,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LinkedTaskField(
+    draft: CalendarEditorDraft,
+    availableTasks: List<CalendarTaskCardModel>,
+    editable: Boolean,
+    onDraftChange: (CalendarEditorDraft) -> Unit,
+) {
+    EditorFieldBlock("关联任务") {
+        if (draft.isCreating && draft.linkedTaskId == null) {
+            if (availableTasks.isEmpty()) {
+                Text("暂无可排期任务", style = CalendarWorkspaceStyle.PillTextStyle, color = CalendarWorkspaceStyle.Muted)
+            }
+            availableTasks.forEach { task ->
+                EditorChoicePill(
+                    label = task.title, selected = false, enabled = editable,
+                    modifier = Modifier.testTag("schedule-editor-task-${task.id}"),
+                    onClick = {
+                        onDraftChange(draft.copy(
+                            linkedTaskId = task.id, linkedTaskTitle = task.title,
+                            workspaceId = task.workspaceId, workspaceName = task.workspaceName,
+                        ))
+                    },
+                )
+            }
+        } else {
+            EditorChoicePill(
+                label = draft.linkedTaskTitle ?: "已解除关联",
+                selected = true,
+                enabled = editable && draft.isCreating,
+                modifier = Modifier.testTag("schedule-editor-task"),
+                onClick = {
+                    onDraftChange(draft.copy(linkedTaskId = null, linkedTaskTitle = null, workspaceId = null, workspaceName = null))
+                },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TaskScheduleFields(
+    draft: CalendarEditorDraft,
+    editable: Boolean,
+    onDraftChange: (CalendarEditorDraft) -> Unit,
+) {
+    EditorFieldBlock(label = "截止要求（可选）") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1.3f)) {
+                EditorTextInput(
+                    value = draft.deadlineDateText,
+                    placeholder = "YYYY-MM-DD",
+                    enabled = editable,
+                    tag = "schedule-editor-deadline-date",
+                    onValueChange = { onDraftChange(draft.copy(deadlineDateText = it)) },
+                )
+            }
+            Box(Modifier.weight(1f)) {
+                EditorTextInput(
+                    value = draft.deadlineTimeText,
+                    placeholder = "HH:mm",
+                    enabled = editable,
+                    tag = "schedule-editor-deadline-time",
+                    onValueChange = { onDraftChange(draft.copy(deadlineTimeText = it)) },
+                )
+            }
+        }
+    }
+
+    EditorFieldBlock(label = "预计时长") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (mins in (listOf(30, 45, 60, 90) + listOfNotNull(draft.estimatedMinutes)).distinct()) {
+                val selected = draft.estimatedMinutes == mins
+                EditorChoicePill(
+                    label = "${mins}m",
+                    selected = selected,
+                    enabled = editable,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDraftChange(
+                            draft.copy(estimatedMinutes = if (selected) null else mins),
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    EditorFieldBlock(label = "优先级") {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((p, label) in listOf(
+                TaskPriority.LOW to "低",
+                TaskPriority.NORMAL to "普通",
+                TaskPriority.HIGH to "高",
+                TaskPriority.URGENT to "紧急",
+            )) {
+                EditorChoicePill(
+                    label = label,
+                    selected = draft.priority == p,
+                    enabled = editable,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onDraftChange(draft.copy(priority = p)) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerTimeFields(
+    draft: CalendarEditorDraft,
+    editable: Boolean,
+    onDraftChange: (CalendarEditorDraft) -> Unit,
+) {
+    EditorFieldBlock(label = "日期与起止时间") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            EditorTextInput(
+                value = draft.date,
+                placeholder = "YYYY-MM-DD",
+                enabled = editable,
+                tag = "schedule-editor-date",
+                onValueChange = { onDraftChange(draft.copy(date = it)) },
+            )
+            if (draft.endDate != null) {
+                EditorFieldBlock("结束日期") {
+                    EditorTextInput(
+                        value = draft.endDate,
+                        placeholder = "YYYY-MM-DD",
+                        tag = "schedule-editor-end-date",
+                        enabled = editable,
+                        onValueChange = { onDraftChange(draft.copy(endDate = it)) },
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.weight(1f)) {
+                    EditorTextInput(
+                        value = draft.startTimeText,
+                        placeholder = "09:00",
+                        enabled = editable,
+                        tag = "schedule-editor-start",
+                        onValueChange = { onDraftChange(draft.copy(startTimeText = it)) },
+                    )
+                }
+                Text("–", style = CalendarWorkspaceStyle.HeaderSubStyle, color = CalendarWorkspaceStyle.Muted)
+                Box(Modifier.weight(1f)) {
+                    EditorTextInput(
+                        value = draft.endTimeText,
+                        placeholder = "10:00",
+                        enabled = editable,
+                        tag = "schedule-editor-end",
+                        onValueChange = { onDraftChange(draft.copy(endTimeText = it)) },
+                    )
+                }
+            }
+        }
     }
 }

@@ -11,15 +11,18 @@ import com.kaixu.data.repository.DefaultFixedEventRepository
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.desktop.presentation.ui.records.localTaskUseCases
+import com.kaixu.desktop.presentation.ui.records.localWorkSessionUseCases
 import com.kaixu.domain.model.scheduling.CalendarQuery
 import com.kaixu.domain.model.scheduling.CalendarWindowSnapshot
 import com.kaixu.domain.model.scheduling.CalendarWorkspaceFilter
 import com.kaixu.domain.model.tasks.TaskListSnapshot
 import com.kaixu.domain.model.tasks.TaskQuery
 import com.kaixu.domain.model.tasks.TaskScheduleState
+import com.kaixu.domain.model.tasks.TaskWorkspaceFilter
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
+import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
 import com.kaixu.domain.usecase.tasks.TaskUseCases
 import java.time.LocalDate
 import java.time.ZoneId
@@ -27,6 +30,25 @@ import kotlinx.coroutines.CancellationException
 
 private val ScheduleZone = ZoneId.of("Asia/Shanghai")
 private val ScheduleLocalZone = LocalZone.of("Asia/Shanghai")
+
+private val taskFiltersSaver = listSaver<CalendarTaskFilterCriteria, String>(
+    save = {
+        val workspace = when (val filter = it.workspaceFilter) {
+            TaskWorkspaceFilter.All -> "all"
+            TaskWorkspaceFilter.Standalone -> "standalone"
+            is TaskWorkspaceFilter.Workspace -> filter.workspaceId
+        }
+        listOf(workspace, it.deadlineOption.name, it.scheduleOption.name)
+    },
+    restore = {
+        val workspace = when (val id = it[0]) {
+            "all" -> TaskWorkspaceFilter.All
+            "standalone" -> TaskWorkspaceFilter.Standalone
+            else -> TaskWorkspaceFilter.Workspace(id)
+        }
+        CalendarTaskFilterCriteria(workspace, CalendarTaskDeadlineOption.valueOf(it[1]), CalendarTaskScheduleOption.valueOf(it[2]))
+    },
+)
 
 private val workspaceFilterSaver = listSaver<CalendarWorkspaceFilter, String>(
     save = { filter ->
@@ -68,6 +90,7 @@ internal fun LocalScheduleRoute(
     onOpenRecord: (LocalRecordTarget) -> Unit,
     fixedEventUseCases: FixedEventUseCases? = null,
     taskUseCases: TaskUseCases? = null,
+    workSessionUseCases: WorkSessionUseCases? = null,
     initialScopeMode: CalendarScopeMode = CalendarScopeMode.WEEK,
     initialPresentationMode: CalendarPresentationMode = CalendarPresentationMode.CALENDAR,
     initialDrawerOpen: Boolean = true,
@@ -75,18 +98,27 @@ internal fun LocalScheduleRoute(
 ) {
     val activeFixedEventUseCases = fixedEventUseCases ?: remember(sources) { localFixedEventUseCases(sources) }
     val activeTaskUseCases = taskUseCases ?: remember(sources) { localTaskUseCases(sources) }
+    val activeSessions = workSessionUseCases ?: remember(sources) { localWorkSessionUseCases(sources) }
+    val scope = rememberCoroutineScope()
+    val editor = remember(activeFixedEventUseCases, activeTaskUseCases, activeSessions) {
+        CalendarDrawerEditor(scope, activeFixedEventUseCases, activeTaskUseCases, activeSessions)
+    }
+    val sessionRevision by activeSessions.revision.collectAsState()
     val eventRevision by activeFixedEventUseCases.revision.collectAsState()
     val taskRevision by activeTaskUseCases.revision.collectAsState()
 
     val today = remember { LocalDate.now(ScheduleZone).toString() }
-    val nowMillis = remember(eventRevision, taskRevision) { System.currentTimeMillis() }
+    val nowMillis = remember(eventRevision, taskRevision, sessionRevision) { System.currentTimeMillis() }
 
     var scopeMode by rememberSaveable { mutableStateOf(initialScopeMode) }
     var presentationMode by rememberSaveable { mutableStateOf(initialPresentationMode) }
     var anchorDate by rememberSaveable { mutableStateOf(today) }
     var dateFocusSeq by remember { mutableIntStateOf(0) }
+    var handledFocus by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(focusDateRequest) {
-        val targetDate = focusDateRequest?.second ?: return@LaunchedEffect
+        val (request, targetDate) = focusDateRequest ?: return@LaunchedEffect
+        if (handledFocus == request) return@LaunchedEffect
+        handledFocus = request
         anchorDate = targetDate
         dateFocusSeq += 1
     }
@@ -98,11 +130,10 @@ internal fun LocalScheduleRoute(
     var restoreDrawerClosedOnExit by remember { mutableStateOf(false) }
 
     var taskBucket by rememberSaveable { mutableStateOf(CalendarTaskBucket.INCOMPLETE) }
-    var taskFilterCriteria by remember { mutableStateOf(CalendarTaskFilterCriteria()) }
+    var taskFilterCriteria by rememberSaveable(stateSaver = taskFiltersSaver) { mutableStateOf(CalendarTaskFilterCriteria()) }
     var searchKeyword by rememberSaveable { mutableStateOf("") }
     var selectedBlockKey by remember { mutableStateOf<String?>(null) }
     var selectedSlot by remember { mutableStateOf<CalendarSlotSelection?>(null) }
-    var editorDraft by remember { mutableStateOf(CalendarEditorDraft(date = today)) }
 
     val realWorkspaces by produceState<List<Workspace>>(emptyList(), sources, reload, eventRevision, taskRevision) {
         value = try {
@@ -122,7 +153,7 @@ internal fun LocalScheduleRoute(
     }
 
     val calendarResult by produceState<Result<CalendarWindowSnapshot>?>(
-        null, scopeMode, queryAnchorDate, workspaceFilter, reload, eventRevision, taskRevision, activeFixedEventUseCases,
+        null, scopeMode, queryAnchorDate, workspaceFilter, reload, eventRevision, taskRevision, sessionRevision, activeFixedEventUseCases,
     ) {
         value = null
         value = try {
@@ -145,7 +176,7 @@ internal fun LocalScheduleRoute(
     }
 
     val taskSnapshot by produceState<TaskListSnapshot?>(
-        null, taskBucket, taskFilterCriteria, searchKeyword, reload, eventRevision, taskRevision, activeTaskUseCases,
+        null, taskBucket, taskFilterCriteria, searchKeyword, reload, eventRevision, taskRevision, sessionRevision, activeTaskUseCases,
     ) {
         value = try {
             activeTaskUseCases.queryTasks(
@@ -165,17 +196,19 @@ internal fun LocalScheduleRoute(
         }
     }
 
-    val totalIncompleteCount by produceState(0, reload, eventRevision, taskRevision, activeTaskUseCases) {
+    val incompleteTasks by produceState<List<CalendarTaskCardModel>>(
+        emptyList(), reload, eventRevision, taskRevision, activeTaskUseCases,
+    ) {
         value = try {
             activeTaskUseCases.queryTasks(
                 query = TaskQuery(),
                 nowMillis = System.currentTimeMillis(),
                 zone = ScheduleLocalZone,
-            ).counts.incompleteCount
+            ).items.map { it.toUiModel() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            0
+            emptyList()
         }
     }
 
@@ -201,7 +234,7 @@ internal fun LocalScheduleRoute(
             drawerOpen = true
         }
         if (clearSlot) selectedSlot = null
-        editorDraft = draft
+        editor.reset(draft)
         drawerMode = CalendarDrawerMode.EDITOR
     }
 
@@ -215,6 +248,31 @@ internal fun LocalScheduleRoute(
         }
     }
 
+    fun openExisting(target: LocalRecordTarget, blockKey: String? = null) {
+        editor.leave {
+            editor.open(target) { draft ->
+                selectedBlockKey = blockKey
+                openEditorWith(draft)
+            }
+        }
+    }
+
+    fun cancelEditor() {
+        if (editor.busy) return
+        editor.cancel()
+        closeEditorToList()
+    }
+
+    val revoked = sources.sync?.revocations?.collectAsState()?.value
+    LaunchedEffect(revoked) {
+        if (revoked != null && revoked > 0L) {
+            editor.invalidate()
+            closeEditorToList()
+            reload++
+        }
+    }
+
+    editor.Dialogs(onSaved = ::closeEditorToList)
     val errorMessage = calendarResult?.exceptionOrNull()?.let { "读取日程失败，请重试。" }
 
     CalendarWorkspaceScreen(
@@ -231,19 +289,19 @@ internal fun LocalScheduleRoute(
         drawerOpen = drawerOpen,
         drawerMode = drawerMode,
         tasks = displayedTasks,
-        pendingTaskCount = totalIncompleteCount,
+        pendingTaskCount = incompleteTasks.size,
         taskBucket = taskBucket,
         taskFilterCriteria = taskFilterCriteria,
         searchKeyword = searchKeyword,
         selectedBlockKey = selectedBlockKey,
         selectedSlot = selectedSlot,
-        editorDraft = editorDraft,
-        canOpenFullRecord = !editorDraft.isCreating && editorDraft.editingRecordId != null,
+        editor = editor,
+        availableTasks = remember(incompleteTasks) { incompleteTasks.filter { it.canEdit } },
         onScopeModeChange = { scopeMode = it },
         onPresentationModeChange = { next ->
-            presentationMode = next
-            if (next == CalendarPresentationMode.STREAM && drawerMode == CalendarDrawerMode.EDITOR) {
-                drawerMode = CalendarDrawerMode.TASK_LIST
+            editor.leave {
+                presentationMode = next
+                if (next == CalendarPresentationMode.STREAM && drawerMode == CalendarDrawerMode.EDITOR) cancelEditor()
             }
         },
         onStepWeek = { dir ->
@@ -265,172 +323,100 @@ internal fun LocalScheduleRoute(
         dateFocusSeq = dateFocusSeq,
         onWorkspaceFilterChange = { workspaceFilter = it },
         onCreateClick = {
-            selectedBlockKey = null
-            openEditorWith(
-                CalendarEditorDraft(
-                    isCreating = true,
-                    kind = CalendarEditorKind.FIXED_EVENT,
-                    date = anchorDate,
-                    startTimeText = "14:00",
-                    endTimeText = "15:00",
-                    workspaceId = (workspaceFilter as? CalendarWorkspaceFilter.Workspace)?.id,
-                ),
-            )
+            editor.leave {
+                selectedBlockKey = null
+                openEditorWith(
+                    CalendarEditorDraft(
+                        kind = CalendarEditorKind.FIXED_EVENT,
+                        date = anchorDate,
+                        startTimeText = "14:00",
+                        endTimeText = "15:00",
+                        workspaceId = (workspaceFilter as? CalendarWorkspaceFilter.Workspace)?.id,
+                    ),
+                )
+            }
         },
         onToggleDrawer = {
-            if (drawerOpen) {
-                drawerOpen = false
-                drawerMode = CalendarDrawerMode.TASK_LIST
-                selectedBlockKey = null
-                selectedSlot = null
-                restoreDrawerClosedOnExit = false
-            } else {
-                drawerOpen = true
+            editor.leave {
+                if (drawerOpen) {
+                    editor.cancel()
+                    drawerOpen = false
+                    drawerMode = CalendarDrawerMode.TASK_LIST
+                    selectedBlockKey = null
+                    selectedSlot = null
+                    restoreDrawerClosedOnExit = false
+                } else {
+                    drawerOpen = true
+                }
             }
         },
         onRetryLoad = { reload++ },
-        onClickBlock = { block ->
-            selectedBlockKey = block.key
-            val editorKind = when (block.kind) {
-                CalendarBlockKindUi.FIXED_EVENT, CalendarBlockKindUi.SHARED_EVENT -> CalendarEditorKind.FIXED_EVENT
-                CalendarBlockKindUi.WORK_SESSION -> CalendarEditorKind.WORK_SESSION
-            }
-            openEditorWith(
-                CalendarEditorDraft(
-                    isCreating = false,
-                    editingRecordId = block.recordId,
-                    occurrence = block.occurrence,
-                    editingRecordType = if (block.kind == CalendarBlockKindUi.WORK_SESSION) "SESSION" else "EVENT",
-                    kind = editorKind,
-                    title = block.title,
-                    description = block.description.orEmpty(),
-                    date = block.date,
-                    startTimeText = millisToClock(block.sliceStartMillis),
-                    endTimeText = millisToClock(block.sliceEndMillis),
-                    workspaceId = block.workspaceId,
-                    repeatEnabled = block.isRecurring,
-                    linkedTaskId = block.taskId,
-                    linkedTaskTitle = if (block.kind == CalendarBlockKindUi.WORK_SESSION) block.title else null,
-                    readOnlyHint = when {
-                        block.kind == CalendarBlockKindUi.SHARED_EVENT -> "共享事件仅成员可读，不可在此直接修改。"
-                        block.workspaceArchived -> "所属工作区已归档，当前只读。"
-                        block.occurrence?.canEdit == false -> "该课次只读。"
-                        else -> null
-                    },
-                ),
-            )
-        },
-        onClickDeadline = { deadline ->
-            selectedBlockKey = null
-            val matchedTask = displayedTasks.firstOrNull { it.id == deadline.taskId }
-            openEditorWith(
-                CalendarEditorDraft(
-                    isCreating = false,
-                    editingRecordId = deadline.taskId,
-                    editingRecordType = "TASK",
-                    kind = CalendarEditorKind.TASK,
-                    title = matchedTask?.title ?: deadline.title,
-                    description = matchedTask?.description.orEmpty(),
-                    deadlineDateText = deadline.date,
-                    estimatedMinutes = matchedTask?.estimatedMinutes,
-                    workspaceId = deadline.workspaceId,
-                    priority = deadline.priority,
-                    readOnlyHint = if (deadline.workspaceArchived) "所属工作区已归档，当前只读。" else null,
-                ),
-            )
-        },
+        onClickBlock = { openExisting(it.target, it.key) },
+        onClickDeadline = { openExisting(LocalRecordTarget(RecordKind.TASK, it.taskId)) },
         onClickSlot = { date, startMinute ->
-            val endMinute = (startMinute + 60).coerceAtMost(24 * 60 - 1)
-            selectedBlockKey = null
-            selectedSlot = CalendarSlotSelection(date, startMinute, endMinute)
-            openEditorWith(
-                CalendarEditorDraft(
-                    isCreating = true,
-                    kind = CalendarEditorKind.FIXED_EVENT,
-                    date = date,
-                    startTimeText = minuteToClock(startMinute),
-                    endTimeText = minuteToClock(endMinute),
-                    workspaceId = (workspaceFilter as? CalendarWorkspaceFilter.Workspace)?.id,
-                ),
-                clearSlot = false,
-            )
+            editor.leave {
+                val endMinute = (startMinute + 60).coerceAtMost(24 * 60 - 1)
+                selectedBlockKey = null
+                selectedSlot = CalendarSlotSelection(date, startMinute, endMinute)
+                openEditorWith(
+                    CalendarEditorDraft(
+                        kind = CalendarEditorKind.FIXED_EVENT,
+                        date = date,
+                        startTimeText = minuteToClock(startMinute),
+                        endTimeText = minuteToClock(endMinute),
+                        workspaceId = (workspaceFilter as? CalendarWorkspaceFilter.Workspace)?.id,
+                    ),
+                    clearSlot = false,
+                )
+            }
         },
         onTaskBucketChange = { taskBucket = it },
         onTaskFilterCriteriaChange = { taskFilterCriteria = it },
         onSearchKeywordChange = { searchKeyword = it },
-        onToggleTaskComplete = {
-            // UI 初版阶段不混入虚假内存状态，后续接入 TaskUseCases.complete / reopen。
-        },
-        onOpenTaskEditor = { task ->
-            selectedBlockKey = null
-            openEditorWith(
-                CalendarEditorDraft(
-                    isCreating = false,
-                    editingRecordId = task.id,
-                    editingRecordType = "TASK",
-                    kind = CalendarEditorKind.TASK,
-                    title = task.title,
-                    description = task.description.orEmpty(),
-                    deadlineDateText = task.deadlineDate.orEmpty(),
-                    estimatedMinutes = task.estimatedMinutes,
-                    workspaceId = task.workspaceId,
-                    priority = task.priority,
-                    readOnlyHint = if (task.workspaceArchived) "所属工作区已归档，当前只读。" else null,
-                ),
-            )
-        },
+        onToggleTaskComplete = { editor.toggleTask(it) },
+        onOpenTaskEditor = { openExisting(LocalRecordTarget(RecordKind.TASK, it.id)) },
         onScheduleTask = { task ->
-            selectedBlockKey = null
-            val duration = task.estimatedMinutes ?: 60
-            val startMin = 19 * 60
-            val endMin = (startMin + duration).coerceAtMost(23 * 60 + 45)
-            openEditorWith(
-                CalendarEditorDraft(
-                    isCreating = true,
-                    kind = CalendarEditorKind.WORK_SESSION,
-                    title = task.title,
-                    description = task.description.orEmpty(),
-                    date = anchorDate,
-                    startTimeText = minuteToClock(startMin),
-                    endTimeText = minuteToClock(endMin),
-                    workspaceId = task.workspaceId,
-                    linkedTaskId = task.id,
-                    linkedTaskTitle = task.title,
-                ),
-            )
+            editor.leave {
+                selectedBlockKey = null
+                val duration = task.estimatedMinutes?.takeIf { it > 0 } ?: 60
+                val startMin = 19 * 60
+                val endMin = (startMin + duration).coerceAtMost(23 * 60 + 45)
+                openEditorWith(
+                    CalendarEditorDraft(
+                        kind = CalendarEditorKind.WORK_SESSION,
+                        workspaceName = task.workspaceName,
+                        date = anchorDate,
+                        startTimeText = minuteToClock(startMin),
+                        endTimeText = minuteToClock(endMin),
+                        workspaceId = task.workspaceId,
+                        linkedTaskId = task.id,
+                        linkedTaskTitle = task.title,
+                    ),
+                )
+            }
         },
         onStartCreateTask = {
-            selectedBlockKey = null
-            openEditorWith(
-                CalendarEditorDraft(
-                    isCreating = true,
-                    kind = CalendarEditorKind.TASK,
-                    deadlineDateText = anchorDate,
-                    workspaceId = (workspaceFilter as? CalendarWorkspaceFilter.Workspace)?.id,
-                ),
-            )
-        },
-        onEditorDraftChange = { editorDraft = it },
-        onEditorBackToList = { closeEditorToList() },
-        onEditorSave = {
-            // UI 初版仅收起编辑态，后续接入正式用例落库。
-            closeEditorToList()
-        },
-        onOpenFullRecord = {
-            val id = editorDraft.editingRecordId ?: return@CalendarWorkspaceScreen
-            val kind = when (editorDraft.editingRecordType) {
-                "TASK" -> RecordKind.TASK
-                "SESSION" -> RecordKind.SESSION
-                else -> RecordKind.EVENT
+            editor.leave {
+                selectedBlockKey = null
+                openEditorWith(
+                    CalendarEditorDraft(
+                        kind = CalendarEditorKind.TASK,
+                        date = anchorDate,
+                        deadlineDateText = anchorDate,
+                        workspaceId = (workspaceFilter as? CalendarWorkspaceFilter.Workspace)?.id,
+                    ),
+                )
             }
-            val occurrence = editorDraft.occurrence
-            onOpenRecord(
-                LocalRecordTarget(
-                    kind = kind,
-                    id = occurrence?.seriesId ?: id,
-                    occurrenceDate = occurrence?.originalDate,
-                ),
-            )
+        },
+        onEditorBackToList = ::cancelEditor,
+        onEditorSave = { editor.save(::closeEditorToList) },
+        onOpenFullRecord = {
+            editor.draft.target?.let { target ->
+                editor.leave {
+                    if (restoreDrawerClosedOnExit) closeEditorToList()
+                    onOpenRecord(target)
+                }
+            }
         },
         modifier = Modifier,
     )

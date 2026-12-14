@@ -4,7 +4,25 @@
 
 本次只验收阶段 B 的 Android 在线读取增量，负责人 CNnx686，正式 Milestone 延期。Windows 客户端及 API 使用 master [53f204d7371b5c0a9ff9b8771e0352bbf77d4571](https://github.com/CAPTCHA-Ma/KaiXu/tree/53f204d7371b5c0a9ff9b8771e0352bbf77d4571)。已包含 [#43 分库](https://github.com/CAPTCHA-Ma/KaiXu/pull/43)、[#49 工作区与队列](https://github.com/CAPTCHA-Ma/KaiXu/pull/49)、[#51 协作授权](https://github.com/CAPTCHA-Ma/KaiXu/pull/51)、[桌面 HTTP 修正](https://github.com/CAPTCHA-Ma/KaiXu/commit/c29ee5b3c0375011ef5b3e4e260c1a9dc6ee4fc0) 和 [#53 API](https://github.com/CAPTCHA-Ma/KaiXu/pull/53)。
 
-## 2026-12-14 执行结果
+## 2026-12-14 · PR #57 更新基线
+
+[PR #57](https://github.com/CAPTCHA-Ma/KaiXu/pull/57) 从 [f41323a](https://github.com/CAPTCHA-Ma/KaiXu/commit/f41323a8f61c095023bd5e8341bcae1036088c6f) 合入 [master 3f86a678](https://github.com/CAPTCHA-Ma/KaiXu/commit/3f86a6782440af1c9fe9f1291239b85815790d2e)。唯一冲突为客户端变更记录，保留 [#58](https://github.com/CAPTCHA-Ma/KaiXu/pull/58) 的桌面 V23，Android 顺延到 V24。桌面目录与合入的 master 完全一致，Android 和共享源码、六张截图与原 PR 完全一致。
+
+本轮使用 JBR 21.0.9，在 `apps/client` 执行下列命令。原 Gradle 后台进程意外退出后，改用独立进程构建。Android 10 项单测和共享 208 项 JVM 测试通过，无跳过。Lint 重新分析后通过，报告仍为 0 错误、2 条既有警告。调试包 SHA-256 为 `484cc708bea19a515f5b2a7fab5a33daac054f9d50470daa5a7ef1b69f5f2f78`，`apksigner verify --verbose` 通过。新旧 APK 摘要不同。
+
+```powershell
+./gradlew.bat --offline -PdesktopOnly=true :shared:jvmTest --rerun
+./gradlew.bat --offline --no-daemon :androidApp:compileDebugKotlin --rerun :androidApp:packageDebug --rerun :androidApp:assembleDebug :androidApp:testDebugUnitTest --rerun :androidApp:lintAnalyzeDebug --rerun :androidApp:lintDebug --rerun
+```
+
+本轮未重新运行设备。下表和截图来自原 API 36 模拟器与 `53f204d` 桌面及服务的回环，不能据此认定在新版桌面上重做了跨端验证。可在本次合入提交的仓库根目录核对以下两条命令的输出，均应为空。
+
+```sh
+git diff --name-only f41323a8f61c095023bd5e8341bcae1036088c6f HEAD -- apps/client/androidApp apps/client/shared 'docs/04-testing/w11-12/*.png'
+git diff --name-only 3f86a6782440af1c9fe9f1291239b85815790d2e HEAD -- apps/client/desktopApp services contracts
+```
+
+## 2026-12-14 · 原始设备与测试记录
 
 Android 代码固定为 [828b0dc7859672461021eedf73bd49a54239077d](https://github.com/CAPTCHA-Ma/KaiXu/commit/828b0dc7859672461021eedf73bd49a54239077d)。调试 APK 的本次 SHA-256 为 `f3b94d5a94b2b87dc563506fd2a38df940fc475571b35b7871f4d6c17f349b71`，本地调试签名会影响独立构建的摘要。桌面与服务端版本见上。环境为 Windows、JBR 21.0.9、Gradle 8.13、Python 3.13.5、Uvicorn、独立 SQLite 和新建的 API 36 x86_64 模拟器（720 × 1520，300 dpi）。桌面使用真实登录、Room 和同步逻辑，操作由测试程序驱动。Android 运行调试 APK，由 ADB 和 UI Automator 点击原生 Compose 界面。
 

@@ -40,6 +40,7 @@ import com.kaixu.desktop.presentation.components.DesktopSubSurface
 import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
 import com.kaixu.desktop.presentation.components.desktopInteractive
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.domain.model.scheduling.EditScope
 import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
 import com.kaixu.domain.model.scheduling.WorkSessionConflictKind
 import com.kaixu.domain.model.tasks.TaskDeadline
@@ -416,4 +417,38 @@ private fun RecordConflictDialogBody(
             )
         }
     }
+}
+
+/** 侧栏和完整详情统一按原定课次选择影响范围。 */
+@Composable
+internal fun RecordEventScopeModal(
+    date: String,
+    ruleChanged: Boolean,
+    busy: Boolean,
+    isDelete: Boolean = false,
+    onDismiss: () -> Unit,
+    onSelect: (EditScope) -> Unit,
+) {
+    RecordChoiceModal(
+        title = if (isDelete) "删除重复事件" else "应用修改范围",
+        subtitle = if (ruleChanged) "重复时间的修改将应用于本次及后续安排。" else "请选择范围",
+        options = listOfNotNull(
+            if (ruleChanged) null else RecordChoiceOption(
+                title = "仅本次（$date）",
+                subtitle = "其余重复安排保持原计划不变",
+                tag = "event-scope-this",
+                onClick = { onSelect(EditScope.THIS_OCCURRENCE) },
+            ),
+            RecordChoiceOption(
+                title = "本次及后续所有安排",
+                subtitle = "历史安排不受影响",
+                highlighted = !isDelete,
+                danger = isDelete,
+                tag = "event-scope-future",
+                onClick = { onSelect(EditScope.THIS_AND_FUTURE) },
+            ),
+        ),
+        busy = busy,
+        onDismiss = onDismiss,
+    )
 }
