@@ -11,13 +11,22 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 
+from kaixu_api.core import audit as _audit_models  # noqa: F401
 from kaixu_api.core.config import Settings, get_settings
 from kaixu_api.core.database import DatabaseManager
 from kaixu_api.core.errors import build_problem_body, problem_responses, register_exception_handlers
 from kaixu_api.core.logging import RequestContextMiddleware, configure_logging
 from kaixu_api.core.security import JwtService, PasswordService
 from kaixu_api.modules.collaboration.router import router as collaboration_router
+from kaixu_api.modules.collaboration.transfer_router import router as transfer_router
+from kaixu_api.modules.focus.router import router as focus_router
+from kaixu_api.modules.identity.devices import router as devices_router
 from kaixu_api.modules.identity.router import router as identity_router
+from kaixu_api.modules.intake.router import router as intake_router
+from kaixu_api.modules.resources.attachments import router as attachment_router
+from kaixu_api.modules.resources.router import router as resources_router
+from kaixu_api.modules.scheduling.drafts import router as draft_router
+from kaixu_api.modules.scheduling.router import router as scheduling_router
 from kaixu_api.modules.sync.router import router as sync_router
 from kaixu_api.modules.tasks.router import router as tasks_router
 from kaixu_api.modules.workspaces.router import router as workspaces_router
@@ -75,9 +84,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     prefix = active_settings.api_prefix.rstrip("/")
     app.include_router(identity_router, prefix=prefix)
     app.include_router(workspaces_router, prefix=prefix)
+    app.include_router(transfer_router, prefix=prefix)
     app.include_router(collaboration_router, prefix=prefix)
     app.include_router(tasks_router, prefix=prefix)
+    app.include_router(scheduling_router, prefix=prefix)
+    app.include_router(resources_router, prefix=prefix)
+    app.include_router(focus_router, prefix=prefix)
     app.include_router(sync_router, prefix=prefix)
+    app.include_router(devices_router, prefix=prefix)
+    app.include_router(draft_router, prefix=prefix)
+    app.include_router(intake_router, prefix=prefix)
+    app.include_router(attachment_router, prefix=prefix)
+
+    @app.get(
+        f"{prefix}/version", operation_id="getVersion", tags=["ops"], summary="构建和 API 版本"
+    )
+    async def version() -> dict[str, str]:
+        return {"apiVersion": app.version, "buildVersion": active_settings.build_version}
 
     @app.get(
         f"{prefix}/healthz",

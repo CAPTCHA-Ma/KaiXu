@@ -20,6 +20,27 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kaixu_api.core.errors import AppError
+from kaixu_api.modules.resources.models import Resource
+from kaixu_api.modules.resources.repository import ResourceRepository
+from kaixu_api.modules.resources.schemas import (
+    ResourceCreateFields,
+    ResourceDeleteResponse,
+    ResourceLinkFields,
+    ResourcePatchFields,
+    ResourceResponse,
+)
+from kaixu_api.modules.resources.service import ResourceService
+from kaixu_api.modules.scheduling.models import FixedEvent, WorkSession
+from kaixu_api.modules.scheduling.repository import SchedulingRepository
+from kaixu_api.modules.scheduling.schemas import (
+    FixedEventCreateFields,
+    FixedEventPatchFields,
+    FixedEventResponse,
+    WorkSessionCreateFields,
+    WorkSessionPatchFields,
+    WorkSessionResponse,
+)
+from kaixu_api.modules.scheduling.service import SchedulingService
 from kaixu_api.modules.sync.models import OperationLog
 from kaixu_api.modules.sync.repository import OperationLogRepository
 from kaixu_api.modules.sync.schemas import (
@@ -32,7 +53,14 @@ from kaixu_api.modules.sync.schemas import (
 from kaixu_api.modules.sync.scopes import parse_workspace_scope, workspace_scope_key
 from kaixu_api.modules.tasks.models import Task
 from kaixu_api.modules.tasks.repository import TaskRepository
-from kaixu_api.modules.tasks.schemas import TaskCreateFields, TaskResponse
+from kaixu_api.modules.tasks.schemas import (
+    TaskCompleteFields,
+    TaskCompleteResponse,
+    TaskCompleteSessionsSummary,
+    TaskCreateFields,
+    TaskPatchFields,
+    TaskResponse,
+)
 from kaixu_api.modules.tasks.service import TaskService
 from kaixu_api.modules.workspaces import policy as ws_policy
 from kaixu_api.modules.workspaces.models import Workspace
@@ -52,6 +80,65 @@ _ENTITY_TYPE_BY_OP: dict[SyncOperationType, str] = {
     "WORKSPACE_ARCHIVE": "WORKSPACE",
     "WORKSPACE_RESTORE": "WORKSPACE",
     "TASK_CREATE": "TASK",
+    "TASK_UPDATE": "TASK",
+    "TASK_DELETE": "TASK",
+    "TASK_COMPLETE": "TASK",
+    "TASK_REOPEN": "TASK",
+    "FIXED_EVENT_CREATE": "FIXED_EVENT",
+    "FIXED_EVENT_UPDATE": "FIXED_EVENT",
+    "FIXED_EVENT_DELETE": "FIXED_EVENT",
+    "WORK_SESSION_CREATE": "WORK_SESSION",
+    "WORK_SESSION_UPDATE": "WORK_SESSION",
+    "WORK_SESSION_DELETE": "WORK_SESSION",
+    "RESOURCE_CREATE": "RESOURCE",
+    "RESOURCE_UPDATE": "RESOURCE",
+    "RESOURCE_DELETE": "RESOURCE",
+    "RESOURCE_LINK_CREATE": "RESOURCE",
+    "RESOURCE_LINK_DELETE": "RESOURCE",
+}
+
+_PATCH_OP_TYPES = frozenset(
+    {
+        "WORKSPACE_UPDATE",
+        "TASK_UPDATE",
+        "FIXED_EVENT_UPDATE",
+        "WORK_SESSION_UPDATE",
+        "RESOURCE_UPDATE",
+    }
+)
+_EMPTY_PAYLOAD_OP_TYPES = frozenset(
+    {
+        "WORKSPACE_ARCHIVE",
+        "WORKSPACE_RESTORE",
+        "TASK_DELETE",
+        "TASK_REOPEN",
+        "FIXED_EVENT_DELETE",
+        "WORK_SESSION_DELETE",
+        "RESOURCE_DELETE",
+    }
+)
+
+_PAYLOAD_MODEL_BY_OP: dict[SyncOperationType, type[BaseModel]] = {
+    "WORKSPACE_CREATE": WorkspaceCreateFields,
+    "WORKSPACE_UPDATE": WorkspacePatchFields,
+    "WORKSPACE_ARCHIVE": EmptyPayload,
+    "WORKSPACE_RESTORE": EmptyPayload,
+    "TASK_CREATE": TaskCreateFields,
+    "TASK_UPDATE": TaskPatchFields,
+    "TASK_DELETE": EmptyPayload,
+    "TASK_COMPLETE": TaskCompleteFields,
+    "TASK_REOPEN": EmptyPayload,
+    "FIXED_EVENT_CREATE": FixedEventCreateFields,
+    "FIXED_EVENT_UPDATE": FixedEventPatchFields,
+    "FIXED_EVENT_DELETE": EmptyPayload,
+    "WORK_SESSION_CREATE": WorkSessionCreateFields,
+    "WORK_SESSION_UPDATE": WorkSessionPatchFields,
+    "WORK_SESSION_DELETE": EmptyPayload,
+    "RESOURCE_CREATE": ResourceCreateFields,
+    "RESOURCE_UPDATE": ResourcePatchFields,
+    "RESOURCE_DELETE": EmptyPayload,
+    "RESOURCE_LINK_CREATE": ResourceLinkFields,
+    "RESOURCE_LINK_DELETE": ResourceLinkFields,
 }
 
 _ERROR_HTTP_STATUS: dict[str, tuple[int, str, str]] = {
@@ -60,6 +147,7 @@ _ERROR_HTTP_STATUS: dict[str, tuple[int, str, str]] = {
     "MEMBERSHIP_REVOKED": (403, "Membership revoked", "当前账号已失去该工作区的访问权限。"),
     "NOT_FOUND": (404, "Not found", "目标资源不存在或当前账号无权访问。"),
     "VERSION_CONFLICT": (409, "Version conflict", "记录已被其他端修改，请重新读取后再提交。"),
+    "ENTITY_DELETED": (409, "Entity deleted", "目标记录已被删除，无法继续修改。"),
     "WORKSPACE_ARCHIVED": (409, "Workspace archived", "工作区已归档，请先恢复后再操作。"),
     "WORKSPACE_NAME_CONFLICT": (
         409,
@@ -77,7 +165,23 @@ _ERROR_HTTP_STATUS: dict[str, tuple[int, str, str]] = {
         "同一操作 ID / 幂等键不能用于不同内容的命令。",
     ),
     "INVALID_STATE": (409, "Invalid state", "目标当前状态不支持该操作。"),
+    "TIME_ORDER_INVALID": (
+        422,
+        "Time order invalid",
+        "结束时间必须晚于开始时间（半开区间 [startsAt, endsAt)）。",
+    ),
 }
+
+RestCommandResult = (
+    WorkspaceResponse
+    | TaskResponse
+    | TaskCompleteResponse
+    | FixedEventResponse
+    | WorkSessionResponse
+    | ResourceResponse
+    | ResourceDeleteResponse
+    | None
+)
 
 
 def compute_command_hash(
@@ -107,9 +211,9 @@ def compute_command_hash(
 
 def normalize_payload_model(op_type: SyncOperationType, model: BaseModel) -> dict[str, Any]:
     """统一将已校验的载荷模型转为规范 dict：PATCH 保留 unset 与 null 的区别，CREATE 展平默认值。"""
-    if op_type == "WORKSPACE_UPDATE":
+    if op_type in _PATCH_OP_TYPES:
         return model.model_dump(by_alias=True, mode="json", exclude_unset=True)
-    if op_type in ("WORKSPACE_ARCHIVE", "WORKSPACE_RESTORE"):
+    if op_type in _EMPTY_PAYLOAD_OP_TYPES:
         return {}
     return model.model_dump(by_alias=True, mode="json")
 
@@ -119,15 +223,7 @@ def parse_sync_payload(
     raw_payload: dict[str, Any],
 ) -> tuple[BaseModel, dict[str, Any]]:
     """按命令类型解析并校验 payload，返回 (模型, 规范化 dict)。"""
-    model_cls: type[BaseModel]
-    if op_type == "WORKSPACE_CREATE":
-        model_cls = WorkspaceCreateFields
-    elif op_type == "WORKSPACE_UPDATE":
-        model_cls = WorkspacePatchFields
-    elif op_type in ("WORKSPACE_ARCHIVE", "WORKSPACE_RESTORE"):
-        model_cls = EmptyPayload
-    else:
-        model_cls = TaskCreateFields
+    model_cls = _PAYLOAD_MODEL_BY_OP[op_type]
     parsed = model_cls.model_validate(raw_payload)
     return parsed, normalize_payload_model(op_type, parsed)
 
@@ -210,8 +306,12 @@ class CommandExecutor:
         self._op_repo = OperationLogRepository(db_session)
         self._ws_repo = WorkspaceRepository(db_session)
         self._task_repo = TaskRepository(db_session)
+        self._sched_repo = SchedulingRepository(db_session)
+        self._res_repo = ResourceRepository(db_session)
         self._ws_service = WorkspaceService(db_session)
         self._task_service = TaskService(db_session)
+        self._sched_service = SchedulingService(db_session)
+        self._res_service = ResourceService(db_session)
 
     async def _resolve_receipt_workspace_id(self, entry: OperationLog) -> UUID | None:
         if entry.entity_type == "WORKSPACE":
@@ -220,6 +320,20 @@ class CommandExecutor:
             task = await self._task_repo.get(entry.entity_id)
             if task is not None:
                 return task.workspace_id
+            scope_key = (entry.result or {}).get("scopeKey")
+            if isinstance(scope_key, str):
+                return parse_workspace_scope(scope_key)
+        if entry.entity_type == "FIXED_EVENT":
+            event = await self._sched_repo.get_event(entry.entity_id)
+            if event is not None:
+                return event.workspace_id
+            scope_key = (entry.result or {}).get("scopeKey")
+            if isinstance(scope_key, str):
+                return parse_workspace_scope(scope_key)
+        if entry.entity_type == "RESOURCE":
+            resource = await self._res_repo.get(entry.entity_id)
+            if resource is not None:
+                return resource.workspace_id
             scope_key = (entry.result or {}).get("scopeKey")
             if isinstance(scope_key, str):
                 return parse_workspace_scope(scope_key)
@@ -246,9 +360,7 @@ class CommandExecutor:
                     detail="当前角色无法确认该管理操作。",
                 )
 
-    async def _check_replay(
-        self, entry: OperationLog, user_id: UUID, payload_hash: bytes
-    ) -> None:
+    async def _check_replay(self, entry: OperationLog, user_id: UUID, payload_hash: bytes) -> None:
         await self.ensure_receipt_accessible(entry, user_id)
         if entry.payload_hash != payload_hash:
             raise operation_id_reused_error()
@@ -328,7 +440,7 @@ class CommandExecutor:
         entity_id: UUID,
         base_version: int | None,
         payload_model: BaseModel,
-    ) -> WorkspaceResponse | TaskResponse:
+    ) -> RestCommandResult:
         """供 REST 写端点调用：复用 operation_log 回执，成功时返回当前权限投影。"""
         normalized_payload = normalize_payload_model(op_type, payload_model)
         payload_hash = compute_command_hash(
@@ -339,13 +451,11 @@ class CommandExecutor:
             depends_on=None,
         )
 
-        # 1. 先检查已有回执（目标权限校验先于重放）
         existing = await self._op_repo.get(user_id, idempotency_key)
         if existing is not None:
             await self._check_replay(existing, user_id, payload_hash)
             return await self._project_confirmed_entity(existing, user_id)
 
-        # 2. 执行新命令
         entry = await self._run_new_command(
             user_id=user_id,
             device_id=device_id,
@@ -360,9 +470,12 @@ class CommandExecutor:
 
     async def _project_confirmed_entity(
         self, entry: OperationLog, user_id: UUID
-    ) -> WorkspaceResponse | TaskResponse:
+    ) -> RestCommandResult:
         if entry.status != "APPLIED":
             raise receipt_error_to_app_error(entry)
+        if entry.operation_type in ("TASK_DELETE", "FIXED_EVENT_DELETE", "WORK_SESSION_DELETE"):
+            return None
+
         data = entry.result or {}
         record = data.get("record")
         if entry.entity_type == "WORKSPACE":
@@ -372,8 +485,33 @@ class CommandExecutor:
             return await self._ws_service.project_confirmed(
                 user_id, entry.entity_id, record, UUID(course_id) if course_id else None
             )
-        current = await self._task_service.get(user_id, entry.entity_id)
-        return TaskResponse.model_validate(record) if record is not None else current
+        if entry.entity_type == "TASK":
+            current = await self._task_service.get(user_id, entry.entity_id)
+            task_dto = TaskResponse.model_validate(record) if record is not None else current
+            if entry.operation_type == "TASK_COMPLETE":
+                sessions_doc = data.get("sessions") or {
+                    "retained": 0,
+                    "cancelled": 0,
+                    "historicalRetained": 0,
+                }
+                return TaskCompleteResponse(
+                    task=task_dto,
+                    sessions=TaskCompleteSessionsSummary.model_validate(sessions_doc),
+                )
+            return task_dto
+        if entry.entity_type == "FIXED_EVENT":
+            current_ev = await self._sched_service.get_event(user_id, entry.entity_id)
+            return FixedEventResponse.model_validate(record) if record is not None else current_ev
+        if entry.entity_type == "RESOURCE":
+            if entry.operation_type == "RESOURCE_DELETE":
+                return ResourceDeleteResponse(
+                    resource_id=entry.entity_id,
+                    unlinked_task_count=int(data.get("unlinkedTaskCount", 0)),
+                )
+            current_res = await self._res_service.get(user_id, entry.entity_id)
+            return ResourceResponse.model_validate(record) if record is not None else current_res
+        current_sess = await self._sched_service.get_session(user_id, entry.entity_id)
+        return WorkSessionResponse.model_validate(record) if record is not None else current_sess
 
     async def _run_new_command(
         self,
@@ -389,13 +527,24 @@ class CommandExecutor:
     ) -> OperationLog:
         now = datetime.now(UTC)
         try:
-            entity = await self._dispatch(
+            dispatched = await self._dispatch(
                 user_id=user_id,
                 op_type=op_type,
                 entity_id=entity_id,
                 base_version=base_version,
                 payload_model=payload_model,
             )
+            sessions_summary: TaskCompleteSessionsSummary | None = None
+            unlinked_count: int | None = None
+            if isinstance(dispatched, tuple):
+                entity, extra_meta = dispatched
+                if isinstance(extra_meta, TaskCompleteSessionsSummary):
+                    sessions_summary = extra_meta
+                else:
+                    unlinked_count = int(extra_meta)
+            else:
+                entity = dispatched
+
             result_doc: dict[str, Any] = {
                 "operationId": str(operation_id),
                 "status": "APPLIED",
@@ -412,8 +561,29 @@ class CommandExecutor:
                 result_doc["linkedCourseId"] = (
                     str(entity.linked_course_id) if entity.linked_course_id else None
                 )
+            elif isinstance(entity, Task):
+                if op_type != "TASK_DELETE":
+                    result_doc["record"] = TaskResponse.from_model(entity).model_dump(mode="json")
+                if sessions_summary is not None:
+                    result_doc["sessions"] = sessions_summary.model_dump(by_alias=True, mode="json")
+            elif isinstance(entity, FixedEvent):
+                if op_type != "FIXED_EVENT_DELETE":
+                    result_doc["record"] = FixedEventResponse.from_model(entity).model_dump(
+                        mode="json"
+                    )
+            elif isinstance(entity, Resource):
+                if op_type == "RESOURCE_DELETE":
+                    result_doc["unlinkedTaskCount"] = unlinked_count or 0
+                else:
+                    projected = await self._res_service.project(entity)
+                    result_doc["record"] = projected.model_dump(mode="json")
             else:
-                result_doc["record"] = TaskResponse.from_model(entity).model_dump(mode="json")
+                assert isinstance(entity, WorkSession)
+                if op_type != "WORK_SESSION_DELETE":
+                    result_doc["record"] = WorkSessionResponse.from_model(entity).model_dump(
+                        mode="json"
+                    )
+
             entry = OperationLog(
                 user_id=user_id,
                 id=operation_id,
@@ -449,12 +619,10 @@ class CommandExecutor:
             )
         except IntegrityError:
             await self._db.rollback()
-            # 并发幂等竞争：若相同 operation_id 已由另一请求写入，按既有回执处理
             raced = await self._op_repo.get(user_id, operation_id)
             if raced is not None:
                 await self._check_replay(raced, user_id, payload_hash)
                 return raced
-            # 只把已确认的唯一键冲突保存为终态。
             code = await self._identify_unique_conflict(user_id, op_type, entity_id, payload_model)
             if code is None:
                 raise
@@ -480,6 +648,12 @@ class CommandExecutor:
     ) -> str | None:
         if op_type == "TASK_CREATE":
             return "ENTITY_ID_CONFLICT" if await self._task_repo.get(entity_id) else None
+        if op_type == "FIXED_EVENT_CREATE":
+            return "ENTITY_ID_CONFLICT" if await self._sched_repo.get_event(entity_id) else None
+        if op_type == "WORK_SESSION_CREATE":
+            return "ENTITY_ID_CONFLICT" if await self._sched_repo.get_session(entity_id) else None
+        if op_type == "RESOURCE_CREATE":
+            return "ENTITY_ID_CONFLICT" if await self._res_repo.get(entity_id) else None
 
         workspace = await self._ws_repo.get(entity_id)
         if isinstance(payload, WorkspaceCreateFields):
@@ -507,41 +681,150 @@ class CommandExecutor:
         entity_id: UUID,
         base_version: int | None,
         payload_model: BaseModel,
-    ) -> Workspace | Task:
+    ) -> (
+        Workspace
+        | Task
+        | FixedEvent
+        | WorkSession
+        | Resource
+        | tuple[Task, TaskCompleteSessionsSummary]
+        | tuple[Resource, int]
+    ):
         if op_type == "WORKSPACE_CREATE":
             assert isinstance(payload_model, WorkspaceCreateFields)
-            ws = await self._ws_service.create(
+            return await self._ws_service.create(
                 user_id=user_id, workspace_id=entity_id, fields=payload_model
             )
-            return ws
         if op_type == "WORKSPACE_UPDATE":
             assert isinstance(payload_model, WorkspacePatchFields)
             assert base_version is not None
-            ws = await self._ws_service.update(
+            return await self._ws_service.update(
                 user_id=user_id,
                 workspace_id=entity_id,
                 base_version=base_version,
                 fields=payload_model,
             )
-            return ws
         if op_type == "WORKSPACE_ARCHIVE":
             assert base_version is not None
-            ws = await self._ws_service.archive(
+            return await self._ws_service.archive(
                 user_id=user_id, workspace_id=entity_id, base_version=base_version
             )
-            return ws
         if op_type == "WORKSPACE_RESTORE":
             assert base_version is not None
-            ws = await self._ws_service.restore(
+            return await self._ws_service.restore(
                 user_id=user_id, workspace_id=entity_id, base_version=base_version
             )
-            return ws
-        assert op_type == "TASK_CREATE"
-        assert isinstance(payload_model, TaskCreateFields)
-        task = await self._task_service.create(
-            user_id=user_id, task_id=entity_id, fields=payload_model
+        if op_type == "TASK_CREATE":
+            assert isinstance(payload_model, TaskCreateFields)
+            return await self._task_service.create(
+                user_id=user_id, task_id=entity_id, fields=payload_model
+            )
+        if op_type == "TASK_UPDATE":
+            assert isinstance(payload_model, TaskPatchFields)
+            assert base_version is not None
+            return await self._task_service.update(
+                user_id=user_id,
+                task_id=entity_id,
+                base_version=base_version,
+                fields=payload_model,
+            )
+        if op_type == "TASK_DELETE":
+            return await self._task_service.delete(
+                user_id=user_id,
+                task_id=entity_id,
+                base_version=base_version,
+            )
+        if op_type == "TASK_COMPLETE":
+            assert isinstance(payload_model, TaskCompleteFields)
+            assert base_version is not None
+            return await self._task_service.complete(
+                user_id=user_id,
+                task_id=entity_id,
+                base_version=base_version,
+                session_policy=payload_model.session_policy,
+            )
+        if op_type == "TASK_REOPEN":
+            assert base_version is not None
+            return await self._task_service.reopen(
+                user_id=user_id,
+                task_id=entity_id,
+                base_version=base_version,
+            )
+        if op_type == "FIXED_EVENT_CREATE":
+            assert isinstance(payload_model, FixedEventCreateFields)
+            return await self._sched_service.create_event(
+                user_id=user_id, event_id=entity_id, fields=payload_model
+            )
+        if op_type == "FIXED_EVENT_UPDATE":
+            assert isinstance(payload_model, FixedEventPatchFields)
+            assert base_version is not None
+            return await self._sched_service.update_event(
+                user_id=user_id,
+                event_id=entity_id,
+                base_version=base_version,
+                fields=payload_model,
+            )
+        if op_type == "FIXED_EVENT_DELETE":
+            return await self._sched_service.delete_event(
+                user_id=user_id,
+                event_id=entity_id,
+                base_version=base_version,
+            )
+        if op_type == "WORK_SESSION_CREATE":
+            assert isinstance(payload_model, WorkSessionCreateFields)
+            return await self._sched_service.create_session(
+                user_id=user_id, session_id=entity_id, fields=payload_model
+            )
+        if op_type == "WORK_SESSION_UPDATE":
+            assert isinstance(payload_model, WorkSessionPatchFields)
+            assert base_version is not None
+            return await self._sched_service.update_session(
+                user_id=user_id,
+                session_id=entity_id,
+                base_version=base_version,
+                fields=payload_model,
+            )
+        if op_type == "WORK_SESSION_DELETE":
+            return await self._sched_service.cancel_session(
+                user_id=user_id,
+                session_id=entity_id,
+                base_version=base_version,
+            )
+        if op_type == "RESOURCE_CREATE":
+            assert isinstance(payload_model, ResourceCreateFields)
+            return await self._res_service.create(
+                user_id=user_id, resource_id=entity_id, fields=payload_model
+            )
+        if op_type == "RESOURCE_UPDATE":
+            assert isinstance(payload_model, ResourcePatchFields)
+            assert base_version is not None
+            return await self._res_service.update(
+                user_id=user_id,
+                resource_id=entity_id,
+                base_version=base_version,
+                fields=payload_model,
+            )
+        if op_type == "RESOURCE_DELETE":
+            return await self._res_service.delete(
+                user_id=user_id,
+                resource_id=entity_id,
+                base_version=base_version,
+            )
+        if op_type == "RESOURCE_LINK_CREATE":
+            assert isinstance(payload_model, ResourceLinkFields)
+            resource, _, _ = await self._res_service.link_task_in_tx(
+                user_id=user_id,
+                resource_id=entity_id,
+                task_id=payload_model.task_id,
+            )
+            return resource
+        assert op_type == "RESOURCE_LINK_DELETE"
+        assert isinstance(payload_model, ResourceLinkFields)
+        return await self._res_service.unlink_task_in_tx(
+            user_id=user_id,
+            resource_id=entity_id,
+            task_id=payload_model.task_id,
         )
-        return task
 
     async def _persist_error_receipt(
         self,

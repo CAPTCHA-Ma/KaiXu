@@ -58,7 +58,7 @@ async def register(
     request: Request,  # ← 原始请求对象（取 client.host、User-Agent、app.state）
     db_session: DbSessionDep,  # ← 依赖注入（非 HTTP 内容，由服务端内部提供）
 ) -> AuthTokensResponse:
-    service = _build_service(request, db_session) # 构建服务
+    service = _build_service(request, db_session)  # 构建服务
     meta = _client_meta(request, device_id=str(req.device_id))
     await get_rate_limiter(request).check("auth-ip", meta.ip or "unknown", 10, 60)
     return await service.register(req, meta)

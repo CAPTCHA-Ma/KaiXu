@@ -105,3 +105,39 @@ class Task(Base):
     )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TaskUserState(Base):
+    """本人任务私有状态（对应 06-lean-schema.md §3.7 task_user_state）。
+
+    仅本人可见可写，共享任务 DTO 与工作区同步范围永不返回。
+    """
+
+    __tablename__ = "task_user_state"
+    __table_args__ = (
+        CheckConstraint(
+            "remaining_minutes IS NULL OR (remaining_minutes BETWEEN 0 AND 100000)",
+            name="remaining_minutes_range",
+        ),
+        CheckConstraint("version >= 1", name="version_positive"),
+        Index("ix_task_user_state_user", "user_id"),
+    )
+
+    task_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("task.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("app_user.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    remaining_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        onupdate=_utcnow,
+    )

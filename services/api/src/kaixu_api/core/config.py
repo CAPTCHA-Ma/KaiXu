@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     argon2_memory_cost: int = Field(default=65536, ge=8192)
     argon2_parallelism: int = Field(default=4, ge=1)
 
+    build_version: str = "development"
+    source_endpoints: dict[str, str] = Field(default_factory=dict)
     credential_master_key: str | None = None
 
 

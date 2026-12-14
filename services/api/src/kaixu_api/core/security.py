@@ -117,6 +117,38 @@ class JwtService:
     def ttl_seconds(self) -> int:
         return self._ttl_seconds
 
+    def sign_attachment(self, user: UUID, file: UUID, method: str, expires: datetime) -> str:
+        return jwt.encode(
+            {
+                "iss": self._issuer,
+                "sub": str(user),
+                "aud": "attachment",
+                "file": str(file),
+                "method": method,
+                "exp": expires,
+            },
+            self._private_key,
+            algorithm=self._algorithm,
+        )
+
+    def valid_attachment(self, token: str, user: UUID, file: UUID, method: str) -> bool:
+        try:
+            data = jwt.decode(
+                token,
+                self._public_key,
+                algorithms=[self._algorithm],
+                issuer=self._issuer,
+                audience="attachment",
+                options={"require": ["exp", "iss", "aud", "sub"]},
+            )
+        except jwt.PyJWTError:
+            return False
+        return (
+            data["sub"] == str(user)
+            and data.get("file") == str(file)
+            and data.get("method") == method
+        )
+
     def issue_access_token(
         self,
         *,

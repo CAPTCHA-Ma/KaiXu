@@ -1,4 +1,4 @@
-"""任务授权策略（纯判定，不写库）。"""
+"""任务授权与状态转换策略（纯判定，不写库）。"""
 
 from __future__ import annotations
 
@@ -17,6 +17,35 @@ def not_found() -> AppError:
         title="Not found",
         detail="任务不存在或当前账号无权访问。",
     )
+
+
+def entity_deleted() -> AppError:
+    return AppError(
+        status_code=409,
+        code="ENTITY_DELETED",
+        title="Entity deleted",
+        detail="该任务已被删除，无法继续修改。",
+    )
+
+
+def invalid_state(detail: str) -> AppError:
+    return AppError(
+        status_code=409,
+        code="INVALID_STATE",
+        title="Invalid state",
+        detail=detail,
+    )
+
+
+def ensure_version(task: Task, base_version: int) -> None:
+    if task.version != base_version:
+        raise AppError(
+            status_code=409,
+            code="VERSION_CONFLICT",
+            title="Version conflict",
+            detail="任务已被其他端修改，请重新读取后再提交。",
+            extra={"currentVersion": task.version},
+        )
 
 
 def can_read(

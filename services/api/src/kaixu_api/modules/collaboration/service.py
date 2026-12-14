@@ -25,7 +25,7 @@ from kaixu_api.modules.collaboration.schemas import (
 from kaixu_api.modules.sync.commands import operation_id_reused_error
 from kaixu_api.modules.sync.models import OperationLog
 from kaixu_api.modules.sync.repository import OperationLogRepository
-from kaixu_api.modules.sync.scopes import ScopeRevisionRepository, workspace_scope_key
+from kaixu_api.modules.sync.scopes import ME_SCOPE, ScopeRevisionRepository, workspace_scope_key
 from kaixu_api.modules.workspaces import policy
 from kaixu_api.modules.workspaces.models import Workspace
 from kaixu_api.modules.workspaces.repository import WorkspaceRepository
@@ -191,15 +191,13 @@ class CollaborationService:
         policy.ensure_version(ws, body.base_version)
         if await self.repo.members(project, None, 1):
             raise conflict("INVALID_STATE", "个人项目存在异常的成员记录，不能开启共享。")
-        tasks = await self.repo.confirmation_inventory(project)
+        inventory = await self.repo.confirmation_inventory(project)
         ws.visibility = "SHARED"
         ws.sharing_confirmed_at = ws.updated_at = datetime.now(UTC)
         ws.version += 1
         owner = await self.join(ws, "OWNER")
         response = await self.projects.project(ws, self.user)
-        await self.commit(
-            op, ws, revision=body.revision, taskVersions=tasks, membershipId=str(owner.id)
-        )
+        await self.commit(op, ws, revision=body.revision, membershipId=str(owner.id), **inventory)
         return response
 
     async def issue(self, project: UUID, key: UUID, body: CreateInvitation) -> InvitationMetadata:
@@ -305,5 +303,17 @@ class CollaborationService:
             raise forbidden()
         member.status = "LEFT" if leaving else "REMOVED"
         member.left_at = datetime.now(UTC)
+        if ws.pending_owner_id == user:
+            transfer = await self.repo.get_pending_transfer(project, for_update=True)
+            if transfer and transfer.to_user_id == user:
+                transfer.status = "CANCELLED"
+                transfer.resolved_at = member.left_at
+                transfer.version += 1
+            ws.pending_owner_id = ws.pending_owner_requested_at = None
+            ws.version += 1
+            ws.updated_at = member.left_at
+        await self.repo.unassign_member_tasks(project, user, now=member.left_at)
+        if await self.repo.detach_member_work_sessions(project, user, now=member.left_at):
+            await self.scopes.bump(ME_SCOPE, user_id=user)
         await self.scopes.bump(workspace_scope_key(project), user_id=self.user)
         await self.commit(op, ws, membershipId=str(membership), userId=str(user))

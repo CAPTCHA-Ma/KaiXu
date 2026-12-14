@@ -10,10 +10,16 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+from kaixu_api.core import audit as _audit_models  # noqa: F401
+from kaixu_api.core import online as _online  # noqa: F401
 from kaixu_api.core.config import get_settings
 from kaixu_api.core.database import Base
 from kaixu_api.modules.collaboration import models as _collaboration_models  # noqa: F401
+from kaixu_api.modules.focus import models as _focus_models  # noqa: F401
 from kaixu_api.modules.identity import models as _identity_models  # noqa: F401
+from kaixu_api.modules.intake import models as _intake  # noqa: F401
+from kaixu_api.modules.resources import models as _resource_models  # noqa: F401
+from kaixu_api.modules.scheduling import models as _scheduling_models  # noqa: F401
 from kaixu_api.modules.sync import models as _sync_models  # noqa: F401
 from kaixu_api.modules.tasks import models as _task_models  # noqa: F401
 from kaixu_api.modules.workspaces import models as _workspace_models  # noqa: F401
