@@ -48,7 +48,10 @@ fun DesktopShell(
             onPreview = onPreview,
         )
         val usesSplitBackdrop = currentDestination == DesktopDestination.Home ||
-            currentDestination == DesktopDestination.Schedule
+            currentDestination == DesktopDestination.Schedule ||
+            currentDestination is DesktopDestination.TaskRecord ||
+            currentDestination is DesktopDestination.EventRecord ||
+            currentDestination is DesktopDestination.SessionRecord
         Row(Modifier.weight(1f).fillMaxWidth().padding(end = Colors.ContentInset, bottom = Colors.ContentInset)) {
             sidebar()
             Surface(

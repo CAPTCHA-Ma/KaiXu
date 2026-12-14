@@ -31,7 +31,6 @@ import com.kaixu.desktop.presentation.theme.KaiXuThemeStore
 import com.kaixu.desktop.presentation.ui.scheduling.CalendarDayUiColumn
 import com.kaixu.desktop.presentation.ui.scheduling.CalendarScopeMode
 import com.kaixu.desktop.presentation.ui.scheduling.CalendarStreamPreview
-import com.kaixu.desktop.presentation.ui.scheduling.formatEventEditTime
 import com.kaixu.desktop.preview.seedDesktopCalendarShowcase
 import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.WorkSession
@@ -86,11 +85,6 @@ class LocalScheduleScreenTest {
         compose.waitForIdle()
     }
 
-    private fun click(text: String) {
-        compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.OnClick) { it() }
-        compose.waitForIdle()
-    }
-
     private fun awaitTag(tag: String) {
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
@@ -133,12 +127,11 @@ class LocalScheduleScreenTest {
     private fun at(hour: Int): Long =
         LocalDate.now(zone).atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
 
-    private fun openOccurrenceEditor(captureDrawer: Boolean = false) {
+    private fun openOccurrenceRecord(captureDrawer: Boolean = false) {
         awaitTag("schedule-drawer-editor")
         if (captureDrawer) screenshot("recurring-drawer")
         clickTag("schedule-editor-open-record")
-        awaitTag("edit-occurrence")
-        clickTag("edit-occurrence")
+        awaitTag("record-title")
     }
 
     @Test
@@ -164,14 +157,18 @@ class LocalScheduleScreenTest {
         val occurrenceTag = "schedule-entry-${exception.id}"
         awaitTag(occurrenceTag)
         clickTag(occurrenceTag)
-        openOccurrenceEditor(captureDrawer = true)
-        awaitTag("event-editor-title")
-        compose.onNodeWithTag("event-editor-title").assertTextContains("本次课程")
-        compose.onNodeWithTag("event-editor-description").assertTextContains("本次说明")
-        compose.onNodeWithTag("event-editor-start").assertTextContains(formatEventEditTime(at(10)))
-        compose.onNodeWithTag("event-editor-reminder").assertTextEquals("站内提醒：提前 30 分钟")
-        compose.onNodeWithTag("event-editor-title").performTextReplacement("更新本次课程")
-        clickTag("event-editor-save")
+        openOccurrenceRecord(captureDrawer = true)
+        compose.onNodeWithText("提前 30 分钟").assertExists()
+        clickTag("edit-record")
+        awaitTag("event-edit-title")
+        compose.onNodeWithTag("event-edit-title").assertTextContains("本次课程")
+        compose.onNodeWithTag("event-edit-description").assertTextContains("本次说明")
+        compose.onNodeWithTag("event-edit-date").assertTextEquals(today.toString())
+        compose.onNodeWithTag("event-edit-start").assertTextEquals("10:00")
+        compose.onNodeWithTag("event-edit-title").performTextReplacement("更新本次课程")
+        clickTag("event-edit-save")
+        awaitTag("event-scope-this")
+        clickTag("event-scope-this")
         compose.waitUntil(5_000) {
             runBlocking { sources.fixedEvents.findEventById(exception.id)?.title == "更新本次课程" }
         }
@@ -200,13 +197,17 @@ class LocalScheduleScreenTest {
         awaitTag("schedule-day-$following")
         awaitTag(tag)
         clickTag(tag)
-        openOccurrenceEditor()
-        awaitTag("event-editor-start")
-        compose.onNodeWithTag("event-editor-start").assertTextContains("$following 09:00")
-        compose.onNodeWithText("修改范围").assertExists()
-        clickTag("event-editor-delete")
-        awaitTag("event-delete-dialog")
-        click("确认删除")
+        openOccurrenceRecord()
+        clickTag("edit-record")
+        awaitTag("event-edit-start")
+        compose.onNodeWithTag("event-edit-date").assertTextEquals(following.toString())
+        compose.onNodeWithTag("event-edit-start").assertTextEquals("09:00")
+        clickTag("event-edit-cancel")
+        clickTag("record-overflow-menu")
+        clickTag("event-delete-action")
+        awaitTag("event-scope-this")
+        compose.onNodeWithTag("event-scope-future").assertExists()
+        clickTag("event-scope-this")
         compose.waitUntil(5_000) {
             runBlocking { sources.fixedEvents.listOverridesIncludingDeleted().any {
                 it.seriesId == series.id && it.originalDate == following.toString() && it.isCancelled
@@ -245,19 +246,19 @@ class LocalScheduleScreenTest {
         clickTag(archivedTag)
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
-        compose.onNodeWithText("已归档，事件只读").assertExists()
+        compose.onNodeWithText("工作区已归档，事件只读").assertExists()
         compose.onNodeWithText("课程地点：教室 A").assertExists()
-        compose.onNodeWithText("只读课程").assertExists()
+        compose.onNodeWithTag("record-workspace-chip").assertTextContains("只读课程")
         compose.onNodeWithText("提前 15 分钟").assertExists()
-        compose.onNodeWithTag("edit-occurrence").assertDoesNotExist()
-        click("← 返回列表")
+        compose.onNodeWithTag("edit-record").assertDoesNotExist()
+        clickTag("record-back")
         val sharedTag = "schedule-entry-${shared.id}"
         awaitTag(sharedTag)
         clickTag(sharedTag)
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
-        compose.onNodeWithText("共享事件（只读）").assertExists()
-        compose.onNodeWithTag("edit-occurrence").assertDoesNotExist()
+        compose.onNodeWithText("只读 · 仅创建者可编辑").assertExists()
+        compose.onNodeWithTag("edit-record").assertDoesNotExist()
     }
 
     @Test
@@ -404,7 +405,7 @@ class LocalScheduleScreenTest {
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals("我的课程")
-        click("← 返回列表")
+        clickTag("record-back")
         awaitTag("schedule-create")
 
         clickTag("schedule-deadline-${fixture.deadlineTask.id}")
@@ -412,14 +413,14 @@ class LocalScheduleScreenTest {
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals("本周报告")
-        click("← 返回列表")
+        clickTag("record-back")
         awaitTag("schedule-create")
 
         clickTag("schedule-entry-${fixture.session.id}")
         awaitTag("schedule-drawer-editor")
         clickTag("schedule-editor-open-record")
         awaitTag("record-title")
-        compose.onNodeWithTag("record-title").assertTextEquals("我的工作时段")
+        compose.onNodeWithTag("record-title").assertTextEquals("本周报告")
     }
 
     @Test

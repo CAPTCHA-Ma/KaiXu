@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kaixu.desktop.presentation.components.DesktopPanelSurface
 import com.kaixu.desktop.presentation.theme.DesktopChromeColors
 import com.kaixu.desktop.presentation.theme.KaiXuThemeStore
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
@@ -315,23 +316,7 @@ fun HomeScreen(
 private fun HomePanelSurface(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
-) {
-    val panelShape = RoundedCornerShape(DesktopChromeColors.ContentCornerRadius)
-    Surface(
-        modifier = modifier.shadow(
-            elevation = DesktopChromeColors.ContentElevation,
-            shape = panelShape,
-            clip = false,
-            ambientColor = DesktopChromeColors.ContentAmbientShadow,
-            spotColor = DesktopChromeColors.ContentSpotShadow,
-        ),
-        shape = panelShape,
-        color = DesktopChromeColors.ContentBackground,
-        border = BorderStroke(1.dp, DesktopChromeColors.ContentBorder),
-    ) {
-        Box(Modifier.fillMaxSize(), content = content)
-    }
-}
+) = DesktopPanelSurface(modifier = modifier, content = content)
 
 /**
  * 瀑布流顶部今日信息栏：

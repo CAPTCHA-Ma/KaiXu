@@ -71,6 +71,7 @@ internal fun LocalScheduleRoute(
     initialScopeMode: CalendarScopeMode = CalendarScopeMode.WEEK,
     initialPresentationMode: CalendarPresentationMode = CalendarPresentationMode.CALENDAR,
     initialDrawerOpen: Boolean = true,
+    focusDateRequest: Pair<Long, String>? = null,
 ) {
     val activeFixedEventUseCases = fixedEventUseCases ?: remember(sources) { localFixedEventUseCases(sources) }
     val activeTaskUseCases = taskUseCases ?: remember(sources) { localTaskUseCases(sources) }
@@ -84,6 +85,11 @@ internal fun LocalScheduleRoute(
     var presentationMode by rememberSaveable { mutableStateOf(initialPresentationMode) }
     var anchorDate by rememberSaveable { mutableStateOf(today) }
     var dateFocusSeq by remember { mutableIntStateOf(0) }
+    LaunchedEffect(focusDateRequest) {
+        val targetDate = focusDateRequest?.second ?: return@LaunchedEffect
+        anchorDate = targetDate
+        dateFocusSeq += 1
+    }
     var workspaceFilter by rememberSaveable(stateSaver = workspaceFilterSaver) { mutableStateOf<CalendarWorkspaceFilter>(CalendarWorkspaceFilter.All) }
     var reload by remember { mutableIntStateOf(0) }
 
@@ -418,7 +424,13 @@ internal fun LocalScheduleRoute(
                 else -> RecordKind.EVENT
             }
             val occurrence = editorDraft.occurrence
-            onOpenRecord(LocalRecordTarget(kind, occurrence?.seriesId ?: id, occurrence?.originalDate))
+            onOpenRecord(
+                LocalRecordTarget(
+                    kind = kind,
+                    id = occurrence?.seriesId ?: id,
+                    occurrenceDate = occurrence?.originalDate,
+                ),
+            )
         },
         modifier = Modifier,
     )

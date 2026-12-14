@@ -1,19 +1,22 @@
 package com.kaixu.desktop.presentation.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
-import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import androidx.savedstate.read
 import com.kaixu.app.di.AppGraph
 import com.kaixu.core.platform.LocalZone
@@ -57,6 +60,9 @@ fun DesktopNavigation(
     val navigationScope = rememberCoroutineScope()
     val activeSection = history.current.section
     var preview by remember { mutableStateOf<Pair<String, DesktopDestination>?>(null) }
+    var pendingWorkspaceId by remember { mutableStateOf<String?>(null) }
+    var scheduleFocusSeq by remember { mutableLongStateOf(0L) }
+    var scheduleFocusDate by remember { mutableStateOf<Pair<Long, String>?>(null) }
     val onPreview: (String, DesktopDestination?) -> Unit = { source, destination ->
         if (destination != null) preview = source to destination
         else if (preview?.first == source) preview = null
@@ -64,9 +70,22 @@ fun DesktopNavigation(
     val openRecord: (LocalRecordTarget) -> Unit = { target ->
         navigator.open(when (target.kind) {
             RecordKind.TASK -> DesktopDestination.TaskRecord(target.id)
-            RecordKind.EVENT -> DesktopDestination.EventRecord(target.id, target.originalDate)
+            RecordKind.EVENT -> DesktopDestination.EventRecord(target.id, target.occurrenceDate)
             RecordKind.SESSION -> DesktopDestination.SessionRecord(target.id)
         })
+    }
+    val openWorkspaceById: (String) -> Unit = { workspaceId ->
+        if (workspaces != null) {
+            pendingWorkspaceId = workspaceId
+            navigator.open(DesktopDestination.Workspaces)
+        }
+    }
+    val locateDateInSchedule: (String) -> Unit = { date ->
+        if (sources != null) {
+            scheduleFocusSeq += 1L
+            scheduleFocusDate = scheduleFocusSeq to date
+            navigator.open(DesktopDestination.Schedule)
+        }
     }
     DesktopShell(
         titleBar = titleBar,
@@ -122,6 +141,14 @@ fun DesktopNavigation(
                     val workspaceViewModel = viewModel<WorkspaceViewModel>(viewModelStoreOwner = entry) {
                         WorkspaceViewModel(checkNotNull(graph.workspaceUseCases))
                     }
+                    val workspaceState by workspaceViewModel.uiState.collectAsStateWithLifecycle()
+                    LaunchedEffect(pendingWorkspaceId, workspaceState.allWorkspaces) {
+                        val targetId = pendingWorkspaceId ?: return@LaunchedEffect
+                        if (workspaceState.allWorkspaces.any { it.id == targetId }) {
+                            workspaceViewModel.openWorkspace(targetId)
+                            pendingWorkspaceId = null
+                        }
+                    }
                     val overviewViewModel = if (sources != null) {
                         viewModel<WorkspaceOverviewViewModel>(viewModelStoreOwner = entry) {
                             WorkspaceOverviewViewModel(
@@ -159,6 +186,7 @@ fun DesktopNavigation(
                         onOpenRecord = openRecord,
                         fixedEventUseCases = graph.fixedEventUseCases,
                         taskUseCases = graph.taskUseCases,
+                        focusDateRequest = scheduleFocusDate,
                     )
                 }
                 composable(DesktopDestination.RESOURCE) { entry ->
@@ -166,15 +194,23 @@ fun DesktopNavigation(
                     ResourceRecordRoute(id, sources, onBack = navigator::back)
                 }
                 composable(
-                    DesktopDestination.RECORD,
-                    arguments = listOf(navArgument("originalDate") {
-                        type = NavType.StringType
-                        nullable = true
-                        defaultValue = null
-                    }),
+                    route = DesktopDestination.RECORD,
+                    arguments = listOf(
+                        navArgument("kind") { type = NavType.StringType },
+                        navArgument("id") { type = NavType.StringType },
+                        navArgument("date") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
+                    ),
                 ) { entry ->
                     val target = requireNotNull(entry.arguments).read {
-                        LocalRecordTarget(RecordKind.valueOf(getString("kind")), getString("id"), getStringOrNull("originalDate"))
+                        LocalRecordTarget(
+                            kind = RecordKind.valueOf(getString("kind")),
+                            id = getString("id"),
+                            occurrenceDate = getStringOrNull("date"),
+                        )
                     }
                     LocalRecordRoute(
                         target = target,
@@ -183,6 +219,11 @@ fun DesktopNavigation(
                         taskUseCases = graph.taskUseCases,
                         fixedEventUseCases = graph.fixedEventUseCases,
                         workSessionUseCases = graph.workSessionUseCases,
+                        focusUseCases = graph.focusUseCases,
+                        onOpenRecord = openRecord,
+                        onOpenWorkspace = openWorkspaceById,
+                        onOpenResource = { id -> navigator.open(DesktopDestination.ResourceRecord(id)) },
+                        onLocateInSchedule = locateDateInSchedule,
                     )
                 }
             }
