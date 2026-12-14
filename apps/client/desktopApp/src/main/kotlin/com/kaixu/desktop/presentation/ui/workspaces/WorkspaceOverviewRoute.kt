@@ -46,6 +46,7 @@ import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
 import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
+import com.kaixu.domain.usecase.scheduling.planningWorkload
 import com.kaixu.domain.usecase.tasks.TaskUseCases
 import com.kaixu.domain.usecase.workspaces.WorkspaceDeadlineFilter
 import com.kaixu.domain.usecase.workspaces.WorkspaceDeadlineWindow
@@ -205,7 +206,7 @@ fun WorkspaceOverviewRoute(
                     if (shown.isEmpty()) Text("没有符合条件的任务")
                     shown.forEach { task ->
                         WorkspaceTaskRow(
-                            task, sessionsByTask[task.id].orEmpty(), now,
+                            task, sessionsByTask[task.id].orEmpty(), now, workspaces.actorId,
                             editable = editable, changing = changingTask,
                             onToggle = { toggleTask(task) },
                             onOpen = { onOpenRecord(LocalRecordTarget(RecordKind.TASK, task.id)) },
@@ -307,6 +308,7 @@ fun WorkspaceOverviewRoute(
     planningTaskId?.let { taskId ->
         WorkSessionPlannerDialog(taskId, workSessionUseCases,
             onDismiss = { planningTaskId = null },
+            onEstimateSaved = { planningTaskId = null; viewModel.refresh(workspaceId) },
             onSaved = {
                 planningTaskId = null
                 viewModel.refresh(workspaceId)
@@ -331,6 +333,7 @@ private fun WorkspaceTaskRow(
     task: Task,
     sessions: List<WorkSession>,
     now: Long,
+    ownerId: String,
     editable: Boolean,
     changing: Boolean,
     onToggle: () -> Unit,
@@ -341,6 +344,16 @@ private fun WorkspaceTaskRow(
     val completed = task.status == TaskStatus.COMPLETED
     val due = RecordTimeFormatter.formatDeadline(task.deadline, completed, now)
     val next = sessions.firstOrNull { it.status == WorkSessionStatus.PLANNED && it.endsAt > now }
+    val workload = task.planningWorkload(sessions, ownerId, now, RecordZone)
+    val remaining = workload.remainingMinutes
+    val coverage = when {
+        completed -> null
+        workload.lateMinutes > 0 -> "超期 ${workload.lateMinutes} 分钟"
+        remaining != null && remaining > 0 -> "待排 $remaining 分钟"
+        workload.excessMinutes > 0 -> "超出预估 ${workload.excessMinutes} 分钟"
+        remaining == 0 -> "已排满"
+        else -> null
+    }
     val status = when (task.status) {
         TaskStatus.TODO -> "待办"
         TaskStatus.IN_PROGRESS -> "进行中"
@@ -370,8 +383,12 @@ private fun WorkspaceTaskRow(
                     DesktopRecordGlyph(DesktopRecordGlyphKind.SESSION_PILL, palette.sessionAccent,
                         modifier = Modifier.size(12.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("已排 ${sessions.size} 段", color = palette.ink, fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("已排 ${sessions.size} 段", color = palette.ink, fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold)
+                            if (coverage != null) Text(coverage,
+                                color = if (workload.lateMinutes > 0) palette.liveAccent else palette.muted, fontSize = 12.sp)
+                        }
                         if (next != null) Text(next.timeRange(), color = palette.muted, fontSize = 12.sp)
                     }
                 }

@@ -20,6 +20,7 @@ import com.kaixu.domain.repository.LocalTransaction
 import com.kaixu.domain.repository.WorkSessionRepository
 import com.kaixu.domain.repository.WorkSessionWriteScope
 import com.kaixu.domain.validation.scheduling.SchedulingInput
+import com.kaixu.domain.validation.tasks.TaskInput
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -160,6 +161,15 @@ class DefaultWorkSessionRepository(
 
             override suspend fun getFocusDuration(workSessionId: String): FocusDuration =
                 this@DefaultWorkSessionRepository.getFocusDuration(workSessionId)
+
+            override suspend fun updateEstimate(task: Task, minutes: Int?): Boolean {
+                require(task.createdBy == ownerUserId && task == findTaskById(task.id)) { "任务已变化，请重新打开" }
+                val changed = task.copy(estimatedMinutes = minutes)
+                TaskInput.normalized(changed)
+                val updated = tasks?.updateTask(changed) == true
+                if (updated && task != changed) mutated = true
+                return updated
+            }
 
             override suspend fun insertSessions(values: List<WorkSession>): List<WorkSession> {
                 if (values.isEmpty()) return emptyList()

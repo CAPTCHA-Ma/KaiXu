@@ -60,6 +60,7 @@ class TestWorkSessionStore {
     }
 
     internal data class Snapshot(
+        val tasks: LinkedHashMap<String, Task>,
         val sessions: LinkedHashMap<String, WorkSession>,
         val deletedSessionIds: LinkedHashSet<String>,
         val focusSessions: LinkedHashMap<String, FocusSession>,
@@ -67,6 +68,7 @@ class TestWorkSessionStore {
     )
 
     internal fun capture(): Snapshot = Snapshot(
+        tasks = LinkedHashMap(tasks),
         sessions = LinkedHashMap(sessions),
         deletedSessionIds = LinkedHashSet(deletedSessionIds),
         focusSessions = LinkedHashMap(focusSessions),
@@ -74,6 +76,8 @@ class TestWorkSessionStore {
     )
 
     internal fun restore(snapshot: Snapshot) {
+        tasks.clear()
+        tasks.putAll(snapshot.tasks)
         sessions.clear()
         sessions.putAll(snapshot.sessions)
         deletedSessionIds.clear()
@@ -227,6 +231,13 @@ class TestWorkSessionRepository(
 
             override suspend fun getFocusDuration(workSessionId: String): FocusDuration =
                 this@TestWorkSessionRepository.getFocusDuration(workSessionId)
+
+            override suspend fun updateEstimate(task: Task, minutes: Int?): Boolean {
+                if (store.tasks[task.id] != task || task.createdBy != ownerUserId) return false
+                store.tasks[task.id] = task.copy(estimatedMinutes = minutes)
+                mutated = true
+                return true
+            }
 
             override suspend fun insertSessions(values: List<WorkSession>): List<WorkSession> {
                 if (values.isEmpty()) return emptyList()

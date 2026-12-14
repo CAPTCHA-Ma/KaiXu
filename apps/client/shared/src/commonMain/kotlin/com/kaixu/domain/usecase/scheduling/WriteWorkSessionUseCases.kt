@@ -12,7 +12,23 @@ import com.kaixu.domain.model.scheduling.openFocusIds
 import com.kaixu.domain.repository.FocusRepository
 import com.kaixu.domain.repository.WorkSessionRepository
 import com.kaixu.domain.repository.WorkSessionWriteScope
+import com.kaixu.domain.usecase.tasks.canEditTask
 import com.kaixu.domain.validation.scheduling.SchedulingInput
+
+/** 只合并预估字段。任务编辑权限与个人时段权限独立，复核期间不提前写入。 */
+data class TaskEstimateChange(val taskId: String, val expectedMinutes: Int?, val minutes: Int?) {
+    init { require(minutes == null || minutes > 0 || minutes == expectedMinutes) { "任务预估应为正整数分钟" } }
+
+    internal suspend fun applyTo(scope: WorkSessionWriteScope) {
+        val (task, workspace) = scope.requirePlannableTask(taskId)
+        require(task.estimatedMinutes == expectedMinutes) { "任务预估已变更，请重新打开排期核对" }
+        if (minutes == expectedMinutes) return
+        require(canEditTask(task, scope.ownerUserId, workspace)) { "只能修改本人创建的任务预估" }
+        check(scope.updateEstimate(task, minutes)) { "未能保存任务预估" }
+    }
+
+    internal fun reviewKey() = "|estimate:$expectedMinutes:$minutes"
+}
 
 /**
  * 创建单条或批量个人工作时段：
@@ -27,8 +43,13 @@ class CreateWorkSessionsCommandUseCase(
         drafts: List<WorkSessionDraft>,
         confirmed: WorkSessionConfirmation? = null,
         zone: LocalZone = defaultZone,
+        estimate: TaskEstimateChange? = null,
     ): WorkSessionSaveResult {
-        if (drafts.isEmpty()) return WorkSessionSaveResult.Saved(emptyList())
+        if (drafts.isEmpty()) {
+            require(estimate == null) { "单独修改预估请使用任务预估操作" }
+            return WorkSessionSaveResult.Saved(emptyList())
+        }
+        require(estimate == null || drafts.all { it.taskId == estimate.taskId }) { "任务与预估不匹配" }
         val proposed = drafts.map { SchedulingInput.toNewWorkSession(it, repository.ownerUserId) }
         require(proposed.map { it.id }.distinct().size == proposed.size) { "批量时段 ID 不能重复" }
 
@@ -40,6 +61,9 @@ class CreateWorkSessionsCommandUseCase(
                 require(saved.zip(proposed).all { (old, value) -> old.copy(overlapConfirmed = false) == value }) {
                     "同一时段 ID 已用于不同的排期内容，请刷新"
                 }
+                require(estimate == null || findTaskById(estimate.taskId)?.estimatedMinutes == estimate.minutes) {
+                    "任务预估已变化，请重新核对"
+                }
                 return@writeTransaction WorkSessionSaveResult.Saved(saved)
             }
 
@@ -47,12 +71,13 @@ class CreateWorkSessionsCommandUseCase(
                 scope = this,
                 proposed = proposed,
                 excludeIds = emptySet(),
-                targetKey = "create",
+                targetKey = "create" + estimate?.reviewKey().orEmpty(),
                 zone = zone,
             )
             if (review.requiresConfirmation && confirmed?.confirmationKey != review.confirmationKey) {
                 WorkSessionSaveResult.NeedsConfirmation(review)
             } else {
+                estimate?.applyTo(this)
                 WorkSessionSaveResult.Saved(insertSessions(WorkSessionConflictChecker.accepted(review)))
             }
         }
@@ -81,6 +106,7 @@ class UpdateWorkSessionCommandUseCase(
         expectedOriginal: WorkSession? = null,
         confirmed: WorkSessionConfirmation? = null,
         zone: LocalZone = defaultZone,
+        estimate: TaskEstimateChange? = null,
     ): WorkSessionSaveResult {
         SchedulingInput.requireId(sessionId)
         if (expectedOriginal != null) {
@@ -93,6 +119,7 @@ class UpdateWorkSessionCommandUseCase(
                 require(current == expectedOriginal) { "计划时段已变更，请刷新后重新核对" }
             }
             requireEditableSession(current)
+            require(estimate == null || estimate.taskId == current.taskId) { "任务与预估不匹配" }
             val proposed = SchedulingInput.workSession(
                 current.copy(
                     startsAt = clean.startsAt,
@@ -112,13 +139,14 @@ class UpdateWorkSessionCommandUseCase(
                 scope = this,
                 proposed = listOf(proposed),
                 excludeIds = setOf(current.id),
-                targetKey = "update:${current.id}",
+                targetKey = "update:${current.id}" + estimate?.reviewKey().orEmpty(),
                 zone = zone,
             )
             if (review.requiresConfirmation && confirmed?.confirmationKey != review.confirmationKey) {
                 WorkSessionSaveResult.NeedsConfirmation(review)
             } else {
                 val accepted = WorkSessionConflictChecker.accepted(review).single()
+                estimate?.applyTo(this)
                 check(replaceSession(accepted)) { "计划时段保存失败" }
                 WorkSessionSaveResult.Saved(listOf(accepted))
             }
