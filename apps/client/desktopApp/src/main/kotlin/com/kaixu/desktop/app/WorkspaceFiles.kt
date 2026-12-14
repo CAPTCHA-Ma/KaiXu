@@ -50,16 +50,26 @@ internal class WorkspaceFiles(private val sources: LocalDataSources, directory: 
         return path
     }
 
+    suspend fun recoverPendingImports() = withContext(Dispatchers.IO) {
+        PendingImports(root).recover { id -> sources.resources.findResourceById(id) != null }
+    }
+
     suspend fun importFile(workspaceId: String, source: File): ImportResult = withContext(Dispatchers.IO) {
         val input = source.toPath()
         require(Files.isRegularFile(input, NOFOLLOW_LINKS)) { "请选择普通文件，不支持文件夹或快捷链接。" }
         val id = UUID.randomUUID().toString()
         val directory = folder(id)
         Files.createDirectories(root)
+        PendingImports(root).track(id, input.fileName.toString()) {
+            importCopy(workspaceId, input, id, directory)
+        }
+    }
+
+    private suspend fun importCopy(workspaceId: String, input: Path, id: String, directory: Path): ImportResult {
         Files.createDirectory(directory)
         val copy = directory.resolve(input.fileName)
         var keep = false
-        try {
+        return try {
             val metadata = copyAndHash(input, copy)
             currentCoroutineContext().ensureActive()
             // 一旦登记成功，即使用户切换页面也不能清掉已提交记录的副本。

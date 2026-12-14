@@ -5,7 +5,10 @@ import androidx.room.useWriterConnection
 import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
+import com.kaixu.desktop.app.DesktopAppContainer
+import com.kaixu.desktop.app.DesktopSpace
 import com.kaixu.desktop.app.ImportResult
+import com.kaixu.desktop.app.PendingImports
 import com.kaixu.desktop.app.WorkspaceFiles
 import com.kaixu.desktop.presentation.ui.resources.filesFrom
 import com.kaixu.desktop.presentation.ui.resources.filesFromDrop
@@ -17,7 +20,11 @@ import java.awt.datatransfer.Transferable
 import java.awt.dnd.DnDConstants.*
 import java.io.File
 import java.nio.file.Files
+import java.util.UUID
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -141,6 +148,73 @@ class WorkspaceFilesTest {
         assertTrue(copies.listFiles().orEmpty().isEmpty())
         assertEquals("草稿", input.readText())
         assertTrue(database.resourceDao().listByWorkspace(id).isEmpty())
+    }
+
+    @Test
+    fun reopeningCleansOnlyInterruptedImportsAndKeepsCommittedCopies() = runBlocking<Unit> {
+        val local = root.resolve("local").apply { mkdir() }
+        val resources = local.resolve("resources")
+        val first = LocalDataSources(openDesktopDatabase(local.resolve("kaixu.db")))
+        val workspace = first.workspaces.createWorkspace(WorkspaceKind.COURSE, "计算机网络")
+        val source = originals.resolve("实验.pdf").apply { writeText("原件") }
+        val files = WorkspaceFiles(first, resources)
+        files.importFile(workspace.id, source)
+        val saved = first.resources.listResourcesByWorkspace(workspace.id).single()
+        first.close()
+
+        val pending = PendingImports(resources.toPath())
+        val orphan = UUID.randomUUID().toString()
+        val partial = resources.resolve(orphan).resolve(source.name)
+        val unrelated = resources.resolve(UUID.randomUUID().toString()).apply { mkdir() }
+            .resolve("个人笔记").apply { writeText("保留") }
+        // 模拟复制中止，以及 Room 已提交、进程尚未来得及移除标记的两种磁盘状态。
+        for (id in listOf(orphan, saved.id)) {
+            val interrupted = runCatching {
+                pending.track<Unit>(id, source.name) {
+                    if (id == orphan) {
+                        partial.parentFile.mkdir()
+                        partial.writeText("未完成")
+                    }
+                    error("模拟进程中断")
+                }
+            }
+            assertEquals("模拟进程中断", interrupted.exceptionOrNull()?.message)
+        }
+        val host = DesktopAppContainer(root = root)
+        try {
+            val space = withTimeout(10000) { host.state.filterIsInstance<DesktopSpace>().first() }
+            assertFalse(partial.parentFile.exists())
+            assertEquals("原件", files.location(saved).toFile().readText())
+            assertEquals("原件", source.readText())
+            assertEquals("保留", unrelated.readText())
+            assertEquals(saved, space.sources.resources.findResourceById(saved.id))
+            assertEquals(2, resources.listFiles()!!.size)
+        } finally {
+            host.shutdown()
+        }
+    }
+
+    @Test
+    fun recoverySkipsActiveImportsAndFailsClosedWhenDatabaseIsUnavailable() = runBlocking<Unit> {
+        copies.mkdir()
+        val pending = PendingImports(copies.toPath())
+        val id = UUID.randomUUID().toString()
+        val part = copies.resolve(id).resolve("资料.txt")
+        val stopped = runCatching {
+            pending.track<Unit>(id, part.name) {
+                part.parentFile.mkdir()
+                part.writeText("正在导入")
+                library.recoverPendingImports()
+                assertEquals("正在导入", part.readText())
+                error("模拟中断")
+            }
+        }
+        assertEquals("模拟中断", stopped.exceptionOrNull()?.message)
+        pending.recover { error("数据库不可读") }
+        assertEquals("正在导入", part.readText())
+        library.recoverPendingImports()
+        library.recoverPendingImports()
+        assertTrue(copies.listFiles()!!.isEmpty())
     }
 
     @Test
