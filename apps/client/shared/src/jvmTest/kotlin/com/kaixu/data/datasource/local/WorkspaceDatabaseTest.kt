@@ -7,11 +7,21 @@ import androidx.sqlite.execSQL
 import com.kaixu.data.datasource.local.database.KaiXuDatabase
 import com.kaixu.data.datasource.local.database.migrations.Migration1To2
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
+import com.kaixu.app.di.AppGraph
+import com.kaixu.core.platform.LocalZone
+import com.kaixu.domain.model.scheduling.FixedEvent
+import com.kaixu.domain.model.scheduling.FixedEventDraft
+import com.kaixu.domain.model.scheduling.FixedEventTarget
+import com.kaixu.domain.usecase.scheduling.TimetableResult
+import com.kaixu.domain.model.workspaces.Assessment
+import com.kaixu.domain.model.workspaces.ProjectPhase
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind.COURSE
 import com.kaixu.domain.model.workspaces.WorkspaceKind.PROJECT
 import com.kaixu.domain.model.workspaces.WorkspaceStatus.ACTIVE
 import com.kaixu.domain.model.workspaces.WorkspaceStatus.ARCHIVED
 import java.io.File
+import java.time.Instant
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +54,132 @@ class WorkspaceDatabaseTest {
             return block(db)
         } finally {
             db.close()
+        }
+    }
+
+    @Test
+    fun detailsSurviveReopenAndOnlyChangedDetailsBumpRevision() = runTest {
+        withFile { file ->
+            val courseDetails = WorkspaceDetails(
+                code = "CS310", teacher = "陈老师", credits = "3.5", term = "秋季",
+                classroom = "A-301", assessment = Assessment.COURSEWORK,
+            )
+            val projectDetails = WorkspaceDetails(
+                lead = "林一", phase = ProjectPhase.REVIEW, deliverable = "原型",
+                start = "2028-02-29", deadline = "2028-03-02",
+            )
+            val course = file.open { db ->
+                val cases = checkNotNull(AppGraph(LocalDataSources(db)).workspaceUseCases)
+                val original = cases.create(COURSE, "设计", details = courseDetails.copy(teacher = "  陈老师 ", lead = "不应保存"))
+                assertEquals(courseDetails, original.details)
+                val changed = cases.edit(original, original.name, null, details = courseDetails.copy(credits = "4"))
+                assertEquals(original.localRevision + 1, changed.localRevision)
+                assertFailsWith<IllegalStateException> { cases.edit(original, "旧稿", null) }
+                assertEquals(changed, cases.edit(changed, changed.name, null))
+                cases.create(PROJECT, "课程设计", courseId = changed.id, details = projectDetails)
+                changed
+            }
+            file.open { db ->
+                val cases = checkNotNull(AppGraph(LocalDataSources(db)).workspaceUseCases)
+                val all = cases.directory()
+                assertEquals(course, all.single { it.kind == COURSE })
+                val project = all.single { it.kind == PROJECT }
+                assertEquals(course.id, project.linkedCourseId)
+                assertEquals(projectDetails, project.details)
+                val cleared = cases.edit(project, project.name, null, details = WorkspaceDetails())
+                assertEquals(WorkspaceDetails(), cleared.details)
+                assertEquals(course.id, cleared.linkedCourseId)
+            }
+        }
+    }
+
+    @Test
+    fun badDetailsCannotPartiallyCreateOrRenameAWorkspace() = runTest {
+        withFile { file ->
+            file.open { db ->
+                val cases = checkNotNull(AppGraph(LocalDataSources(db)).workspaceUseCases)
+                for (value in listOf("-1", "NaN", "3.145", "3学分")) {
+                    assertFailsWith<IllegalArgumentException> {
+                        cases.create(COURSE, "课程", details = WorkspaceDetails(credits = value))
+                    }
+                }
+                val project = cases.create(PROJECT, "项目")
+                for (value in listOf("2027-02-29", "2027-01-31")) {
+                    assertFailsWith<IllegalArgumentException> {
+                        cases.edit(project, "改名", null, details = WorkspaceDetails(start = "2027-02-01", deadline = value))
+                    }
+                }
+                assertEquals(listOf(project), cases.directory())
+            }
+        }
+    }
+
+    @Test
+    fun timetableReviewIsAtomicRechecksChangesAndDoesNotDuplicateOnRetry() = runTest {
+        withFile { file ->
+            file.open { db ->
+                val graph = AppGraph(LocalDataSources(db))
+                val courses = checkNotNull(graph.workspaceUseCases)
+                val course = courses.create(COURSE, "软件设计")
+                val project = courses.create(PROJECT, "项目")
+                val events = graph.fixedEventUseCases
+                val zone = LocalZone.of("Asia/Shanghai")
+                val at = Instant.parse("2026-12-14T00:00:00Z").toEpochMilli()
+                val first = FixedEventDraft("软件设计", at, at + 3600000L, workspaceId = course.id)
+                val second = first.copy(startsAt = at + 3600000L, endsAt = at + 7200000L)
+                val rows = listOf(first, second)
+                val save = events.importCourseTimetable
+                assertFailsWith<IllegalArgumentException> {
+                    save(project.id, listOf(first.copy(workspaceId = project.id)), zone = zone)
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    save(course.id, rows + second.copy(title = "重叠"), zone = zone)
+                }
+                assertTrue(events.listByWorkspace(course.id).isEmpty())
+                events.create(first.copy(title = "已有周会", workspaceId = null, repeatWeekdays = setOf(1),
+                    repeatUntil = "2026-12-28"), zone = zone)
+                val review = save(course.id, rows, zone = zone) as TimetableResult.Review
+                assertEquals("已有周会", review.confirmation.conflicts.single().title)
+                assertTrue(events.listByWorkspace(course.id).isEmpty())
+                events.create(second.copy(title = "临时加会", workspaceId = null), zone = zone)
+                val again = save(course.id, rows, review.confirmation, zone) as TimetableResult.Review
+                assertEquals(2, again.confirmation.conflicts.size)
+                assertTrue(events.listByWorkspace(course.id).isEmpty())
+                assertEquals(TimetableResult.Saved(2, 0), save(course.id, rows, again.confirmation, zone))
+                assertEquals(TimetableResult.Saved(0, 2), save(course.id, rows, zone = zone))
+                assertEquals(2, events.listByWorkspace(course.id).size)
+                courses.archive(course.id)
+                assertFailsWith<IllegalArgumentException> { save(course.id, rows, zone = zone) }
+            }
+        }
+    }
+
+    @Test
+    fun workspaceScheduleHonorsMovedAndCancelledLessonsWithoutShowingAnotherOwnersEvents() = runTest {
+        withFile { file ->
+            file.open { db ->
+                val local = LocalDataSources(db)
+                val events = AppGraph(local).fixedEventUseCases
+                val from = local.workspaces.createWorkspace(COURSE, "理论")
+                val to = local.workspaces.createWorkspace(COURSE, "实验")
+                val zone = LocalZone.of("Asia/Shanghai")
+                val at = Instant.parse("2026-12-14T00:00:00Z").toEpochMilli()
+                val end = at + 15 * 86400000L
+                val series = local.fixedEvents.createEvent(FixedEvent(
+                    "weekly", "理论课", at, at + 3600000L, workspaceId = from.id,
+                    repeatWeekdays = setOf(1), repeatUntil = "2026-12-28",
+                ))
+                local.fixedEvents.createEvent(FixedEvent(
+                    "moved", "改为实验", at + 300000L, at + 3900000L, workspaceId = to.id,
+                    seriesId = series.id, originalDate = "2026-12-14", isOverride = true,
+                ))
+                assertTrue(events.delete(FixedEventTarget.Occurrence(series.id, "2026-12-21"), zone = zone))
+                local.fixedEvents.createEvent(FixedEvent(
+                    "other", "他人课次", at, at + 3600000L, workspaceId = to.id, createdBy = "other",
+                ))
+                assertEquals("2026-12-28", events.workspaceOccurrences(from.id, at, end, zone).single().originalDate)
+                assertEquals("改为实验", events.workspaceOccurrences(to.id, at, end, zone).single().title)
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 package com.kaixu.presentation.state.workspaces
 
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.RelationAction
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
@@ -17,6 +18,7 @@ data class WorkspaceDraft(
     val original: Workspace? = null,
     val relation: RelationAction = RelationAction.KEEP,
     val correct: Boolean = false,
+    val details: WorkspaceDetails = WorkspaceDetails(),
 )
 
 data class WorkspaceUiState(
@@ -37,7 +39,7 @@ data class WorkspaceUiState(
         get() = allWorkspaces.filter {
             (statusFilter == null || it.status == statusFilter) &&
                 (kindFilter == null || it.kind == kindFilter) &&
-                it.name.contains(searchQuery.trim(), ignoreCase = true)
+                (it.name.contains(searchQuery.trim(), ignoreCase = true) || it.details.matches(searchQuery.trim()))
         }
 
     val selectedWorkspace: Workspace?

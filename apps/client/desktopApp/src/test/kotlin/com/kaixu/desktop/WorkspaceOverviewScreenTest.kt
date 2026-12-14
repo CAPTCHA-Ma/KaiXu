@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -27,6 +28,9 @@ import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.datasource.local.entity.newLocalId
 import com.kaixu.desktop.app.DesktopApp
+import com.kaixu.desktop.app.LocalResourceDirectory
+import com.kaixu.desktop.presentation.ui.resources.LocalFileClipboard
+import com.kaixu.desktop.presentation.ui.resources.LocalFilePicker
 import com.kaixu.desktop.presentation.ui.scheduling.formatEventEditTime
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.scheduling.FixedEvent
@@ -114,10 +118,14 @@ class WorkspaceOverviewScreenTest {
         }
     }
 
-    private fun startApp() {
+    private fun startApp(picked: List<File> = emptyList(), pasted: List<File> = emptyList()) {
         compose.setContent {
             if (visible.value) {
-                CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {
+                CompositionLocalProvider(
+                    LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner,
+                    LocalResourceDirectory provides directory.resolve("copies"),
+                    LocalFilePicker provides { picked }, LocalFileClipboard provides { FileSelection(pasted) },
+                ) {
                     Box(Modifier.fillMaxSize()) {
                         DesktopApp(AppGraph(sources), localDataSources = sources)
                     }
@@ -1276,6 +1284,64 @@ class WorkspaceOverviewScreenTest {
         } finally {
             reopened.close()
         }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun fileImportFromPickerAndClipboardPreservesFiltersAndOpensOriginalRecord() {
+        val course = runBlocking {
+            val course = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "系统分析与设计")
+            sources.resources.createResource(course.id, "第六周 · 访谈记录", "需求分析与范围确认", ResourceKind.TEXT, textContent = "笔记")
+            sources.resources.createResource(course.id, "课程主页", null, ResourceKind.LINK, url = "https://example.org/course")
+            course
+        }
+        val pdf = directory.resolve("第六讲 · 数据建模.pdf").apply { writeText("lecture") }
+        val sheet = directory.resolve("项目分工.xlsx").apply { writeText("sample") }
+        val notes = directory.resolve("研讨记录.txt").apply { writeText("notes") }
+        startApp(picked = listOf(pdf, sheet), pasted = listOf(sheet, notes, directory))
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${course.id}")
+        clickTag("workspace-card-${course.id}")
+        awaitTagText("resource-count", "资料 · 2")
+        click("全部资料")
+        awaitTag("resource-browse")
+        compose.onNodeWithTag("resource-drop-zone").assertIsFocused()
+        clickTag("resource-browse")
+        awaitTagText("resource-count", "资料 · 4")
+        clickTag("resource-paste")
+        awaitTagText("resource-count", "资料 · 5")
+        compose.onNodeWithTag("resource-import-status").assertTextContains("跳过 1 个重复文件", substring = true)
+            .assertTextContains("1 个失败", substring = true)
+        click("收起")
+        screenshot("workspace-files")
+        compose.onNodeWithTag("resource-drop-zone").performKeyInput {
+            keyDown(Key.CtrlLeft)
+            pressKey(Key.V)
+            keyUp(Key.CtrlLeft)
+        }
+        awaitTagText("resource-import-status", "已添加 0 个文件  ·  跳过 2 个重复文件  ·  1 个失败")
+        click("收起")
+        clickTag("resource-filter-FILE")
+        compose.onNodeWithText("课程主页").assertDoesNotExist()
+        compose.onNodeWithTag("resource-search").performTextInput("第六讲")
+        val saved = runBlocking { sources.resources.listResourcesByWorkspace(course.id).single { it.name == pdf.name } }
+        clickTag("resource-${saved.id}", scroll = true)
+        awaitTagText("resource-record-title", pdf.name)
+        compose.onNodeWithTag("resource-file-name").assertDoesNotExist()
+        compose.onNodeWithTag("resource-file-open").assertExists()
+        screenshot("workspace-file-detail")
+        clickTag("resource-edit")
+        compose.onNodeWithTag("resource-kind-LINK").assertDoesNotExist()
+        compose.onNodeWithTag("resource-name").performTextReplacement("第六讲 · 讲义")
+        clickTag("resource-save")
+        awaitTagText("resource-record-title", "第六讲 · 讲义")
+        awaitTagText("resource-file-name", pdf.name)
+        click("← 返回资料列表")
+        awaitTagText("resource-${saved.id}", "第六讲 · 讲义")
+        compose.onNodeWithTag("resource-search").assertTextContains("第六讲")
+        compose.onNodeWithTag("resource-search").performTextReplacement("数据建模.pdf")
+        awaitTagText("resource-${saved.id}", "第六讲 · 讲义")
+        assertEquals("lecture", pdf.readText())
     }
 
     @Test

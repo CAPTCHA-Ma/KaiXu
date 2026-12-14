@@ -8,6 +8,7 @@ import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.FixedEventDraft
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.repository.DirectTransaction
@@ -440,7 +441,9 @@ class FixedEventScheduleTest {
         override suspend fun listWorkspaces(status: WorkspaceStatus?) = rows.filter { status == null || it.status == status }
         override suspend fun findWorkspaceById(id: String) = rows.firstOrNull { it.id == id }
         override suspend fun listProjectsForCourse(courseId: String, status: WorkspaceStatus?) = emptyList<Workspace>()
-        override suspend fun createWorkspace(kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?) =
+        override suspend fun createWorkspace(
+            kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?, details: WorkspaceDetails,
+        ) =
             error("测试直接构造")
         override suspend fun updateWorkspace(id: String, name: String, description: String?, linkedCourseId: String?): Boolean = false
         override suspend fun archiveWorkspace(id: String): Boolean = false

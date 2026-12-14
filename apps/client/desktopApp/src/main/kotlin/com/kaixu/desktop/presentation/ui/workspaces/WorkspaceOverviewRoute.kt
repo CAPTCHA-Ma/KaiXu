@@ -132,9 +132,23 @@ fun WorkspaceOverviewRoute(
         else viewModel.refresh(workspaceId)
     }
     var showAllTasks by androidx.compose.runtime.saveable.rememberSaveable(workspaceId) { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.testTag("workspace-overview")) {
+    val data = state.overview?.takeIf { it.workspaceId == workspaceId }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.testTag("workspace-overview")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("本地概览", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text("本地概览", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.width(20.dp))
+            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                if (data != null) {
+                    val metrics = listOf("未完成" to data.incompleteTaskCount, "已完成" to data.completedTaskCount,
+                        "近期截止" to data.upcomingTasks.size)
+                    metrics.forEach { (label, value) ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(label, style = MaterialTheme.typography.bodySmall, color = currentKaiXuPalette.muted)
+                            Text(value.toString(), style = MaterialTheme.typography.titleMedium, color = currentKaiXuPalette.primaryDeep)
+                        }
+                    }
+                }
+            }
             if (archived) {
                 Text(
                     "已归档",
@@ -144,7 +158,7 @@ fun WorkspaceOverviewRoute(
                 )
                 Spacer(Modifier.width(8.dp))
             }
-            TextButton(onClick = { viewModel.refresh(workspaceId) }, enabled = !state.isLoading) { Text("刷新概览") }
+            DesktopPillButton("刷新概览", { viewModel.refresh(workspaceId) }, enabled = !state.isLoading, tone = DesktopPillTone.GHOST)
         }
         if (archived) {
             Text("工作区已归档；已有任务、日程和工作时段继续显示，只读。", style = MaterialTheme.typography.bodySmall)
@@ -154,22 +168,9 @@ fun WorkspaceOverviewRoute(
             Text(message, color = MaterialTheme.colorScheme.error)
             TextButton(onClick = { viewModel.refresh(workspaceId) }) { Text("重试概览") }
         }
-        val data = state.overview
-        if (data != null && data.workspaceId == workspaceId) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                for ((label, value) in listOf("未完成" to data.incompleteTaskCount, "已完成" to data.completedTaskCount, "近期截止" to data.upcomingTasks.size)) {
-                    Surface(Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
-                        Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(label, Modifier.weight(1f), color = currentKaiXuPalette.muted, fontSize = 13.sp)
-                            Text(value.toString(), fontSize = 20.sp, color = currentKaiXuPalette.primary,
-                                fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
+        if (data != null) {
             Surface(shape = RoundedCornerShape(12.dp)) {
-                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("工作区任务", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                         if (data.tasks.size > 4) DesktopPillButton(if (showAllTasks) "收起任务" else "全部任务",
