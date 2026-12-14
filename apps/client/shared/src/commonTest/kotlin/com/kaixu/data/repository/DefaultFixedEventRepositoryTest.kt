@@ -8,6 +8,7 @@ import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.repository.LocalDataRevisionTracker
@@ -82,7 +83,9 @@ class DefaultFixedEventRepositoryTest {
             rows.values.filter { status == null || it.status == status }
         override suspend fun findWorkspaceById(id: String) = rows[id]
         override suspend fun listProjectsForCourse(courseId: String, status: WorkspaceStatus?) = emptyList<Workspace>()
-        override suspend fun createWorkspace(kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?) =
+        override suspend fun createWorkspace(
+            kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?, details: WorkspaceDetails,
+        ) =
             error("未使用")
         override suspend fun updateWorkspace(id: String, name: String, description: String?, linkedCourseId: String?) = false
         override suspend fun archiveWorkspace(id: String) = false

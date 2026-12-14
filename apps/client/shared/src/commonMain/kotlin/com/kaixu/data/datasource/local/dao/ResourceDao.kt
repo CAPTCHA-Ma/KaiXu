@@ -10,6 +10,7 @@ import com.kaixu.data.datasource.local.entity.ResourceEntity
 import com.kaixu.data.datasource.local.entity.WorkspaceEntity
 import com.kaixu.data.datasource.local.entity.currentTimeMillis
 import com.kaixu.domain.model.resources.ResourceKind
+import com.kaixu.domain.model.resources.ResourceFile
 import com.kaixu.domain.model.resources.isResourceHttpUrl
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 
@@ -30,6 +31,23 @@ abstract class ResourceDao {
     @Update
     protected abstract suspend fun updateRow(value: ResourceEntity): Int
 
+    @Query("""SELECT * FROM resources WHERE workspace_id = :workspaceId AND deleted_at IS NULL
+        AND kind = 'FILE' AND file_name = :name AND file_sha256 = :hash LIMIT 1""")
+    protected abstract suspend fun existingFile(workspaceId: String, name: String, hash: String): ResourceEntity?
+
+    @Transaction
+    open suspend fun registerFile(workspaceId: String, id: String, file: ResourceFile): ResourceEntity {
+        requireWritableWorkspace(workspaceId)
+        existingFile(workspaceId, file.originalName, file.sha256)?.let { return it }
+        val value = ResourceEntity(
+            id = id, workspaceId = workspaceId, name = file.originalName, kind = ResourceKind.FILE,
+            fileName = file.originalName, fileBytes = file.byteCount, fileSha256 = file.sha256,
+        )
+        validate(value)
+        insertRow(value)
+        return value
+    }
+
     @Transaction
     open suspend fun create(
         workspaceId: String, name: String, description: String?, kind: ResourceKind, url: String?, textContent: String?,
@@ -49,6 +67,7 @@ abstract class ResourceDao {
     ): ResourceEntity {
         val old = checkNotNull(findById(id)) { "资料已不可用，请返回列表刷新。" }
         requireWritableWorkspace(old.workspaceId)
+        require((kind == ResourceKind.FILE) == (old.kind == ResourceKind.FILE)) { "文件资料不能转换类型。" }
         check(old.localRevision == expectedRevision) { "资料已被修改，请取消编辑并刷新后重试。" }
         val edited = old.copy(name = name.trim(), description = description, kind = kind, url = url?.trim(), textContent = textContent)
         validate(edited)
@@ -67,6 +86,8 @@ abstract class ResourceDao {
     private fun validate(value: ResourceEntity) {
         require(value.name.isNotBlank()) { "资料名称不能为空。" }
         when (value.kind) {
+            ResourceKind.FILE -> require(value.fileName != null && value.fileBytes != null &&
+                value.fileSha256 != null && value.url == null && value.textContent == null) { "请先导入文件。" }
             ResourceKind.LINK -> {
                 require(value.url != null && isResourceHttpUrl(value.url)) { "请输入有效的 http:// 或 https:// 链接。" }
                 require(value.textContent == null) { "链接资料不能同时保存文本正文。" }

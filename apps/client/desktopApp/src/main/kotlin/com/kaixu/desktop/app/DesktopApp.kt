@@ -41,7 +41,10 @@ fun DesktopApp(
                 val host = container ?: viewModel { DesktopAppContainer() }
                 when (val space = host.state.collectAsState().value) {
                     is DesktopSpace -> key(space.context) {
-                        CompositionLocalProvider(LocalViewModelStoreOwner provides space) {
+                        CompositionLocalProvider(
+                            LocalViewModelStoreOwner provides space,
+                            LocalResourceDirectory provides host.localResourceDirectory,
+                        ) {
                             DesktopNavigation(
                                 graph = space.graph, workspaces = space.sources.workspaces,
                                 sources = space.sources, titleBar = titleBar, accountHost = host,

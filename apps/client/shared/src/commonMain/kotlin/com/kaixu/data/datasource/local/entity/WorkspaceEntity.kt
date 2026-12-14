@@ -1,11 +1,13 @@
 package com.kaixu.data.datasource.local.entity
 
 import androidx.room.ColumnInfo
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.kaixu.domain.model.workspaces.CourseRelationState
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 
@@ -38,4 +40,5 @@ data class WorkspaceEntity(
     @ColumnInfo(name = "sync_state") val syncState: SyncState = SyncState.LOCAL_ONLY,
     @ColumnInfo(name = "course_relation_state", defaultValue = "'NONE'")
     val courseRelationState: CourseRelationState = CourseRelationState.forLink(linkedCourseId),
+    @Embedded(prefix = "detail_") val details: WorkspaceDetails = WorkspaceDetails(),
 )

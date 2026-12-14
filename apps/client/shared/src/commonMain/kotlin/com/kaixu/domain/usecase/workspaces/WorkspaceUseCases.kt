@@ -2,6 +2,7 @@ package com.kaixu.domain.usecase.workspaces
 
 import com.kaixu.domain.model.workspaces.RelationAction
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.repository.WorkspaceRepository
@@ -27,14 +28,17 @@ class WorkspaceUseCases(private val repository: WorkspaceRepository) {
             "该类型的工作区已使用这个名称" else null
     }
 
-    suspend fun create(kind: WorkspaceKind, name: String, description: String? = null, courseId: String? = null): Workspace {
+    suspend fun create(
+        kind: WorkspaceKind, name: String, description: String? = null, courseId: String? = null,
+        details: WorkspaceDetails = WorkspaceDetails(),
+    ): Workspace {
         require(courseId == null || kind == WorkspaceKind.PROJECT)
-        return repository.create(kind, name.trim(), description, courseId)
+        return repository.create(kind, name.trim(), description, courseId, details.normalized(kind))
     }
 
     suspend fun edit(
         original: Workspace, name: String, description: String?, relation: RelationAction = RelationAction.KEEP,
-        courseId: String? = null, correct: Boolean = false,
+        courseId: String? = null, correct: Boolean = false, details: WorkspaceDetails = original.details,
     ): Workspace {
         require(original.status == WorkspaceStatus.ACTIVE && original.allowedActions?.contains("UPDATE") != false)
         if (relation != RelationAction.KEEP) require(original.kind == WorkspaceKind.PROJECT && canChangeCourse(original))
@@ -44,7 +48,7 @@ class WorkspaceUseCases(private val repository: WorkspaceRepository) {
             RelationAction.CLEAR -> null
         }
         val normalized = if (account && original.name == name) name else name.trim()
-        return repository.edit(original, normalized, description, relation, target, correct)
+        return repository.edit(original, normalized, description, relation, target, correct, details.normalized(original.kind))
     }
 
     suspend fun archive(id: String) = repository.setArchived(id, true)
