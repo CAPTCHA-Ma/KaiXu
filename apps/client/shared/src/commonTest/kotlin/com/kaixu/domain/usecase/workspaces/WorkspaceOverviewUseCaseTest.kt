@@ -206,6 +206,7 @@ class WorkspaceOverviewUseCaseTest {
         assertEquals(1, result.completedTaskCount)
         assertEquals(setOf("todo", "in-progress"), result.upcomingTasks.ids())
         assertEquals("s", result.workSessions.single().id)
+        assertEquals(mapOf("in-progress" to source.tasks[1].title), result.sessionTaskTitles)
     }
 
     @Test

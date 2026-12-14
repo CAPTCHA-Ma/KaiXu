@@ -1,28 +1,44 @@
 package com.kaixu.desktop.presentation.ui.workspaces
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.WorkspaceDataSource
+import com.kaixu.desktop.presentation.components.*
+import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
+import com.kaixu.desktop.presentation.ui.records.RecordKind
+import com.kaixu.desktop.presentation.ui.records.RecordOptionChipRow
+import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
 import com.kaixu.desktop.presentation.ui.scheduling.FixedEventEditorDialog
 import com.kaixu.desktop.presentation.ui.scheduling.ReadOnlyOccurrenceDialog
+import com.kaixu.desktop.presentation.ui.scheduling.WorkSessionPlannerDialog
 import com.kaixu.domain.model.scheduling.FixedEventDetail
 import com.kaixu.domain.model.scheduling.FixedEventTarget
-import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
+import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.domain.model.tasks.Task
+import com.kaixu.domain.model.tasks.TaskStatus
+import com.kaixu.domain.model.tasks.deadline
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
+import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
+import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
 import com.kaixu.domain.usecase.workspaces.WorkspaceDeadlineFilter
 import com.kaixu.domain.usecase.workspaces.WorkspaceDeadlineWindow
 import com.kaixu.presentation.viewmodel.workspaces.WorkspaceOverviewViewModel
-import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
-import com.kaixu.desktop.presentation.ui.records.RecordKind
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -41,6 +57,12 @@ internal fun currentWorkspaceWindow(): WorkspaceDeadlineWindow {
 internal fun localMoment(millis: Long): String =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").format(Instant.ofEpochMilli(millis).atZone(Shanghai))
 
+private fun WorkSession.timeRange(): String {
+    val start = localMoment(startsAt)
+    val end = localMoment(endsAt)
+    return start + "–" + if (start.take(10) == end.take(10)) end.takeLast(5) else end
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WorkspaceOverviewRoute(
@@ -48,6 +70,7 @@ fun WorkspaceOverviewRoute(
     viewModel: WorkspaceOverviewViewModel,
     workspaces: WorkspaceDataSource,
     fixedEventUseCases: FixedEventUseCases,
+    workSessionUseCases: WorkSessionUseCases,
     onOpenRecord: (LocalRecordTarget) -> Unit,
 ) {
     val workspaceId = workspace.id
@@ -57,13 +80,14 @@ fun WorkspaceOverviewRoute(
     var selectedOccurrence by remember(workspaceId) { mutableStateOf<FixedEventDetail?>(null) }
     var eventError by remember(workspaceId) { mutableStateOf<String?>(null) }
     var openingEvent by remember(workspaceId) { mutableStateOf(false) }
+    var planningTaskId by remember(workspaceId) { mutableStateOf<String?>(null) }
     LaunchedEffect(workspaceId, workspaces) {
         if (workspaces.account) workspaces.changes.collect { viewModel.refresh(workspaceId) }
         else viewModel.refresh(workspaceId)
     }
     var showAllTasks by androidx.compose.runtime.saveable.rememberSaveable(workspaceId) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.testTag("workspace-overview")) {
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text("本地概览", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             if (archived) {
                 Text(
@@ -89,63 +113,64 @@ fun WorkspaceOverviewRoute(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 for ((label, value) in listOf("未完成" to data.incompleteTaskCount, "已完成" to data.completedTaskCount, "近期截止" to data.upcomingTasks.size)) {
                     Surface(Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
-                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(label)
-                            Text(value.toString(), style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+                        Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, Modifier.weight(1f), color = currentKaiXuPalette.muted, fontSize = 13.sp)
+                            Text(value.toString(), fontSize = 20.sp, color = currentKaiXuPalette.primary,
+                                fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
             Surface(shape = RoundedCornerShape(12.dp)) {
                 Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("工作区任务", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { showAllTasks = !showAllTasks }) { Text(if (showAllTasks) "收起任务" else "全部任务") }
+                        if (data.tasks.size > 4) DesktopPillButton(if (showAllTasks) "收起任务" else "全部任务",
+                            onClick = { showAllTasks = !showAllTasks }, tone = DesktopPillTone.GHOST)
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for ((status, label) in listOf(null to "全部状态", TaskStatus.TODO to "待办", TaskStatus.IN_PROGRESS to "进行中", TaskStatus.COMPLETED to "已完成")) {
-                            FilterChip(selected = state.statusFilter == status,
-                                modifier = Modifier.testTag("overview-status-${status?.name ?: "ALL"}"),
-                                onClick = { viewModel.onStatusFilterChanged(status) }, label = { Text(label) })
-                        }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RecordOptionChipRow(
+                            options = listOf("ALL" to "全部状态", "TODO" to "待办", "IN_PROGRESS" to "进行中",
+                                "COMPLETED" to "已完成"),
+                            selected = state.statusFilter?.name ?: "ALL",
+                            onSelect = { viewModel.onStatusFilterChanged(if (it == "ALL") null else TaskStatus.valueOf(it)) },
+                            tagPrefix = "overview-status",
+                        )
+                        RecordOptionChipRow(
+                            options = listOf(
+                                WorkspaceDeadlineFilter.ALL to "全部截止",
+                                WorkspaceDeadlineFilter.OVERDUE to "已过截止",
+                                WorkspaceDeadlineFilter.NEXT_SEVEN_DAYS to "近七天",
+                                WorkspaceDeadlineFilter.NO_DEADLINE to "无截止",
+                            ),
+                            selected = state.deadlineFilter, onSelect = viewModel::onDeadlineFilterChanged,
+                            tagPrefix = "overview-deadline",
+                        )
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for ((filter, label) in listOf(
-                            WorkspaceDeadlineFilter.ALL to "全部截止",
-                            WorkspaceDeadlineFilter.OVERDUE to "已过截止",
-                            WorkspaceDeadlineFilter.NEXT_SEVEN_DAYS to "近七天",
-                            WorkspaceDeadlineFilter.NO_DEADLINE to "无截止",
-                        )) FilterChip(selected = state.deadlineFilter == filter,
-                            modifier = Modifier.testTag("overview-deadline-${filter.name}"),
-                            onClick = { viewModel.onDeadlineFilterChanged(filter) }, label = { Text(label) })
-                    }
+                    Spacer(Modifier.height(2.dp))
                     val ordered = data.tasks.sortedBy { it.status == TaskStatus.COMPLETED }
                     val shown = if (showAllTasks) ordered else ordered.take(4)
+                    val sessionsByTask = remember(data.workSessions) {
+                        data.workSessions.filter { it.status != WorkSessionStatus.CANCELLED }.groupBy { it.taskId }
+                    }
+                    val now = System.currentTimeMillis()
                     if (shown.isEmpty()) Text("没有符合条件的任务")
                     shown.forEach { task ->
-                        OutlinedButton(
-                            onClick = { onOpenRecord(LocalRecordTarget(RecordKind.TASK, task.id)) },
-                            modifier = Modifier.fillMaxWidth().testTag("overview-task-${task.id}"),
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(task.title)
-                                Text("截止要求：" + (task.deadlineDate ?: task.deadlineAt?.let(::localMoment) ?: "无截止"),
-                                    style = MaterialTheme.typography.bodySmall)
-                            }
-                            Text(when (task.status) {
-                                TaskStatus.TODO -> "待办"
-                                TaskStatus.IN_PROGRESS -> "进行中"
-                                TaskStatus.COMPLETED -> "已完成"
-                            })
-                        }
+                        WorkspaceTaskRow(
+                            task, sessionsByTask[task.id].orEmpty(), now,
+                            canPlan = !archived && workspace.ownerUserId == workspaces.actorId && task.status != TaskStatus.COMPLETED,
+                            onOpen = { onOpenRecord(LocalRecordTarget(RecordKind.TASK, task.id)) },
+                            onPlan = { planningTaskId = task.id },
+                        )
                     }
                     if (!showAllTasks && ordered.size > 4) Text("显示 ${shown.size} / ${ordered.size} 项")
                 }
             }
             Surface(shape = RoundedCornerShape(12.dp)) {
                 Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("执行时间：日程与我的工作时段", style = MaterialTheme.typography.titleMedium)
-                    Text("截止要求显示在任务列表中，不进入执行时间。", style = MaterialTheme.typography.bodySmall)
+                    Text("日程与我的工作时段", style = MaterialTheme.typography.titleMedium)
                     if (data.recurringOccurrences.isNotEmpty()) Text("重复事件显示近七天课次", style = MaterialTheme.typography.bodySmall)
                     eventError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (data.fixedEvents.isEmpty() && data.workSessions.isEmpty()) Text("暂无相关日程")
@@ -186,14 +211,22 @@ fun WorkspaceOverviewRoute(
                         ) { Text("${event.title}   ${localMoment(event.startsAt)}   固定事件" + (if (occurrence == null) "" else " · 重复") + if (archived) " · 已归档" else "") }
                     }
                     data.workSessions.forEach { session ->
-                        OutlinedButton(
-                            onClick = { onOpenRecord(LocalRecordTarget(RecordKind.SESSION, session.id)) },
-                            modifier = Modifier.fillMaxWidth().testTag("overview-session-${session.id}"),
-                        ) { Text("我的工作时段   ${localMoment(session.startsAt)}" + if (archived) " · 已归档" else "") }
+                        WorkspaceSessionRow(session, data.sessionTaskTitles[session.taskId] ?: "我的工作时段", archived) {
+                            onOpenRecord(LocalRecordTarget(RecordKind.SESSION, session.id))
+                        }
                     }
                 }
             }
         }
+    }
+    planningTaskId?.let { taskId ->
+        WorkSessionPlannerDialog(taskId, workSessionUseCases,
+            onDismiss = { planningTaskId = null },
+            onSaved = {
+                planningTaskId = null
+                viewModel.refresh(workspaceId)
+            },
+        )
     }
     selectedOccurrence?.let { detail ->
         val dismiss = { selectedOccurrence = null }
@@ -204,6 +237,87 @@ fun WorkspaceOverviewRoute(
             })
         } else {
             ReadOnlyOccurrenceDialog(detail, onDismiss = dismiss)
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceTaskRow(
+    task: Task,
+    sessions: List<WorkSession>,
+    now: Long,
+    canPlan: Boolean,
+    onOpen: () -> Unit,
+    onPlan: () -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    val completed = task.status == TaskStatus.COMPLETED
+    val due = RecordTimeFormatter.formatDeadline(task.deadline, completed, now)
+    val next = sessions.firstOrNull { it.status == WorkSessionStatus.PLANNED && it.endsAt > now }
+    val status = when (task.status) {
+        TaskStatus.TODO -> "待办"
+        TaskStatus.IN_PROGRESS -> "进行中"
+        TaskStatus.COMPLETED -> "已完成"
+    }
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    DesktopSubSurface(backgroundColor = if (hovered) DesktopSurfaceTokens.SubCardHoverBg else DesktopSurfaceTokens.SubCardBg) {
+        Row(Modifier.fillMaxWidth().padding(end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).testTag("overview-task-${task.id}")
+                    .desktopInteractive(interaction, pressScale = .99f, onClick = onOpen).padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                DesktopRecordGlyph(DesktopRecordGlyphKind.TASK_DIAMOND, palette.primary,
+                    filled = !completed, modifier = Modifier.size(13.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(task.title, color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(status, due?.label ?: "无截止", task.estimatedMinutes?.takeIf { it > 0 }?.let { "预计 $it 分钟" })
+                        .joinToString("  ·  "), color = if (due?.isOverdue == true) palette.liveAccent else palette.muted,
+                        fontSize = 12.sp)
+                }
+                if (sessions.isEmpty()) {
+                    Text("未排期", fontSize = 12.sp, color = palette.muted)
+                } else {
+                    DesktopRecordGlyph(DesktopRecordGlyphKind.SESSION_PILL, palette.sessionAccent,
+                        modifier = Modifier.size(12.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("已排 ${sessions.size} 段", color = palette.ink, fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold)
+                        if (next != null) Text(next.timeRange(), color = palette.muted, fontSize = 12.sp)
+                    }
+                }
+            }
+            if (canPlan) DesktopPillButton(if (sessions.isEmpty()) "排期" else "再安排",
+                onPlan, Modifier.testTag("overview-plan-${task.id}"), tone = DesktopPillTone.SOFT)
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceSessionRow(session: WorkSession, title: String, archived: Boolean, onOpen: () -> Unit) {
+    val palette = currentKaiXuPalette
+    val label = when (session.status) {
+        WorkSessionStatus.PLANNED -> "已安排"
+        WorkSessionStatus.COMPLETED -> "已完成"
+        WorkSessionStatus.CANCELLED -> "已取消"
+    }
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    DesktopSubSurface(
+        Modifier.fillMaxWidth().testTag("overview-session-${session.id}")
+            .desktopInteractive(interaction, pressScale = .99f, onClick = onOpen),
+        backgroundColor = if (hovered) DesktopSurfaceTokens.SubCardHoverBg else DesktopSurfaceTokens.SubCardBg,
+    ) {
+        Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            DesktopRecordGlyph(DesktopRecordGlyphKind.SESSION_PILL, palette.sessionAccent,
+                filled = session.status == WorkSessionStatus.PLANNED, modifier = Modifier.size(14.dp))
+            Text(session.timeRange(), color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Text(title, Modifier.weight(1f), color = palette.ink, fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label + if (archived) " · 已归档" else "", color = palette.muted, fontSize = 12.sp)
         }
     }
 }

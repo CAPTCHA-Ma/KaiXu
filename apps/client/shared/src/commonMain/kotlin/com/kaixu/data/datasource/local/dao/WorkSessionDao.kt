@@ -26,6 +26,10 @@ abstract class WorkSessionDao {
     @Query("SELECT * FROM work_sessions WHERE owner_user_id = :ownerId AND task_id = :taskId AND deleted_at IS NULL ORDER BY starts_at, id")
     abstract suspend fun listByOwnerAndTask(ownerId: String, taskId: String): List<WorkSessionEntity>
 
+    @Query("""SELECT * FROM work_sessions WHERE owner_user_id = :ownerId
+        AND task_id IN (:taskIds) AND deleted_at IS NULL ORDER BY starts_at, id""")
+    abstract suspend fun listByOwnerAndTasks(ownerId: String, taskIds: List<String>): List<WorkSessionEntity>
+
     @Query("SELECT COUNT(*) FROM tasks WHERE id = :taskId AND deleted_at IS NULL")
     protected abstract suspend fun activeTaskCount(taskId: String): Int
 

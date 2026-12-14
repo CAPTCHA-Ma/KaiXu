@@ -38,7 +38,8 @@ class DefaultWorkspaceOverviewRepository(
                 it.createdBy == ownerUserId || it.workspaceId != null && it.workspaceId in accessible
             },
             overrides = events.listOverridesIncludingDeleted(),
-            sessions = sessions.listWorkSessions().filter { it.ownerUserId == ownerUserId && it.taskId in ids },
+            sessions = sessions.listWorkSessionsByOwnerAndTasks(ownerUserId, ids)
+                .filter { it.ownerUserId == ownerUserId && it.taskId in ids },
         )
     }
 }

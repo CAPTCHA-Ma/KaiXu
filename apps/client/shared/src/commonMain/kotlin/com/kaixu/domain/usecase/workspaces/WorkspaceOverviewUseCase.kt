@@ -33,6 +33,7 @@ data class WorkspaceOverview(
     val fixedEvents: List<FixedEvent>,
     val workSessions: List<WorkSession>,
     val recurringOccurrences: List<ScheduleOccurrence> = emptyList(),
+    val sessionTaskTitles: Map<String, String> = emptyMap(),
 )
 
 /** 按当前本地空间查询原记录，统计和日程不受任务列表筛选影响。读取失败交由页面呈现及重试。 */
@@ -69,6 +70,7 @@ class WorkspaceOverviewUseCase(private val repository: WorkspaceOverviewReposito
         }
         val personalSessions = data.sessions
             .sortedWith(compareBy(WorkSession::startsAt, WorkSession::id))
+        val plannedTaskIds = personalSessions.mapNotNullTo(mutableSetOf()) { it.taskId }
         val completedCount = workspaceTasks.count { it.status == TaskStatus.COMPLETED }
 
         return WorkspaceOverview(
@@ -84,6 +86,7 @@ class WorkspaceOverviewUseCase(private val repository: WorkspaceOverviewReposito
             },
             fixedEvents = (workspaceEvents + occurrenceEvents).sortedWith(compareBy(FixedEvent::startsAt, FixedEvent::id)),
             workSessions = personalSessions,
+            sessionTaskTitles = workspaceTasks.filter { it.id in plannedTaskIds }.associate { it.id to it.title },
             recurringOccurrences = recurring,
         )
     }
