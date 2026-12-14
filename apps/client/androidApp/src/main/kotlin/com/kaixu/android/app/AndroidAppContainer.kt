@@ -2,6 +2,7 @@ package com.kaixu.android.app
 
 import android.app.Application
 import android.content.Context
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import com.kaixu.android.data.AndroidWorkspaceApi
 import com.kaixu.app.di.AppGraph
@@ -18,7 +19,7 @@ class AndroidAppContainer(application: Application) : AndroidViewModel(applicati
         // 与桌面相同，只持久化安装标识。账号、令牌及授权结果不写入本机。
         val prefs = application.getSharedPreferences("installation", Context.MODE_PRIVATE)
         prefs.getString("deviceId", null) ?: UUID.randomUUID().toString().also {
-            prefs.edit().putString("deviceId", it).apply()
+            prefs.edit { putString("deviceId", it) }
         }
     }
 

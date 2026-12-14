@@ -21,8 +21,8 @@ import com.kaixu.android.data.SignIn
 internal fun AndroidNavigation(
     graph: AppGraph,
     auth: SignIn,
-    sources: LocalDataSources? = null,
     modifier: Modifier = Modifier,
+    sources: LocalDataSources? = null,
 ) {
     val navController = rememberNavController()
     NavHost(
