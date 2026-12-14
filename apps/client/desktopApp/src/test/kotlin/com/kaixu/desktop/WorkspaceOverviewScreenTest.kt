@@ -336,10 +336,17 @@ class WorkspaceOverviewScreenTest {
     fun batchUsesDragMonthPickerAndOvernightWithoutTypingDates() {
         val day = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
         val task = openPlanner("跨日排期", 0, day)
+        // 默认草稿会随当前时间变化。先让它落在晚间窗口外，验证切换偏好后的首个空档。
+        val start = compose.onNodeWithTag("plan-start")
+        start.performTextReplacement("0900")
         compose.onNodeWithTag("plan-more").assertIsEnabled()
         clickTag("plan-more")
         clickTag("plan-period-EVENING")
-        compose.onNodeWithTag("plan-choice-0").assertTextContains("18:00", substring = true)
+        val firstChoice = compose.onNodeWithTag("plan-choice-0")
+        firstChoice.assertTextContains("18:00", substring = true).assertIsNotSelected()
+        // 已选时段完全落在空档内时，推荐卡应保留用户选定的时间。
+        start.performTextReplacement("1818")
+        firstChoice.assertTextContains("18:18", substring = true).assertIsSelected()
         clickTag("plan-period-CUSTOM")
         compose.onNodeWithTag("plan-window-start").performTextReplacement("0617")
         compose.onNodeWithTag("plan-window-end").performTextReplacement("0600")
@@ -348,7 +355,7 @@ class WorkspaceOverviewScreenTest {
         clickTag("plan-window-apply")
         compose.onNodeWithTag("plan-choice-0").assertTextContains("06:17", substring = true)
         clickTag("plan-period-USUAL")
-        compose.onNodeWithTag("plan-start").performTextReplacement("0900")
+        start.performTextReplacement("0900")
         compose.onNodeWithTag("plan-timeline").performMouseInput { moveTo(center) }
         compose.onNodeWithTag("plan-timeline-hint").assertTextContains("15:00", substring = true)
         compose.onNodeWithTag("plan-timeline").performMouseInput {
