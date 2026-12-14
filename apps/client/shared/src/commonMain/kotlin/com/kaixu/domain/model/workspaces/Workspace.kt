@@ -19,6 +19,7 @@ data class Workspace(
     val serverVersion: Long? = null,
     val allowedActions: Set<String>? = null,
     val issue: SyncIssue? = null,
+    val details: WorkspaceDetails = WorkspaceDetails(),
 )
 
 enum class SyncState { LOCAL_ONLY, PENDING, SYNCING, SYNCED, CONFLICT, FAILED }

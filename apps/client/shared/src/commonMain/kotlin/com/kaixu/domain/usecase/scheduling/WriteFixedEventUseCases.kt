@@ -369,7 +369,7 @@ class DeleteFixedEventCommandUseCase(
     }
 }
 
-private suspend fun FixedEventWriteScope.findOwnerConflicts(
+internal suspend fun FixedEventWriteScope.findOwnerConflicts(
     ranges: List<Pair<Long, Long>>,
     excludeEventIds: Set<String> = emptySet(),
     excludeOccurrenceKey: Pair<String, String>? = null,

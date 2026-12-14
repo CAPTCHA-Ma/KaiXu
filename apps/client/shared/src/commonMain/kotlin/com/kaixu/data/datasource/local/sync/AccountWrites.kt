@@ -69,8 +69,9 @@ internal class AccountWorkspaces(
         local.writeTransaction(block).also { sync.request() }
 
     override suspend fun createWorkspace(
-        kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?,
+        kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?, details: WorkspaceDetails,
     ): Workspace = write {
+        require(details == WorkspaceDetails()) { "账号空间尚不支持工作区扩展信息。" }
         val row = dao.create(kind, name, description, linkedCourseId, actorId)
         val created = enqueue(null, row.copy(localRevision = 1), "WORKSPACE_CREATE", row.fields(), linkedCourseId)
         sync.present(created.toDomain(), emptyList())
@@ -89,7 +90,9 @@ internal class AccountWorkspaces(
 
     override suspend fun editWorkspace(
         original: Workspace, name: String, description: String?, relation: RelationAction, courseId: String?, correct: Boolean,
+        details: WorkspaceDetails,
     ) = write {
+        require(details == original.details) { "账号空间尚不支持工作区扩展信息。" }
         val old = dao.findById(original.id) ?: return@write false
         // 表单打开后出现另一版本，不把旧表单当作对新版本的覆盖授权。
         check(old.localRevision == original.localRevision && old.ownerUserId == original.ownerUserId &&

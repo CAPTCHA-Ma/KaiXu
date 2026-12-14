@@ -6,6 +6,7 @@ import com.kaixu.data.datasource.local.entity.WorkspaceEntity
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.domain.model.workspaces.RelationAction
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 
@@ -27,14 +28,15 @@ class RoomWorkspaceDataSource(
         name: String,
         description: String?,
         linkedCourseId: String?,
-    ): Workspace = access.write { dao.create(kind, name, description, linkedCourseId, actorId).toDomain() }
+        details: WorkspaceDetails,
+    ): Workspace = access.write { dao.create(kind, name, description, linkedCourseId, actorId, details).toDomain() }
 
     override suspend fun updateWorkspace(id: String, name: String, description: String?, linkedCourseId: String?): Boolean =
         access.write { dao.edit(id, name, description, linkedCourseId, actorId) }
 
     override suspend fun editWorkspace(
         original: Workspace, name: String, description: String?, relation: RelationAction,
-        courseId: String?, correct: Boolean,
+        courseId: String?, correct: Boolean, details: WorkspaceDetails,
     ) = access.write {
         val target = when (relation) {
             RelationAction.KEEP -> original.linkedCourseId
@@ -42,7 +44,7 @@ class RoomWorkspaceDataSource(
             RelationAction.SET -> requireNotNull(courseId)
         }
         dao.edit(original.id, name, description, target, actorId, expectedRevision = original.localRevision,
-            clearPrivate = relation == RelationAction.CLEAR, explicitSet = relation == RelationAction.SET)
+            clearPrivate = relation == RelationAction.CLEAR, explicitSet = relation == RelationAction.SET, details = details)
     }
 
     override suspend fun archiveWorkspace(id: String): Boolean = access.write { dao.archive(id, actorId) }
@@ -65,4 +67,5 @@ internal fun WorkspaceEntity.toDomain(): Workspace = Workspace(
     createdAt = createdAt,
     updatedAt = updatedAt,
     archivedAt = archivedAt,
+    details = details,
 )

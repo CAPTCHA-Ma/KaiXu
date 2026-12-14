@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kaixu.domain.usecase.workspaces.WorkspaceUseCases
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.RelationAction
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
@@ -125,7 +126,7 @@ class WorkspaceViewModel(private val useCases: WorkspaceUseCases) : ViewModel() 
         _uiState.update {
             it.copy(
                 draft = WorkspaceDraft(record.id, record.kind, record.name, record.description.orEmpty(), record.linkedCourseId,
-                    original = record, correct = correct),
+                    original = record, correct = correct, details = record.details),
                 actionError = null,
                 archiveConfirmationId = null,
             )
@@ -141,6 +142,10 @@ class WorkspaceViewModel(private val useCases: WorkspaceUseCases) : ViewModel() 
 
     fun onDraftNameChanged(value: String) {
         changeDraft { it.copy(name = value, nameError = null, saveError = null) }
+    }
+
+    fun onDraftDetailsChanged(value: WorkspaceDetails) {
+        changeDraft { it.copy(details = value, saveError = null) }
     }
 
     fun onDraftDescriptionChanged(value: String) {
@@ -180,10 +185,10 @@ class WorkspaceViewModel(private val useCases: WorkspaceUseCases) : ViewModel() 
                 val description = if (useCases.account && draft.description == original?.description) original.description
                     else draft.description.takeUnless { it.isBlank() }
                 val saved = if (draft.workspaceId == null) {
-                    useCases.create(draft.kind, draft.name, description, draft.linkedCourseId)
+                    useCases.create(draft.kind, draft.name, description, draft.linkedCourseId, draft.details)
                 } else {
                     checkNotNull(original) { "工作区已不可用，请关闭表单并刷新。" }
-                    useCases.edit(original, draft.name, description, draft.relation, draft.linkedCourseId, draft.correct)
+                    useCases.edit(original, draft.name, description, draft.relation, draft.linkedCourseId, draft.correct, draft.details)
                 }
                 _uiState.update {
                     it.copy(

@@ -7,6 +7,7 @@ import com.kaixu.data.datasource.WorkSessionDataSource
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.data.repository.DefaultWorkspaceOverviewRepository
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.model.scheduling.FixedEvent
@@ -180,7 +181,9 @@ class WorkspaceOverviewViewModelTest {
         }
         override suspend fun findWorkspaceById(id: String) = listWorkspaces(null).firstOrNull { it.id == id }
         override suspend fun listProjectsForCourse(courseId: String, status: WorkspaceStatus?) = emptyList<Workspace>()
-        override suspend fun createWorkspace(kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?): Workspace = error("概览为只读")
+        override suspend fun createWorkspace(
+            kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?, details: WorkspaceDetails,
+        ): Workspace = error("概览为只读")
         override suspend fun updateWorkspace(id: String, name: String, description: String?, linkedCourseId: String?) = error("概览为只读")
         override suspend fun archiveWorkspace(id: String) = error("概览为只读")
         override suspend fun restoreWorkspace(id: String) = error("概览为只读")
