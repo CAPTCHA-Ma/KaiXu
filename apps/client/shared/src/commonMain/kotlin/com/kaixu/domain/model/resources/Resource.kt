@@ -1,6 +1,14 @@
 package com.kaixu.domain.model.resources
 
-/** 独立本地空间的链接或文本资料；工作区归属和记录 ID 在编辑时保持不变。 */
+/** 文件只记录副本的名称、长度和摘要，不保存导入来源路径。 */
+data class ResourceFile(val originalName: String, val byteCount: Long, val sha256: String) {
+    init {
+        require(originalName.isNotBlank() && originalName !in setOf(".", "..") &&
+            originalName.none { it == '/' || it == '\\' || it == ':' || it.code < 32 }) { "文件名无效。" }
+        require(byteCount >= 0 && sha256.matches(Regex("[0-9a-f]{64}"))) { "文件信息无效。" }
+    }
+}
+
 data class Resource(
     val id: String,
     val workspaceId: String,
@@ -13,9 +21,10 @@ data class Resource(
     val createdAt: Long,
     val updatedAt: Long,
     val localRevision: Long,
+    val file: ResourceFile? = null,
 )
 
-enum class ResourceKind { LINK, TEXT }
+enum class ResourceKind { LINK, TEXT, FILE }
 
 /** 仅接受可交给浏览器的 HTTP(S) 链接，不接受本机路径、脚本及自定义协议。 */
 fun isResourceHttpUrl(value: String): Boolean {

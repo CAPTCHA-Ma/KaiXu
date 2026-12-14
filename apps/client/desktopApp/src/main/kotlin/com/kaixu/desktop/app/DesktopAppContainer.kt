@@ -64,6 +64,7 @@ class DesktopAppContainer(
     private val root: File = defaultDesktopDatabaseFile().parentFile.parentFile,
 ) : ViewModel() {
     private data class Request(val userId: String?, val generation: Long)
+    internal val localResourceDirectory = root.resolve("local/resources")
     private val requests = Channel<Request>(Channel.CONFLATED)
     private val current = MutableStateFlow<DesktopSpaceState>(DesktopSpaceState.Switching)
     val state = current.asStateFlow()

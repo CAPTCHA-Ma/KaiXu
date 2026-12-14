@@ -140,7 +140,7 @@ class SpaceMigrationTest {
                 val structure = mutableListOf<String>()
                 file.sqlite {
                     prepare("PRAGMA foreign_key_check").use { assertTrue(!it.step()) }
-                    prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(7L, it.getLong(0)) }
+                    prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(8L, it.getLong(0)) }
                     prepare("SELECT status, depends_on_json, revision FROM sync_outbox, sync_scope_state WHERE operation_id='op'").use {
                         assertTrue(it.step())
                         assertEquals("PENDING", it.getText(0))

@@ -17,7 +17,11 @@ import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-internal fun resourceKindLabel(kind: ResourceKind) = if (kind == ResourceKind.LINK) "链接" else "文本"
+internal fun resourceKindLabel(kind: ResourceKind) = when (kind) {
+    ResourceKind.FILE -> "文件"
+    ResourceKind.LINK -> "链接"
+    ResourceKind.TEXT -> "文本"
+}
 
 internal fun isDesktopResourceUrl(value: String): Boolean = isResourceHttpUrl(value) && try {
     val uri = URI(value)
@@ -52,15 +56,17 @@ internal fun ResourceEditorDialog(
                     singleLine = true, modifier = Modifier.fillMaxWidth().testTag("resource-name"))
                 OutlinedTextField(description, { description = it; error = null }, label = { Text("说明（可选）") },
                     enabled = !saving, minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth().testTag("resource-description"))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ResourceKind.entries.forEach { option ->
+                if (kind == ResourceKind.FILE) {
+                    Text("原文件名 · ${original?.file?.originalName}", style = MaterialTheme.typography.bodySmall)
+                } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    listOf(ResourceKind.LINK, ResourceKind.TEXT).forEach { option ->
                         FilterChip(selected = kind == option, enabled = !saving, onClick = { kind = option; error = null },
                             label = { Text(resourceKindLabel(option)) }, modifier = Modifier.testTag("resource-kind-${option.name}"))
                     }
                 }
                 if (kind == ResourceKind.LINK) OutlinedTextField(url, { url = it; error = null }, label = { Text("http(s) 链接") },
                     enabled = !saving, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("resource-url"))
-                else OutlinedTextField(content, { content = it; error = null }, label = { Text("文本内容") },
+                else if (kind == ResourceKind.TEXT) OutlinedTextField(content, { content = it; error = null }, label = { Text("文本内容") },
                     enabled = !saving, minLines = 5, maxLines = 10, modifier = Modifier.fillMaxWidth().testTag("resource-text"))
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("resource-save-error")) }
             }
