@@ -2,6 +2,7 @@
 
 | 日期 | 关联事项 | 工具与用途 | 核验记录 |
 | --- | --- | --- | --- |
+| 2026-12-14 | [#11](https://github.com/CAPTCHA-Ma/KaiXu/issues/11) · [PR #57](https://github.com/CAPTCHA-Ma/KaiXu/pull/57) · [Android 只读增量](https://github.com/CAPTCHA-Ma/KaiXu/commit/828b0dc7859672461021eedf73bd49a54239077d) | Codex，四个 GET、账号及权限隔离、Android 测试与 Windows Room 跨端回环，合入 master 后解决日志冲突并复验 | [AI 使用报告](11-android-workspace-read.md) · [W11-12 模拟器与复验步骤](../04-testing/w11-12/README.md)。待人工审核和物理设备验证。 |
 | 2026-12-13 | [#40](https://github.com/CAPTCHA-Ma/KaiXu/issues/40) | AI 助手，服务端全量模块实现、与 `master` 冲突合并、迁移链统一及 Docker PG16/Redis7 实库核验 | [AI 使用报告](40-server-implementation.md) · [验证记录](../04-testing/server-implementation-verification.md)。跨端联调与非作者复核待完成。 |
 | 2026-12-13 | [#11](https://github.com/CAPTCHA-Ma/KaiXu/issues/11) · [#45](https://github.com/CAPTCHA-Ma/KaiXu/issues/45) · [PR #51](https://github.com/CAPTCHA-Ma/KaiXu/pull/51) | Codex，在线共享、邀请、撤权、迁移及多账号桌面回环 | [AI 使用报告](11-workspace-collaboration-api.md) · [实测记录](../04-testing/workspace-collaboration-api.md)。待非作者复核。 |
 | 2026-12-13 | [#11](https://github.com/CAPTCHA-Ma/KaiXu/issues/11) · [#45](https://github.com/CAPTCHA-Ma/KaiXu/issues/45) · [PR #49](https://github.com/CAPTCHA-Ma/KaiXu/pull/49) | Codex，工作区仓储、领域用例、Room 原子入队与权限联调 | [AI 使用报告](11-workspace-room.md) · [验收记录](../04-testing/workspace-room-sync-verification.md)。非作者复核待完成。 |
