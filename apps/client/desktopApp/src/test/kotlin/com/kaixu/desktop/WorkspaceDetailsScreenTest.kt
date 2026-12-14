@@ -13,6 +13,7 @@ import androidx.lifecycle.*
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.kaixu.app.di.AppGraph
+import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.desktop.app.DesktopApp
@@ -23,6 +24,8 @@ import com.kaixu.domain.model.workspaces.*
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.jetbrains.skia.Image
 import org.junit.*
 import org.junit.Assert.*
@@ -39,18 +42,18 @@ class WorkspaceDetailsScreenTest {
     private val file = directory.resolve("test.db")
     private val database = openDesktopDatabase(file)
     private val sources = LocalDataSources(database)
-    private val graph = AppGraph(sources)
     private val timetable = directory.resolve("课表.csv")
     private val courseName = "系统分析与设计"
 
-    private fun start(compact: Boolean = false) {
+    private fun start(compact: Boolean = false, mounted: LocalDataSources = sources) {
+        val graph = AppGraph(mounted)
         compose.setContent {
             if (visible.value) CompositionLocalProvider(
                 LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner,
                 LocalTimetablePicker provides { timetable },
             ) {
                 Box(if (compact) Modifier.size(740.dp, 460.dp) else Modifier) {
-                    DesktopApp(graph, localDataSources = sources)
+                    DesktopApp(graph, localDataSources = mounted)
                 }
             }
         }
@@ -143,6 +146,27 @@ class WorkspaceDetailsScreenTest {
         input("workspace-search", "陈老师")
         tag("workspace-card-${project.id}").assertDoesNotExist()
         compose.onNodeWithText(courseName).assertIsDisplayed()
+    }
+
+    @Test fun accountWorkspaceCreatesTaskWithoutOfferingAnUnsyncedEstimate() {
+        val account = LocalDataSources(database, SpaceContext.account("38c14f52-e1c7-4577-8963-de334f6db5b1", 1))
+        val project = runBlocking { account.workspaces.createWorkspace(WorkspaceKind.PROJECT, "线上项目") }
+        start(mounted = account)
+        tag("workspace-card-${project.id}").performClick()
+        waitFor("workspace-new-task")
+        tag("workspace-new-task").assertIsDisplayed().performClick()
+        tag("task-minutes").assertDoesNotExist()
+        compose.onNodeWithText("预计用时（分钟）").assertDoesNotExist()
+        input("workspace-task-title", "同步评审记录")
+        tag("task-priority-HIGH").performClick()
+        save()
+        val task = runBlocking { account.tasks.listTasksByWorkspace(project.id).single() }
+        assertEquals("同步评审记录", task.title)
+        assertEquals(TaskPriority.HIGH, task.priority)
+        assertNull(task.estimatedMinutes)
+        val command = runBlocking { database.syncDao().outstanding().single { it.operationType == "TASK_CREATE" } }
+        assertEquals(task.id, command.entityId)
+        assertFalse("estimatedMinutes" in Json.parseToJsonElement(command.payloadJson).jsonObject)
     }
 
     @Test fun activeCourseCreatesTaskAndWeeklyEventThenReopensFromDisk() {
