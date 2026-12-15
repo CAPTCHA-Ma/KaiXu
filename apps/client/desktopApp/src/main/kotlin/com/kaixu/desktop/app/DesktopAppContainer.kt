@@ -1,11 +1,18 @@
 package com.kaixu.desktop.app
 
 import androidx.lifecycle.ViewModel
+import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.data.datasource.local.sync.SyncResult
 import com.kaixu.desktop.sync.DesktopApi
 import com.kaixu.desktop.sync.DesktopSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
@@ -34,6 +41,29 @@ data class AccountStatus(
     val syncing: Boolean = false,
     val result: SyncResult? = null,
 )
+
+data class WorkspaceMemberItem(
+    val membershipId: String,
+    val userId: String,
+    val displayName: String,
+    val role: String,
+    val joinedAt: String? = null,
+)
+
+data class WorkspaceInvitationItem(
+    val invitationId: String,
+    val expiresAt: String,
+    val issuedToken: String? = null,
+)
+
+data class WorkspaceSharingPreview(
+    val workspaceId: String,
+    val baseVersion: Long,
+    val revision: String,
+    val taskTitles: List<String>,
+)
+
+class WorkspaceCollaborationException(message: String) : IllegalStateException(message)
 
 sealed interface DesktopSpaceState {
     data object Switching : DesktopSpaceState
@@ -151,6 +181,196 @@ class DesktopAppContainer(
     }
 
     fun synchronize() { (current.value as? DesktopSpace)?.sources?.sync?.request() }
+
+    val hasOnlineSession: Boolean
+        get() {
+            val space = current.value as? DesktopSpace ?: return false
+            return session?.account == space.context.accountId && space.context.accountId != null
+        }
+
+    private fun requireOnlineSession(): Pair<DesktopSpace, DesktopSession> {
+        val space = current.value as? DesktopSpace
+            ?: throw WorkspaceCollaborationException("空间正在切换，请稍后重试。")
+        val active = session?.takeIf { it.account == space.context.accountId }
+            ?: throw WorkspaceCollaborationException("当前未连接在线会话，请先在设置中登录账号。")
+        return space to active
+    }
+
+    private fun mapCollaborationError(error: Throwable, fallback: String): WorkspaceCollaborationException {
+        if (error is WorkspaceCollaborationException) return error
+        val problem = error as? SyncProblem
+        val message = when (problem?.code) {
+            "UNAUTHENTICATED" -> "登录状态已过期，请前往设置重新登录。"
+            "FORBIDDEN" -> "当前账号无权执行该协作操作。"
+            "MEMBERSHIP_REVOKED", "MEMBERSHIP_CHANGED" -> "成员资格已变更，正在刷新工作区。"
+            "NOT_FOUND" -> "未找到有效邀请或目标项目不可访问。"
+            "INVITATION_EXPIRED" -> "邀请码已过期，请联系项目组长重新生成。"
+            "INVITATION_REVOKED" -> "邀请码已被撤销。"
+            "INVITATION_USED" -> "该单次邀请码已被使用。"
+            "WORKSPACE_ARCHIVED" -> "项目已归档，当前无法变更邀请或共享设置。"
+            "SNAPSHOT_CHANGED", "VERSION_CONFLICT" -> "项目内容刚刚发生变化，请重新确认后再试。"
+            "VALIDATION_FAILED" -> "输入格式无效，请检查邀请码后重试。"
+            else -> when (problem?.status) {
+                401 -> "登录状态已过期，请前往设置重新登录。"
+                403 -> "当前账号无权执行该协作操作。"
+                404 -> "未找到目标记录或邀请码无效。"
+                else -> fallback
+            }
+        }
+        return WorkspaceCollaborationException(message)
+    }
+
+    private suspend fun syncImmediately(space: DesktopSpace, active: DesktopSession) {
+        val sync = space.sources.sync ?: return
+        publishIfCurrent(space) { account.value = account.value.copy(syncing = true) }
+        val result = sync.synchronize(active)
+        runCatching { space.graph.taskUseCases.refresh() }
+        publishIfCurrent(space) {
+            account.value = account.value.copy(syncing = false, result = result)
+            space.graph.localRevision.notifyChanged()
+        }
+    }
+
+    suspend fun acceptProjectInvitation(token: String): String {
+        val cleaned = token.trim()
+        if (cleaned.isEmpty()) throw WorkspaceCollaborationException("请输入邀请码。")
+        val (space, active) = requireOnlineSession()
+        return try {
+            val joined = active.acceptInvitation(cleaned)
+            val id = joined["id"]?.jsonPrimitive?.contentOrNull
+                ?: throw WorkspaceCollaborationException("已接受邀请，请刷新目录查看。")
+            syncImmediately(space, active)
+            id
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            throw mapCollaborationError(error, "加入项目失败，请核对邀请码与网络连接。")
+        }
+    }
+
+    suspend fun prepareProjectSharing(workspaceId: String): WorkspaceSharingPreview {
+        val (space, active) = requireOnlineSession()
+        return try {
+            syncImmediately(space, active)
+            val scope = "workspace:$workspaceId"
+            val scopesReply = active.scopes(listOf(scope))
+            val revision = scopesReply["scopes"]?.jsonArray
+                ?.firstOrNull { it.jsonObject["scopeKey"] == JsonPrimitive(scope) }
+                ?.jsonObject?.get("revision")?.jsonPrimitive?.contentOrNull
+                ?: throw WorkspaceCollaborationException("项目尚未完成首次同步，请稍后重试。")
+            val remoteWorkspace = active.workspace(workspaceId)
+            val version = remoteWorkspace["version"]?.jsonPrimitive?.longOrNull
+                ?: throw WorkspaceCollaborationException("无法读取服务器项目版本。")
+            val tasks = space.sources.tasks.listTasksByWorkspace(workspaceId).map { it.title }
+            WorkspaceSharingPreview(
+                workspaceId = workspaceId,
+                baseVersion = version,
+                revision = revision,
+                taskTitles = tasks,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            throw mapCollaborationError(error, "读取共享预览失败，请检查网络连接。")
+        }
+    }
+
+    suspend fun confirmProjectSharing(preview: WorkspaceSharingPreview) {
+        val (space, active) = requireOnlineSession()
+        try {
+            active.confirmSharing(preview.workspaceId, preview.baseVersion, preview.revision)
+            syncImmediately(space, active)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            throw mapCollaborationError(error, "开启项目共享失败，请重试。")
+        }
+    }
+
+    suspend fun loadProjectCollaboration(
+        workspaceId: String,
+        includeInvitations: Boolean,
+    ): Pair<List<WorkspaceMemberItem>, List<WorkspaceInvitationItem>> {
+        val (_, active) = requireOnlineSession()
+        return try {
+            val memberArray = active.listMembers(workspaceId)["items"]?.jsonArray.orEmpty()
+            val members = memberArray.mapNotNull { el ->
+                val obj = el.jsonObject
+                val mId = obj["membershipId"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val uId = obj["userId"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val name = obj["displayName"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: uId.take(8)
+                val role = obj["role"]?.jsonPrimitive?.contentOrNull ?: "MEMBER"
+                val joined = obj["joinedAt"]?.jsonPrimitive?.contentOrNull
+                WorkspaceMemberItem(mId, uId, name, role, joined)
+            }
+            val invites = if (includeInvitations) {
+                active.listInvitations(workspaceId)["items"]?.jsonArray.orEmpty().mapNotNull { el ->
+                    val obj = el.jsonObject
+                    val invId = obj["invitationId"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val exp = obj["expiresAt"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    WorkspaceInvitationItem(invId, exp)
+                }
+            } else {
+                emptyList()
+            }
+            members to invites
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            throw mapCollaborationError(error, "加载项目成员信息失败，请重试。")
+        }
+    }
+
+    suspend fun issueProjectInvitation(workspaceId: String, expiresInDays: Int = 7): WorkspaceInvitationItem {
+        val (_, active) = requireOnlineSession()
+        return try {
+            val res = active.createInvitation(workspaceId, expiresInDays)
+            WorkspaceInvitationItem(
+                invitationId = res["invitationId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                expiresAt = res["expiresAt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                issuedToken = res["token"]?.jsonPrimitive?.contentOrNull,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            throw mapCollaborationError(error, "生成邀请码失败，请重试。")
+        }
+    }
+
+    suspend fun revokeProjectInvitation(workspaceId: String, invitationId: String) {
+        val (_, active) = requireOnlineSession()
+        try {
+            active.revokeInvitation(workspaceId, invitationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            throw mapCollaborationError(error, "撤销邀请失败，请重试。")
+        }
+    }
+
+    suspend fun removeProjectMember(workspaceId: String, userId: String, membershipId: String) {
+        val (space, active) = requireOnlineSession()
+        try {
+            active.removeMember(workspaceId, userId, membershipId)
+            syncImmediately(space, active)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            throw mapCollaborationError(error, "移除成员失败，请重试。")
+        }
+    }
+
+    suspend fun leaveSharedProject(workspaceId: String, membershipId: String) {
+        val (space, active) = requireOnlineSession()
+        try {
+            active.leaveWorkspace(workspaceId, membershipId)
+            syncImmediately(space, active)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            throw mapCollaborationError(error, "退出共享项目失败，请重试。")
+        }
+    }
 
 
     // 唯一的开关库协程。宿主销毁后仍须排空原库事务，故由 requests.close() 结束。

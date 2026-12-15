@@ -12,38 +12,39 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.*
-import androidx.room.execSQL
-import androidx.room.useWriterConnection
-import com.kaixu.core.session.SpaceContext
-import com.kaixu.data.datasource.local.entity.WorkspaceEntity
-import com.kaixu.domain.model.workspaces.CourseRelationState
-import com.kaixu.domain.model.workspaces.SyncState
-import kotlinx.serialization.json.*
-
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.room.execSQL
+import androidx.room.useWriterConnection
 import com.kaixu.app.di.AppGraph
+import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
+import com.kaixu.data.datasource.local.entity.WorkspaceEntity
 import com.kaixu.desktop.app.DesktopApp
 import com.kaixu.desktop.app.DesktopAppContainer
 import com.kaixu.desktop.app.DesktopSpace
+import com.kaixu.domain.model.workspaces.CourseRelationState
+import com.kaixu.domain.model.workspaces.SyncState
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
-import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.nio.file.Files
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.jetbrains.skia.Image
 import org.junit.After
-import org.junit.Rule
-import org.junit.Test
-import java.io.File
-import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
 
 class WorkspaceScreenTest {
     @get:Rule val compose = createComposeRule()
@@ -66,7 +67,7 @@ class WorkspaceScreenTest {
         }
         clickTag("nav-workspaces")
         compose.waitUntil(5_000) {
-            compose.onAllNodes(hasText("新建工作区") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasTestTag("workspace-create-btn") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         compose.waitForIdle()
     }
@@ -96,8 +97,14 @@ class WorkspaceScreenTest {
         }
     }
 
+    private fun awaitTag(tag: String) {
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     private fun save() {
-        click("保存")
+        clickTag("workspace-editor-save")
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag("workspace-name").fetchSemanticsNodes().isEmpty()
         }
@@ -135,9 +142,8 @@ class WorkspaceScreenTest {
             awaitText("甲的课程")
             compose.onNodeWithTag("workspace-search").performTextInput("甲")
             clickTag("workspace-card-${a.id}")
-            awaitText("← 返回工作区")
-            click("设置")
-            click("编辑工作区")
+            awaitTag("workspace-back")
+            clickTag("workspace-edit-btn")
             compose.onNodeWithTag("workspace-description").performTextInput("仅甲的草稿")
             compose.onNodeWithTag("titlebar-back").assertIsEnabled()
 
@@ -150,10 +156,13 @@ class WorkspaceScreenTest {
             compose.onNodeWithTag("titlebar-forward").assertIsNotEnabled()
             clickTag("nav-workspaces")
             awaitText("乙的课程")
-            compose.onNodeWithText("账号空间").assertIsDisplayed()
+            // 零噪音校验：不再渲染“账号空间 / 独立本地”冗余文案，账号空间下提供“加入项目”入口
+            compose.onNodeWithText("账号空间").assertDoesNotExist()
+            compose.onNodeWithText("独立本地").assertDoesNotExist()
+            compose.onNodeWithTag("workspace-join-btn").assertIsDisplayed()
             compose.onNodeWithText("甲的课程").assertDoesNotExist()
             compose.onNodeWithText("仅甲的草稿").assertDoesNotExist()
-            compose.onNodeWithText("← 返回工作区").assertDoesNotExist()
+            compose.onNodeWithTag("workspace-back").assertDoesNotExist()
             compose.onNodeWithTag("workspace-search").assert(
                 SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")),
             )
@@ -166,9 +175,15 @@ class WorkspaceScreenTest {
     @Test fun memberEditsDescriptionOfLongPrivateProjectWithoutCourseControlsAndKeepsDraftOnAbort() {
         val account = LocalDataSources(database, SpaceContext.account(ACCOUNT_B, 1))
         val long = "远".repeat(101)
-        val project = WorkspaceEntity(name = long, kind = WorkspaceKind.PROJECT, ownerUserId = ACCOUNT_A,
-            visibility = "SHARED", serverVersion = 1, syncState = SyncState.SYNCED,
-            courseRelationState = CourseRelationState.PRIVATE)
+        val project = WorkspaceEntity(
+            name = long,
+            kind = WorkspaceKind.PROJECT,
+            ownerUserId = ACCOUNT_A,
+            visibility = "SHARED",
+            serverVersion = 1,
+            syncState = SyncState.SYNCED,
+            courseRelationState = CourseRelationState.PRIVATE,
+        )
         runBlocking {
             database.syncDao().merge(project)
             database.useWriterConnection {
@@ -184,14 +199,21 @@ class WorkspaceScreenTest {
         }
         clickTag("nav-workspaces")
         awaitText(long)
-        clickTag("workspace-card-${project.id}")
+        // 目录卡片显示私人课程摘要与多人项目成员栏，已同步状态静默不显示
         awaitText("私人课程")
-        click("设置")
-        awaitText("只有所有者可以归档。")
-        click("编辑工作区")
+        compose.onNodeWithTag("workspace-card-members-${project.id}", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("sync-${project.id}", useUnmergedTree = true).assertDoesNotExist()
+
+        clickTag("workspace-card-${project.id}")
+        awaitTag("workspace-shared-member-bar")
+        // 详情头部：PRIVATE 课程不渲染跳转胶囊，非组长无归档菜单项，也不渲染说教式无权限文案
+        compose.onNodeWithTag("workspace-linked-course-chip").assertDoesNotExist()
+        compose.onNodeWithText("只有所有者可以归档。").assertDoesNotExist()
+
+        clickTag("workspace-edit-btn")
         compose.onNodeWithTag("workspace-course").assertDoesNotExist()
         compose.onNodeWithTag("workspace-description").performTextInput("成员草稿")
-        click("保存")
+        clickTag("workspace-editor-save")
         awaitText("保存失败，输入已保留。请核对权限和当前版本后重试。")
         compose.onNodeWithTag("workspace-description").assertTextContains("成员草稿")
         runBlocking {
@@ -199,7 +221,8 @@ class WorkspaceScreenTest {
             database.useWriterConnection { it.execSQL("DROP TRIGGER abort_insert") }
         }
         save()
-        awaitText("已保存到本地 · 待同步")
+        awaitTag("sync-${project.id}")
+        compose.onNodeWithTag("sync-${project.id}").assertTextContains("待同步")
         val op = runBlocking { database.syncDao().outstanding().single() }
         val fields = Json.parseToJsonElement(op.payloadJson).jsonObject
         assertEquals(setOf("courseRelation", "description"), fields.keys)
@@ -209,9 +232,15 @@ class WorkspaceScreenTest {
 
     @Test fun ownerCanExplicitlyClearPrivateCourseFromEditor() {
         val account = LocalDataSources(database, SpaceContext.account(ACCOUNT_A, 1))
-        val project = WorkspaceEntity(name = "交接后的项目", kind = WorkspaceKind.PROJECT, ownerUserId = ACCOUNT_A,
-            visibility = "SHARED", serverVersion = 3, syncState = SyncState.SYNCED,
-            courseRelationState = CourseRelationState.PRIVATE)
+        val project = WorkspaceEntity(
+            name = "交接后的项目",
+            kind = WorkspaceKind.PROJECT,
+            ownerUserId = ACCOUNT_A,
+            visibility = "SHARED",
+            serverVersion = 3,
+            syncState = SyncState.SYNCED,
+            courseRelationState = CourseRelationState.PRIVATE,
+        )
         runBlocking { database.syncDao().merge(project) }
         compose.setContent {
             if (visible.value) {
@@ -222,15 +251,16 @@ class WorkspaceScreenTest {
         }
         clickTag("nav-workspaces")
         awaitText(project.name)
-        clickTag("workspace-card-${project.id}")
         awaitText("私人课程")
+        clickTag("workspace-card-${project.id}")
+        awaitTag("workspace-shared-member-bar")
         screenshot("private-owner")
-        click("设置")
-        click("编辑工作区")
+        clickTag("workspace-edit-btn")
         clickTag("workspace-course")
         click("解除关联")
         save()
-        awaitText("已保存到本地 · 待同步")
+        awaitTag("sync-${project.id}")
+        compose.onNodeWithTag("sync-${project.id}").assertTextContains("待同步")
         screenshot("pending-owner")
         val op = runBlocking { database.syncDao().outstanding().single() }
         val fields = Json.parseToJsonElement(op.payloadJson).jsonObject
@@ -238,45 +268,66 @@ class WorkspaceScreenTest {
         assertEquals(CourseRelationState.NONE, runBlocking { account.workspaces.findWorkspaceById(project.id)?.courseRelationState })
     }
 
-    @Test fun courseAndProjectManagementUseSamePersistentRecords() {
+    @Test fun courseAndProjectManagementUseSamePersistentRecordsAndSwitchDirectoryViews() {
         assertTrue(runBlocking { sources.workspaces.listWorkspaces().isEmpty() })
         start()
-        click("新建工作区")
+        compose.onNodeWithText("独立本地").assertDoesNotExist()
+        compose.onNodeWithTag("workspace-join-btn").assertDoesNotExist()
+
+        clickTag("workspace-create-btn")
         compose.onNodeWithTag("workspace-name").performTextInput("数据库")
         save()
-        awaitText("← 返回工作区")
+        awaitTag("workspace-back")
+        compose.onNodeWithTag("workspace-shared-member-bar").assertDoesNotExist()
         screenshot("course")
+
         click("创建关联项目")
         compose.onNodeWithTag("workspace-name").performTextInput("数据库课程设计")
         save()
         awaitText("数据库课程设计")
-        click("设置")
-        click("编辑工作区")
+        compose.onNodeWithTag("workspace-linked-course-chip").assertTextContains("数据库", substring = true)
+
+        clickTag("workspace-edit-btn")
         compose.onNodeWithTag("workspace-description").performTextInput("小组项目")
         save()
         awaitText("小组项目")
-        click("设置")
-        click("归档工作区")
-        click("确认归档")
-        awaitText("恢复工作区")
-        click("恢复工作区")
-        awaitText("编辑工作区")
-        click("概览")
+
+        // 归档动作收纳于顶栏 ··· 菜单，归档后顶栏直接出现唯一「恢复工作区」按钮
+        clickTag("workspace-overflow-menu")
+        awaitTag("workspace-action-archive")
+        clickTag("workspace-action-archive")
+        awaitTag("workspace-confirm-archive")
+        clickTag("workspace-confirm-archive")
+        awaitTag("workspace-restore-btn")
+        compose.onNodeWithTag("overview-archived").assertTextContains("归档项目")
+        clickTag("workspace-restore-btn")
+        awaitTag("workspace-edit-btn")
         screenshot("project")
-        click("← 返回工作区")
-        awaitText("新建工作区")
+
+        clickTag("workspace-back")
+        awaitTag("workspace-create-btn")
+        // 切换紧凑列表视图与名称排序
+        clickTag("workspace-view-LIST")
+        compose.onNodeWithTag("workspace-view-LIST").assertIsSelected()
+        clickTag("workspace-sort-btn")
+        awaitTag("workspace-sort-NAME_ASC")
+        clickTag("workspace-sort-NAME_ASC")
+        clickTag("workspace-view-GRID")
+        compose.onNodeWithTag("workspace-view-GRID").assertIsSelected()
         screenshot("directory")
+
         val saved = runBlocking { sources.workspaces.listWorkspaces() }
         assertEquals(2, saved.size)
         val project = saved.single { it.kind == WorkspaceKind.PROJECT }
         assertEquals("小组项目", project.description)
         assertEquals(WorkspaceStatus.ACTIVE, project.status)
         assertEquals(saved.single { it.kind == WorkspaceKind.COURSE }.id, project.linkedCourseId)
-        // 另开连接重新读取同一文件，检查 UI 操作实际落库。
         val reopened = openDesktopDatabase(file)
         try {
             assertEquals(project, runBlocking { LocalDataSources(reopened).workspaces.findWorkspaceById(project.id) })
-        } finally { reopened.close() }
+        } finally {
+            reopened.close()
+        }
     }
 
     @Test fun returningFromDetailsRetainsFiltersAndCancelledDraftDoesNotWrite() {
@@ -285,46 +336,47 @@ class WorkspaceScreenTest {
         start()
         compose.onNodeWithTag("workspace-search").performTextInput("算法")
         clickTag("workspace-card-${course.id}")
-        awaitText("← 返回工作区")
-        click("← 返回工作区")
+        awaitTag("workspace-back")
+        clickTag("workspace-back")
         compose.onNodeWithTag("workspace-search").assertTextContains("算法")
         compose.onNodeWithText("其他项目").assertDoesNotExist()
-        click("新建工作区")
+        clickTag("workspace-create-btn")
         compose.onNodeWithTag("workspace-name").performTextInput("未保存草稿")
         click("取消")
-        click("新建工作区")
-        compose.onNodeWithTag("workspace-name").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        clickTag("workspace-create-btn")
+        compose.onNodeWithTag("workspace-name").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")),
+        )
         click("取消")
         assertEquals(2, runBlocking { sources.workspaces.listWorkspaces(null).size })
     }
 
-    @Test fun longDescriptionKeepsSettingsAccessibleAndFullTextEditable() {
+    @Test fun longDescriptionKeepsHeaderEditAccessibleAndFullTextScrollable() {
         val description = (1..40).joinToString("\n") { "第 $it 行：需要完整保留的课程说明。" }
         val course = runBlocking {
             sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "长说明课程", description)
         }
         start()
         compose.onNodeWithTag("workspace-card-${course.id}").performClick()
-        awaitText("← 返回工作区")
+        awaitTag("workspace-back")
 
-        // 必须先验证可见并实际点击，防止语义回调绕过被长说明挤出屏幕的设置页签。
-        compose.onNodeWithText("设置").assertIsDisplayed().performClick()
-        compose.onNodeWithText("编辑工作区").assertIsDisplayed().performClick()
+        // 长说明默认折叠不挤出顶栏编辑按钮及下方任务面板
+        compose.onNodeWithTag("workspace-edit-btn").assertIsDisplayed().performClick()
         compose.onNodeWithTag("workspace-description").assert(
             SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(description)),
         )
         compose.onNodeWithText("取消").performClick()
-        compose.onNodeWithText("概览").assertIsDisplayed().performClick()
-        compose.onNodeWithText(description).assertExists()
 
-        val body = compose.onNodeWithTag("workspace-detail-scroll")
-        body.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
+        // 展开完整说明后可在限高区域内滚动至底部，且顶栏编辑按钮始终可见
+        compose.onNodeWithTag("workspace-description-toggle").assertIsDisplayed().performClick()
+        awaitTag("workspace-description-scroll")
+        val descBox = compose.onNodeWithTag("workspace-description-scroll")
+        descBox.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
         compose.waitForIdle()
-        val range = body.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
-        assertTrue("完整说明应能在概览内容区域滚动阅读", range.maxValue() > 0f)
-        assertEquals("概览能滚动至内容末尾", range.maxValue().toDouble(), range.value().toDouble(), 1.0)
-        compose.onNodeWithText("设置").assertIsDisplayed().performClick()
-        compose.onNodeWithText("编辑工作区").assertIsDisplayed()
+        val range = descBox.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("完整说明应能在限高容器内滚动阅读", range.maxValue() > 0f)
+        assertEquals("说明能滚动至末尾", range.maxValue().toDouble(), range.value().toDouble(), 1.0)
+        compose.onNodeWithTag("workspace-edit-btn").assertIsDisplayed()
         assertEquals(description, runBlocking { sources.workspaces.findWorkspaceById(course.id)?.description })
     }
 }

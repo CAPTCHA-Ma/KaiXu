@@ -1,0 +1,882 @@
+package com.kaixu.desktop.presentation.ui.workspaces
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import com.kaixu.data.datasource.local.sync.SyncResult
+import com.kaixu.desktop.app.DesktopAppContainer
+import com.kaixu.desktop.app.WorkspaceMemberItem
+import com.kaixu.desktop.presentation.components.DesktopHairlineDivider
+import com.kaixu.desktop.presentation.components.DesktopPanelSurface
+import com.kaixu.desktop.presentation.components.DesktopPillButton
+import com.kaixu.desktop.presentation.components.DesktopPillTone
+import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
+import com.kaixu.desktop.presentation.components.desktopInteractive
+import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.domain.model.workspaces.CourseRelationState
+import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceKind
+import com.kaixu.domain.model.workspaces.WorkspaceStatus
+import com.kaixu.presentation.state.workspaces.WorkspaceUiState
+import com.kaixu.presentation.viewmodel.workspaces.WorkspaceViewModel
+
+internal enum class WorkspaceDirectoryViewMode { GRID, LIST }
+
+internal enum class WorkspaceSortOption(val label: String) {
+    UPDATED_DESC("最近更新"),
+    CREATED_DESC("最新创建"),
+    NAME_ASC("名称排序"),
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun WorkspaceDirectoryPanel(
+    state: WorkspaceUiState,
+    vm: WorkspaceViewModel,
+    gridState: LazyGridState,
+    listState: LazyListState,
+    viewMode: WorkspaceDirectoryViewMode,
+    onViewModeChange: (WorkspaceDirectoryViewMode) -> Unit,
+    sortOption: WorkspaceSortOption,
+    onSortOptionChange: (WorkspaceSortOption) -> Unit,
+    accountSpace: Boolean,
+    accountHost: DesktopAppContainer?,
+    actorId: String?,
+    cachedMembersByWorkspace: Map<String, List<WorkspaceMemberItem>>,
+    onRequestJoinProject: () -> Unit,
+    onOpenSettings: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val palette = currentKaiXuPalette
+
+    val sortedWorkspaces = remember(state.visibleWorkspaces, sortOption) {
+        when (sortOption) {
+            WorkspaceSortOption.UPDATED_DESC -> state.visibleWorkspaces.sortedWith(
+                compareByDescending<Workspace> { it.updatedAt }.thenByDescending { it.createdAt }.thenByDescending { it.id },
+            )
+            WorkspaceSortOption.CREATED_DESC -> state.visibleWorkspaces.sortedWith(
+                compareByDescending<Workspace> { it.createdAt }.thenByDescending { it.id },
+            )
+            WorkspaceSortOption.NAME_ASC -> state.visibleWorkspaces.sortedWith(
+                compareBy<Workspace> { it.name.lowercase() }.thenByDescending { it.updatedAt },
+            )
+        }
+    }
+
+    val courseById = remember(state.allWorkspaces) {
+        state.allWorkspaces.filter { it.kind == WorkspaceKind.COURSE }.associateBy { it.id }
+    }
+    val projectCountByCourse = remember(state.allWorkspaces) {
+        state.allWorkspaces
+            .filter { it.kind == WorkspaceKind.PROJECT && it.linkedCourseId != null }
+            .groupingBy { requireNotNull(it.linkedCourseId) }
+            .eachCount()
+    }
+
+    DesktopPanelSurface(
+        modifier = modifier
+            .fillMaxSize()
+            .workspaceStaggeredEntrance(key = "directory", delayMillis = 0, slideDp = 5.dp)
+            .testTag("workspace-directory-panel"),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            // 顶部紧凑两行控制头
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // 第一行：标题 + 按需同步状态胶囊 + 加入项目 / 新建工作区
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            text = "工作区",
+                            style = TextStyle(
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-.2).sp,
+                            ),
+                            color = palette.ink,
+                        )
+                        if (accountSpace && accountHost != null) {
+                            AccountSyncStatusPill(
+                                host = accountHost,
+                                onOpenSettings = onOpenSettings,
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (accountSpace && accountHost != null) {
+                            DesktopPillButton(
+                                text = "加入项目",
+                                tone = DesktopPillTone.SECONDARY,
+                                enabled = !state.isSaving,
+                                onClick = onRequestJoinProject,
+                                modifier = Modifier.testTag("workspace-join-btn"),
+                                leading = {
+                                    WorkspaceVectorIcon(
+                                        kind = WorkspaceIconKind.KEY_INVITE,
+                                        color = palette.ink,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                },
+                            )
+                        }
+                        DesktopPillButton(
+                            text = "新建工作区",
+                            tone = DesktopPillTone.PRIMARY,
+                            enabled = !state.isLoading && !state.isSaving,
+                            onClick = { vm.beginCreate() },
+                            modifier = Modifier.testTag("workspace-create-btn"),
+                            leading = {
+                                WorkspaceVectorIcon(
+                                    kind = WorkspaceIconKind.PLUS,
+                                    color = Color.White,
+                                    modifier = Modifier.size(12.5.dp),
+                                )
+                            },
+                        )
+                    }
+                }
+
+                // 第二行：状态与类型滑块 + 搜索 + 排序 + 视图切换
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        WorkspaceSegmentedTrack(
+                            options = listOf(
+                                WorkspaceSegmentOption(
+                                    value = WorkspaceStatus.ACTIVE,
+                                    label = "进行中 (${state.activeCount})",
+                                    tag = "workspace-status-ACTIVE",
+                                ),
+                                WorkspaceSegmentOption(
+                                    value = null,
+                                    label = "全部 (${state.allWorkspaces.size})",
+                                    tag = "workspace-status-ALL",
+                                ),
+                                WorkspaceSegmentOption(
+                                    value = WorkspaceStatus.ARCHIVED,
+                                    label = "已归档 (${state.archivedCount})",
+                                    tag = "workspace-status-ARCHIVED",
+                                ),
+                            ),
+                            selected = state.statusFilter,
+                            onSelect = vm::onStatusFilterChanged,
+                            enabled = !state.isSaving,
+                        )
+
+                        WorkspaceSegmentedTrack(
+                            options = listOf(
+                                WorkspaceSegmentOption(
+                                    value = null,
+                                    label = "全部类型",
+                                    tag = "workspace-kind-filter-ALL",
+                                ),
+                                WorkspaceSegmentOption(
+                                    value = WorkspaceKind.COURSE,
+                                    label = "课程",
+                                    tag = "workspace-kind-filter-COURSE",
+                                ),
+                                WorkspaceSegmentOption(
+                                    value = WorkspaceKind.PROJECT,
+                                    label = "项目",
+                                    tag = "workspace-kind-filter-PROJECT",
+                                ),
+                            ),
+                            selected = state.kindFilter,
+                            onSelect = vm::onKindFilterChanged,
+                            enabled = !state.isSaving,
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        WorkspaceSearchField(
+                            value = state.searchQuery,
+                            onValueChange = vm::onSearchQueryChanged,
+                            placeholder = "搜索工作区名称…",
+                            testTag = "workspace-search",
+                            enabled = !state.isSaving,
+                            modifier = Modifier.widthIn(min = 180.dp, max = 236.dp),
+                        )
+
+                        WorkspaceSortAnchor(
+                            selected = sortOption,
+                            onSelect = onSortOptionChange,
+                        )
+
+                        WorkspaceSegmentedTrack(
+                            options = listOf(
+                                WorkspaceSegmentOption(
+                                    value = WorkspaceDirectoryViewMode.GRID,
+                                    label = "",
+                                    icon = WorkspaceIconKind.GRID,
+                                    tag = "workspace-view-GRID",
+                                    contentDescription = "网格视图",
+                                ),
+                                WorkspaceSegmentOption(
+                                    value = WorkspaceDirectoryViewMode.LIST,
+                                    label = "",
+                                    icon = WorkspaceIconKind.LIST,
+                                    tag = "workspace-view-LIST",
+                                    contentDescription = "列表视图",
+                                ),
+                            ),
+                            selected = viewMode,
+                            onSelect = onViewModeChange,
+                            compact = true,
+                        )
+                    }
+                }
+            }
+
+            DesktopHairlineDivider()
+            WorkspaceSlimLoadingBar(visible = state.isLoading)
+
+            // 错误提示条（仅在出错时展开）
+            if (state.loadError != null || state.actionError != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    state.loadError?.let { msg ->
+                        WorkspaceAlertBanner(
+                            message = msg,
+                            actionLabel = "重试",
+                            onAction = vm::refresh,
+                        )
+                    }
+                    state.actionError?.let { msg ->
+                        WorkspaceAlertBanner(
+                            message = msg,
+                            actionLabel = "知道了",
+                            onAction = vm::clearActionError,
+                        )
+                    }
+                }
+            }
+
+            // 目录内容区
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    !state.isLoading && state.loadError == null && sortedWorkspaces.isEmpty() -> {
+                        WorkspaceDirectoryEmptyState(
+                            hasAnyWorkspaces = state.allWorkspaces.isNotEmpty(),
+                            onBeginCreate = { vm.beginCreate() },
+                            onClearFilters = vm::clearFilters,
+                        )
+                    }
+                    sortedWorkspaces.isNotEmpty() -> {
+                        AnimatedContent(
+                            targetState = viewMode,
+                            transitionSpec = {
+                                fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
+                            },
+                            label = "workspace-directory-mode",
+                        ) { mode ->
+                            when (mode) {
+                                WorkspaceDirectoryViewMode.GRID -> {
+                                    Box(Modifier.fillMaxSize()) {
+                                        LazyVerticalGrid(
+                                            columns = GridCells.Adaptive(264.dp),
+                                            state = gridState,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 18.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                                        ) {
+                                            items(sortedWorkspaces, key = { it.id }) { space ->
+                                                WorkspaceGridCard(
+                                                    space = space,
+                                                    linkedCourse = space.linkedCourseId?.let(courseById::get),
+                                                    relatedProjectCount = projectCountByCourse[space.id] ?: 0,
+                                                    members = resolveSharedCardMembers(
+                                                        space = space,
+                                                        actorId = actorId,
+                                                        cached = cachedMembersByWorkspace[space.id],
+                                                    ),
+                                                    onClick = { vm.openWorkspace(space.id) },
+                                                )
+                                            }
+                                        }
+                                        WorkspaceVerticalScrollbar(gridState, Modifier.align(Alignment.CenterEnd))
+                                    }
+                                }
+                                WorkspaceDirectoryViewMode.LIST -> {
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        items(sortedWorkspaces, key = { it.id }) { space ->
+                                            WorkspaceCompactListRow(
+                                                space = space,
+                                                linkedCourse = space.linkedCourseId?.let(courseById::get),
+                                                relatedProjectCount = projectCountByCourse[space.id] ?: 0,
+                                                members = resolveSharedCardMembers(
+                                                    space = space,
+                                                    actorId = actorId,
+                                                    cached = cachedMembersByWorkspace[space.id],
+                                                ),
+                                                onClick = { vm.openWorkspace(space.id) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 账号空间同步状态胶囊：
+ * 正常已同步时完全不渲染；仅在同步进行中或出现异常/重登提示时浮现。
+ * 当状态为 NEED_LOGIN 时，点击直接前往设置页重新登录（J-OUT07）。
+ */
+@Composable
+internal fun AccountSyncStatusPill(
+    host: DesktopAppContainer,
+    onOpenSettings: (() -> Unit)?,
+) {
+    val palette = currentKaiXuPalette
+    val status by host.accountStatus.collectAsState()
+    val syncing = status.syncing
+    val result = status.result
+
+    val message = when {
+        syncing -> "同步中…"
+        result == SyncResult.NEED_LOGIN -> "登录已过期，已保留本地更改"
+        result == SyncResult.UNAVAILABLE -> "连接中断，已保留本地更改"
+        result == SyncResult.FORBIDDEN -> "权限不足，已保留本地更改"
+        result == SyncResult.REVIEW -> "有待处理的更改"
+        result == SyncResult.REVOKED -> "已移除失去访问权限的工作区"
+        else -> null
+    } ?: return
+
+    val isWarning = !syncing && result != SyncResult.COMPLETE
+    val bg = if (isWarning) palette.liveTint else palette.primarySoft
+    val fg = if (isWarning) palette.liveAccent else palette.primary
+    val border = if (isWarning) palette.liveAccent.copy(alpha = .28f) else palette.primaryBorder
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val clickAction: (() -> Unit)? = when {
+        syncing -> null
+        result == SyncResult.NEED_LOGIN && onOpenSettings != null -> onOpenSettings
+        !syncing -> host::synchronize
+        else -> null
+    }
+
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, border, shape)
+            .then(
+                if (clickAction != null) {
+                    Modifier.desktopInteractive(interaction, pressScale = .96f, onClick = clickAction)
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("workspace-account-sync-pill"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(Modifier.size(5.5.dp).background(fg, CircleShape))
+        Text(
+            text = message,
+            style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+            color = palette.ink,
+            maxLines = 1,
+        )
+        if (result == SyncResult.NEED_LOGIN && onOpenSettings != null) {
+            Text(
+                text = "去登录 ↗",
+                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                color = fg,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceSortAnchor(
+    selected: WorkspaceSortOption,
+    onSelect: (WorkspaceSortOption) -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    val density = LocalDensity.current
+    var expanded by remember { mutableStateOf(false) }
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val shape = RoundedCornerShape(999.dp)
+
+    Box {
+        Row(
+            modifier = Modifier
+                .height(31.dp)
+                .clip(shape)
+                .background(if (expanded) palette.primarySoft else Color.White)
+                .border(1.dp, if (expanded) palette.primaryBorder else DesktopSurfaceTokens.NeutralBorder, shape)
+                .desktopInteractive(interaction, pressScale = .96f) { expanded = !expanded }
+                .padding(horizontal = 10.5.dp)
+                .testTag("workspace-sort-btn"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            WorkspaceVectorIcon(
+                kind = WorkspaceIconKind.SORT,
+                color = if (expanded) palette.primary else palette.muted,
+                modifier = Modifier.size(12.5.dp),
+            )
+            Text(
+                text = selected.label,
+                style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                color = if (expanded) palette.primary else palette.ink,
+                maxLines = 1,
+            )
+        }
+
+        if (expanded) {
+            val yOffset = with(density) { 36.dp.roundToPx() }
+            Popup(
+                alignment = Alignment.TopEnd,
+                offset = IntOffset(0, yOffset),
+                onDismissRequest = { expanded = false },
+                properties = PopupProperties(focusable = true),
+            ) {
+                WorkspacePopoverCard(
+                    actions = WorkspaceSortOption.entries.map { opt ->
+                        WorkspaceMenuAction(
+                            label = opt.label,
+                            icon = WorkspaceIconKind.SORT,
+                            selected = opt == selected,
+                            tag = "workspace-sort-${opt.name}",
+                            onClick = { onSelect(opt) },
+                        )
+                    },
+                    onDismiss = { expanded = false },
+                    minWidth = 150.dp,
+                )
+            }
+        }
+    }
+}
+
+// ==================== 零噪音网格卡片 & 紧凑列表行 ====================
+
+@Composable
+private fun WorkspaceGridCard(
+    space: Workspace,
+    linkedCourse: Workspace?,
+    relatedProjectCount: Int,
+    members: List<Pair<String, Boolean>>,
+    onClick: () -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    val archived = space.status == WorkspaceStatus.ARCHIVED
+    val isSharedProject = space.kind == WorkspaceKind.PROJECT && space.visibility == "SHARED"
+    val accent = if (archived) Color(0xFFBEC6D4) else workspaceKindAccent(space.kind, shared = isSharedProject)
+    val fx = rememberWorkspacePointerFx()
+    val cardRadius = 14.dp
+    val shape = RoundedCornerShape(cardRadius)
+
+    val relationText = remember(space, linkedCourse, relatedProjectCount) {
+        buildRelationSummary(space, linkedCourse, relatedProjectCount)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .workspaceHoverLift(
+                fx = fx,
+                shape = shape,
+                shadowTint = if (archived) palette.subtle else accent,
+                lift = 2.dp,
+                hoverElevation = 10.dp,
+                pressScale = .985f,
+            )
+            .clip(shape)
+            .workspacePorcelainCard(
+                fx = fx,
+                restBorder = DesktopSurfaceTokens.NeutralBorder,
+                hoverBorder = if (archived) DesktopSurfaceTokens.StrongNeutralBorder else accent.copy(alpha = .42f),
+                cornerRadius = cardRadius,
+                restTopTint = if (archived) Color(0xFFFAFBFD) else Color.White,
+                restBottomTint = if (archived) Color(0xFFF4F6FA) else Color(0xFFF8FAFE),
+            )
+            .workspaceSpotlight(fx, glow = accent, cornerRadius = cardRadius)
+            .workspaceTrackPointer(fx)
+            .desktopInteractive(fx.interaction, role = Role.Button, pressScale = 1f, onClick = onClick)
+            .alpha(if (archived) .82f else 1f)
+            .testTag("workspace-card-${space.id}"),
+    ) {
+        // 左侧圆润主题色条（进行中用主题色，归档用灰阶）
+        Box(
+            modifier = Modifier
+                .padding(start = 10.dp, top = 14.dp, bottom = 14.dp)
+                .width(3.5.dp)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(999.dp))
+                .background(accent),
+        )
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 126.dp)
+                .padding(horizontal = 16.dp, vertical = 15.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                // 顶行：类型标签（仅归档时弱化附已归档） + 非正常同步徽标
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        WorkspaceVectorIcon(
+                            kind = if (space.kind == WorkspaceKind.COURSE) WorkspaceIconKind.COURSE else WorkspaceIconKind.PROJECT,
+                            color = if (archived) palette.subtle else accent,
+                            modifier = Modifier.size(12.5.dp),
+                        )
+                        Text(
+                            text = workspaceKindLabel(space.kind),
+                            style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                            color = if (archived) palette.muted else accent,
+                            maxLines = 1,
+                        )
+                        if (archived) {
+                            Text(
+                                text = "· 已归档",
+                                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                                color = palette.subtle,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    WorkspaceSyncBadge(workspaceId = space.id, syncState = space.syncState)
+                }
+
+                // 标题（不展示冗余说明摘要）
+                Text(
+                    text = space.name,
+                    style = TextStyle(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 22.sp,
+                        letterSpacing = (-.15).sp,
+                    ),
+                    color = if (archived) palette.muted else palette.ink,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            // 底部按需信息区（有关联或为多人共享项目时才渲染，否则干净留白）
+            if (relationText != null || (isSharedProject && members.isNotEmpty())) {
+                Column(
+                    modifier = Modifier.padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    if (relationText != null) {
+                        Text(
+                            text = relationText,
+                            style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+                            color = palette.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (isSharedProject && members.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.testTag("workspace-card-members-${space.id}"),
+                        ) {
+                            WorkspaceVectorIcon(
+                                kind = WorkspaceIconKind.USERS,
+                                color = palette.sharedAccent,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            members.take(3).forEach { (name, isLeader) ->
+                                WorkspaceMemberAvatarChip(name = name, isLeader = isLeader, compact = true)
+                            }
+                            if (members.size > 3) {
+                                Text(
+                                    text = "+${members.size - 3}",
+                                    style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                                    color = palette.muted,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceCompactListRow(
+    space: Workspace,
+    linkedCourse: Workspace?,
+    relatedProjectCount: Int,
+    members: List<Pair<String, Boolean>>,
+    onClick: () -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    val archived = space.status == WorkspaceStatus.ARCHIVED
+    val isSharedProject = space.kind == WorkspaceKind.PROJECT && space.visibility == "SHARED"
+    val accent = if (archived) Color(0xFFBEC6D4) else workspaceKindAccent(space.kind, shared = isSharedProject)
+    val fx = rememberWorkspacePointerFx()
+    val shape = RoundedCornerShape(11.dp)
+    val hovered = fx.isHovered
+
+    val bg by animateColorAsState(
+        if (hovered) DesktopSurfaceTokens.SubCardHoverBg else DesktopSurfaceTokens.SubCardBg.copy(alpha = .75f),
+        DesktopSurfaceTokens.colorTween(140),
+        label = "list-row-bg-${space.id}",
+    )
+    val border by animateColorAsState(
+        if (hovered) accent.copy(alpha = .38f) else DesktopSurfaceTokens.SubCardBorder,
+        DesktopSurfaceTokens.colorTween(140),
+        label = "list-row-bd-${space.id}",
+    )
+    val relationText = remember(space, linkedCourse, relatedProjectCount) {
+        buildRelationSummary(space, linkedCourse, relatedProjectCount)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, border, shape)
+            .desktopInteractive(fx.interaction, role = Role.Button, pressScale = .993f, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.5.dp)
+            .alpha(if (archived) .8f else 1f)
+            .testTag("workspace-card-${space.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.5.dp)
+                .height(20.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(accent),
+        )
+        Text(
+            text = space.name,
+            style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+            color = if (archived) palette.muted else palette.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (relationText != null) {
+            Text(
+                text = relationText,
+                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+                color = palette.muted,
+                maxLines = 1,
+            )
+        }
+        if (isSharedProject && members.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                members.take(2).forEach { (name, isLeader) ->
+                    WorkspaceMemberAvatarChip(name = name, isLeader = isLeader, compact = true)
+                }
+                if (members.size > 2) {
+                    Text(
+                        text = "+${members.size - 2}",
+                        style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                        color = palette.muted,
+                    )
+                }
+            }
+        }
+        Text(
+            text = workspaceKindLabel(space.kind) + if (archived) " · 已归档" else "",
+            style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+            color = if (archived) palette.subtle else accent,
+            maxLines = 1,
+        )
+        WorkspaceSyncBadge(workspaceId = space.id, syncState = space.syncState)
+    }
+}
+
+private fun buildRelationSummary(
+    space: Workspace,
+    linkedCourse: Workspace?,
+    relatedProjectCount: Int,
+): String? = when (space.kind) {
+    WorkspaceKind.COURSE -> if (relatedProjectCount > 0) "${relatedProjectCount} 个关联项目" else null
+    WorkspaceKind.PROJECT -> when {
+        space.courseRelationState == CourseRelationState.PRIVATE -> "私人课程"
+        linkedCourse != null -> "关联：${linkedCourse.name}"
+        else -> null
+    }
+}
+
+internal fun resolveSharedCardMembers(
+    space: Workspace,
+    actorId: String?,
+    cached: List<WorkspaceMemberItem>?,
+): List<Pair<String, Boolean>> {
+    if (space.kind != WorkspaceKind.PROJECT || space.visibility != "SHARED") return emptyList()
+    if (!cached.isNullOrEmpty()) {
+        return cached
+            .sortedByDescending { it.role == "OWNER" }
+            .map { it.displayName to (it.role == "OWNER") }
+    }
+    val isOwner = actorId == null || space.ownerUserId == actorId
+    return if (isOwner) {
+        listOf("我" to true)
+    } else {
+        listOf("项目组长" to true, "我" to false)
+    }
+}
+
+@Composable
+private fun WorkspaceDirectoryEmptyState(
+    hasAnyWorkspaces: Boolean,
+    onBeginCreate: () -> Unit,
+    onClearFilters: () -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    Column(
+        modifier = Modifier.fillMaxSize().padding(36.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.primarySoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            WorkspaceVectorIcon(
+                kind = if (hasAnyWorkspaces) WorkspaceIconKind.SEARCH else WorkspaceIconKind.COURSE,
+                color = palette.primary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = if (hasAnyWorkspaces) "没有符合条件的工作区" else "建立你的第一个工作区",
+            style = TextStyle(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold),
+            color = palette.ink,
+        )
+        Spacer(Modifier.height(12.dp))
+        if (hasAnyWorkspaces) {
+            DesktopPillButton(
+                text = "清除筛选",
+                tone = DesktopPillTone.SOFT,
+                onClick = onClearFilters,
+            )
+        } else {
+            DesktopPillButton(
+                text = "创建课程或项目",
+                tone = DesktopPillTone.SOFT,
+                onClick = onBeginCreate,
+            )
+        }
+    }
+}

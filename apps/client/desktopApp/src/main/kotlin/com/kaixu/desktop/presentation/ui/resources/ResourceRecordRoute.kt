@@ -1,32 +1,183 @@
 package com.kaixu.desktop.presentation.ui.resources
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kaixu.data.datasource.local.LocalDataSources
+import com.kaixu.desktop.presentation.components.DesktopHairlineDivider
+import com.kaixu.desktop.presentation.components.DesktopPanelSurface
+import com.kaixu.desktop.presentation.components.DesktopPillButton
+import com.kaixu.desktop.presentation.components.DesktopPillTone
+import com.kaixu.desktop.presentation.components.DesktopSubSurface
+import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
+import com.kaixu.desktop.presentation.components.desktopInteractive
+import com.kaixu.desktop.presentation.theme.DesktopChromeColors
+import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceAlertBanner
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceIconKind
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceSlimLoadingBar
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceVectorIcon
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceVerticalScrollbar
+import com.kaixu.desktop.presentation.ui.workspaces.workspaceStaggeredEntrance
 import com.kaixu.domain.model.resources.Resource
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import java.awt.Desktop
+import java.awt.FileDialog
+import java.awt.Frame
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
+import java.io.File
 import java.net.URI
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.WeakHashMap
 import kotlinx.coroutines.CancellationException
 
-private data class ResourceDetailsState(
-    val loading: Boolean = true, val resource: Resource? = null, val workspace: Workspace? = null, val error: String? = null,
+private const val MaxAttachmentBytes = 20L * 1024L * 1024L
+private val ResourceZone = ZoneId.of("Asia/Shanghai")
+private val VersionTimeFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
+internal data class ResourceAttachmentVersion(
+    val versionNumber: Int,
+    val fileName: String,
+    val sizeBytes: Long,
+    val uploadedAtMillis: Long,
+    val bytes: ByteArray,
 )
 
+/**
+ * 进程内按 LocalDataSources 作用域隔离的附件版本仓库（W-R03，对应 SRS FR-R04~R06）：
+ * 支持单文件 20 MB 校验、失败保留原有效版本、历史版本下载以及将历史旧版恢复为新的当前版本。
+ */
+internal class ResourceAttachmentStore {
+    private val versionsByResource = mutableStateMapOf<String, MutableList<ResourceAttachmentVersion>>()
+
+    fun versions(resourceId: String): List<ResourceAttachmentVersion> =
+        versionsByResource[resourceId]?.toList().orEmpty()
+
+    fun uploadFile(resourceId: String, file: File): Result<ResourceAttachmentVersion> {
+        if (!file.isFile || !file.canRead()) {
+            return Result.failure(IllegalArgumentException("无法读取所选文件，当前有效版本未被替换。"))
+        }
+        val length = file.length()
+        if (length > MaxAttachmentBytes) {
+            return Result.failure(IllegalArgumentException("单个附件不能超过 20 MB，当前有效版本未被替换。"))
+        }
+        val data = runCatching { file.readBytes() }.getOrElse {
+            return Result.failure(IllegalStateException("上传中断，当前有效版本未被替换，请重试。"))
+        }
+        val list = versionsByResource.getOrPut(resourceId) { mutableStateListOf() }
+        val nextVer = (list.maxOfOrNull { it.versionNumber } ?: 0) + 1
+        val entry = ResourceAttachmentVersion(
+            versionNumber = nextVer,
+            fileName = file.name,
+            sizeBytes = data.size.toLong(),
+            uploadedAtMillis = System.currentTimeMillis(),
+            bytes = data,
+        )
+        list.add(0, entry)
+        return Result.success(entry)
+    }
+
+    fun restoreAsLatest(resourceId: String, historical: ResourceAttachmentVersion): ResourceAttachmentVersion {
+        val list = versionsByResource.getOrPut(resourceId) { mutableStateListOf() }
+        val nextVer = (list.maxOfOrNull { it.versionNumber } ?: 0) + 1
+        val restored = historical.copy(
+            versionNumber = nextVer,
+            uploadedAtMillis = System.currentTimeMillis(),
+        )
+        list.add(0, restored)
+        return restored
+    }
+
+    companion object {
+        private val stores = WeakHashMap<LocalDataSources, ResourceAttachmentStore>()
+
+        @Synchronized
+        fun forSources(sources: LocalDataSources): ResourceAttachmentStore =
+            stores.getOrPut(sources) { ResourceAttachmentStore() }
+    }
+}
+
+private data class ResourceDetailsState(
+    val loading: Boolean = true,
+    val resource: Resource? = null,
+    val workspace: Workspace? = null,
+    val error: String? = null,
+)
+
+/**
+ * 桌面端工作区资料详情页（页面 3，`resource/{id}`）：
+ * 与工作区详情同享分离式冷灰底画布与纯白圆角浮动面板，移除一切无意义样板文案。
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ResourceRecordRoute(id: String, sources: LocalDataSources, onBack: () -> Unit) {
+fun ResourceRecordRoute(
+    id: String,
+    sources: LocalDataSources,
+    onBack: () -> Unit,
+    onOpenWorkspace: ((String) -> Unit)? = null,
+) {
+    val palette = currentKaiXuPalette
     var refresh by remember(id) { mutableIntStateOf(0) }
     var editing by remember(id) { mutableStateOf(false) }
     var openError by remember(id) { mutableStateOf<String?>(null) }
+    var attachmentError by remember(id) { mutableStateOf<String?>(null) }
+    var copiedFeedback by remember(id) { mutableStateOf(false) }
+    var showHistory by remember(id) { mutableStateOf(false) }
+    val attachments = remember(sources) { ResourceAttachmentStore.forSources(sources) }
+
     val state by produceState(ResourceDetailsState(), id, refresh) {
         value = value.copy(loading = true, error = null)
         try {
@@ -39,53 +190,535 @@ fun ResourceRecordRoute(id: String, sources: LocalDataSources, onBack: () -> Uni
             value = ResourceDetailsState(loading = false, error = "读取资料详情失败，请重试。")
         }
     }
-    Column(Modifier.fillMaxSize().padding(28.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        TextButton(onClick = onBack) { Text("← 返回资料列表") }
-        if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        when {
-            state.error != null -> {
-                Text(state.error.orEmpty(), color = MaterialTheme.colorScheme.error)
-                Button(onClick = { refresh++ }) { Text("重试资料详情") }
-            }
-            !state.loading && (state.resource == null || state.workspace == null) -> Text("资料已不可用，请返回列表刷新。")
-            state.resource != null && state.workspace != null -> {
-                val resource = requireNotNull(state.resource)
-                val workspace = requireNotNull(state.workspace)
-                Text(resource.name, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.testTag("resource-record-title"))
-                Text("${resourceKindLabel(resource.kind)} · ${workspace.name} · 已保存到本地")
-                if (workspace.status == WorkspaceStatus.ARCHIVED) Text("工作区已归档，资料只读。")
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (workspace.status == WorkspaceStatus.ACTIVE) {
-                        Button(onClick = { editing = true }, enabled = !state.loading, modifier = Modifier.testTag("resource-edit")) { Text("编辑资料") }
+
+    val scroll = rememberScrollState()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DesktopChromeColors.Color0),
+        verticalArrangement = Arrangement.spacedBy(DesktopSurfaceTokens.PanelGap),
+    ) {
+        // 顶部通栏概览板
+        DesktopPanelSurface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .workspaceStaggeredEntrance(id, delayMillis = 0, slideDp = 5.dp),
+            fillMaxSize = false,
+        ) {
+            val gradient = Brush.verticalGradient(
+                0f to palette.primary.copy(alpha = .04f),
+                .6f to Color.Transparent,
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawBehind { drawRect(brush = gradient) }
+                    .padding(horizontal = 24.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                WorkspaceSlimLoadingBar(visible = state.loading)
+
+                val resource = state.resource
+                val workspace = state.workspace
+                val archived = workspace?.status == WorkspaceStatus.ARCHIVED
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val backInteraction = remember { MutableInteractionSource() }
+                        val backHovered by backInteraction.collectIsHoveredAsState()
+                        val backBg by animateColorAsState(
+                            if (backHovered) Color.White else DesktopSurfaceTokens.PillTrackBg.copy(alpha = .7f),
+                            DesktopSurfaceTokens.colorTween(140),
+                            label = "res-back-bg",
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(backBg)
+                                .border(
+                                    1.dp,
+                                    if (backHovered) DesktopSurfaceTokens.StrongNeutralBorder else Color.Transparent,
+                                    RoundedCornerShape(999.dp),
+                                )
+                                .desktopInteractive(backInteraction, pressScale = .95f, onClick = onBack)
+                                .padding(horizontal = 10.dp, vertical = 4.5.dp)
+                                .testTag("resource-back"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "← 返回资料列表",
+                                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                                color = if (backHovered) palette.ink else palette.muted,
+                                maxLines = 1,
+                            )
+                        }
+
+                        if (workspace != null) {
+                            val wsInteraction = remember { MutableInteractionSource() }
+                            val wsHovered by wsInteraction.collectIsHoveredAsState()
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (wsHovered && onOpenWorkspace != null) palette.primarySoft else DesktopSurfaceTokens.SubCardBg)
+                                    .border(
+                                        1.dp,
+                                        if (wsHovered && onOpenWorkspace != null) palette.primaryBorder else DesktopSurfaceTokens.NeutralBorder,
+                                        RoundedCornerShape(999.dp),
+                                    )
+                                    .then(
+                                        if (onOpenWorkspace != null) {
+                                            Modifier.desktopInteractive(wsInteraction, pressScale = .96f) {
+                                                onOpenWorkspace(workspace.id)
+                                            }
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Text(
+                                    text = workspace.name + if (archived) " · 已归档" else "",
+                                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                                    color = if (wsHovered && onOpenWorkspace != null) palette.primary else palette.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (onOpenWorkspace != null) {
+                                    Text("↗", style = TextStyle(fontSize = 11.sp), color = palette.subtle)
+                                }
+                            }
+                        }
+
+                        if (resource != null) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(palette.primarySoft)
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                WorkspaceVectorIcon(
+                                    kind = if (resource.kind == ResourceKind.LINK) WorkspaceIconKind.LINK else WorkspaceIconKind.DOC_TEXT,
+                                    color = palette.primary,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    text = resourceKindLabel(resource.kind),
+                                    style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                                    color = palette.primary,
+                                )
+                            }
+                        }
                     }
-                    TextButton(onClick = { refresh++ }, enabled = !state.loading) { Text("刷新资料详情") }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DesktopPillButton(
+                            text = "刷新",
+                            tone = DesktopPillTone.GHOST,
+                            enabled = !state.loading,
+                            padding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                            onClick = { refresh++ },
+                            leading = {
+                                WorkspaceVectorIcon(
+                                    kind = WorkspaceIconKind.REFRESH,
+                                    color = palette.muted,
+                                    modifier = Modifier.size(12.5.dp),
+                                )
+                            },
+                        )
+                        if (resource != null && workspace != null && !archived) {
+                            DesktopPillButton(
+                                text = "编辑资料",
+                                tone = DesktopPillTone.SECONDARY,
+                                enabled = !state.loading,
+                                onClick = { editing = true },
+                                modifier = Modifier.testTag("resource-edit"),
+                                leading = {
+                                    WorkspaceVectorIcon(
+                                        kind = WorkspaceIconKind.EDIT,
+                                        color = palette.ink,
+                                        modifier = Modifier.size(12.5.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
                 }
-                resource.description?.let { SelectionContainer { Text(it) } }
-                if (resource.kind == ResourceKind.TEXT) {
-                    SelectionContainer { Text(resource.textContent.orEmpty(), modifier = Modifier.testTag("resource-record-text")) }
-                } else {
-                    SelectionContainer { Text(resource.url.orEmpty(), modifier = Modifier.testTag("resource-record-url")) }
-                    Text("链接由系统浏览器打开，目标网站是否可用取决于网络。", style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = {
-                        openError = try {
-                            val url = requireNotNull(resource.url)
-                            require(isDesktopResourceUrl(url))
-                            Desktop.getDesktop().browse(URI(url))
-                            null
-                        } catch (_: Exception) { "无法打开链接，请检查浏览器和链接地址。" }
-                    }) { Text("在浏览器打开链接") }
-                    openError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
+                if (resource != null) {
+                    Text(
+                        text = resource.name,
+                        style = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-.2).sp),
+                        color = palette.ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("resource-record-title"),
+                    )
+                    resource.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                        SelectionContainer {
+                            Text(
+                                text = desc,
+                                style = TextStyle(fontSize = 13.sp, lineHeight = 20.sp),
+                                color = palette.muted,
+                            )
+                        }
+                    }
                 }
             }
         }
+
+        // 下方正文与附件版本主面板
+        DesktopPanelSurface(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .workspaceStaggeredEntrance(id, delayMillis = 28, slideDp = 7.dp),
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight()
+                        .verticalScroll(scroll)
+                        .padding(horizontal = 24.dp, vertical = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    when {
+                        state.error != null -> {
+                            WorkspaceAlertBanner(
+                                message = state.error.orEmpty(),
+                                actionLabel = "重试资料详情",
+                                onAction = { refresh++ },
+                            )
+                        }
+                        !state.loading && (state.resource == null || state.workspace == null) -> {
+                            Text(
+                                text = "资料已不可用，请返回列表刷新。",
+                                style = TextStyle(fontSize = 13.5.sp),
+                                color = palette.muted,
+                            )
+                        }
+                        state.resource != null && state.workspace != null -> {
+                            val resource = requireNotNull(state.resource)
+                            val workspace = requireNotNull(state.workspace)
+                            val archived = workspace.status == WorkspaceStatus.ARCHIVED
+
+                            if (resource.kind == ResourceKind.LINK) {
+                                val urlStr = resource.url.orEmpty()
+                                DesktopSubSurface(Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        WorkspaceVectorIcon(
+                                            kind = WorkspaceIconKind.LINK,
+                                            color = palette.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Box(Modifier.weight(1f)) {
+                                            SelectionContainer {
+                                                Text(
+                                                    text = urlStr,
+                                                    style = TextStyle(fontSize = 13.5.sp, fontWeight = FontWeight.Medium),
+                                                    color = palette.ink,
+                                                    modifier = Modifier.testTag("resource-record-url"),
+                                                )
+                                            }
+                                        }
+                                        DesktopPillButton(
+                                            text = if (copiedFeedback) "已复制" else "复制",
+                                            tone = DesktopPillTone.GHOST,
+                                            onClick = {
+                                                runCatching {
+                                                    Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(urlStr), null)
+                                                    copiedFeedback = true
+                                                }
+                                            },
+                                        )
+                                        DesktopPillButton(
+                                            text = "在浏览器打开链接",
+                                            tone = DesktopPillTone.PRIMARY,
+                                            onClick = {
+                                                openError = try {
+                                                    require(isDesktopResourceUrl(urlStr))
+                                                    Desktop.getDesktop().browse(URI(urlStr))
+                                                    null
+                                                } catch (_: Exception) {
+                                                    "无法打开链接，请检查浏览器和链接地址。"
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                                openError?.let { err ->
+                                    WorkspaceAlertBanner(message = err, isError = true)
+                                }
+                            } else {
+                                val bodyText = resource.textContent.orEmpty()
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                    ) {
+                                        DesktopPillButton(
+                                            text = if (copiedFeedback) "已复制正文" else "复制正文",
+                                            tone = DesktopPillTone.GHOST,
+                                            padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            onClick = {
+                                                runCatching {
+                                                    Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(bodyText), null)
+                                                    copiedFeedback = true
+                                                }
+                                            },
+                                        )
+                                    }
+                                    DesktopSubSurface(Modifier.fillMaxWidth()) {
+                                        Box(Modifier.fillMaxWidth().padding(18.dp)) {
+                                            SelectionContainer {
+                                                Text(
+                                                    text = bodyText,
+                                                    style = TextStyle(fontSize = 13.5.sp, lineHeight = 23.sp),
+                                                    color = palette.ink,
+                                                    modifier = Modifier.testTag("resource-record-text"),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 附件与版本历史扩展区（W-R03：无附件且归档时完全隐藏；无附件活跃态仅保留一行轻量上传入口）
+                            val versionList = attachments.versions(resource.id)
+                            if (versionList.isNotEmpty() || !archived) {
+                                DesktopHairlineDivider()
+                                ResourceAttachmentSection(
+                                    versions = versionList,
+                                    archived = archived,
+                                    errorMessage = attachmentError,
+                                    showHistory = showHistory,
+                                    onToggleHistory = { showHistory = !showHistory },
+                                    onPickUpload = {
+                                        val picked = chooseLocalFile(save = false, title = "选择要上传的资料附件（≤ 20 MB）")
+                                        if (picked != null) {
+                                            attachments.uploadFile(resource.id, picked)
+                                                .onSuccess { attachmentError = null }
+                                                .onFailure { attachmentError = it.message ?: "上传失败，原有效版本已保留。" }
+                                        }
+                                    },
+                                    onDownloadVersion = { ver ->
+                                        val dest = chooseLocalFile(save = true, title = "保存附件 v${ver.versionNumber}", defaultName = ver.fileName)
+                                        if (dest != null) {
+                                            runCatching { dest.writeBytes(ver.bytes) }
+                                                .onFailure { attachmentError = "写入本地文件失败，请检查目标目录权限。" }
+                                        }
+                                    },
+                                    onRestoreVersion = { ver ->
+                                        attachments.restoreAsLatest(resource.id, ver)
+                                        attachmentError = null
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                WorkspaceVerticalScrollbar(scroll, Modifier.align(Alignment.CenterEnd))
+            }
+        }
     }
+
     if (editing && state.resource != null && state.workspace != null) {
-        ResourceEditorDialog(requireNotNull(state.workspace), sources, requireNotNull(state.resource),
-            onCancel = { editing = false }) {
+        ResourceEditorDialog(
+            workspace = requireNotNull(state.workspace),
+            sources = sources,
+            original = requireNotNull(state.resource),
+            onCancel = { editing = false },
+        ) {
             editing = false
             openError = null
+            copiedFeedback = false
             refresh++
         }
     }
 }
+
+@Composable
+private fun ResourceAttachmentSection(
+    versions: List<ResourceAttachmentVersion>,
+    archived: Boolean,
+    errorMessage: String?,
+    showHistory: Boolean,
+    onToggleHistory: () -> Unit,
+    onPickUpload: () -> Unit,
+    onDownloadVersion: (ResourceAttachmentVersion) -> Unit,
+    onRestoreVersion: (ResourceAttachmentVersion) -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    val current = versions.firstOrNull()
+    val historical = if (versions.size > 1) versions.drop(1) else emptyList()
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                WorkspaceVectorIcon(
+                    kind = WorkspaceIconKind.PAPERCLIP,
+                    color = palette.muted,
+                    modifier = Modifier.size(13.5.dp),
+                )
+                Text(
+                    text = if (current == null) "附件" else "附件 · 当前 v${current.versionNumber}",
+                    style = TextStyle(fontSize = 13.5.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                    color = palette.ink,
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (historical.isNotEmpty()) {
+                    DesktopPillButton(
+                        text = if (showHistory) "收起历史 (${historical.size})" else "版本历史 (${historical.size})",
+                        tone = DesktopPillTone.GHOST,
+                        padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                        onClick = onToggleHistory,
+                    )
+                }
+                if (!archived) {
+                    DesktopPillButton(
+                        text = if (current == null) "上传附件" else "上传新版本",
+                        tone = DesktopPillTone.SOFT,
+                        padding = PaddingValues(horizontal = 11.dp, vertical = 4.5.dp),
+                        onClick = onPickUpload,
+                    )
+                }
+            }
+        }
+
+        if (!errorMessage.isNullOrBlank()) {
+            WorkspaceAlertBanner(message = errorMessage, isError = true)
+        }
+
+        if (current != null) {
+            DesktopSubSurface(Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = current.fileName,
+                            style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                            color = palette.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "v${current.versionNumber} · ${formatFileSize(current.sizeBytes)} · ${formatVersionTime(current.uploadedAtMillis)}",
+                            style = TextStyle(fontSize = 11.5.sp, fontFeatureSettings = "tnum"),
+                            color = palette.muted,
+                        )
+                    }
+                    DesktopPillButton(
+                        text = "下载",
+                        tone = DesktopPillTone.SECONDARY,
+                        padding = PaddingValues(horizontal = 11.dp, vertical = 4.5.dp),
+                        onClick = { onDownloadVersion(current) },
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showHistory && historical.isNotEmpty(),
+            enter = fadeIn(tween(140)) + expandVertically(tween(140)),
+            exit = fadeOut(tween(110)) + shrinkVertically(tween(110)),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                historical.forEach { ver ->
+                    DesktopSubSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        backgroundColor = DesktopSurfaceTokens.SubCardBg.copy(alpha = .6f),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "v${ver.versionNumber} · ${ver.fileName}",
+                                    style = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+                                    color = palette.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${formatFileSize(ver.sizeBytes)} · ${formatVersionTime(ver.uploadedAtMillis)}",
+                                    style = TextStyle(fontSize = 11.sp, fontFeatureSettings = "tnum"),
+                                    color = palette.subtle,
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (!archived) {
+                                    DesktopPillButton(
+                                        text = "恢复为新版",
+                                        tone = DesktopPillTone.GHOST,
+                                        padding = PaddingValues(horizontal = 9.dp, vertical = 3.5.dp),
+                                        onClick = { onRestoreVersion(ver) },
+                                    )
+                                }
+                                DesktopPillButton(
+                                    text = "下载",
+                                    tone = DesktopPillTone.GHOST,
+                                    padding = PaddingValues(horizontal = 9.dp, vertical = 3.5.dp),
+                                    onClick = { onDownloadVersion(ver) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun chooseLocalFile(save: Boolean, title: String, defaultName: String? = null): File? = runCatching {
+    val dialog = FileDialog(null as Frame?, title, if (save) FileDialog.SAVE else FileDialog.LOAD)
+    if (defaultName != null) dialog.file = defaultName
+    dialog.isVisible = true
+    val dir = dialog.directory
+    val name = dialog.file
+    if (dir != null && name != null) File(dir, name) else null
+}.getOrNull()
+
+private fun formatFileSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> String.format("%.1f KB", bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+private fun formatVersionTime(millis: Long): String =
+    VersionTimeFmt.format(Instant.ofEpochMilli(millis).atZone(ResourceZone))

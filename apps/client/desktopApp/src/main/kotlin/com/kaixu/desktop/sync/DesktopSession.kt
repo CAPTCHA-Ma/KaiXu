@@ -35,16 +35,28 @@ internal class DesktopApi(
             .build()
     }
 
-    suspend fun send(path: String, json: JsonObject? = null, bearer: String? = null): JsonObject =
+    suspend fun send(
+        path: String,
+        json: JsonObject? = null,
+        bearer: String? = null,
+        method: String? = null,
+        idempotencyKey: String? = null,
+    ): JsonObject =
         runInterruptible(Dispatchers.IO) {
             val request = HttpRequest.newBuilder(URI(root + path)).timeout(Duration.ofSeconds(15))
                 .header("Accept", "application/json, application/problem+json")
             if (bearer != null) request.header("Authorization", "Bearer $bearer")
-            when {
-                json != null -> request.header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(json.toString()))
-                path == "/auth/logout" -> request.POST(HttpRequest.BodyPublishers.noBody())
-                else -> request.GET()
+            if (idempotencyKey != null) request.header("Idempotency-Key", idempotencyKey)
+            val resolvedMethod = method ?: when {
+                json != null -> "POST"
+                path == "/auth/logout" -> "POST"
+                else -> "GET"
+            }
+            if (json != null) {
+                request.header("Content-Type", "application/json")
+                    .method(resolvedMethod, HttpRequest.BodyPublishers.ofString(json.toString()))
+            } else {
+                request.method(resolvedMethod, HttpRequest.BodyPublishers.noBody())
             }
             val response = client.send(request.build(), HttpResponse.BodyHandlers.ofString(Charsets.UTF_8))
             val status = response.statusCode()
@@ -55,6 +67,8 @@ internal class DesktopApi(
             }
             if (path == "/auth/logout") {
                 check(status == 204)
+                buildJsonObject {}
+            } else if (status == 204 || response.body().isBlank()) {
                 buildJsonObject {}
             } else Json.parseToJsonElement(response.body()).jsonObject
         }
@@ -120,5 +134,76 @@ internal class DesktopSession(private val api: DesktopApi, response: JsonObject)
         val query = "scopeKey=${encode(key)}&revision=$revision&limit=$limit" +
             (cursor?.let { "&cursor=${encode(it)}" } ?: "")
         return api.send("/sync/pull?$query", bearer = tokens.access)
+    }
+
+    private suspend fun authed(
+        path: String,
+        json: JsonObject? = null,
+        method: String? = null,
+        idempotencyKey: String? = null,
+    ): JsonObject = try {
+        api.send(path, json = json, bearer = tokens.access, method = method, idempotencyKey = idempotencyKey)
+    } catch (error: SyncProblem) {
+        if (error.status != 401) throw error
+        refresh()
+        api.send(path, json = json, bearer = tokens.access, method = method, idempotencyKey = idempotencyKey)
+    }
+
+    suspend fun acceptInvitation(rawToken: String): JsonObject {
+        val cleaned = rawToken.trim()
+        require(cleaned.isNotEmpty())
+        return authed(
+            path = "/invitations:accept",
+            json = buildJsonObject { put("token", cleaned) },
+            method = "POST",
+            idempotencyKey = UUID.randomUUID().toString(),
+        )
+    }
+
+    suspend fun confirmSharing(workspaceId: String, baseVersion: Long, revision: String): JsonObject = authed(
+        path = "/workspaces/$workspaceId:confirm-sharing",
+        json = buildJsonObject {
+            put("baseVersion", baseVersion)
+            put("revision", revision)
+        },
+        method = "POST",
+        idempotencyKey = UUID.randomUUID().toString(),
+    )
+
+    suspend fun listMembers(workspaceId: String): JsonObject =
+        authed(path = "/workspaces/$workspaceId/members", method = "GET")
+
+    suspend fun listInvitations(workspaceId: String): JsonObject =
+        authed(path = "/workspaces/$workspaceId/invitations", method = "GET")
+
+    suspend fun createInvitation(workspaceId: String, expiresInDays: Int = 7): JsonObject = authed(
+        path = "/workspaces/$workspaceId/invitations",
+        json = buildJsonObject { put("expiresInDays", expiresInDays) },
+        method = "POST",
+        idempotencyKey = UUID.randomUUID().toString(),
+    )
+
+    suspend fun revokeInvitation(workspaceId: String, invitationId: String): JsonObject = authed(
+        path = "/workspaces/$workspaceId/invitations/$invitationId",
+        method = "DELETE",
+        idempotencyKey = UUID.randomUUID().toString(),
+    )
+
+    suspend fun removeMember(workspaceId: String, userId: String, membershipId: String): JsonObject {
+        val encoded = URLEncoder.encode(membershipId, Charsets.UTF_8)
+        return authed(
+            path = "/workspaces/$workspaceId/members/$userId?membershipId=$encoded",
+            method = "DELETE",
+            idempotencyKey = UUID.randomUUID().toString(),
+        )
+    }
+
+    suspend fun leaveWorkspace(workspaceId: String, membershipId: String): JsonObject {
+        val encoded = URLEncoder.encode(membershipId, Charsets.UTF_8)
+        return authed(
+            path = "/workspaces/$workspaceId:leave?membershipId=$encoded",
+            method = "POST",
+            idempotencyKey = UUID.randomUUID().toString(),
+        )
     }
 }
