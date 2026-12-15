@@ -37,6 +37,7 @@ import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
 import com.kaixu.domain.model.scheduling.toDraftOrNull
 import com.kaixu.domain.model.scheduling.toEditDraft
 import com.kaixu.domain.model.tasks.deadline
+import com.kaixu.domain.usecase.scheduling.TaskEstimateChangedException
 import com.kaixu.domain.usecase.scheduling.WorkSessionSuggestions
 import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
 import java.time.LocalDate
@@ -67,12 +68,18 @@ internal fun WorkSessionPlannerDialog(
     var onlyEstimate by remember { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
     var confirmation by remember { mutableStateOf<WorkSessionConfirmation?>(null) }
+    val revision by useCases.revision.collectAsState()
+    var loadedRevision by remember { mutableLongStateOf(-1) }
+    var loadedRetry by remember { mutableIntStateOf(0) }
     val page = planner.page
     val lookup by produceState<Result<WorkSessionSuggestions>?>(null, page, retry) {
         value = null
         value = try {
+            val beforeRead = useCases.revision.value
             val data = useCases.suggestSlots(taskId, System.currentTimeMillis(), page.toString(), zone = RecordZone, editing = original)
-            planner.loaded(data)
+            planner.loaded(data, refreshed = loadedRetry != retry || loadedRevision != beforeRead)
+            loadedRevision = beforeRead
+            loadedRetry = retry
             Result.success(data)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -85,6 +92,12 @@ internal fun WorkSessionPlannerDialog(
             if (planner.dirty) discard = true else onDismiss()
         }
     }
+    fun handleFailure(failure: Exception, fallback: String) {
+        onlyEstimate = false
+        confirmation = null
+        if (failure is TaskEstimateChangedException) retry++
+        else planner.message = (failure as? IllegalArgumentException)?.message ?: fallback
+    }
     fun saveEstimate() {
         if (saving) return
         saving = true
@@ -95,8 +108,7 @@ internal fun WorkSessionPlannerDialog(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                onlyEstimate = false
-                planner.message = (failure as? IllegalArgumentException)?.message ?: "预估保存失败，请重试。"
+                handleFailure(failure, "预估保存失败，请重试。")
             } finally {
                 saving = false
             }
@@ -127,25 +139,28 @@ internal fun WorkSessionPlannerDialog(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                confirmation = null
-                planner.message = (failure as? IllegalArgumentException)?.message ?: "未能保存，草稿已保留，请重试。"
+                handleFailure(failure, "未能保存，草稿已保留，请重试。")
             } finally {
                 saving = false
             }
         }
     }
 
-    val data = lookup?.getOrNull()?.takeIf { it.fromDate == page.toString() }
+    val data = lookup?.getOrNull()?.takeIf { loadedRetry == retry && it.fromDate == page.toString() }
     val review = confirmation
+    fun adjust(id: String?) {
+        if (saving) return
+        planner.parts.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let(planner::select)
+        confirmation = null
+        retry++
+    }
     when {
-        review != null -> RecordWorkSessionConflictModal(review, saving, ::submit) {
-            if (!saving) {
-                val affected = review.conflicts.firstOrNull()?.proposedSessionIds?.firstOrNull()
-                    ?: review.pastDeadlineIds.firstOrNull()
-                planner.parts.indexOfFirst { it.id == affected }.takeIf { it >= 0 }?.let(planner::select)
-                confirmation = null
-            }
-        }
+        review != null -> RecordWorkSessionConflictModal(
+            review, saving, ::submit,
+            onDismiss = { adjust(review.conflicts.firstOrNull()?.proposedSessionIds?.firstOrNull()
+                ?: review.pastDeadlineIds.firstOrNull()) },
+            onAdjust = ::adjust,
+        )
         onlyEstimate -> RecordConfirmModal(
             "只保存任务预估？",
             "任务预估将${planner.estimate?.let { "改为 $it 分钟" } ?: "被清除"}。已保存的时段保持不变，本次时段草稿将丢弃。",
@@ -159,6 +174,8 @@ internal fun WorkSessionPlannerDialog(
             "放弃草稿",
             confirmTag = "plan-discard", onConfirm = onDismiss, onDismiss = { discard = false },
         )
+        data != null && data.task.estimatedMinutes != planner.originalEstimate ->
+            EstimateReview(planner, data, ::close)
         else -> Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.widthIn(max = 924.dp).fillMaxWidth().testTag("plan-dialog"),
                 shape = RoundedCornerShape(20.dp), color = Color.White, shadowElevation = 18.dp) {
@@ -174,7 +191,8 @@ internal fun WorkSessionPlannerDialog(
                     }
                 } else {
                     val current = data.copy(task = data.task.copy(estimatedMinutes = planner.estimate))
-                    PlannerContent(planner, current, saving, ::close, ::submit) { onlyEstimate = true }
+                    PlannerContent(planner, current, saving, ::close, ::submit,
+                        refresh = if (revision != loadedRevision) ({ retry++ }) else null) { onlyEstimate = true }
                 }
             }
         }
@@ -188,6 +206,7 @@ private fun PlannerContent(
     saving: Boolean,
     onClose: () -> Unit,
     onSubmit: () -> Unit,
+    refresh: (() -> Unit)?,
     onEstimateOnly: () -> Unit,
 ) {
     val palette = currentKaiXuPalette
@@ -233,7 +252,9 @@ private fun PlannerContent(
         Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val tip = planner.message ?: planner.warning(planner.displayed, data)
-            Text(tip ?: if (planner.estimateChanged) "预估与时段将在保存时一起更新" else "个人时段仅自己可见   ·   上海时间",
+            if (refresh != null) DesktopPillButton("刷新空档", refresh, Modifier.testTag("plan-refresh"),
+                DesktopPillTone.SOFT, enabled = !saving)
+            Text(tip ?: if (refresh != null) "日程有更新，刷新会保留草稿" else if (planner.estimateChanged) "预估与时段将在保存时一起更新" else "个人时段仅自己可见   ·   上海时间",
                 modifier = Modifier.weight(1f).testTag(if (planner.message != null) "plan-error" else "plan-summary"),
                 color = if (tip != null) palette.liveAccent else palette.muted, fontSize = 12.sp)
             if (planner.estimateChanged) DesktopPillButton("只保存预估", onEstimateOnly,

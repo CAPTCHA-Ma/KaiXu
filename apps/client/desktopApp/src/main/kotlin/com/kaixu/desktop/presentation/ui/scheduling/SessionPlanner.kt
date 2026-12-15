@@ -104,7 +104,8 @@ internal class SessionPlanner(
         private set
     private var batch by mutableStateOf(Batch(emptyList(), 0, null))
     private var baseline: PlanPart? = null
-    private var originalEstimate: Int? = null
+    var originalEstimate by mutableStateOf<Int?>(null)
+        private set
     val estimate get() = batch.estimate
     val estimateChanged get() = originalEstimate != estimate
     fun estimateChange(taskId: String) = TaskEstimateChange(taskId, originalEstimate, estimate)
@@ -154,7 +155,14 @@ internal class SessionPlanner(
         private set
     private val snapshots = mutableStateMapOf<LocalDate, WorkSessionSuggestions>()
 
-    fun loaded(data: WorkSessionSuggestions) {
+    /** 重新读取后保留时段和备注，撤销不能把已过期的预估带回来。 */
+    fun reconcileEstimate(latest: Int?, keepDraft: Boolean) {
+        originalEstimate = latest
+        set(batch.copy(estimate = if (keepDraft) estimate else latest))
+    }
+
+    fun loaded(data: WorkSessionSuggestions, refreshed: Boolean = false) {
+        if (refreshed) snapshots.clear()
         snapshots[LocalDate.parse(data.fromDate)] = data
         if (parts.isNotEmpty()) return
         val part = PlanPart(page, data.durationMinutes.toString())
@@ -207,7 +215,10 @@ internal class SessionPlanner(
         val length = if (rest > 0) minOf(rest, active.minutes ?: 60) else active.minutes ?: 60
         val after = active.slot?.endsAt ?: active.date.atMinute(0)
         val available = data.freeTime(window, occupied, after + 10 * MINUTE_MS).fitSessions(length)
-        val next = available.firstOrNull() ?: data.freeTime(window, occupied).fitSessions(length).firstOrNull()
+        // 只能向前找空档时，优先保留正在编辑的日期，避免从明天意外退回今天。
+        val next = available.firstOrNull() ?: data.freeTime(window, occupied).fitSessions(length).let { slots ->
+            slots.firstOrNull { dayOf(it.startsAt) == active.date } ?: slots.firstOrNull()
+        }
         val added = PlanPart(active.date, length.toString())
         set(batch.copy(parts + (next?.let(added::place) ?: added), parts.size), reversible = true)
     }

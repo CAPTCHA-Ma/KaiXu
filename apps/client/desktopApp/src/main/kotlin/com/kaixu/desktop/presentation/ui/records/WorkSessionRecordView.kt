@@ -252,7 +252,7 @@ internal fun WorkSessionRecordView(
             val reason = session.detachReason?.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
             "已与原任务解除关联$reason"
         }
-        detail.workspaceArchived -> "工作区已归档，时段只读"
+        detail.workspaceArchived -> "工作区已归档，任务内容只读"
         else -> null
     }
 

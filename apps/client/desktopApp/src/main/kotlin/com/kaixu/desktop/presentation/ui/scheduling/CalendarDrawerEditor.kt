@@ -326,7 +326,6 @@ internal class CalendarDrawerEditor(
                     workspaceName = detail.workspace?.name,
                     description = session.note.orEmpty(),
                     readOnlyHint = when {
-                        detail.workspaceArchived -> "工作区已归档，时段只读"
                         !detail.canEdit -> "时段只读"
                         else -> null
                     },

@@ -252,7 +252,7 @@ class WorkspaceOverviewUseCaseTest {
         val taskQueries = mutableListOf<String>()
         val eventQueries = mutableListOf<String>()
 
-        fun useCase() = WorkspaceOverviewUseCase(DefaultWorkspaceOverviewRepository(this, this, this, this))
+        fun useCase() = WorkspaceOverviewUseCase(DefaultWorkspaceOverviewRepository(this, this, this, this, actorId = "me"))
 
         override suspend fun listWorkspaces(status: WorkspaceStatus?) = listOf("course", "other").map {
             Workspace(it, "me", WorkspaceKind.COURSE, it, null, null, WorkspaceStatus.ACTIVE, 0L, 0L, null)

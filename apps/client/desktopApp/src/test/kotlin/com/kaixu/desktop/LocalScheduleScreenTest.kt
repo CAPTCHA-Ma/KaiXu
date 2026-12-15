@@ -182,6 +182,40 @@ class LocalScheduleScreenTest {
     }
 
     @Test
+    fun archivedCalendarLetsMeMoveAndCancelExistingTimeWithoutChangingTheTask() {
+        val (task, session) = runBlocking {
+            val project = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "上学期课程设计")
+            val task = sources.tasks.createTask(Task(title = "整理项目交接文档", workspaceId = project.id, estimatedMinutes = 120))
+            val session = sources.workSessions.createWorkSession(WorkSession(newLocalId(), task.id, at(9), at(10)))
+            assertTrue(sources.workspaces.archiveWorkspace(project.id))
+            task to session
+        }
+        startApp()
+        clickTag("nav-schedule")
+        val entry = "schedule-entry-${session.id}"
+        fun manage() {
+            awaitTag(entry)
+            clickTag(entry)
+            awaitTag("schedule-manage-session")
+            clickTag("schedule-manage-session")
+            awaitTag("session-manage-cancel")
+        }
+        manage()
+        clickTag("session-manage-edit")
+        awaitTag("plan-start")
+        compose.onNodeWithTag("estimate-open").assertDoesNotExist()
+        compose.onNodeWithTag("plan-start").performTextReplacement("11:00")
+        clickTag("plan-save")
+        awaitTagGone("plan-dialog")
+        assertEquals(at(11), runBlocking { sources.workSessions.findWorkSessionById(session.id)?.startsAt })
+        manage()
+        clickTag("session-manage-cancel")
+        clickTag("session-cancel-confirm")
+        awaitTagGone(entry)
+        assertEquals(task, runBlocking { sources.tasks.findTaskById(task.id) })
+    }
+
+    @Test
     fun lifecycleCalendarUsesSameFutureDecisionAndClosesRetainedSession() {
         val (task, session) = runBlocking {
             val task = sources.tasks.createTask("完成课程汇报")
@@ -294,7 +328,9 @@ class LocalScheduleScreenTest {
         compose.onNodeWithTag("plan-start").performTextReplacement("1430")
         clickTag("plan-save")
         awaitTag("record-conflict-confirm")
-        compose.onNodeWithText("第 2 段 · 组会").assertExists()
+        compose.onNode(hasAnyAncestor(hasTestTag("session-review")) and hasText("组会")).assertExists()
+        compose.onNodeWithTag("review-edit-0").assertDoesNotExist()
+        compose.onNodeWithTag("review-edit-1").assertIsDisplayed()
         assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
         clickTag("record-conflict-confirm")
         awaitTagGone("record-conflict-confirm")
