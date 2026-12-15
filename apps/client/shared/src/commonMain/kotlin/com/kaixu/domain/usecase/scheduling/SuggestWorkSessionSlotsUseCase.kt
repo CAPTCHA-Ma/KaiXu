@@ -116,7 +116,7 @@ class SuggestWorkSessionSlotsUseCase(
         zone: LocalZone = defaultZone,
         editing: WorkSession? = null,
     ): WorkSessionSuggestions {
-        val (task, workspace) = repository.requirePlannableTask(taskId)
+        val (task, workspace) = repository.requirePlannableTask(taskId, editing)
         val sessions = repository.listByTask(taskId).forPlanning(taskId, repository.ownerUserId)
         if (editing != null) {
             require(editing.taskId == taskId && editing.status == WorkSessionStatus.PLANNED &&

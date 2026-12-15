@@ -129,6 +129,9 @@ class SessionAllocationTest {
         store.putTask(task.copy(deadlineAt = at("10:15")))
         val drafts = listOf(WorkSessionDraft(task.id, at("10:00"), at("10:30"), id = "draft"))
         val change = TaskEstimateChange(task.id, 180, 210)
+        assertFailsWith<TaskEstimateChangedException> {
+            plans.create(drafts, estimate = change.copy(expectedMinutes = 150))
+        }
         val review = assertIs<WorkSessionSaveResult.NeedsConfirmation>(plans.create(drafts, estimate = change))
         assertIs<WorkSessionSaveResult.NeedsConfirmation>(
             plans.create(drafts, review.confirmation, estimate = change.copy(minutes = 220)))

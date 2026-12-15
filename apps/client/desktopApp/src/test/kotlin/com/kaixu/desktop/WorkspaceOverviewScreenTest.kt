@@ -34,6 +34,7 @@ import com.kaixu.desktop.presentation.ui.resources.LocalFilePicker
 import com.kaixu.desktop.presentation.ui.scheduling.formatEventEditTime
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.scheduling.FixedEvent
+import com.kaixu.domain.model.scheduling.FixedEventDraft
 import com.kaixu.domain.model.scheduling.FocusMode
 import com.kaixu.domain.model.scheduling.FocusSegment
 import com.kaixu.domain.model.scheduling.FocusSession
@@ -120,6 +121,8 @@ class WorkspaceOverviewScreenTest {
         }
     }
 
+    private lateinit var graph: AppGraph
+
     private fun startApp(picked: List<File> = emptyList(), pasted: List<File> = emptyList()) {
         compose.setContent {
             if (visible.value) {
@@ -129,7 +132,10 @@ class WorkspaceOverviewScreenTest {
                     LocalFilePicker provides { picked }, LocalFileClipboard provides { FileSelection(pasted) },
                 ) {
                     Box(Modifier.fillMaxSize()) {
-                        DesktopApp(AppGraph(sources), localDataSources = sources)
+                        val currentGraph = androidx.compose.runtime.remember(sources) {
+                            AppGraph(sources).also { graph = it }
+                        }
+                        DesktopApp(currentGraph, localDataSources = sources)
                     }
                 }
             }
@@ -783,6 +789,102 @@ class WorkspaceOverviewScreenTest {
         clickTag("plan-dismiss")
         clickTag("plan-discard")
         assertEquals(null, runBlocking { sources.tasks.findTaskById(task.id)?.estimatedMinutes })
+    }
+
+    @Test
+    fun changedConflictCanJumpToSecondDraftWithoutLosingNotes() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val day = LocalDate.now(zone).plusDays(1)
+        fun at(hour: Int, minute: Int) = day.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
+        val meeting = runBlocking {
+            sources.fixedEvents.createEvent(FixedEvent(newLocalId(), "小组讨论", at(14, 30), at(15, 10)))
+        }
+        val task = openPlanner("整理访谈，提交研究提纲", 120, day, at(15, 30))
+        compose.onNodeWithTag("plan-start").performTextReplacement("1400")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("60")
+        clickTag("plan-add")
+        awaitTag("plan-part-1")
+        compose.onNodeWithTag("plan-day-$day").assertIsSelected()
+        compose.onNodeWithTag("plan-start").performTextReplacement("1500")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("60")
+        compose.onNodeWithTag("plan-note").performTextReplacement("补齐关键引文")
+        clickTag("plan-save")
+        awaitTag("record-conflict-confirm")
+        compose.onNodeWithText("小组讨论").assertExists()
+        runBlocking { assertTrue(sources.fixedEvents.updateEvent(meeting.copy(title = "项目中期评审"))) }
+        clickTag("record-conflict-confirm")
+        awaitTagText("record-conflict-confirm", "重新确认 2 段")
+        compose.onNodeWithText("项目中期评审").assertExists()
+        compose.onNodeWithText("晚于关联任务截止").assertExists()
+        screenshot("review-changed", compose.onNodeWithTag("session-review"))
+        clickTag("review-edit-1")
+        awaitTag("plan-part-1")
+        compose.onNodeWithTag("plan-part-1").assertIsSelected()
+        compose.onNodeWithTag("plan-note").assertTextContains("补齐关键引文")
+        compose.onNodeWithTag("plan-start").performTextReplacement("13:00")
+        screenshot("review-corrected", compose.onNodeWithTag("plan-dialog"))
+        clickTag("plan-save")
+        awaitTag("record-conflict-confirm")
+        compose.onNodeWithText("晚于关联任务截止").assertDoesNotExist()
+        compose.onNodeWithTag("review-edit-1").assertDoesNotExist()
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+        clickTag("record-conflict-confirm")
+        awaitTag("overview-plan-${task.id}")
+        val saved = runBlocking { sources.workSessions.listWorkSessions() }
+        assertEquals(2, saved.size)
+        assertEquals(at(14, 0), saved.single { it.overlapConfirmed }.startsAt)
+        assertEquals("补齐关键引文", saved.single { it.startsAt == at(13, 0) }.note)
+    }
+
+    @Test
+    fun refreshAfterNewMeetingRechecksAvailabilityWithoutMovingDraft() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val day = LocalDate.now(zone).plusDays(1)
+        fun at(hour: Int) = day.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+        openPlanner("准备用户访谈", 60, day)
+        compose.onNodeWithTag("plan-start").performTextReplacement("0900")
+        compose.onNodeWithTag("plan-note").performTextReplacement("先确认提纲")
+        runBlocking { graph.fixedEventUseCases.create(FixedEventDraft("项目例会", at(9), at(10))) }
+        awaitTag("plan-refresh")
+        clickTag("plan-refresh")
+        awaitTagText("plan-summary", "与已有日程重叠")
+        compose.onNodeWithTag("plan-refresh").assertDoesNotExist()
+        compose.onNodeWithTag("plan-start").assertTextContains("09:00")
+        compose.onNodeWithTag("plan-note").assertTextContains("先确认提纲")
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+    }
+
+    @Test
+    fun concurrentEstimateChangeKeepsDraftAndRequiresExplicitChoiceBeforeRetry() {
+        val day = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
+        val task = openPlanner("梳理访谈结果", 90, day)
+        compose.onNodeWithTag("plan-start").performTextReplacement("0900")
+        compose.onNodeWithTag("plan-note").performTextReplacement("核对原始录音")
+        clickTag("estimate-open")
+        clickTag("estimate-180")
+        clickTag("estimate-apply")
+        runBlocking { assertTrue(sources.tasks.updateTask(task.copy(estimatedMinutes = 120))) }
+        clickTag("plan-save")
+        awaitTag("estimate-use-latest")
+        screenshot("review-estimate", compose.onNodeWithTag("estimate-review"))
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+        clickTag("estimate-keep-draft")
+        awaitTag("plan-start")
+        compose.onNodeWithTag("estimate-value").assertTextContains("180 分钟")
+        assertEquals(120, runBlocking { sources.tasks.findTaskById(task.id)?.estimatedMinutes })
+        runBlocking { assertTrue(sources.tasks.updateTask(task.copy(estimatedMinutes = 150))) }
+        clickTag("plan-save")
+        awaitTag("estimate-use-latest")
+        clickTag("estimate-use-latest")
+        awaitTag("plan-start")
+        compose.onNodeWithTag("estimate-value").assertTextContains("150 分钟")
+        compose.onNodeWithTag("plan-undo").assertDoesNotExist()
+        compose.onNodeWithTag("plan-start").assertTextContains("09:00")
+        compose.onNodeWithTag("plan-note").assertTextContains("核对原始录音")
+        clickTag("plan-save")
+        awaitTag("overview-plan-${task.id}")
+        assertEquals(150, runBlocking { sources.tasks.findTaskById(task.id)?.estimatedMinutes })
+        assertEquals("核对原始录音", runBlocking { sources.workSessions.listWorkSessions().single().note })
     }
 
     @Test

@@ -15,13 +15,19 @@ import com.kaixu.domain.repository.WorkSessionWriteScope
 import com.kaixu.domain.usecase.tasks.canEditTask
 import com.kaixu.domain.validation.scheduling.SchedulingInput
 
+class TaskEstimateChangedException : IllegalArgumentException("任务预估已变更，请重新核对")
+
 /** 只合并预估字段。任务编辑权限与个人时段权限独立，复核期间不提前写入。 */
 data class TaskEstimateChange(val taskId: String, val expectedMinutes: Int?, val minutes: Int?) {
     init { require(minutes == null || minutes > 0 || minutes == expectedMinutes) { "任务预估应为正整数分钟" } }
 
+    internal fun verify(currentMinutes: Int?) {
+        if (currentMinutes != expectedMinutes) throw TaskEstimateChangedException()
+    }
+
     internal suspend fun applyTo(scope: WorkSessionWriteScope) {
         val (task, workspace) = scope.requirePlannableTask(taskId)
-        require(task.estimatedMinutes == expectedMinutes) { "任务预估已变更，请重新打开排期核对" }
+        verify(task.estimatedMinutes)
         if (minutes == expectedMinutes) return
         require(canEditTask(task, scope.ownerUserId, workspace)) { "只能修改本人创建的任务预估" }
         check(scope.updateEstimate(task, minutes)) { "未能保存任务预估" }
@@ -70,11 +76,11 @@ class CreateWorkSessionsCommandUseCase(
             val review = WorkSessionConflictChecker.review(
                 scope = this,
                 proposed = proposed,
-                excludeIds = emptySet(),
-                targetKey = "create" + estimate?.reviewKey().orEmpty(),
+                targetKey = "create",
+                estimate = estimate,
                 zone = zone,
             )
-            if (review.requiresConfirmation && confirmed?.confirmationKey != review.confirmationKey) {
+            if (review.requiresConfirmation && confirmed != review) {
                 WorkSessionSaveResult.NeedsConfirmation(review)
             } else {
                 estimate?.applyTo(this)
@@ -118,7 +124,6 @@ class UpdateWorkSessionCommandUseCase(
             if (expectedOriginal != null) {
                 require(current == expectedOriginal) { "计划时段已变更，请刷新后重新核对" }
             }
-            requireEditableSession(current)
             require(estimate == null || estimate.taskId == current.taskId) { "任务与预估不匹配" }
             val proposed = SchedulingInput.workSession(
                 current.copy(
@@ -138,15 +143,17 @@ class UpdateWorkSessionCommandUseCase(
             val review = WorkSessionConflictChecker.review(
                 scope = this,
                 proposed = listOf(proposed),
-                excludeIds = setOf(current.id),
-                targetKey = "update:${current.id}" + estimate?.reviewKey().orEmpty(),
+                editing = current,
+                targetKey = "update:${current.id}",
+                estimate = estimate,
                 zone = zone,
             )
-            if (review.requiresConfirmation && confirmed?.confirmationKey != review.confirmationKey) {
+            if (review.requiresConfirmation && confirmed != review) {
                 WorkSessionSaveResult.NeedsConfirmation(review)
             } else {
                 val accepted = WorkSessionConflictChecker.accepted(review).single()
-                estimate?.applyTo(this)
+                // 未改预估时只写个人时段，归档后仍不允许修改任务。
+                if (estimate != null && estimate.minutes != estimate.expectedMinutes) estimate.applyTo(this)
                 check(replaceSession(accepted)) { "计划时段保存失败" }
                 WorkSessionSaveResult.Saved(listOf(accepted))
             }
@@ -171,7 +178,6 @@ class UpdateWorkSessionCommandUseCase(
                 }
             }
             require(clean.taskId == current.taskId) { "编辑不能改变时段身份或任务归属" }
-            requireEditableSession(current)
             val proposed = SchedulingInput.workSession(
                 current.copy(
                     startsAt = clean.startsAt,
@@ -190,11 +196,11 @@ class UpdateWorkSessionCommandUseCase(
             val review = WorkSessionConflictChecker.review(
                 scope = this,
                 proposed = listOf(proposed),
-                excludeIds = setOf(current.id),
+                editing = current,
                 targetKey = "update:${current.id}",
                 zone = zone,
             )
-            if (review.requiresConfirmation && confirmed?.confirmationKey != review.confirmationKey) {
+            if (review.requiresConfirmation && confirmed != review) {
                 WorkSessionSaveResult.NeedsConfirmation(review)
             } else {
                 val accepted = WorkSessionConflictChecker.accepted(review).single()
@@ -228,7 +234,6 @@ class RescheduleWorkSessionCommandUseCase(
             if (expectedOriginal != null) {
                 require(current == expectedOriginal) { "计划时段已变更，请刷新后重新核对" }
             }
-            requireEditableSession(current)
             val proposed = SchedulingInput.workSession(
                 current.copy(
                     startsAt = startsAt,
@@ -239,11 +244,11 @@ class RescheduleWorkSessionCommandUseCase(
             val review = WorkSessionConflictChecker.review(
                 scope = this,
                 proposed = listOf(proposed),
-                excludeIds = setOf(current.id),
+                editing = current,
                 targetKey = "reschedule:${current.id}",
                 zone = zone,
             )
-            if (review.requiresConfirmation && confirmed?.confirmationKey != review.confirmationKey) {
+            if (review.requiresConfirmation && confirmed != review) {
                 WorkSessionSaveResult.NeedsConfirmation(review)
             } else {
                 val accepted = WorkSessionConflictChecker.accepted(review).single()
@@ -293,7 +298,7 @@ class ChangeWorkSessionStatusCommandUseCase(
             if (expectedOriginal != null) {
                 require(current == expectedOriginal) { "计划时段已变更，请刷新" }
             }
-            requireTransitionableSession(current)
+            requireTransitionableSession(current, status)
             if (current.status == status) return@writeTransaction current
             require(current.status == WorkSessionStatus.PLANNED) { "只能结束计划中的时段" }
             verifyOpenFocus(sessionId, reviewedFocusIds)

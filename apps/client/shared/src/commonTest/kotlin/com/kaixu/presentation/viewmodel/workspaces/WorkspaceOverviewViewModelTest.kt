@@ -52,7 +52,7 @@ class WorkspaceOverviewViewModelTest {
         store = ViewModelStore()
         source = OverviewSources()
         windowReads = 0
-        vm = WorkspaceOverviewViewModel(WorkspaceOverviewUseCase(DefaultWorkspaceOverviewRepository(source, source, source, source)), "me") {
+        vm = WorkspaceOverviewViewModel(WorkspaceOverviewUseCase(DefaultWorkspaceOverviewRepository(source, source, source, source, actorId = "me")), "me") {
             windowReads++
             clock
         }

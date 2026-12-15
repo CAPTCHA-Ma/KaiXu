@@ -122,3 +122,36 @@ internal fun EstimateEditor(planner: SessionPlanner, data: WorkSessionSuggestion
         }
     }
 }
+
+@Composable
+internal fun EstimateReview(planner: SessionPlanner, data: WorkSessionSuggestions, onClose: () -> Unit) {
+    val palette = currentKaiXuPalette
+    val latest = data.task.estimatedMinutes
+    val canKeep = data.canEditEstimate && planner.estimateChanged && planner.estimate != latest
+    fun formatted(minutes: Int?) = minutes?.takeIf { it > 0 }?.let { "$it 分钟" } ?: "未设置"
+    RecordModalShell(
+        title = "任务总预估已更新",
+        subtitle = "重新计算剩余工时，保留 ${planner.parts.size} 段草稿的时间和备注。",
+        modifier = Modifier.testTag("estimate-review"),
+        onDismiss = onClose,
+    ) {
+        Row(Modifier.fillMaxWidth().background(palette.primarySoft, RoundedCornerShape(12.dp)).padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(if (canKeep) "我的草稿" else "打开时的预估", color = palette.muted, fontSize = 12.sp)
+                Text(formatted(if (canKeep) planner.estimate else planner.originalEstimate),
+                    color = palette.ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("最新预估", color = palette.primary, fontSize = 12.sp)
+                Text(formatted(latest), color = palette.primary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            if (canKeep) DesktopPillButton("保留草稿预估", { planner.reconcileEstimate(latest, true) },
+                Modifier.testTag("estimate-keep-draft"))
+            DesktopPillButton("采用最新预估", { planner.reconcileEstimate(latest, false) },
+                Modifier.testTag("estimate-use-latest"), DesktopPillTone.PRIMARY)
+        }
+    }
+}

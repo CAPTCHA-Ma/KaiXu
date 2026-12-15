@@ -157,7 +157,7 @@ fun WorkspaceOverviewRoute(
             DesktopPillButton("刷新概览", { viewModel.refresh(workspaceId) }, enabled = !state.isLoading, tone = DesktopPillTone.GHOST)
         }
         if (archived) {
-            Text("工作区已归档，已有任务、日程和工作时段只读。", style = MaterialTheme.typography.bodySmall)
+            Text("工作区已归档。可在日历中调整或取消本人已有的工作时段。", style = MaterialTheme.typography.bodySmall)
         }
         if (state.isLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.loadError?.let { message ->

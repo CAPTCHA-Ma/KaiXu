@@ -102,12 +102,7 @@ class QueryCalendarWindowUseCase(
             .map { session ->
                 val task = session.taskId?.let(tasksById::get)
                 val workspace = task?.workspaceId?.let(workspacesById::get)
-                val workspaceActive = task?.workspaceId == null ||
-                    (workspace != null && workspace.ownerUserId == ownerId && workspace.status == WorkspaceStatus.ACTIVE)
-                val editableSession = session.status == WorkSessionStatus.PLANNED &&
-                    task != null &&
-                    task.status != TaskStatus.COMPLETED &&
-                    workspaceActive
+                val editableSession = isEditableWorkSession(session, ownerId, task, workspace)
                 CalendarEventBlock(
                     key = session.id,
                     kind = CalendarBlockKind.WORK_SESSION,

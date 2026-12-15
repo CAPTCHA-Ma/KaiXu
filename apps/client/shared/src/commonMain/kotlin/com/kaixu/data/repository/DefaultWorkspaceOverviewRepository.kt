@@ -25,8 +25,10 @@ class DefaultWorkspaceOverviewRepository(
     private val workspaces: WorkspaceDataSource,
     private val transaction: LocalTransaction = DirectTransaction,
     private val focus: FocusDataSource? = null,
+    private val actorId: String = workspaces.actorId,
 ) : WorkspaceOverviewRepository {
     override suspend fun load(workspaceId: String, ownerUserId: String) = transaction.run {
+        require(ownerUserId == actorId) { "当前用户已切换，请重新打开工作区。" }
         val accessible = workspaces.listWorkspaces(null)
             .filter { workspaces.canRead(it, ownerUserId) }
             .mapTo(mutableSetOf()) { it.id }
