@@ -34,6 +34,7 @@ import com.kaixu.desktop.presentation.ui.workspaces.currentWorkspaceWindow
 import com.kaixu.desktop.presentation.ui.records.LocalRecordRoute
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
+import com.kaixu.desktop.presentation.ui.resources.AccountResourcesSection
 import com.kaixu.desktop.presentation.ui.resources.ResourceRecordRoute
 import com.kaixu.desktop.presentation.ui.resources.WorkspaceResourcesSection
 import com.kaixu.desktop.presentation.ui.scheduling.LocalScheduleRoute
@@ -171,9 +172,11 @@ fun DesktopNavigation(
                                 )
                             }
                         } else null,
-                        resourcesContent = sources?.takeIf { it.context.mode == SpaceMode.LOCAL }?.let { localSources ->
+                        resourcesContent = sources?.let { localSources ->
                             { space, summary, openAll ->
-                                WorkspaceResourcesSection(
+                                if (localSources.sync != null) {
+                                    AccountResourcesSection(space, localSources, summary, openAll)
+                                } else WorkspaceResourcesSection(
                                     space, localSources,
                                     onOpenResource = { id ->
                                         navigationScope.launch(Dispatchers.Main.immediate) {

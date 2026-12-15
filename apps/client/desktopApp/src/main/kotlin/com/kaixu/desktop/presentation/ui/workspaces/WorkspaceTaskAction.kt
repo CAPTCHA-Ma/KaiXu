@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 internal fun workspaceToday(): LocalDate = LocalDate.now(ZoneId.of("Asia/Shanghai"))
 
 @Composable
-internal fun WorkspaceTaskAction(space: Workspace, tools: WorkspaceTools, allowEstimate: Boolean) {
+internal fun WorkspaceTaskAction(space: Workspace, tools: WorkspaceTools, accountSpace: Boolean) {
     var creating by remember { mutableStateOf(false) }
     var savedId by remember { mutableStateOf<String?>(null) }
     savedId?.let { id ->
@@ -56,9 +56,10 @@ internal fun WorkspaceTaskAction(space: Workspace, tools: WorkspaceTools, allowE
                     date.isNotBlank() -> TaskDeadline.DateOnly(date.trim())
                     else -> TaskDeadline.None
                 }
-                // 账号空间的 TASK_CREATE 和服务端投影都不包含预计用时。
-                val estimate = minutes.trim().takeIf { allowEstimate && it.isNotEmpty() }?.let {
-                    requireNotNull(it.toIntOrNull()?.takeIf { n -> n >= 0 }) { "预计时长请填写非负整数" }
+                val estimate = minutes.trim().takeIf { it.isNotEmpty() }?.let {
+                    requireNotNull(it.toIntOrNull()?.takeIf { n -> if (accountSpace) n in 1..100000 else n >= 0 }) {
+                        if (accountSpace) "账号任务预估为 1–100000 分钟" else "预计时长请填写非负整数"
+                    }
                 }
                 tools.tasks.createFromDraft(TaskDraft(
                     title = title, description = notes.trim().ifEmpty { null }, workspaceId = space.id,
@@ -89,10 +90,8 @@ internal fun WorkspaceTaskAction(space: Workspace, tools: WorkspaceTools, allowE
             DateField("截止日期", date, "task-date", !busy, Modifier.weight(2.1f)) { date = it; error = null }
             RecordCompactInput("截止时间", time, { time = it; error = null }, "HH:mm", !busy,
                 Modifier.weight(1f), "task-time")
-            if (allowEstimate) {
-                RecordCompactInput("预计用时（分钟）", minutes, { minutes = it; error = null }, "选填", !busy,
-                    Modifier.weight(1f), "task-minutes")
-            }
+            RecordCompactInput("预计用时（分钟）", minutes, { minutes = it; error = null }, "选填", !busy,
+                Modifier.weight(1f), "task-minutes")
         }
         val shortcuts = listOf("" to "无截止", today.toString() to "今天",
             today.plusDays(1).toString() to "明天", today.plusWeeks(1).toString() to "一周后")

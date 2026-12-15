@@ -51,7 +51,8 @@ internal fun ResourceEditorDialog(
             Column(Modifier.width(560.dp).heightIn(max = 500.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("所属工作区：${workspace.name}")
-                Text("独立本地 · 仅自己可见", style = MaterialTheme.typography.bodySmall)
+                Text(if (sources.sync == null) "独立本地 · 仅自己可见"
+                    else "账号资料 · 同步后对有权访问该工作区的成员可见", style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(name, { name = it; error = null }, label = { Text("资料名称") }, enabled = !saving,
                     singleLine = true, modifier = Modifier.fillMaxWidth().testTag("resource-name"))
                 OutlinedTextField(description, { description = it; error = null }, label = { Text("说明（可选）") },
@@ -60,7 +61,7 @@ internal fun ResourceEditorDialog(
                     Text("原文件名 · ${original?.file?.originalName}", style = MaterialTheme.typography.bodySmall)
                 } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     listOf(ResourceKind.LINK, ResourceKind.TEXT).forEach { option ->
-                        FilterChip(selected = kind == option, enabled = !saving, onClick = { kind = option; error = null },
+                        FilterChip(selected = kind == option, enabled = !saving && (sources.sync == null || original == null), onClick = { kind = option; error = null },
                             label = { Text(resourceKindLabel(option)) }, modifier = Modifier.testTag("resource-kind-${option.name}"))
                     }
                 }

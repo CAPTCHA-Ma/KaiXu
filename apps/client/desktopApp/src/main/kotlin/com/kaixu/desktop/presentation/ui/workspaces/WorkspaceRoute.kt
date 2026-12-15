@@ -238,7 +238,7 @@ private fun WorkspaceDetail(
                 fontFamily = WorkspaceNameFont, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
             if (tools != null && tab == "概览" && space.status == WorkspaceStatus.ACTIVE &&
                 (space.allowedActions?.contains("CREATE_TASK") ?: (space.ownerUserId == tools.actorId))) {
-                key(space.id) { WorkspaceTaskAction(space, tools, allowEstimate = !accountSpace) }
+                key(space.id) { WorkspaceTaskAction(space, tools, accountSpace = accountSpace) }
             }
         }
         space.issue?.let { issue ->

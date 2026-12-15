@@ -148,30 +148,29 @@ class WorkspaceDetailsScreenTest {
         compose.onNodeWithText(courseName).assertIsDisplayed()
     }
 
-    @Test fun accountWorkspaceCreatesTaskWithoutOfferingAnUnsyncedEstimate() {
+    @Test fun accountWorkspaceQueuesEstimateAndEnablesEditing() {
         val account = LocalDataSources(database, SpaceContext.account("38c14f52-e1c7-4577-8963-de334f6db5b1", 1))
         val project = runBlocking { account.workspaces.createWorkspace(WorkspaceKind.PROJECT, "线上项目") }
         start(mounted = account)
         tag("workspace-card-${project.id}").performClick()
         waitFor("workspace-new-task")
         tag("workspace-new-task").assertIsDisplayed().performClick()
-        tag("task-minutes").assertDoesNotExist()
-        compose.onNodeWithText("预计用时（分钟）").assertDoesNotExist()
+        input("task-minutes", "45")
         input("workspace-task-title", "同步评审记录")
         tag("task-priority-HIGH").performClick()
         save()
         val task = runBlocking { account.tasks.listTasksByWorkspace(project.id).single() }
         assertEquals("同步评审记录", task.title)
         assertEquals(TaskPriority.HIGH, task.priority)
-        assertNull(task.estimatedMinutes)
+        assertEquals(45, task.estimatedMinutes)
         val command = runBlocking { database.syncDao().outstanding().single { it.operationType == "TASK_CREATE" } }
         assertEquals(task.id, command.entityId)
-        assertFalse("estimatedMinutes" in Json.parseToJsonElement(command.payloadJson).jsonObject)
+        assertEquals("45", Json.parseToJsonElement(command.payloadJson).jsonObject["estimatedMinutes"].toString())
         val plan = "overview-plan-${task.id}"
         waitFor(plan)
         tag(plan).performScrollTo().performSemanticsAction(SemanticsActions.OnClick) { it() }
         waitFor("estimate-value")
-        tag("estimate-open").assertDoesNotExist()
+        tag("estimate-open").assertIsEnabled()
         tag("plan-duration").assertIsEnabled()
         tag("plan-save").assertIsEnabled()
     }
