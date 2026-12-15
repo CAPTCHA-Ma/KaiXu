@@ -35,6 +35,11 @@ class RoomFocusDataSource(
     override suspend fun listFocusSegments(sessionId: String): List<FocusSegment> =
         access.read { segments.listBySession(sessionId).map { it.toDomain() } }
 
+    override suspend fun focusMillisBySession(ownerId: String, sessionIds: Set<String>) = access.read {
+        sessionIds.chunked(900).flatMap { segments.totalsByWorkSession(ownerId, it) }
+            .associate { it.workSessionId to it.millis }
+    }
+
     override suspend fun getFocusDuration(ownerId: String, workSessionId: String): FocusDuration = access.read {
         val all = segments.listByWorkSession(ownerId, workSessionId)
         FocusDuration(

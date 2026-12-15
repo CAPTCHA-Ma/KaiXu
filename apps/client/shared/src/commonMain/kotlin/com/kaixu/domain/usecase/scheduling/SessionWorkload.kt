@@ -40,7 +40,9 @@ fun Task.planningWorkload(sessions: List<WorkSession>, ownerId: String, now: Lon
     sessionWorkload(estimatedMinutes, sessions.forPlanning(id, ownerId), emptyList(), now, deadline.cutoff(zone))
 
 /** 合并同一任务的重叠区间，在整段求和后再换算成分钟。 */
-private fun List<WorkSessionSlot>.coveredMinutes(): Long {
+private fun List<WorkSessionSlot>.coveredMinutes(): Long = coveredMillis() / MINUTE
+
+internal fun List<WorkSessionSlot>.coveredMillis(): Long {
     var end = Long.MIN_VALUE
     var total = 0L
     for (slot in sortedBy { it.startsAt }) {
@@ -49,7 +51,7 @@ private fun List<WorkSessionSlot>.coveredMinutes(): Long {
         total += slot.endsAt - start
         end = slot.endsAt
     }
-    return total / MINUTE
+    return total
 }
 
 private fun WorkSessionSlot.clip(from: Long, until: Long): WorkSessionSlot? {
