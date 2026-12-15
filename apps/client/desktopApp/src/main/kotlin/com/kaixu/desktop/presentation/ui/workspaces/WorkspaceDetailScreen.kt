@@ -1,5 +1,10 @@
 package com.kaixu.desktop.presentation.ui.workspaces
 
+import com.kaixu.desktop.presentation.ui.scheduling.dayOf
+import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
+import com.kaixu.desktop.presentation.ui.scheduling.SessionRequest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -27,7 +32,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,11 +47,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -110,11 +112,9 @@ import com.kaixu.presentation.viewmodel.workspaces.WorkspaceViewModel
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 private val DetailSplitThreshold = 860.dp
@@ -126,11 +126,6 @@ internal enum class WorkspaceTaskViewMode { LIST, KANBAN }
 
 internal enum class WorkspaceRightSubView { OVERVIEW, RESOURCES, MEMBERS }
 
-private data class WorkspaceTaskAuxSnapshot(
-    val allTasksById: Map<String, Task> = emptyMap(),
-    val overdueIncompleteCount: Int = 0,
-)
-
 @Composable
 internal fun WorkspaceDetailScaffold(
     space: Workspace,
@@ -140,6 +135,7 @@ internal fun WorkspaceDetailScaffold(
     sources: LocalDataSources?,
     taskUseCases: TaskUseCases?,
     fixedEventUseCases: FixedEventUseCases?,
+    workSessionUseCases: WorkSessionUseCases?,
     resourcesContent: (@Composable (Workspace, Boolean, Int, () -> Unit) -> Unit)?,
     accountSpace: Boolean,
     accountHost: DesktopAppContainer?,
@@ -158,7 +154,8 @@ internal fun WorkspaceDetailScaffold(
     val canUpdate = !archived && space.allowedActions?.contains("UPDATE") != false
     val canArchive = !archived && space.allowedActions?.contains("ARCHIVE") != false
     val canRestore = archived && space.allowedActions?.contains("RESTORE") != false
-    val canCreateTask = !archived && space.allowedActions?.contains("CREATE_TASK") != false
+    val canCreateTask = !archived && (space.allowedActions?.contains("CREATE_TASK")
+        ?: (actorId != null && space.ownerUserId == actorId))
 
     var refreshSeq by rememberSaveable(space.id) { mutableIntStateOf(0) }
     var taskViewMode by rememberSaveable(space.id, state.detailNavigationRevision) {
@@ -167,6 +164,7 @@ internal fun WorkspaceDetailScaffold(
     var rightSubView by rememberSaveable(space.id, state.detailNavigationRevision) {
         mutableStateOf(WorkspaceRightSubView.OVERVIEW)
     }
+    var savedTaskId by remember(space.id) { mutableStateOf<String?>(null) }
     var showQuickTaskModal by remember(space.id) { mutableStateOf(false) }
     var showQuickEventModal by remember(space.id) { mutableStateOf(false) }
 
@@ -191,16 +189,26 @@ internal fun WorkspaceDetailScaffold(
     val overviewState by (overviewViewModel?.uiState?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(WorkspaceOverviewUiState()) })
 
-    val taskRevision by (taskUseCases?.revision ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0L) }).collectAsState()
-    val eventRevision by (fixedEventUseCases?.revision ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0L) }).collectAsState()
-
-    LaunchedEffect(space.id, overviewViewModel, sources, refreshSeq, taskRevision, eventRevision) {
-        overviewViewModel?.refresh(space.id)
-    }
-    LaunchedEffect(space.id, sources) {
-        val wsSource = sources?.workspaces ?: return@LaunchedEffect
-        if (wsSource.account) {
-            wsSource.changes.collect { overviewViewModel?.refresh(space.id) }
+    val actions = if (overviewViewModel != null && sources != null && workSessionUseCases != null && taskUseCases != null) {
+        workspaceActions(space, overviewViewModel, sources.actorId, workSessionUseCases, taskUseCases)
+    } else null
+    val tools = if (!accountSpace && sources != null && fixedEventUseCases != null && onOpenRecord != null) {
+        WorkspaceTools(sources.actorId, fixedEventUseCases, onOpenRecord) { overviewViewModel?.refresh(it) }
+    } else null
+    LaunchedEffect(space.id, overviewViewModel, sources, workSessionUseCases, fixedEventUseCases, taskUseCases) {
+        val model = overviewViewModel ?: return@LaunchedEffect
+        model.refresh(space.id)
+        val revisions = listOfNotNull(workSessionUseCases?.revision, taskUseCases?.revision, fixedEventUseCases?.revision)
+        revisions.distinct().forEach { signal ->
+            launch { signal.drop(1).collect { model.refresh(space.id, background = true) } }
+        }
+        val source = sources?.workspaces
+        if (source?.account == true) launch {
+            source.changes.collect { model.refresh(space.id, background = true) }
+        }
+        while (true) {
+            delay(60_000L - System.currentTimeMillis().mod(60_000L))
+            model.advanceClock()
         }
     }
 
@@ -220,34 +228,6 @@ internal fun WorkspaceDetailScaffold(
             collabError = failure.message
         } finally {
             collabLoading = false
-        }
-    }
-
-    // 辅助聚合该工作区的全量任务标题（用于工作时段真实关联标题与逾期未完成计数，不受当前列表筛选影响）
-    val taskAux by produceState(
-        WorkspaceTaskAuxSnapshot(),
-        space.id,
-        sources,
-        overviewState.overview,
-        taskRevision,
-        refreshSeq,
-    ) {
-        val localTasks = sources?.tasks ?: return@produceState
-        value = try {
-            val allInWorkspace = localTasks.listTasksByWorkspace(space.id)
-            val window = currentWorkspaceWindow()
-            val overdueCount = allInWorkspace.count { t ->
-                t.status != TaskStatus.COMPLETED && (
-                    (t.deadlineDate != null && t.deadlineDate!! < window.todayDate) ||
-                        (t.deadlineAt != null && t.deadlineAt!! < window.nowMillis)
-                    )
-            }
-            WorkspaceTaskAuxSnapshot(
-                allTasksById = allInWorkspace.associateBy { it.id },
-                overdueIncompleteCount = overdueCount,
-            )
-        } catch (_: Exception) {
-            WorkspaceTaskAuxSnapshot()
         }
     }
 
@@ -337,7 +317,7 @@ internal fun WorkspaceDetailScaffold(
                 canCreateTask = canCreateTask && taskUseCases != null && sources != null,
                 overviewState = overviewState,
                 overviewViewModel = overviewViewModel,
-                taskAux = taskAux,
+                actions = actions,
                 viewMode = taskViewMode,
                 onViewModeChange = { next ->
                     taskViewMode = next
@@ -348,6 +328,8 @@ internal fun WorkspaceDetailScaffold(
                         }
                     }
                 },
+                savedTaskId = savedTaskId,
+                onDismissSavedTask = { savedTaskId = null },
                 onCreateTaskClick = { showQuickTaskModal = true },
                 onOpenRecord = onOpenRecord,
                 scrollState = if (scrollable) leftScroll else null,
@@ -378,7 +360,8 @@ internal fun WorkspaceDetailScaffold(
                             vm = vm,
                             archived = archived,
                             overview = overviewState.overview?.takeIf { it.workspaceId == space.id },
-                            taskAux = taskAux,
+                            tools = tools,
+                            actions = actions,
                             canCreateEvent = !archived && fixedEventUseCases != null && isOwner,
                             onCreateEventClick = { showQuickEventModal = true },
                             onOpenSchedule = onOpenScheduleForWorkspace?.let { cb -> { cb(space.id) } },
@@ -401,7 +384,9 @@ internal fun WorkspaceDetailScaffold(
                                 onClick = { rightSubView = WorkspaceRightSubView.OVERVIEW },
                                 modifier = Modifier.testTag("workspace-resources-back"),
                             )
-                            Box(Modifier.weight(1f, fill = scrollable).fillMaxWidth()) {
+                            Box(Modifier.weight(1f, fill = scrollable).fillMaxWidth().then(
+                                if (scrollable) Modifier else Modifier.heightIn(max = 560.dp)
+                            )) {
                                 resourcesContent?.invoke(space, false, refreshSeq) {}
                             }
                         }
@@ -546,10 +531,11 @@ internal fun WorkspaceDetailScaffold(
     if (showQuickTaskModal && taskUseCases != null && sources != null) {
         WorkspaceQuickTaskModal(
             workspace = space,
-            actorId = sources.actorId,
+            allowEstimate = !accountSpace,
             taskUseCases = taskUseCases,
             onCreated = {
                 showQuickTaskModal = false
+                savedTaskId = it.id
                 overviewViewModel?.refresh(space.id)
                 refreshSeq += 1
             },
@@ -1093,9 +1079,11 @@ private fun WorkspaceTasksPanelBody(
     canCreateTask: Boolean,
     overviewState: WorkspaceOverviewUiState,
     overviewViewModel: WorkspaceOverviewViewModel?,
-    taskAux: WorkspaceTaskAuxSnapshot,
+    actions: WorkspaceActions?,
     viewMode: WorkspaceTaskViewMode,
     onViewModeChange: (WorkspaceTaskViewMode) -> Unit,
+    savedTaskId: String?,
+    onDismissSavedTask: () -> Unit,
     onCreateTaskClick: () -> Unit,
     onOpenRecord: ((LocalRecordTarget) -> Unit)?,
     scrollState: ScrollState?,
@@ -1104,11 +1092,8 @@ private fun WorkspaceTasksPanelBody(
     var showAllTasks by rememberSaveable(space.id) { mutableStateOf(false) }
     val data = overviewState.overview?.takeIf { it.workspaceId == space.id }
 
-    val scheduledTaskIds = remember(data?.workSessions) {
-        data?.workSessions
-            ?.filter { it.status != WorkSessionStatus.CANCELLED }
-            ?.mapNotNullTo(mutableSetOf()) { it.taskId }
-            .orEmpty()
+    val sessionsByTask = remember(data?.workSessions) {
+        data?.workSessions.orEmpty().filter { it.status != WorkSessionStatus.CANCELLED }.groupBy { it.taskId }
     }
 
     Box(Modifier.fillMaxSize().testTag("workspace-overview")) {
@@ -1127,64 +1112,20 @@ private fun WorkspaceTasksPanelBody(
                 )
             }
 
-            // 4.1 紧凑进度条与统计读数带（W-O01 ~ W-O05）
-            if (data != null) {
-                val total = data.allTaskCount
-                val ratioTarget = if (total > 0) (data.completedTaskCount.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                val animatedRatio by animateFloatAsState(
-                    targetValue = ratioTarget,
-                    animationSpec = spring(dampingRatio = .86f, stiffness = 340f),
-                    label = "workspace-task-progress",
-                )
-
-                DesktopSubSurface(Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "${data.completedTaskCount} / $total 完成",
-                                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
-                                color = palette.ink,
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                WorkspaceInlineMetric("未完成", data.incompleteTaskCount, palette.primary)
-                                WorkspaceInlineMetric("已完成", data.completedTaskCount, palette.muted)
-                                WorkspaceInlineMetric("近期截止", data.upcomingTasks.size, palette.ink)
-                                if (taskAux.overdueIncompleteCount > 0) {
-                                    WorkspaceInlineMetric("已逾期", taskAux.overdueIncompleteCount, palette.liveAccent, highlight = true)
-                                }
-                            }
-                        }
-
-                        // 进度条
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(DesktopSurfaceTokens.PillTrackBg),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(animatedRatio)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(palette.primary),
-                            )
-                        }
-                    }
+            if (savedTaskId != null && onOpenRecord != null) {
+                SavedTaskLink(savedTaskId, { onOpenRecord(LocalRecordTarget(RecordKind.TASK, it)) }, onDismissSavedTask)
+            }
+            actions?.error?.let { WorkspaceAlertBanner(message = it, isError = true) }
+            if (archived) Text("工作区已归档，可在日历中调整或取消本人的工作时段。", color = palette.muted, fontSize = 12.sp)
+            if (data != null && data.allTaskCount > 0 && actions != null && onOpenRecord != null) {
+                WorkspaceExecutionPanel(space.name, data, actions.editable, actions.plan, actions.manage, onOpenRecord)
+            } else if (data != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    WorkspaceInlineMetric("未完成", data.incompleteTaskCount, palette.primary)
+                    WorkspaceInlineMetric("已完成", data.completedTaskCount, palette.muted)
+                    WorkspaceInlineMetric("近期截止", data.upcomingTasks.size, palette.muted)
                 }
             }
-
             // 4.2 任务标题栏：[列表 | 看板] + 展开切换 + 唯一 [+ 新建任务]
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1321,7 +1262,9 @@ private fun WorkspaceTasksPanelBody(
                                     shown.forEach { task ->
                                         WorkspaceTaskRowCard(
                                             task = task,
-                                            hasSessions = task.id in scheduledTaskIds,
+                                            data = data,
+                                            sessions = sessionsByTask[task.id].orEmpty(),
+                                            actions = actions,
                                             isSharedProject = isSharedProject,
                                             onClick = {
                                                 onOpenRecord?.invoke(LocalRecordTarget(RecordKind.TASK, task.id))
@@ -1342,7 +1285,9 @@ private fun WorkspaceTasksPanelBody(
                         WorkspaceTaskViewMode.KANBAN -> {
                             WorkspaceKanbanBoard(
                                 tasks = data.tasks,
-                                scheduledTaskIds = scheduledTaskIds,
+                                data = data,
+                                sessionsByTask = sessionsByTask,
+                                actions = actions,
                                 isSharedProject = isSharedProject,
                                 onOpenTask = { task ->
                                     onOpenRecord?.invoke(LocalRecordTarget(RecordKind.TASK, task.id))
@@ -1398,7 +1343,9 @@ private fun WorkspaceInlineMetric(
 @Composable
 private fun WorkspaceTaskRowCard(
     task: Task,
-    hasSessions: Boolean,
+    data: WorkspaceOverview,
+    sessions: List<WorkSession>,
+    actions: WorkspaceActions?,
     isSharedProject: Boolean,
     onClick: () -> Unit,
 ) {
@@ -1419,8 +1366,8 @@ private fun WorkspaceTaskRowCard(
         label = "ws-task-bd-${task.id}",
     )
 
-    val (deadlineLabel, isOverdue) = remember(task.deadlineDate, task.deadlineAt, completed) {
-        formatWorkspaceTaskDeadline(task, completed)
+    val (deadlineLabel, isOverdue) = remember(task.deadlineDate, task.deadlineAt, completed, data.execution.nowMillis) {
+        formatWorkspaceTaskDeadline(task, completed, data.execution.nowMillis)
     }
 
     Row(
@@ -1472,8 +1419,6 @@ private fun WorkspaceTaskRowCard(
                 val est = task.estimatedMinutes?.takeIf { it > 0 }
                 if (est != null) {
                     add("预计 ${formatMinutesShort(est)}" to palette.muted)
-                } else if (!completed) {
-                    add((if (hasSessions) "已排期" else "未排期") to palette.muted)
                 }
                 if (isSharedProject && !task.assigneeUserId.isNullOrBlank()) {
                     add("负责人 ${task.assigneeUserId!!.take(8)}" to palette.sharedAccent)
@@ -1504,6 +1449,7 @@ private fun WorkspaceTaskRowCard(
                     }
                 }
             }
+            TaskScheduleActions(task, data, sessions, actions)
         }
 
         val statusText = when (task.status) {
@@ -1540,7 +1486,9 @@ private fun WorkspaceTaskRowCard(
 @Composable
 private fun WorkspaceKanbanBoard(
     tasks: List<Task>,
-    scheduledTaskIds: Set<String>,
+    data: WorkspaceOverview,
+    sessionsByTask: Map<String?, List<WorkSession>>,
+    actions: WorkspaceActions?,
     isSharedProject: Boolean,
     onOpenTask: (Task) -> Unit,
 ) {
@@ -1609,7 +1557,9 @@ private fun WorkspaceKanbanBoard(
                         colTasks.forEach { task ->
                             WorkspaceKanbanCard(
                                 task = task,
-                                hasSessions = task.id in scheduledTaskIds,
+                                data = data,
+                                sessions = sessionsByTask[task.id].orEmpty(),
+                                actions = actions,
                                 isSharedProject = isSharedProject,
                                 onClick = { onOpenTask(task) },
                             )
@@ -1624,7 +1574,9 @@ private fun WorkspaceKanbanBoard(
 @Composable
 private fun WorkspaceKanbanCard(
     task: Task,
-    hasSessions: Boolean,
+    data: WorkspaceOverview,
+    sessions: List<WorkSession>,
+    actions: WorkspaceActions?,
     isSharedProject: Boolean,
     onClick: () -> Unit,
 ) {
@@ -1632,8 +1584,8 @@ private fun WorkspaceKanbanCard(
     val completed = task.status == TaskStatus.COMPLETED
     val fx = rememberWorkspacePointerFx()
     val shape = RoundedCornerShape(10.dp)
-    val (deadlineLabel, isOverdue) = remember(task.deadlineDate, task.deadlineAt, completed) {
-        formatWorkspaceTaskDeadline(task, completed)
+    val (deadlineLabel, isOverdue) = remember(task.deadlineDate, task.deadlineAt, completed, data.execution.nowMillis) {
+        formatWorkspaceTaskDeadline(task, completed, data.execution.nowMillis)
     }
 
     Column(
@@ -1672,7 +1624,6 @@ private fun WorkspaceKanbanCard(
                 add("低" to palette.subtle)
             }
             task.estimatedMinutes?.takeIf { it > 0 }?.let { add(formatMinutesShort(it) to palette.muted) }
-                ?: if (!completed && !hasSessions) add("未排期" to palette.subtle) else Unit
             if (isSharedProject && !task.assigneeUserId.isNullOrBlank()) {
                 add(task.assigneeUserId!!.take(6) to palette.sharedAccent)
             }
@@ -1695,6 +1646,7 @@ private fun WorkspaceKanbanCard(
                 }
             }
         }
+        TaskScheduleActions(task, data, sessions, actions)
     }
 }
 
@@ -1728,7 +1680,8 @@ private fun WorkspaceRightOverviewColumn(
     vm: WorkspaceViewModel,
     archived: Boolean,
     overview: WorkspaceOverview?,
-    taskAux: WorkspaceTaskAuxSnapshot,
+    tools: WorkspaceTools?,
+    actions: WorkspaceActions?,
     canCreateEvent: Boolean,
     onCreateEventClick: () -> Unit,
     onOpenSchedule: (() -> Unit)?,
@@ -1740,15 +1693,17 @@ private fun WorkspaceRightOverviewColumn(
 ) {
     val palette = currentKaiXuPalette
 
-    val timelineItems = remember(overview, taskAux.allTasksById) {
+    var includeCancelled by rememberSaveable(space.id) { mutableStateOf(false) }
+    val cancelled = overview?.workSessions.orEmpty().count { it.status == WorkSessionStatus.CANCELLED }
+    val timelineItems = remember(overview, includeCancelled) {
         if (overview == null) emptyList()
         else {
             val occMap = overview.recurringOccurrences.associateBy { it.eventId to it.startsAt }
             val events = overview.fixedEvents.map { ev ->
                 WorkspaceTimelineItem.EventItem(ev, occMap[ev.id to ev.startsAt])
             }
-            val sessions = overview.workSessions.map { ws ->
-                val title = ws.taskId?.let { taskAux.allTasksById[it]?.title }
+            val sessions = overview.workSessions.filter { includeCancelled || it.status != WorkSessionStatus.CANCELLED }.map { ws ->
+                val title = ws.taskId?.let { overview.sessionTaskTitles[it] }
                     ?: ws.note?.takeIf { it.isNotBlank() }
                     ?: "工作时段"
                 WorkspaceTimelineItem.SessionItem(ws, title)
@@ -1774,6 +1729,7 @@ private fun WorkspaceRightOverviewColumn(
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            WorkspaceProfile(space, tools, onEdit = { vm.beginEdit(space.id) })
             // 4.4 关联项目区块（仅课程工作区显示）
             if (space.kind == WorkspaceKind.COURSE) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1909,6 +1865,10 @@ private fun WorkspaceRightOverviewColumn(
                     }
                 }
 
+            if (cancelled > 0) DesktopPillButton(
+                if (includeCancelled) "收起已取消" else "查看已取消 $cancelled 段",
+                { includeCancelled = !includeCancelled }, Modifier.testTag("overview-toggle-cancelled"),
+                tone = DesktopPillTone.GHOST)
                 if (overview != null && timelineItems.isEmpty()) {
                     WorkspaceSectionEmptyHint("暂无相关日程")
                 } else {
@@ -1988,6 +1948,7 @@ private fun WorkspaceRightOverviewColumn(
                                 }
                                 is WorkspaceTimelineItem.SessionItem -> {
                                     val ws = item.session
+                                val highlight = overview?.execution?.needsReview(ws) == true
                                     val fx = rememberWorkspacePointerFx()
                                     val shape = RoundedCornerShape(10.dp)
                                     val statusLabel = when (ws.status) {
@@ -2002,7 +1963,7 @@ private fun WorkspaceRightOverviewColumn(
                                             .background(if (fx.isHovered) DesktopSurfaceTokens.SubCardHoverBg else DesktopSurfaceTokens.SubCardBg)
                                             .border(
                                                 1.dp,
-                                                if (fx.isHovered) palette.sessionAccent.copy(alpha = .35f) else DesktopSurfaceTokens.SubCardBorder,
+                                        if (highlight) palette.liveAccent else if (fx.isHovered) palette.sessionAccent.copy(alpha = .35f) else DesktopSurfaceTokens.SubCardBorder,
                                                 shape,
                                             )
                                             .desktopInteractive(fx.interaction, pressScale = .988f) {
@@ -2035,6 +1996,11 @@ private fun WorkspaceRightOverviewColumn(
                                                 color = palette.muted,
                                                 maxLines = 1,
                                             )
+                                        val days = dayOf(ws.endsAt).toEpochDay() - dayOf(ws.startsAt).toEpochDay()
+                                        if (days > 0) Text(if (days == 1L) "次日" else "+$days 天",
+                                            fontSize = 11.sp, color = palette.primary)
+                                        ws.note?.let { Text(it, fontSize = 11.sp, color = palette.muted, maxLines = 2) }
+                                        if (highlight) Text(overview?.execution?.reason(ws).orEmpty(), color = palette.liveAccent, fontSize = 11.sp)
                                         }
                                         Text(
                                             text = statusLabel,
@@ -2046,6 +2012,11 @@ private fun WorkspaceRightOverviewColumn(
                                             },
                                             maxLines = 1,
                                         )
+                                    if (!archived && actions != null) DesktopPillButton(
+                                        if (highlight) "处理" else "管理", { actions.manage(SessionRequest(ws)) },
+                                        Modifier.testTag("overview-manage-"+ws.id),
+                                        tone = if (highlight) DesktopPillTone.SOFT else DesktopPillTone.GHOST,
+                                        padding = PaddingValues(8.dp, 4.dp))
                                     }
                                 }
                             }
@@ -2327,9 +2298,8 @@ private fun formatTimeInterval(startsAt: Long, endsAt: Long): String {
     return "$startStr – $endStr"
 }
 
-private fun formatWorkspaceTaskDeadline(task: Task, completed: Boolean): Pair<String?, Boolean> {
-    val today = LocalDate.now(DetailZone).toString()
-    val now = System.currentTimeMillis()
+private fun formatWorkspaceTaskDeadline(task: Task, completed: Boolean, now: Long): Pair<String?, Boolean> {
+    val today = Instant.ofEpochMilli(now).atZone(DetailZone).toLocalDate().toString()
     task.deadlineDate?.let { date ->
         val overdue = !completed && date < today
         return (if (overdue) "$date · 已逾期" else date) to overdue

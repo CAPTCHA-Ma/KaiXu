@@ -14,6 +14,7 @@ import com.kaixu.domain.model.scheduling.FocusSessionStatus
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.repository.LocalDataRevisionTracker
@@ -136,7 +137,9 @@ class DefaultWorkSessionAndFocusRepositoryTest {
 
         override suspend fun findWorkspaceById(id: String): Workspace? = rows[id]
         override suspend fun listProjectsForCourse(courseId: String, status: WorkspaceStatus?): List<Workspace> = emptyList()
-        override suspend fun createWorkspace(kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?): Workspace =
+        override suspend fun createWorkspace(
+            kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?, details: WorkspaceDetails,
+        ): Workspace =
             error("未使用")
 
         override suspend fun updateWorkspace(id: String, name: String, description: String?, linkedCourseId: String?): Boolean = false

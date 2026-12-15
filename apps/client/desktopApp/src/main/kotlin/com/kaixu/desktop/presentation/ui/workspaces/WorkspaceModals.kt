@@ -1,5 +1,7 @@
 package com.kaixu.desktop.presentation.ui.workspaces
 
+import com.kaixu.domain.model.tasks.TaskDeadline
+import com.kaixu.domain.model.tasks.TaskDraft
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
@@ -11,7 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -234,6 +235,7 @@ internal fun WorkspaceFormField(
 internal fun WorkspaceEditorModal(
     state: WorkspaceUiState,
     vm: WorkspaceViewModel,
+    accountSpace: Boolean,
 ) {
     val draft = state.draft ?: return
     val palette = currentKaiXuPalette
@@ -324,6 +326,10 @@ internal fun WorkspaceEditorModal(
             enabled = !state.isSaving,
             testTag = "workspace-description",
         )
+
+        if (!accountSpace) {
+            WorkspaceFields(draft.kind, draft.details, !state.isSaving, vm::onDraftDetailsChanged)
+        }
 
         val editing = state.allWorkspaces.find { it.id == draft.workspaceId }
         val privateCourse = editing?.courseRelationState == CourseRelationState.PRIVATE
@@ -664,7 +670,7 @@ private enum class QuickDeadlineMode { NONE, DATE_ONLY, EXACT_TIME }
 @Composable
 internal fun WorkspaceQuickTaskModal(
     workspace: Workspace,
-    actorId: String,
+    allowEstimate: Boolean,
     taskUseCases: TaskUseCases,
     onCreated: (Task) -> Unit,
     onDismiss: () -> Unit,
@@ -676,7 +682,7 @@ internal fun WorkspaceQuickTaskModal(
     var deadlineMode by remember { mutableStateOf(QuickDeadlineMode.NONE) }
     var dateText by remember { mutableStateOf(today.plusDays(1).toString()) }
     var timeText by remember { mutableStateOf("23:59") }
-    var estimatedMinutes by remember { mutableStateOf<Int?>(null) }
+    var minutes by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -715,7 +721,7 @@ internal fun WorkspaceQuickTaskModal(
                 options = listOf(
                     WorkspaceSegmentOption(TaskPriority.LOW, "低"),
                     WorkspaceSegmentOption(TaskPriority.NORMAL, "普通"),
-                    WorkspaceSegmentOption(TaskPriority.HIGH, "高"),
+                    WorkspaceSegmentOption(TaskPriority.HIGH, "高", tag = "task-priority-HIGH"),
                 ),
                 selected = priority,
                 onSelect = { priority = it },
@@ -803,7 +809,7 @@ internal fun WorkspaceQuickTaskModal(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (allowEstimate) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = "预计时长",
                 style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
@@ -819,12 +825,15 @@ internal fun WorkspaceQuickTaskModal(
                 ).forEach { (mins, label) ->
                     WorkspaceFilterChipPill(
                         label = label,
-                        selected = estimatedMinutes == mins,
+                        selected = minutes == mins?.toString().orEmpty(),
                         enabled = !saving,
-                        onClick = { estimatedMinutes = mins },
+                        onClick = { minutes = mins?.toString().orEmpty() },
                     )
                 }
             }
+            WorkspaceFormField(label = "预计用时（分钟）", value = minutes,
+                onValueChange = { minutes = it; error = null }, placeholder = "选填", singleLine = true,
+                enabled = !saving, testTag = "task-minutes")
         }
 
         WorkspaceFormField(
@@ -882,16 +891,20 @@ internal fun WorkspaceQuickTaskModal(
                     error = null
                     scope.launch {
                         try {
-                            val created = taskUseCases.create(
-                                Task(
+                            val created = taskUseCases.createFromDraft(
+                                TaskDraft(
                                     title = title.trim(),
                                     description = description.trim().takeIf { it.isNotEmpty() },
                                     workspaceId = workspace.id,
-                                    createdBy = actorId,
                                     priority = priority,
-                                    deadlineDate = if (deadlineMode == QuickDeadlineMode.DATE_ONLY) parsedDate?.toString() else null,
-                                    deadlineAt = parsedMillis,
-                                    estimatedMinutes = estimatedMinutes,
+                                    deadline = when {
+                                        parsedMillis != null -> TaskDeadline.ExactTime(parsedMillis)
+                                        parsedDate != null -> TaskDeadline.DateOnly(parsedDate.toString())
+                                        else -> TaskDeadline.None
+                                    },
+                                    estimatedMinutes = minutes.trim().takeIf { allowEstimate && it.isNotEmpty() }?.let {
+                                        requireNotNull(it.toIntOrNull()?.takeIf { value -> value >= 0 }) { "预计时长请填写非负整数" }
+                                    },
                                 ),
                             )
                             onCreated(created)

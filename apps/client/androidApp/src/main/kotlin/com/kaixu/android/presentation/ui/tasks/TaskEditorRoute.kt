@@ -18,6 +18,7 @@ fun TaskEditorRoute(
     viewModel: TaskEditorViewModel,
     onOpenSettings: () -> Unit,
     onOpenSchedule: (() -> Unit)? = null,
+    onOpenWorkspaces: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -29,6 +30,7 @@ fun TaskEditorRoute(
             Text("KaiXu 个人任务", style = MaterialTheme.typography.headlineMedium)
             Text("任务保存在本机，重启后可继续查看")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onOpenWorkspaces) { Text("在线工作区") }
                 onOpenSchedule?.let { TextButton(onClick = it) { Text("打开日程") } }
                 TextButton(onClick = onOpenSettings) { Text("打开设置") }
             }

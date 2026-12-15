@@ -39,5 +39,6 @@ sealed interface CompleteTaskResult {
     data class NeedsFutureSessionDecision(
         val task: Task,
         val futureSessions: List<WorkSession>,
+        val refreshed: Boolean = false,
     ) : CompleteTaskResult
 }

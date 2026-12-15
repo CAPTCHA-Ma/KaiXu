@@ -15,7 +15,7 @@ fun AndroidApp() {
     val container = viewModel<AndroidAppContainer>()
     KaiXuTheme {
         Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-            AndroidNavigation(graph = container.graph, sources = container.localDataSources)
+            AndroidNavigation(graph = container.graph, sources = container.localDataSources, auth = container.online)
         }
     }
 }

@@ -41,9 +41,6 @@ import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
 import com.kaixu.desktop.presentation.components.desktopInteractive
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.domain.model.scheduling.EditScope
-import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
-import com.kaixu.domain.model.scheduling.WorkSessionConflictKind
-import com.kaixu.domain.model.tasks.TaskDeadline
 import com.kaixu.domain.usecase.scheduling.FixedEventConfirmation
 import com.kaixu.domain.usecase.scheduling.ScheduleConflictKind
 
@@ -63,6 +60,7 @@ internal fun RecordModalShell(
     subtitle: String? = null,
     onDismiss: () -> Unit,
     dismissEnabled: Boolean = true,
+    modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = currentKaiXuPalette
@@ -72,7 +70,7 @@ internal fun RecordModalShell(
     }
     Dialog(onDismissRequest = { if (dismissEnabled) onDismiss() }) {
         Surface(
-            modifier = Modifier
+            modifier = modifier
                 .widthIn(min = 380.dp, max = 460.dp)
                 .graphicsLayer {
                     val p = enterAnim.value
@@ -273,54 +271,6 @@ internal fun RecordChoiceModal(
             )
         }
     }
-}
-
-/** 统一的时间冲突与超截止确认弹窗，同时承接 WorkSessionConfirmation 与 FixedEventConfirmation。 */
-@Composable
-internal fun RecordWorkSessionConflictModal(
-    confirmation: WorkSessionConfirmation,
-    busy: Boolean,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val items = buildList {
-        confirmation.conflicts.forEach { c ->
-            val kind = when (c.kind) {
-                WorkSessionConflictKind.FIXED_EVENT -> "固定事件重叠"
-                WorkSessionConflictKind.WORK_SESSION -> "工作时段重叠"
-                WorkSessionConflictKind.PROPOSED_OVERLAP -> "新排时段重叠"
-            }
-            add(
-                Triple(
-                    kind,
-                    c.title,
-                    "${RecordTimeFormatter.formatDateTimeCompact(c.startsAt)} – ${RecordTimeFormatter.formatClock(c.endsAt)}",
-                ),
-            )
-        }
-        confirmation.deadlineWarnings.forEach { w ->
-            val dl = when (val d = w.deadline) {
-                TaskDeadline.None -> ""
-                is TaskDeadline.DateOnly -> "任务截止：${RecordTimeFormatter.formatMonthDay(d.date)}"
-                is TaskDeadline.ExactTime -> "任务截止：${RecordTimeFormatter.formatDateTimeCompact(d.epochMillis)}"
-            }
-            add(Triple("晚于关联任务截止", w.taskTitle, dl))
-        }
-    }
-    RecordConflictDialogBody(
-        title = if (confirmation.hasConflicts && confirmation.hasDeadlineWarnings) {
-            "检测到时间重叠与超截止"
-        } else if (confirmation.hasConflicts) {
-            "检测到时间重叠"
-        } else {
-            "时段晚于任务截止"
-        },
-        items = items,
-        confirmLabel = "确认保存",
-        busy = busy,
-        onConfirm = onConfirm,
-        onDismiss = onDismiss,
-    )
 }
 
 @Composable

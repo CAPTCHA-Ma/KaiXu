@@ -49,9 +49,9 @@ class GetWorkSessionDetailUseCase(
             canReschedule = editable,
             canEditFocusTarget = editable && focusSessions.isEmpty(),
             canComplete = canTransition,
-            canCancel = canTransition,
+            canCancel = canTransitionWorkSessionStatus(session, repository.ownerUserId, task, workspace, cancelling = true),
             canDelete = session.ownerUserId == repository.ownerUserId,
-            canStartFocus = editable && !hasOpenFocus,
+            canStartFocus = editable && workspace?.status != WorkspaceStatus.ARCHIVED && !hasOpenFocus,
             initialDraft = if (editable) session.toEditDraft() else null,
         )
     }
@@ -104,9 +104,9 @@ class QueryTaskWorkSessionsUseCase(
                 canReschedule = editable,
                 canEditFocusTarget = editable && focusSessions.isEmpty(),
                 canComplete = canTransition,
-                canCancel = canTransition,
+                canCancel = canTransitionWorkSessionStatus(session, repository.ownerUserId, task, workspace, cancelling = true),
                 canDelete = session.ownerUserId == repository.ownerUserId,
-                canStartFocus = editable && !hasOpenFocus,
+                canStartFocus = editable && workspace?.status != WorkspaceStatus.ARCHIVED && !hasOpenFocus,
             )
         }
 

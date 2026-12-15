@@ -112,7 +112,7 @@ data class WorkSessionDeadlineWarning(
 /**
  * 个人工作时段冲突与超截止确认模型。
  * [confirmationKey] 绑定规范化草稿、关联任务截止要求及当次展开后的冲突集合；
- * 草稿、任务截止、固定事件或已有工作时段发生任何变化都会生成新的 key，使旧确认自动失效。
+ * 写入时比较完整快照，确保记录标题、课次来源等未编码进 key 的展示信息变化后也会重新确认。
  */
 data class WorkSessionConfirmation(
     val confirmationKey: String,

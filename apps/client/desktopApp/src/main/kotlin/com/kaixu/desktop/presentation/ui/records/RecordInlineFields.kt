@@ -47,6 +47,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -339,6 +341,7 @@ internal fun <T> RecordOptionChipRow(
                         onClick = { onSelect(value) },
                     )
                     .padding(horizontal = 11.dp, vertical = 5.dp)
+                    .semantics { this.selected = active }
                     .then(if (tagPrefix != null) Modifier.testTag("$tagPrefix-$value") else Modifier),
             ) {
                 Text(
@@ -548,6 +551,7 @@ internal fun RecordTimeRangeEditor(
     value: RecordTimeInput,
     tagPrefix: String,
     enabled: Boolean,
+    overnight: Boolean = false,
     onChange: (RecordTimeInput) -> Unit,
 ) {
     val palette = currentKaiXuPalette
@@ -585,6 +589,11 @@ internal fun RecordTimeRangeEditor(
                 inputTag = "$tagPrefix-end",
             )
         }
+        if (overnight) {
+            val options = listOf(0L to "当天结束", 1L to "次日结束") +
+                if (value.endDays > 1L) listOf(value.endDays to "${value.endDays} 天后结束") else emptyList()
+            RecordOptionChipRow(options, value.endDays, { onChange(value.copy(endDays = it)) }, enabled, "$tagPrefix-days")
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -601,7 +610,10 @@ internal fun RecordTimeRangeEditor(
                         tone = DesktopPillTone.SECONDARY,
                         enabled = enabled,
                         padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        onClick = { onChange(value.copy(endClock = RecordTimeFormatter.shiftClock(value.startClock, mins))) },
+                        onClick = {
+                            onChange(if (overnight) value.withDuration(mins)
+                                else value.copy(endClock = RecordTimeFormatter.shiftClock(value.startClock, mins)))
+                        },
                     )
                 }
             }

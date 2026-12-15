@@ -9,6 +9,7 @@ import com.kaixu.data.datasource.local.entity.WorkspaceEntity
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.domain.model.workspaces.CourseRelationState
 import com.kaixu.data.datasource.local.entity.currentTimeMillis
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 
@@ -45,12 +46,14 @@ abstract class WorkspaceDao {
         description: String?,
         linkedCourseId: String?,
         actorId: String = LOCAL_ACTOR_ID,
+        details: WorkspaceDetails = WorkspaceDetails(),
     ): WorkspaceEntity {
         val trimmedName = validatedName(actorId, kind, name, excludingId = null)
         validateNewLink(kind, linkedCourseId)
         val value = WorkspaceEntity(
             ownerUserId = actorId, kind = kind, name = trimmedName,
             description = description, linkedCourseId = linkedCourseId,
+            details = details.normalized(kind),
         )
         insertRow(value)
         return value
@@ -61,6 +64,7 @@ abstract class WorkspaceDao {
         id: String, name: String, description: String?, linkedCourseId: String?, actorId: String = LOCAL_ACTOR_ID,
         clearPrivate: Boolean = false, preserveName: Boolean = false,
         expectedRevision: Long? = null, explicitSet: Boolean = false,
+        details: WorkspaceDetails? = null,
     ): Boolean {
         val old = findById(id) ?: return false
         check(expectedRevision == null || old.localRevision == expectedRevision) { "工作区已修改，请刷新后重试。" }
@@ -70,9 +74,12 @@ abstract class WorkspaceDao {
             else validatedName(old.ownerUserId, old.kind, name, excludingId = id)
         // 目标课程后来归档时，仍允许保留原关联并编辑项目的其他字段。
         if (explicitSet || linkedCourseId != old.linkedCourseId) validateNewLink(old.kind, linkedCourseId)
-        if (!clear && trimmedName == old.name && description == old.description && linkedCourseId == old.linkedCourseId) return true
+        val updatedDetails = details?.normalized(old.kind) ?: old.details
+        if (!clear && trimmedName == old.name && description == old.description &&
+            linkedCourseId == old.linkedCourseId && updatedDetails == old.details) return true
         return updateRow(old.copy(
             name = trimmedName,
+            details = updatedDetails,
             description = description,
             linkedCourseId = linkedCourseId,
             courseRelationState = if (!clear && linkedCourseId == old.linkedCourseId) old.courseRelationState

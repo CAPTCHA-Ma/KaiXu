@@ -1,0 +1,14 @@
+// 只为本次复验扩展桌面测试源集。避免把验收入口装入任一客户端。
+gradle.afterProject { project ->
+    if (project.path == ':desktopApp') {
+        project.kotlin.sourceSets.test.kotlin.srcDir(project.file('../../../docs/04-testing/w11-12/desktop'))
+        project.tasks.register('phoneCheckClasspath') {
+            dependsOn project.tasks.named('testClasses')
+            doLast {
+                def classpath = project.sourceSets.test.runtimeClasspath.asPath.replace('\\', '/')
+                project.file(project.property('phoneArgs')).setText(
+                    '-cp "' + classpath + '"\ncom.kaixu.desktop.PhoneCheckKt\n', 'UTF-8')
+            }
+        }
+    }
+}

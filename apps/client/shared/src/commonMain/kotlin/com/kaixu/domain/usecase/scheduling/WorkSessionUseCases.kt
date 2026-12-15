@@ -11,6 +11,7 @@ class WorkSessionUseCases(
     defaultZone: LocalZone = LocalZone.systemDefault(),
 ) {
     val create = CreateWorkSessionsCommandUseCase(repository, defaultZone)
+    val suggestSlots = SuggestWorkSessionSlotsUseCase(repository, defaultZone)
     val update = UpdateWorkSessionCommandUseCase(repository, defaultZone)
     val reschedule = RescheduleWorkSessionCommandUseCase(repository, defaultZone)
     val changeStatus = ChangeWorkSessionStatusCommandUseCase(repository)
@@ -19,6 +20,10 @@ class WorkSessionUseCases(
     val queryByTask = QueryTaskWorkSessionsUseCase(repository)
 
     val revision: StateFlow<Long> get() = repository.revision
+
+    suspend fun saveEstimate(change: TaskEstimateChange) = repository.writeTransaction {
+        change.applyTo(this)
+    }
 
     suspend fun findById(id: String): WorkSession? = repository.findById(id)
 

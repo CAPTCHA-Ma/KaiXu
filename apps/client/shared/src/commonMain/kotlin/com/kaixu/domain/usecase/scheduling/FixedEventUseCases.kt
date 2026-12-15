@@ -16,6 +16,7 @@ class FixedEventUseCases(
 ) {
     val getDetail = GetFixedEventDetailUseCase(repository, defaultZone)
     val create = CreateFixedEventCommandUseCase(repository, defaultZone)
+    val importCourseTimetable = ImportCourseTimetable(repository, defaultZone)
     val update = UpdateFixedEventCommandUseCase(repository, defaultZone)
     val delete = DeleteFixedEventCommandUseCase(repository, defaultZone)
     val queryCalendar = QueryCalendarWindowUseCase(repository, defaultZone)
@@ -40,6 +41,22 @@ class FixedEventUseCases(
         SchedulingInput.requireId(ownerId)
         SchedulingInput.requireRange(start, end)
         return repository.listInRange(ownerId, start, end)
+    }
+
+    /** 只展开本工作区相关的系列。单次课可改至另一个工作区，仍需读取原系列和取消记录。 */
+    suspend fun workspaceOccurrences(
+        workspaceId: String, windowStart: Long, windowEnd: Long, zone: LocalZone = defaultZone,
+    ): List<ScheduleOccurrence> {
+        SchedulingInput.requireRange(windowStart, windowEnd)
+        val rows = listByWorkspace(workspaceId).filter { it.createdBy == repository.ownerUserId }
+        if (rows.isEmpty()) return emptyList()
+        val localIds = rows.mapTo(mutableSetOf()) { it.id }
+        val movedFrom = rows.mapNotNull { it.seriesId }.toSet() - localIds
+        val series = movedFrom.mapNotNull { repository.findById(it) }.filter { it.createdBy == repository.ownerUserId }
+        val overrides = if (series.isEmpty() && rows.none { it.isRecurring }) emptyList()
+            else repository.listOverridesIncludingDeleted()
+        return Recurrence.expand(rows + series, overrides, windowStart, windowEnd, zone)
+            .filter { it.workspaceId == workspaceId && it.createdBy == repository.ownerUserId }
     }
 
     suspend fun occurrences(

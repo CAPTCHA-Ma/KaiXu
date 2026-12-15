@@ -69,6 +69,10 @@ import com.kaixu.desktop.presentation.components.DesktopRecordGlyphKind
 import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
 import com.kaixu.desktop.presentation.components.desktopInteractive
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.ui.scheduling.SessionManagementDialog
+import com.kaixu.desktop.presentation.ui.scheduling.SessionOperation
+import com.kaixu.desktop.presentation.ui.scheduling.SessionRequest
+import com.kaixu.desktop.presentation.ui.scheduling.dayOf
 import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailContent
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailViewModel
@@ -83,6 +87,7 @@ import com.kaixu.domain.model.scheduling.plannedDurationMillis
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.tasks.deadline
+import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
@@ -90,6 +95,7 @@ import kotlin.math.sin
 private enum class SessionRightView { TIMER, HISTORY, FINISH_FEEDBACK }
 
 private data class SessionEditFormState(
+    val original: WorkSession,
     val time: RecordTimeInput,
     val note: String,
     val focusTargetMinutesText: String,
@@ -99,7 +105,10 @@ private data class SessionEditFormState(
     companion object {
         fun from(session: WorkSession, extras: SessionExtensionState) = SessionEditFormState(
             extras = extras,
-            time = RecordTimeInput(session.startsAt, session.endsAt),
+            original = session,
+            time = RecordTimeInput(session.startsAt, session.endsAt).copy(
+                endDays = dayOf(session.endsAt).toEpochDay() - dayOf(session.startsAt).toEpochDay(),
+            ),
             note = session.note.orEmpty(),
             focusTargetMinutesText = session.focusTargetSeconds?.let { (it / 60L).toString() }.orEmpty(),
             isLocked = session.isLocked,
@@ -116,6 +125,7 @@ private sealed interface PendingSessionConfirmation {
     ) : PendingSessionConfirmation
 
     data class Reschedule(
+        val original: WorkSession,
         val startsAt: Long,
         val endsAt: Long,
         override val confirmation: WorkSessionConfirmation,
@@ -126,6 +136,7 @@ private sealed interface PendingSessionConfirmation {
 @Composable
 internal fun WorkSessionRecordView(
     content: RecordDetailContent.SessionContent,
+    workSessionUseCases: WorkSessionUseCases,
     nowMillis: Long,
     liveFocusElapsedMillis: Long,
     busy: Boolean,
@@ -160,11 +171,11 @@ internal fun WorkSessionRecordView(
     var rightView by remember(session.id) { mutableStateOf(SessionRightView.TIMER) }
     var feedbackDraft by remember(session.id) { mutableStateOf("") }
     var pendingConfirmation by remember(session.id) { mutableStateOf<PendingSessionConfirmation?>(null) }
-    var confirmDelete by remember(session.id) { mutableStateOf(false) }
+    var sessionRequest by remember(session.id) { mutableStateOf<SessionRequest?>(null) }
 
     fun submitEdit(draft: WorkSessionEditDraft, confirmed: WorkSessionConfirmation? = null) {
         scope.launch {
-            when (val outcome = viewModel.saveWorkSession(draft, confirmed)) {
+            when (val outcome = viewModel.saveWorkSession(draft, confirmed, form.original)) {
                 is RecordActionOutcome.Success -> {
                     extensions.updateSessionState(session.id, sessionExt) {
                         form.extras.copy(
@@ -194,19 +205,21 @@ internal fun WorkSessionRecordView(
             editor.error = it
             return
         }
-        val targetSec = if (detail.canEditFocusTarget) {
+        val original = form.original
+        val targetUnchanged = form.focusTargetMinutesText == original.focusTargetSeconds?.let { (it / 60L).toString() }.orEmpty()
+        val targetSec = if (detail.canEditFocusTarget && !targetUnchanged) {
             parseFocusTargetSeconds(form.focusTargetMinutesText) {
                 editor.error = it
                 return
             }
         } else {
-            session.focusTargetSeconds
+            original.focusTargetSeconds
         }
         editor.error = null
         submitEdit(
             WorkSessionEditDraft(
-                startsAt = start,
-                endsAt = end,
+                startsAt = if (start == original.startsAt - original.startsAt.mod(60_000L)) original.startsAt else start,
+                endsAt = if (end == original.endsAt - original.endsAt.mod(60_000L)) original.endsAt else end,
                 note = form.note.trim().ifEmpty { null },
                 isLocked = form.isLocked,
                 focusTargetSeconds = targetSec,
@@ -214,16 +227,16 @@ internal fun WorkSessionRecordView(
         )
     }
 
-    fun submitReschedule(startsAt: Long, endsAt: Long, confirmed: WorkSessionConfirmation? = null) {
+    fun submitReschedule(startsAt: Long, endsAt: Long, confirmed: WorkSessionConfirmation? = null, original: WorkSession = session) {
         scope.launch {
-            when (val outcome = viewModel.rescheduleWorkSession(startsAt, endsAt, confirmed)) {
+            when (val outcome = viewModel.rescheduleWorkSession(startsAt, endsAt, confirmed, original)) {
                 is RecordActionOutcome.Success -> {
                     pendingConfirmation = null
                     rightView = SessionRightView.TIMER
                     outcome.message?.let(onToast)
                 }
                 is RecordActionOutcome.NeedsWorkSessionConfirmation -> {
-                    pendingConfirmation = PendingSessionConfirmation.Reschedule(startsAt, endsAt, outcome.confirmation)
+                    pendingConfirmation = PendingSessionConfirmation.Reschedule(original, startsAt, endsAt, outcome.confirmation)
                 }
                 is RecordActionOutcome.Failed -> {
                     pendingConfirmation = null
@@ -239,7 +252,7 @@ internal fun WorkSessionRecordView(
             val reason = session.detachReason?.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
             "已与原任务解除关联$reason"
         }
-        detail.workspaceArchived -> "工作区已归档，时段只读"
+        detail.workspaceArchived -> "工作区已归档，任务内容只读"
         else -> null
     }
 
@@ -258,7 +271,7 @@ internal fun WorkSessionRecordView(
                     icon = RecordMenuIconKind.CLOSE_CIRCLE,
                     tag = "session-cancel-action",
                     onClick = {
-                        scope.launchRecordAction(onToast) { viewModel.changeCurrentWorkSessionStatus(WorkSessionStatus.CANCELLED) }
+                        sessionRequest = SessionRequest(session, SessionOperation.CANCEL)
                     },
                 ),
             )
@@ -270,7 +283,7 @@ internal fun WorkSessionRecordView(
                     icon = RecordMenuIconKind.TRASH,
                     tag = "session-delete-action",
                     danger = true,
-                    onClick = { confirmDelete = true },
+                    onClick = { sessionRequest = SessionRequest(session, SessionOperation.DELETE) },
                 ),
             )
         }
@@ -308,7 +321,7 @@ internal fun WorkSessionRecordView(
                                 tone = DesktopPillTone.PRIMARY,
                                 enabled = !busy,
                                 onClick = {
-                                    scope.launchRecordAction(onToast) { viewModel.changeCurrentWorkSessionStatus(WorkSessionStatus.COMPLETED) }
+                                    sessionRequest = SessionRequest(session, SessionOperation.COMPLETE)
                                 },
                                 modifier = Modifier.testTag("session-complete-button"),
                             )
@@ -332,7 +345,9 @@ internal fun WorkSessionRecordView(
                             modifier = Modifier.testTag("session-status-pill"),
                         )
                         RecordSignalPill(
-                            text = "${RecordTimeFormatter.formatDateWithWeekday(sessionDate, today)}  ${RecordTimeFormatter.formatClockRange(session.startsAt, session.endsAt)}",
+                            text = if (sessionDate == RecordZone.localDateOf(session.endsAt)) {
+                                "${RecordTimeFormatter.formatDateWithWeekday(sessionDate, today)}  ${RecordTimeFormatter.formatClockRange(session.startsAt, session.endsAt)}"
+                            } else session.displayRange(),
                             backgroundColor = Color.Transparent,
                             contentColor = palette.ink,
                         )
@@ -471,7 +486,7 @@ internal fun WorkSessionRecordView(
 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     RecordSectionTitle(title = "时间与设置")
-                    RecordTimeRangeEditor(form.time, "session-edit", !busy) {
+                    RecordTimeRangeEditor(form.time, "session-edit", !busy, overnight = true) {
                         form = form.copy(time = it)
                         editor.error = null
                     }
@@ -543,6 +558,10 @@ internal fun WorkSessionRecordView(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            DesktopPillButton(
+                                "选择空档", { sessionRequest = SessionRequest(session, SessionOperation.EDIT) },
+                                Modifier.testTag("session-choose-slot"), DesktopPillTone.SOFT, enabled = !busy,
+                            )
                             DesktopPillButton(
                                 text = "顺延 30 分钟",
                                 tone = DesktopPillTone.SECONDARY,
@@ -675,6 +694,7 @@ internal fun WorkSessionRecordView(
                         pending.startsAt,
                         pending.endsAt,
                         confirmed = pending.confirmation,
+                        original = pending.original,
                     )
                 }
             },
@@ -682,21 +702,15 @@ internal fun WorkSessionRecordView(
         )
     }
 
-    // L4：删除确认
-    if (confirmDelete) {
-        RecordConfirmModal(
-            title = "删除工作时段？",
-            message = "将移除该时间安排，保留关联任务。",
-            confirmLabel = "确认删除",
-            busy = busy,
-            confirmTag = "session-delete-confirm",
-            onConfirm = {
-                scope.launchRecordDelete(onBack, onToast, { confirmDelete = false }) {
-                    viewModel.deleteCurrentWorkSession()
-                }
-            },
-            onDismiss = { confirmDelete = false },
-        )
+    sessionRequest?.let { request ->
+        SessionManagementDialog(request, workSessionUseCases, onDismiss = { sessionRequest = null }) { action, _ ->
+            sessionRequest = null
+            if (action == SessionOperation.DELETE) onBack() else {
+                rightView = SessionRightView.TIMER
+                viewModel.refresh()
+                onToast(action.feedback)
+            }
+        }
     }
 }
 

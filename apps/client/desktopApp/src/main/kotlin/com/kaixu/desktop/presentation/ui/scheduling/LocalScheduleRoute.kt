@@ -15,6 +15,7 @@ import com.kaixu.desktop.presentation.ui.records.localWorkSessionUseCases
 import com.kaixu.domain.model.scheduling.CalendarQuery
 import com.kaixu.domain.model.scheduling.CalendarWindowSnapshot
 import com.kaixu.domain.model.scheduling.CalendarWorkspaceFilter
+import com.kaixu.domain.model.scheduling.matches
 import com.kaixu.domain.model.tasks.TaskListSnapshot
 import com.kaixu.domain.model.tasks.TaskQuery
 import com.kaixu.domain.model.tasks.TaskScheduleState
@@ -144,6 +145,7 @@ internal fun LocalScheduleRoute(
     }
     var searchKeyword by rememberSaveable { mutableStateOf("") }
     var selectedBlockKey by remember { mutableStateOf<String?>(null) }
+    var savedSessionId by remember(sources, presentationMode) { mutableStateOf<String?>(null) }
     var selectedSlot by remember { mutableStateOf<CalendarSlotSelection?>(null) }
 
     val realWorkspaces by produceState<List<Workspace>>(emptyList(), sources, reload, eventRevision, taskRevision) {
@@ -229,6 +231,17 @@ internal fun LocalScheduleRoute(
         calendarResult?.getOrNull()?.toUiModel(nowMillis)
     }
 
+    // 用重新读取的首日切片定位，避免跨日安排选中第二天，也不在界面拼接领域层的切片键。
+    LaunchedEffect(savedSessionId, displayedSnapshot, anchorDate) {
+        val id = savedSessionId ?: return@LaunchedEffect
+        val column = displayedSnapshot?.columns?.firstOrNull { it.date == anchorDate } ?: return@LaunchedEffect
+        val target = column.slices.firstOrNull {
+            it.kind == CalendarBlockKindUi.WORK_SESSION && it.recordId == id
+        } ?: return@LaunchedEffect
+        selectedBlockKey = target.key
+        savedSessionId = null
+    }
+
     val displayedTasks = remember(taskSnapshot, taskFilterCriteria.scheduleOption) {
         val items = taskSnapshot?.items.orEmpty()
         val scheduleFiltered = when (taskFilterCriteria.scheduleOption) {
@@ -283,6 +296,35 @@ internal fun LocalScheduleRoute(
         }
     }
 
+    editor.managing?.let { request ->
+        SessionManagementDialog(request, activeSessions, onDismiss = editor::dismissSession) { action, session ->
+            editor.reset()
+            closeEditorToList()
+            if (action == SessionOperation.EDIT) {
+                anchorDate = ScheduleLocalZone.localDateOf(session.startsAt)
+                savedSessionId = session.id
+                dateFocusSeq++
+            }
+        }
+    }
+    editor.planning?.let { request ->
+        WorkSessionPlannerDialog(
+            taskId = request.taskId,
+            useCases = activeSessions,
+            fromDate = anchorDate,
+            initialDraft = request.draft,
+            onDismiss = editor::dismissPlanner,
+            onSaved = { sessions ->
+                val first = sessions.minBy { it.startsAt }
+                editor.reset()
+                closeEditorToList()
+                anchorDate = ScheduleLocalZone.localDateOf(first.startsAt)
+                savedSessionId = first.id
+                dateFocusSeq++
+                if (!workspaceFilter.matches(request.workspaceId)) workspaceFilter = CalendarWorkspaceFilter.All
+            },
+        )
+    }
     editor.Dialogs(onSaved = ::closeEditorToList)
     val errorMessage = calendarResult?.exceptionOrNull()?.let { "读取日程失败，请重试。" }
 

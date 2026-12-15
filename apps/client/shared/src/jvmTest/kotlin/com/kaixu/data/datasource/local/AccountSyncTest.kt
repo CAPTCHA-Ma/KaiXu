@@ -3,6 +3,10 @@ package com.kaixu.data.datasource.local
 import androidx.room.execSQL
 import com.kaixu.app.di.AppGraph
 import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.scheduling.WorkSessionDraft
+import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
+import com.kaixu.domain.model.scheduling.toEditDraft
+import com.kaixu.domain.usecase.scheduling.TaskEstimateChange
 import com.kaixu.domain.model.tasks.TaskDraft
 import com.kaixu.domain.usecase.workspaces.WorkspaceDeadlineWindow
 import androidx.room.useWriterConnection
@@ -32,6 +36,37 @@ class AccountSyncTest {
     private val project = fixture("private-project").jsonObject
     private val id = project.string("id")
     private val key = workspaceKey(id)
+
+    @Test fun accountPlannerRejectsEstimateWritesButSavesPersonalSessions() = runBlocking {
+        val graph = AppGraph(local)
+        val workspace = spaces.createWorkspace(PROJECT, "课程项目")
+        val task = graph.taskUseCases.createFromDraft(TaskDraft("准备答辩", workspaceId = workspace.id))
+        val plans = graph.workSessionUseCases
+        val before = requireNotNull(db.taskDao().findById(task.id))
+        val pending = dao.outstanding()
+        val revision = plans.revision.value
+        val start = 1_900_000_000_000L
+        val draft = WorkSessionDraft(task.id, start, start + 30 * 60_000L)
+        val change = TaskEstimateChange(task.id, null, 45)
+        assertFalse(plans.suggestSlots(task.id, start).canEditEstimate)
+        assertFailsWith<IllegalArgumentException> { plans.saveEstimate(change) }
+        assertFailsWith<IllegalArgumentException> { plans.create(listOf(draft), estimate = change) }
+        assertTrue(plans.listByTask(task.id).isEmpty())
+        assertEquals(revision, plans.revision.value)
+
+        // 保存普通时段时，排期页会一并提交未改变的预估快照。
+        val unchanged = change.copy(minutes = null)
+        val result = plans.create(listOf(draft), estimate = unchanged)
+        val session = assertIs<WorkSessionSaveResult.Saved>(result).sessions.single()
+        val edit = session.toEditDraft().copy(note = "练习演示")
+        assertFailsWith<IllegalArgumentException> { plans.update(session.id, edit, session, estimate = change) }
+        assertEquals(session, plans.findById(session.id))
+        assertIs<WorkSessionSaveResult.Saved>(plans.update(session.id, edit, session, estimate = unchanged))
+        reopen()
+        assertEquals(edit.note, local.workSessions.findWorkSessionById(session.id)?.note)
+        assertEquals(before, db.taskDao().findById(task.id))
+        assertEquals(pending, dao.outstanding())
+    }
 
     private fun fixture(name: String) = Json.parseToJsonElement(
         requireNotNull(javaClass.getResource("/workspace-sync/$name.json")).readText()

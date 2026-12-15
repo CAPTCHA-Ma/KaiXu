@@ -12,6 +12,12 @@ class RoomWorkSessionDataSource(
 ) : WorkSessionDataSource {
     override suspend fun listWorkSessions(): List<WorkSession> =
         access.read { dao.list().map { it.toDomain() } }
+
+    override suspend fun listWorkSessionsByOwnerAndTasks(ownerId: String, taskIds: Set<String>) = access.read {
+        // 给 SQLite 的绑定参数留出余量，避免大工作区触发单条查询上限。
+        taskIds.chunked(900).flatMap { dao.listByOwnerAndTasks(ownerId, it) }.map { it.toDomain() }
+    }
+
     override suspend fun findWorkSessionById(id: String): WorkSession? =
         access.read { dao.findById(id)?.toDomain() }
 

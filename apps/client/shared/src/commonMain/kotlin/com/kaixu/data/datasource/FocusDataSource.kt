@@ -12,4 +12,8 @@ interface FocusDataSource {
     suspend fun appendFocusSegment(value: FocusSegment): FocusSegment
     suspend fun listFocusSegments(sessionId: String): List<FocusSegment>
     suspend fun getFocusDuration(ownerId: String, workSessionId: String): FocusDuration
+
+    /** 仅统计已确认的专注片段。持久化数据源使用按时段分组的批量查询。 */
+    suspend fun focusMillisBySession(ownerId: String, sessionIds: Set<String>): Map<String, Long> =
+        sessionIds.associateWith { getFocusDuration(ownerId, it).totalMillis }
 }

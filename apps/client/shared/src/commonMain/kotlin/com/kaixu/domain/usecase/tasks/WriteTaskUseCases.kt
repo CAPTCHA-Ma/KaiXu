@@ -164,6 +164,7 @@ class CompleteTaskUseCase(private val repository: TaskRepository) {
         taskId: String,
         nowMillis: Long = currentEpochMillis(),
         policy: FutureSessionPolicy? = null,
+        reviewed: CompleteTaskResult.NeedsFutureSessionDecision? = null,
     ): CompleteTaskResult {
         TaskInput.requireId(taskId)
         return repository.writeTransaction {
@@ -173,11 +174,16 @@ class CompleteTaskUseCase(private val repository: TaskRepository) {
                 return@writeTransaction CompleteTaskResult.Completed(task = current)
             }
             val futureSessions = listOwnerWorkSessionsByTask(current.id)
-                .filter { it.status == WorkSessionStatus.PLANNED && it.startsAt > nowMillis }
-            if (futureSessions.isNotEmpty() && policy == null) {
+                .filter { it.ownerUserId == ownerUserId && it.taskId == current.id &&
+                    it.status == WorkSessionStatus.PLANNED && it.startsAt > nowMillis }
+                .sortedWith(compareBy({ it.startsAt }, { it.id }))
+            // 包括弹窗打开期间新增、改期、取消或刚刚开始的时段。旧选择不能作用到新的范围。
+            val changed = reviewed != null && (reviewed.task != current || reviewed.futureSessions != futureSessions)
+            if (changed || (futureSessions.isNotEmpty() && policy == null)) {
                 return@writeTransaction CompleteTaskResult.NeedsFutureSessionDecision(
                     task = current,
                     futureSessions = futureSessions,
+                    refreshed = changed,
                 )
             }
             val completedTask = TaskInput.normalized(

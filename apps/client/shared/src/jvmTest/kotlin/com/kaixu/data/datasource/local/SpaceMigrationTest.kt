@@ -9,6 +9,7 @@ import androidx.sqlite.execSQL
 import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.domain.model.workspaces.CourseRelationState
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind.PROJECT
 import com.kaixu.domain.model.workspaces.WorkspaceStatus.ARCHIVED
 import java.io.File
@@ -67,11 +68,13 @@ class SpaceMigrationTest {
             try {
                 val course = requireNotNull(db.workspaceDao().findById("c"))
                 assertEquals(ARCHIVED, course.status)
+                assertEquals(WorkspaceDetails(), course.details)
                 assertEquals(90L, course.archivedAt)
                 assertEquals(CourseRelationState.NONE, course.courseRelationState)
                 val project = db.workspaceDao().listProjectsForCourse("c", null).single()
                 assertEquals(CourseRelationState.ACCESSIBLE, project.courseRelationState)
                 assertEquals("p", project.id)
+                assertEquals(WorkspaceDetails(), project.details)
                 assertEquals(owner, project.ownerUserId)
                 assertEquals("说明", project.description)
                 assertEquals(30L, project.createdAt)
@@ -140,7 +143,7 @@ class SpaceMigrationTest {
                 val structure = mutableListOf<String>()
                 file.sqlite {
                     prepare("PRAGMA foreign_key_check").use { assertTrue(!it.step()) }
-                    prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(7L, it.getLong(0)) }
+                    prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(9L, it.getLong(0)) }
                     prepare("SELECT status, depends_on_json, revision FROM sync_outbox, sync_scope_state WHERE operation_id='op'").use {
                         assertTrue(it.step())
                         assertEquals("PENDING", it.getText(0))

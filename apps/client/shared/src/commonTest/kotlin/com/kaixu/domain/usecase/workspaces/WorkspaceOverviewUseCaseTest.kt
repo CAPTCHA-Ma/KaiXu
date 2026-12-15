@@ -6,6 +6,7 @@ import com.kaixu.data.datasource.WorkSessionDataSource
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.data.repository.DefaultWorkspaceOverviewRepository
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.model.scheduling.FixedEvent
@@ -206,6 +207,7 @@ class WorkspaceOverviewUseCaseTest {
         assertEquals(1, result.completedTaskCount)
         assertEquals(setOf("todo", "in-progress"), result.upcomingTasks.ids())
         assertEquals("s", result.workSessions.single().id)
+        assertEquals(mapOf("in-progress" to source.tasks[1].title), result.sessionTaskTitles)
     }
 
     @Test
@@ -250,14 +252,16 @@ class WorkspaceOverviewUseCaseTest {
         val taskQueries = mutableListOf<String>()
         val eventQueries = mutableListOf<String>()
 
-        fun useCase() = WorkspaceOverviewUseCase(DefaultWorkspaceOverviewRepository(this, this, this, this))
+        fun useCase() = WorkspaceOverviewUseCase(DefaultWorkspaceOverviewRepository(this, this, this, this, actorId = "me"))
 
         override suspend fun listWorkspaces(status: WorkspaceStatus?) = listOf("course", "other").map {
             Workspace(it, "me", WorkspaceKind.COURSE, it, null, null, WorkspaceStatus.ACTIVE, 0L, 0L, null)
         }
         override suspend fun findWorkspaceById(id: String) = listWorkspaces(null).firstOrNull { it.id == id }
         override suspend fun listProjectsForCourse(courseId: String, status: WorkspaceStatus?) = emptyList<Workspace>()
-        override suspend fun createWorkspace(kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?): Workspace = error("概览不能创建工作区")
+        override suspend fun createWorkspace(
+            kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?, details: WorkspaceDetails,
+        ): Workspace = error("概览不能创建工作区")
         override suspend fun updateWorkspace(id: String, name: String, description: String?, linkedCourseId: String?) = error("概览不能修改工作区")
         override suspend fun archiveWorkspace(id: String) = error("概览不能归档工作区")
         override suspend fun restoreWorkspace(id: String) = error("概览不能恢复工作区")

@@ -140,6 +140,252 @@ class LocalScheduleScreenTest {
     }
 
     @Test
+    fun lifecycleCalendarMovesTheSameCardAndRejectsStaleEdits() {
+        val original = runBlocking {
+            val task = sources.tasks.createTask("整理实验结论")
+            sources.workSessions.createWorkSession(WorkSession(newLocalId(), task.id, at(9), at(10), note = "核对图表"))
+        }
+        startApp()
+        clickTag("nav-schedule")
+        val entry = "schedule-entry-${original.id}"
+        awaitTag(entry)
+        clickTag(entry)
+        awaitTag("schedule-manage-session")
+        clickTag("schedule-manage-session")
+        awaitTag("session-manage-edit")
+        clickTag("session-manage-edit")
+        awaitTag("plan-start")
+        compose.onNodeWithTag("plan-start").performTextReplacement("2100")
+        clickTag("plan-save")
+        awaitTagGone("plan-dialog")
+        awaitTag(entry)
+        compose.waitUntil(5_000) { compose.onNodeWithTag(entry).isDisplayed() }
+        val moved = original.copy(startsAt = at(21), endsAt = at(22))
+        assertEquals(moved, runBlocking { sources.workSessions.findWorkSessionById(original.id) })
+        clickTag(entry)
+        awaitTag("schedule-manage-session")
+        clickTag("schedule-manage-session")
+        awaitTag("session-manage-edit")
+        clickTag("session-manage-edit")
+        awaitTag("plan-note")
+        compose.onNodeWithTag("plan-note").performTextReplacement("本地修改")
+        val latest = moved.copy(note = "已从另一视图调整")
+        runBlocking { sources.workSessions.updateWorkSession(latest) }
+        clickTag("plan-save")
+        awaitTag("plan-error")
+        compose.onNodeWithTag("plan-note").assertTextContains("本地修改")
+        assertEquals(latest, runBlocking { sources.workSessions.findWorkSessionById(original.id) })
+        clickTag("plan-dismiss")
+        clickTag("plan-discard")
+        awaitTag("session-manage-close")
+        clickTag("session-manage-close")
+    }
+
+    @Test
+    fun archivedCalendarLetsMeMoveAndCancelExistingTimeWithoutChangingTheTask() {
+        val (task, session) = runBlocking {
+            val project = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "上学期课程设计")
+            val task = sources.tasks.createTask(Task(title = "整理项目交接文档", workspaceId = project.id, estimatedMinutes = 120))
+            val session = sources.workSessions.createWorkSession(WorkSession(newLocalId(), task.id, at(9), at(10)))
+            assertTrue(sources.workspaces.archiveWorkspace(project.id))
+            task to session
+        }
+        startApp()
+        clickTag("nav-schedule")
+        val entry = "schedule-entry-${session.id}"
+        fun manage() {
+            awaitTag(entry)
+            clickTag(entry)
+            awaitTag("schedule-manage-session")
+            clickTag("schedule-manage-session")
+            awaitTag("session-manage-cancel")
+        }
+        manage()
+        clickTag("session-manage-edit")
+        awaitTag("plan-start")
+        compose.onNodeWithTag("estimate-open").assertDoesNotExist()
+        compose.onNodeWithTag("plan-start").performTextReplacement("11:00")
+        clickTag("plan-save")
+        awaitTagGone("plan-dialog")
+        assertEquals(at(11), runBlocking { sources.workSessions.findWorkSessionById(session.id)?.startsAt })
+        manage()
+        clickTag("session-manage-cancel")
+        clickTag("session-cancel-confirm")
+        awaitTagGone(entry)
+        assertEquals(task, runBlocking { sources.tasks.findTaskById(task.id) })
+    }
+
+    @Test
+    fun lifecycleCalendarUsesSameFutureDecisionAndClosesRetainedSession() {
+        val (task, session) = runBlocking {
+            val task = sources.tasks.createTask("完成课程汇报")
+            task to sources.workSessions.createWorkSession(WorkSession(
+                newLocalId(), task.id, at(10) + 86_400_000L, at(11) + 86_400_000L, note = "回顾课堂反馈",
+            ))
+        }
+        startApp()
+        clickTag("nav-schedule")
+        val check = "schedule-task-check-${task.id}"
+        awaitTag(check)
+        clickTag(check)
+        awaitTag("task-future-${session.id}")
+        clickTag("task-complete-keep-future")
+        awaitTagGone(check)
+        assertEquals(session, runBlocking { sources.workSessions.findWorkSessionById(session.id) })
+        if (LocalDate.now(zone).dayOfWeek.value == 7) clickTag("schedule-next-week")
+        val entry = "schedule-entry-${session.id}"
+        awaitTag(entry)
+        clickTag(entry)
+        awaitTag("schedule-manage-session")
+        clickTag("schedule-manage-session")
+        awaitTag("session-manage-cancel")
+        compose.onNodeWithTag("session-manage-edit").assertDoesNotExist()
+        clickTag("session-manage-cancel")
+        clickTag("session-cancel-confirm")
+        awaitTagGone(entry)
+        assertEquals(TaskStatus.COMPLETED, runBlocking { sources.tasks.findTaskById(task.id) }?.status)
+    }
+
+    @Test
+    fun calendarSlotPreservesSelectedHourAndDoesNotOfferArchivedTasks() {
+        val (active, archived) = runBlocking {
+            val project = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "旧项目")
+            val old = sources.tasks.createTask(Task(title = "旧任务", workspaceId = project.id))
+            sources.workspaces.archiveWorkspace(project.id)
+            sources.tasks.createTask(Task(title = "写实验报告")) to old
+        }
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-task-${archived.id}")
+        compose.onNodeWithTag("schedule-task-schedule-${archived.id}").assertDoesNotExist()
+        val today = LocalDate.now(zone)
+        val slot = "schedule-slot-$today-16"
+        awaitTag(slot)
+        clickTag(slot)
+        awaitTag("schedule-editor-kind-session")
+        clickTag("schedule-editor-kind-session")
+        awaitTag("schedule-editor-task-${active.id}")
+        compose.onNodeWithTag("schedule-editor-task-${archived.id}").assertDoesNotExist()
+        clickTag("schedule-editor-task-${active.id}")
+        compose.onNodeWithTag("schedule-editor-description").performTextReplacement("  写第一节  ")
+        clickTag("schedule-editor-plan")
+        awaitTag("plan-start")
+        compose.onNodeWithTag("plan-start").assertTextContains("16:00")
+        compose.onNodeWithTag("plan-end").assertTextContains("17:00")
+        compose.onNodeWithTag("plan-note").assertTextContains("写第一节", substring = true)
+        clickTag("plan-add")
+        clickTag("plan-dismiss")
+        clickTag("plan-discard")
+        awaitTagGone("plan-dialog")
+        compose.onNodeWithTag("schedule-editor-description").assertTextContains("写第一节", substring = true)
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+        clickTag("schedule-editor-plan")
+        awaitTag("plan-start")
+        compose.onNodeWithTag("plan-start").assertTextContains("16:00")
+        clickTag("plan-day-${today.plusDays(1)}")
+        compose.onNodeWithTag("plan-day-${today.plusDays(1)}").assertIsSelected()
+        compose.onNodeWithTag("plan-start").assertTextContains("16:00")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("90")
+        compose.onNodeWithTag("plan-end").assertTextContains("17:30")
+        clickTag("plan-day-$today")
+        compose.onNodeWithTag("plan-start").assertTextContains("16:00")
+        clickTag("plan-save")
+        awaitTagGone("plan-dialog")
+        val saved = runBlocking { sources.workSessions.listWorkSessions().single() }
+        assertEquals("写第一节", saved.note)
+        assertEquals(active.id, saved.taskId)
+        assertEquals(at(16), saved.startsAt)
+        assertEquals(at(17) + 30 * 60_000L, saved.endsAt)
+        awaitTag("schedule-entry-${saved.id}")
+        compose.onNodeWithTag("schedule-entry-${saved.id}").assertIsDisplayed()
+        clickTag("schedule-entry-${saved.id}")
+        awaitTag("schedule-editor-open-record")
+        screenshot("planned-session")
+        compose.onNodeWithTag("schedule-editor-description").assertTextContains("写第一节")
+        compose.onNodeWithTag("schedule-editor-save").assertIsNotEnabled()
+        clickTag("schedule-editor-open-record")
+        awaitTag("session-open-task")
+        compose.onNodeWithTag("record-title").assertTextEquals(active.title)
+    }
+
+    @Test
+    fun batchCalendarSavesEverySlotOnceAfterExplicitConfirmation() {
+        val task = runBlocking {
+            sources.fixedEvents.createEvent(FixedEvent(newLocalId(), "组会", at(14), at(15)))
+            sources.tasks.createTask(Task(title = "逐条修订报告", estimatedMinutes = 120))
+        }
+        startApp()
+        clickTag("nav-schedule")
+        val action = "schedule-task-plan-${task.id}"
+        awaitTag(action)
+        clickTag(action)
+        awaitTag("plan-start")
+        clickTag("plan-today")
+        compose.onNodeWithTag("plan-start").performTextReplacement("1600")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("60")
+        clickTag("plan-add")
+        clickTag("plan-today")
+        compose.onNodeWithTag("plan-start").performTextReplacement("1430")
+        clickTag("plan-save")
+        awaitTag("record-conflict-confirm")
+        compose.onNode(hasAnyAncestor(hasTestTag("session-review")) and hasText("组会")).assertExists()
+        compose.onNodeWithTag("review-edit-0").assertDoesNotExist()
+        compose.onNodeWithTag("review-edit-1").assertIsDisplayed()
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+        clickTag("record-conflict-confirm")
+        awaitTagGone("record-conflict-confirm")
+        val rows = runBlocking { sources.workSessions.listWorkSessionsByTask(task.id) }
+        assertEquals(2, rows.size)
+        assertEquals(at(14) + 30 * 60_000L, rows.first().startsAt)
+        assertTrue(rows.first().overlapConfirmed)
+        assertTrue(!rows.last().overlapConfirmed)
+        rows.forEach { awaitTag("schedule-entry-${it.id}") }
+        compose.onNodeWithTag("schedule-entry-${rows.first().id}").assertIsDisplayed()
+        screenshot("planned-batch")
+    }
+
+    @Test
+    fun schedulingFromTaskListKeepsInvalidDraftAndConfirmsOverlapAndDeadlineBeforeSaving() {
+        val task = runBlocking {
+            sources.fixedEvents.createEvent(FixedEvent(newLocalId(), "课程", at(10), at(11)))
+            sources.tasks.createTask(Task(title = "复习", deadlineAt = at(10), estimatedMinutes = 180))
+        }
+        startApp()
+        clickTag("nav-schedule")
+        val action = "schedule-task-plan-${task.id}"
+        awaitTag(action)
+        clickTag(action)
+        awaitTag("plan-start")
+        compose.onNodeWithTag("plan-empty").assertExists()
+        compose.onNodeWithTag("plan-choice-0").assertDoesNotExist()
+        compose.onNodeWithTag("plan-start").performTextReplacement("10:00")
+        compose.onNodeWithTag("plan-end").performTextReplacement("09:00")
+        clickTag("plan-save")
+        awaitTag("plan-error")
+        compose.onNodeWithTag("plan-start").assertTextContains("10:00")
+        compose.onNodeWithTag("plan-end").performTextReplacement("11:00")
+        compose.onNodeWithTag("plan-summary").assertTextContains("与日程重叠，且晚于截止时间", substring = true)
+        clickTag("plan-save")
+        awaitTag("record-conflict-confirm")
+        compose.onNodeWithText("固定事件重叠").assertExists()
+        compose.onNodeWithText("晚于关联任务截止").assertExists()
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions() }.isEmpty())
+        compose.onNodeWithText("返回微调").performClick()
+        awaitTag("plan-end")
+        compose.onNodeWithTag("plan-end").assertTextContains("11:00")
+        clickTag("plan-save")
+        awaitTag("record-conflict-confirm")
+        clickTag("record-conflict-confirm")
+        awaitTagGone("record-conflict-confirm")
+        val saved = runBlocking { sources.workSessions.listWorkSessions().single() }
+        assertEquals(task.id, saved.taskId)
+        assertTrue(saved.overlapConfirmed)
+        assertEquals(at(10), saved.startsAt)
+        assertEquals(at(11), saved.endsAt)
+        awaitTag("schedule-entry-${saved.id}")
+    }
+
+    @Test
     fun recurringOccurrenceEditsItsSelectedDateAndPreservesExceptionFields() {
         val today = LocalDate.now(zone)
         val first = today.minusWeeks(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()

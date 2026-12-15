@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.resources
 
+import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,7 +31,11 @@ import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-internal fun resourceKindLabel(kind: ResourceKind) = if (kind == ResourceKind.LINK) "链接" else "文本"
+internal fun resourceKindLabel(kind: ResourceKind) = when (kind) {
+    ResourceKind.FILE -> "文件"
+    ResourceKind.LINK -> "链接"
+    ResourceKind.TEXT -> "文本"
+}
 
 internal fun isDesktopResourceUrl(value: String): Boolean = isResourceHttpUrl(value) && try {
     val uri = URI(value)
@@ -64,7 +69,9 @@ internal fun ResourceEditorDialog(
         minWidth = 440.dp,
         maxWidth = 540.dp,
     ) {
-        WorkspaceSegmentedTrack(
+        if (kind == ResourceKind.FILE) {
+            Text("原文件名 · ${original?.file?.originalName}")
+        } else WorkspaceSegmentedTrack(
             options = listOf(
                 WorkspaceSegmentOption(
                     value = ResourceKind.LINK,
@@ -127,7 +134,7 @@ internal fun ResourceEditorDialog(
                 enabled = !saving,
                 testTag = "resource-url",
             )
-        } else {
+        } else if (kind == ResourceKind.TEXT) {
             WorkspaceFormField(
                 label = "文本内容",
                 value = content,

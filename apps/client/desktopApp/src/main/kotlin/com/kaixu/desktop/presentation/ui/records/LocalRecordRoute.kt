@@ -162,6 +162,7 @@ fun LocalRecordRoute(
                 else -> when (val content = state.content) {
                     is RecordDetailContent.TaskContent -> TaskRecordView(
                         content = content,
+                        workSessionUseCases = activeWorkSessionUseCases,
                         nowMillis = state.nowMillis,
                         busy = state.busy,
                         viewModel = vm,
@@ -187,6 +188,7 @@ fun LocalRecordRoute(
                     )
                     is RecordDetailContent.SessionContent -> WorkSessionRecordView(
                         content = content,
+                        workSessionUseCases = activeWorkSessionUseCases,
                         nowMillis = state.nowMillis,
                         liveFocusElapsedMillis = state.liveFocusElapsedMillis(content),
                         busy = state.busy,

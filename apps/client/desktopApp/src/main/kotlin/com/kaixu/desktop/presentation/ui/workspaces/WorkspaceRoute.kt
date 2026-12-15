@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.workspaces
 
+import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -43,6 +44,7 @@ fun WorkspaceRoute(
     viewModel: WorkspaceViewModel,
     overviewViewModel: WorkspaceOverviewViewModel? = null,
     sources: LocalDataSources? = null,
+    workSessionUseCases: WorkSessionUseCases? = null,
     taskUseCases: TaskUseCases? = null,
     fixedEventUseCases: FixedEventUseCases? = null,
     resourcesContent: (@Composable (Workspace, Boolean, Int, () -> Unit) -> Unit)? = null,
@@ -102,6 +104,7 @@ fun WorkspaceRoute(
                     overviewViewModel = overviewViewModel,
                     sources = sources,
                     taskUseCases = taskUseCases,
+                    workSessionUseCases = workSessionUseCases,
                     fixedEventUseCases = fixedEventUseCases,
                     resourcesContent = resourcesContent,
                     accountSpace = accountSpace,
@@ -133,13 +136,13 @@ fun WorkspaceRoute(
     }
 
     if (state.draft != null) {
-        WorkspaceEditorModal(state = state, vm = viewModel)
+        WorkspaceEditorModal(state = state, vm = viewModel, accountSpace = accountSpace)
     }
 
     state.archiveConfirmationId?.let {
         WorkspaceConfirmModal(
             title = "归档工作区？",
-            message = "归档后已有任务、日程与资料均只读保留，课程与项目关联关系不变；你随时可通过「已归档」筛选找回并恢复。",
+            message = "归档后保留任务、日程、资料及课程关联。仍可在日历调整或取消本人的工作时段，也可在「已归档」中恢复工作区。",
             confirmLabel = if (state.isSaving) "正在归档…" else "确认归档",
             danger = true,
             busy = state.isSaving,

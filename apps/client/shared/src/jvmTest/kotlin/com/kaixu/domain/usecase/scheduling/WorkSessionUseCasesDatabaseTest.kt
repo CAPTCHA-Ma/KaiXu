@@ -30,6 +30,7 @@ import com.kaixu.domain.model.tasks.TaskListSnapshot
 import com.kaixu.domain.model.tasks.TaskQuery
 import com.kaixu.domain.model.tasks.TaskScheduleState
 import com.kaixu.domain.model.workspaces.WorkspaceKind
+import com.kaixu.domain.usecase.workspaces.WorkspaceDeadlineWindow
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,6 +57,136 @@ class WorkSessionUseCasesDatabaseTest {
 
     private fun at(date: String, hour: Int, minute: Int = 0): Long =
         shanghai.atLocalDateTimeMillis(date, (hour * 60L + minute) * 60_000L)
+
+    @Test
+    fun archivedWorkspaceAllowsOnlyPersonalCorrectionsAndCancellation() = runTest {
+        val directory = Files.createTempDirectory("kaixu-archived").toFile()
+        try {
+            val db = openDesktopDatabase(directory.resolve("archive.db"))
+            try {
+                val sources = LocalDataSources(db)
+                val graph = AppGraph(sources)
+                val plans = graph.workSessionUseCases
+                val space = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "课程设计")
+                val task = graph.taskUseCases.createFromDraft(TaskDraft(title = "交接", workspaceId = space.id))
+                val draft = WorkSessionDraft(task.id, at("2026-12-11", 9), at("2026-12-11", 10))
+                val original = assertIs<WorkSessionSaveResult.Saved>(plans.create(draft)).session
+                assertTrue(sources.workspaces.archiveWorkspace(space.id))
+                assertFalse(plans.queryByTask(task.id).canScheduleMore)
+                assertFailsWith<IllegalArgumentException> { plans.create(draft.copy(id = "new")) }
+                val detail = assertNotNull(plans.getDetail(original.id))
+                assertTrue(detail.canReschedule && detail.canCancel)
+                assertFalse(detail.canStartFocus)
+                val changed = TaskEstimateChange(task.id, task.estimatedMinutes, 180)
+                val edit = assertNotNull(detail.initialDraft).copy(note = "只调整我的安排")
+                assertFailsWith<IllegalArgumentException> { plans.update(original.id, edit, original, estimate = changed) }
+                assertEquals(original, plans.findById(original.id))
+                val updated = assertIs<WorkSessionSaveResult.Saved>(plans.update(original.id, edit, original)).session
+                val moved = assertIs<WorkSessionSaveResult.Saved>(
+                    plans.reschedule(updated.id, at("2026-12-11", 10), at("2026-12-11", 11), updated),
+                ).session
+                assertEquals(edit.note, moved.note)
+                assertEquals(WorkSessionStatus.CANCELLED, plans.changeStatus(moved.id, WorkSessionStatus.CANCELLED, moved).status)
+                assertEquals(task, sources.tasks.findTaskById(task.id))
+            } finally {
+                db.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun renamedConflictRequiresFreshConsentBeforeWritingSessionsAndEstimate() = runTest {
+        val directory = Files.createTempDirectory("kaixu-conflict").toFile()
+        try {
+            val db = openDesktopDatabase(directory.resolve("review.db"))
+            try {
+                val sources = LocalDataSources(db)
+                val graph = AppGraph(sources)
+                val task = graph.taskUseCases.createFromDraft(TaskDraft(title = "整理材料"))
+                val start = at("2026-12-31", 23, 40)
+                val end = at("2027-01-01", 0, 40)
+                val event = assertIs<FixedEventSaveResult.Saved>(
+                    graph.fixedEventUseCases.create(
+                        FixedEventDraft(title = "自习", startsAt = start, endsAt = end), zone = shanghai,
+                    ),
+                ).event
+                val drafts = listOf(WorkSessionDraft(task.id, start, end, note = "复核附件"))
+                val estimate = TaskEstimateChange(task.id, task.estimatedMinutes, 60)
+                val first = assertIs<WorkSessionSaveResult.NeedsConfirmation>(
+                    graph.workSessionUseCases.create(drafts, zone = shanghai, estimate = estimate),
+                ).confirmation
+                assertTrue(sources.fixedEvents.updateEvent(event.copy(title = "项目答辩")))
+                val revision = graph.localRevision.version.value
+                val second = assertIs<WorkSessionSaveResult.NeedsConfirmation>(
+                    graph.workSessionUseCases.create(drafts, first, shanghai, estimate),
+                ).confirmation
+                assertEquals("项目答辩", second.conflicts.single().title)
+                assertEquals(revision, graph.localRevision.version.value)
+                assertEquals(task.estimatedMinutes, sources.tasks.findTaskById(task.id)?.estimatedMinutes)
+                assertTrue(sources.workSessions.listWorkSessions().isEmpty())
+                val saved = assertIs<WorkSessionSaveResult.Saved>(
+                    graph.workSessionUseCases.create(drafts, second, shanghai, estimate),
+                )
+                assertTrue(saved.session.overlapConfirmed)
+                assertEquals(60, sources.tasks.findTaskById(task.id)?.estimatedMinutes)
+            } finally {
+                db.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun reopenedOverviewAndCalendarUseOnlyTheCurrentActorsSessionsAcrossNewYear() = runTest {
+        val directory = Files.createTempDirectory("kaixu-private-sessions").toFile()
+        val file = directory.resolve("overview.db")
+        try {
+            val db = openDesktopDatabase(file)
+            val workspaceId: String
+            val taskId: String
+            val start = at("2026-12-31", 23, 40)
+            val end = at("2027-01-01", 0, 40)
+            try {
+                val sources = LocalDataSources(db)
+                val graph = AppGraph(sources)
+                workspaceId = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "年终复盘").id
+                taskId = graph.taskUseCases.createFromDraft(TaskDraft(title = "总结", workspaceId = workspaceId)).id
+                val mine = assertIs<WorkSessionSaveResult.Saved>(
+                    graph.workSessionUseCases.create(WorkSessionDraft(taskId, start, end, note = "我的备注"), zone = shanghai),
+                ).session
+                sources.workSessions.createWorkSession(mine.copy(id = "foreign", ownerUserId = "other", note = "私密备注"))
+            } finally {
+                db.close()
+            }
+            val reopened = openDesktopDatabase(file)
+            try {
+                val sources = LocalDataSources(reopened)
+                val graph = AppGraph(sources)
+                val now = at("2026-12-31", 8)
+                val window = WorkspaceDeadlineWindow("2026-12-31", now, "2027-01-07", at("2027-01-07", 0))
+                val overview = graph.workspaceOverview!!(workspaceId, sources.actorId, window)
+                val mine = overview.workSessions.single()
+                assertEquals("我的备注", mine.note)
+                assertEquals(listOf(mine), graph.workSessionUseCases.listByTask(taskId))
+                val calendar = graph.fixedEventUseCases.queryCalendar(CalendarQuery(CalendarViewMode.WEEK, "2027-01-01"), now, shanghai)
+                val block = calendar.blocks.single { it.kind == CalendarBlockKind.WORK_SESSION }
+                assertEquals(mine.id, block.recordId)
+                assertEquals(mine.note, block.description)
+                assertEquals(listOf("2026-12-31", "2027-01-01"), calendar.days.filter { it.slices.isNotEmpty() }.map { it.date })
+                val other = AppGraph(sources, ownerUserId = "other")
+                assertFailsWith<IllegalArgumentException> {
+                    other.workspaceOverview!!(workspaceId, sources.actorId, window)
+                }
+            } finally {
+                reopened.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 
     @Test
     fun appGraphSharesRevisionAcrossTasksEventsWorkSessionsAndFocusOnRoom() = runTest {
@@ -297,18 +428,24 @@ class WorkSessionUseCasesDatabaseTest {
                     )
                 }
 
-                val ex = assertFailsWith<SQLiteException> {
-                    graph.workSessionUseCases.create(
-                        listOf(
-                            WorkSessionDraft(anotherTask.id, at("2026-11-12", 9), at("2026-11-12", 10), id = "batch-1"),
-                            WorkSessionDraft(anotherTask.id, at("2026-11-12", 10), at("2026-11-12", 11), id = "batch-2"),
-                        ),
-                        zone = shanghai,
-                    )
-                }
+                val batch = listOf(
+                    WorkSessionDraft(anotherTask.id, at("2026-11-12", 9), at("2026-11-12", 10), id = "batch-1"),
+                    WorkSessionDraft(anotherTask.id, at("2026-11-12", 10), at("2026-11-12", 11), id = "batch-2"),
+                )
+                val estimate = TaskEstimateChange(anotherTask.id, anotherTask.estimatedMinutes, 120)
+                suspend fun save() = graph.workSessionUseCases.create(batch, zone = shanghai, estimate = estimate)
+                val ex = assertFailsWith<SQLiteException> { save() }
                 assertContains(ex.message.orEmpty(), "simulated batch failure")
                 assertTrue(graph.workSessionUseCases.listByTask(anotherTask.id).isEmpty())
+                assertEquals(anotherTask.estimatedMinutes, sources.tasks.findTaskById(anotherTask.id)?.estimatedMinutes)
                 assertEquals(revBeforeAbort, graph.localRevision.version.value)
+                db.useWriterConnection { it.execSQL("DROP TRIGGER abort_second_session") }
+                val saved = assertIs<WorkSessionSaveResult.Saved>(save())
+                val revision = graph.localRevision.version.value
+                assertEquals(120, sources.tasks.findTaskById(anotherTask.id)?.estimatedMinutes)
+                assertEquals(saved, save())
+                assertEquals(revision, graph.localRevision.version.value)
+                assertEquals(saved.sessions, graph.workSessionUseCases.listByTask(anotherTask.id))
             } finally {
                 db.close()
             }

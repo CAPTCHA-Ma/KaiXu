@@ -19,6 +19,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.room.useReaderConnection
 import com.kaixu.app.di.AppGraph
 import com.kaixu.core.session.SpaceContext
+import com.kaixu.core.session.SpaceMode
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.defaultDesktopDatabaseFile
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
@@ -94,6 +95,7 @@ class DesktopAppContainer(
     private val root: File = defaultDesktopDatabaseFile().parentFile.parentFile,
 ) : ViewModel() {
     private data class Request(val userId: String?, val generation: Long)
+    internal val localResourceDirectory = root.resolve("local/resources")
     private val requests = Channel<Request>(Channel.CONFLATED)
     private val current = MutableStateFlow<DesktopSpaceState>(DesktopSpaceState.Switching)
     val state = current.asStateFlow()
@@ -409,7 +411,11 @@ class DesktopAppContainer(
         try {
             // Room 延迟打开，先完成迁移与校验，再发布给 UI。
             database.useReaderConnection { }
-            return DesktopSpace(LocalDataSources(database, context))
+            val sources = LocalDataSources(database, context)
+            if (context.mode == SpaceMode.LOCAL) {
+                WorkspaceFiles(sources, localResourceDirectory).recoverPendingImports()
+            }
+            return DesktopSpace(sources)
         } catch (error: Throwable) {
             database.close()
             throw error

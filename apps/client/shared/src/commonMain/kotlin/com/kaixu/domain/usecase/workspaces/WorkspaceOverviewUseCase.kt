@@ -26,17 +26,23 @@ data class WorkspaceDeadlineWindow(
 data class WorkspaceOverview(
     val workspaceId: String,
     val tasks: List<Task>,
+    internal val allTasks: List<Task>,
+    internal val window: WorkspaceDeadlineWindow,
     val allTaskCount: Int,
     val incompleteTaskCount: Int,
     val completedTaskCount: Int,
     val upcomingTasks: List<Task>,
     val fixedEvents: List<FixedEvent>,
     val workSessions: List<WorkSession>,
+    val execution: WorkspaceExecution,
     val recurringOccurrences: List<ScheduleOccurrence> = emptyList(),
+    val sessionTaskTitles: Map<String, String> = emptyMap(),
 )
 
 /** 按当前本地空间查询原记录，统计和日程不受任务列表筛选影响。读取失败交由页面呈现及重试。 */
 class WorkspaceOverviewUseCase(private val repository: WorkspaceOverviewRepository) {
+    private val zone = LocalZone.of("Asia/Shanghai")
+
     suspend operator fun invoke(
         workspaceId: String,
         ownerUserId: String,
@@ -52,7 +58,6 @@ class WorkspaceOverviewUseCase(private val repository: WorkspaceOverviewReposito
         // 课次可跨空间移动，按最终归属过滤前先保留可访问序列的例外。
         val allEvents = data.visibleEvents
         val overrides = data.overrides
-        val zone = LocalZone.of("Asia/Shanghai")
         val recurring = Recurrence.expand(
             events = allEvents.filter { it.isRecurring },
             overridesIncludingCancelled = overrides,
@@ -67,26 +72,56 @@ class WorkspaceOverviewUseCase(private val repository: WorkspaceOverviewReposito
                 description = occurrence.description, workspaceId = occurrence.workspaceId,
             )
         }
+        val taskIds = workspaceTasks.mapTo(mutableSetOf()) { it.id }
         val personalSessions = data.sessions
+            .filter { it.ownerUserId == ownerUserId && it.taskId in taskIds && it.detachedAt == null }
             .sortedWith(compareBy(WorkSession::startsAt, WorkSession::id))
+        val plannedTaskIds = personalSessions.mapNotNullTo(mutableSetOf()) { it.taskId }
         val completedCount = workspaceTasks.count { it.status == TaskStatus.COMPLETED }
 
         return WorkspaceOverview(
             workspaceId = workspaceId,
-            tasks = workspaceTasks.filter {
-                (status == null || it.status == status) && matchesDeadline(it, deadline, window)
-            },
+            tasks = workspaceTasks.visible(status, deadline, window),
+            allTasks = workspaceTasks,
+            window = window,
             allTaskCount = workspaceTasks.size,
             incompleteTaskCount = workspaceTasks.size - completedCount,
             completedTaskCount = completedCount,
-            upcomingTasks = workspaceTasks.filter {
-                it.status != TaskStatus.COMPLETED && matchesDeadline(it, WorkspaceDeadlineFilter.NEXT_SEVEN_DAYS, window)
-            },
+            upcomingTasks = workspaceTasks.upcoming(window),
             fixedEvents = (workspaceEvents + occurrenceEvents).sortedWith(compareBy(FixedEvent::startsAt, FixedEvent::id)),
             workSessions = personalSessions,
+            execution = workspaceExecution(workspaceTasks, personalSessions, data.focusMillisBySession, ownerUserId, window, zone),
+            sessionTaskTitles = workspaceTasks.filter { it.id in plannedTaskIds }.associate { it.id to it.title },
             recurringOccurrences = recurring,
         )
     }
+
+    /** 同一天的时间推进只重算派生值，不重新读库或展开固定课次。跨日由调用方重读。 */
+    internal fun atTime(
+        snapshot: WorkspaceOverview,
+        ownerUserId: String,
+        window: WorkspaceDeadlineWindow,
+        status: TaskStatus?,
+        deadline: WorkspaceDeadlineFilter,
+    ): WorkspaceOverview {
+        require(snapshot.execution.days.first().date == window.todayDate)
+        return snapshot.copy(
+            window = window,
+            tasks = snapshot.allTasks.visible(status, deadline, window),
+            upcomingTasks = snapshot.allTasks.upcoming(window),
+            execution = workspaceExecution(snapshot.allTasks, snapshot.workSessions, snapshot.execution.focusMillisBySession,
+                ownerUserId, window, zone),
+        )
+    }
+
+    internal fun filterTasks(snapshot: WorkspaceOverview, status: TaskStatus?, deadline: WorkspaceDeadlineFilter) =
+        snapshot.copy(tasks = snapshot.allTasks.visible(status, deadline, snapshot.window))
+
+    private fun List<Task>.visible(status: TaskStatus?, deadline: WorkspaceDeadlineFilter, window: WorkspaceDeadlineWindow) =
+        filter { (status == null || it.status == status) && matchesDeadline(it, deadline, window) }
+
+    private fun List<Task>.upcoming(window: WorkspaceDeadlineWindow) =
+        filter { it.status != TaskStatus.COMPLETED && matchesDeadline(it, WorkspaceDeadlineFilter.NEXT_SEVEN_DAYS, window) }
 
     // 截止条件独立于状态条件，已完成任务也可按原截止日期查询。
     private fun matchesDeadline(task: Task, filter: WorkspaceDeadlineFilter, window: WorkspaceDeadlineWindow): Boolean =

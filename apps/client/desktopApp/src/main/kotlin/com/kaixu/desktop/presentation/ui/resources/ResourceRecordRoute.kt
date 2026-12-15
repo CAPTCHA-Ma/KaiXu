@@ -1,5 +1,16 @@
 package com.kaixu.desktop.presentation.ui.resources
 
+import androidx.compose.runtime.rememberCoroutineScope
+import com.kaixu.core.session.SpaceMode
+import com.kaixu.desktop.app.LocalResourceDirectory
+import com.kaixu.desktop.app.WorkspaceFiles
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -18,11 +29,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -169,6 +178,10 @@ fun ResourceRecordRoute(
     onBack: () -> Unit,
     onOpenWorkspace: ((String) -> Unit)? = null,
 ) {
+    if (sources.context.mode != SpaceMode.LOCAL) {
+        TextButton(onClick = onBack) { Text("仅独立本地空间可用，返回") }
+        return
+    }
     val palette = currentKaiXuPalette
     var refresh by remember(id) { mutableIntStateOf(0) }
     var editing by remember(id) { mutableStateOf(false) }
@@ -418,7 +431,9 @@ fun ResourceRecordRoute(
                             val workspace = requireNotNull(state.workspace)
                             val archived = workspace.status == WorkspaceStatus.ARCHIVED
 
-                            if (resource.kind == ResourceKind.LINK) {
+                            if (resource.kind == ResourceKind.FILE) {
+                                androidx.compose.runtime.key(id, refresh) { FileResourceDetails(resource, sources) }
+                            } else if (resource.kind == ResourceKind.LINK) {
                                 val urlStr = resource.url.orEmpty()
                                 DesktopSubSurface(Modifier.fillMaxWidth()) {
                                     Row(
@@ -507,7 +522,8 @@ fun ResourceRecordRoute(
 
                             // 附件与版本历史扩展区（W-R03：无附件且归档时完全隐藏；无附件活跃态仅保留一行轻量上传入口）
                             val versionList = attachments.versions(resource.id)
-                            if (versionList.isNotEmpty() || !archived) {
+                            if (resource.kind != ResourceKind.FILE && (versionList.isNotEmpty() || !archived)) {
+                                Text("临时附件仅在本次会话中保留。需要长期保存的文件请从工作区资料页导入。", color = palette.muted, fontSize = 12.sp)
                                 DesktopHairlineDivider()
                                 ResourceAttachmentSection(
                                     versions = versionList,
@@ -722,3 +738,63 @@ private fun formatFileSize(bytes: Long): String = when {
 
 private fun formatVersionTime(millis: Long): String =
     VersionTimeFmt.format(Instant.ofEpochMilli(millis).atZone(ResourceZone))
+
+private val documentExtensions = setOf(
+    "pdf", "docx", "pptx", "xlsx", "odt", "ods", "odp", "txt", "md", "png", "jpg", "jpeg", "webp", "gif",
+)
+
+@Composable
+private fun FileResourceDetails(resource: Resource, sources: LocalDataSources) {
+    val file = requireNotNull(resource.file)
+    val directory = LocalResourceDirectory.current
+    val scope = rememberCoroutineScope()
+    var error by remember { mutableStateOf<String?>(null) }
+    var opening by remember { mutableStateOf(false) }
+    fun open(folder: Boolean) {
+        if (opening) return
+        opening = true
+        error = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val path = WorkspaceFiles(sources, directory).location(resource)
+                    if (!Files.isRegularFile(path, NOFOLLOW_LINKS)) throw java.nio.file.NoSuchFileException(file.originalName)
+                    val desktop = Desktop.getDesktop()
+                    if (folder) desktop.open(path.parent.toFile()) else {
+                        require(path.toFile().extension.lowercase() in documentExtensions)
+                        desktop.open(path.toFile())
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: java.nio.file.NoSuchFileException) {
+                error = "本机副本已丢失。请回到资料页重新导入相同文件以恢复。"
+            } catch (_: Exception) {
+                error = "无法打开，请检查文件权限和系统默认应用。"
+            } finally {
+                opening = false
+            }
+        }
+    }
+    val palette = currentKaiXuPalette
+    DesktopSubSurface(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("本机副本", color = palette.ink, style = MaterialTheme.typography.titleMedium)
+            if (resource.name != file.originalName) {
+                SelectionContainer {
+                    Text(file.originalName, Modifier.testTag("resource-file-name"), color = palette.ink)
+                }
+            }
+            Text("导入时大小 ${formattedSize(file.byteCount)}  ·  编辑副本不会更改原文件",
+                color = palette.muted, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (file.originalName.substringAfterLast('.', "").lowercase() in documentExtensions) {
+                    DesktopPillButton("打开副本", { open(false) }, Modifier.testTag("resource-file-open"),
+                        tone = DesktopPillTone.PRIMARY, enabled = !opening)
+                }
+                DesktopPillButton("打开所在文件夹", { open(true) }, Modifier.testTag("resource-file-folder"), enabled = !opening)
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}

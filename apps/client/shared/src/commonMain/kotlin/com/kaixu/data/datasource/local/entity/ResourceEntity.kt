@@ -28,4 +28,7 @@ data class ResourceEntity(
     @ColumnInfo(name = "server_version") val serverVersion: Long? = null,
     @ColumnInfo(name = "local_revision") val localRevision: Long = 0,
     @ColumnInfo(name = "sync_state") val syncState: SyncState = SyncState.LOCAL_ONLY,
+    @ColumnInfo(name = "file_name") val fileName: String? = null,
+    @ColumnInfo(name = "file_bytes") val fileBytes: Long? = null,
+    @ColumnInfo(name = "file_sha256") val fileSha256: String? = null,
 )

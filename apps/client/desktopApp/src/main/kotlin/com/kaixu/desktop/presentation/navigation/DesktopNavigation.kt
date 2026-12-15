@@ -170,6 +170,7 @@ fun DesktopNavigation(
                         overviewViewModel = overviewViewModel,
                         sources = sources,
                         taskUseCases = if (sources != null) graph.taskUseCases else null,
+                        workSessionUseCases = if (sources != null) graph.workSessionUseCases else null,
                         fixedEventUseCases = if (sources != null) graph.fixedEventUseCases else null,
                         accountHost = accountHost,
                         accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,

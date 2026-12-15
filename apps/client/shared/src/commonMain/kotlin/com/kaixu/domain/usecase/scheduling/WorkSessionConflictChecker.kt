@@ -26,9 +26,10 @@ internal object WorkSessionConflictChecker {
     suspend fun review(
         scope: WorkSessionWriteScope,
         proposed: List<WorkSession>,
-        excludeIds: Set<String>,
+        editing: WorkSession? = null,
         targetKey: String,
         zone: LocalZone,
+        estimate: TaskEstimateChange? = null,
     ): WorkSessionConfirmation {
         if (proposed.isEmpty()) {
             return WorkSessionConfirmation(
@@ -39,11 +40,18 @@ internal object WorkSessionConflictChecker {
             )
         }
 
-        val tasksById = linkedMapOf<String, Task>()
-        for (taskId in proposed.mapNotNull { it.taskId }.distinct().sorted()) {
-            val (task, _) = scope.requirePlannableTask(taskId)
-            tasksById[taskId] = task
+        // 脱链时段的 taskId 为空，必须在收集关联任务之前独立核对原时段。
+        val tasksById = if (editing != null) {
+            val task = scope.requireEditableSession(editing).first
+            val change = proposed.single()
+            require(change.id == editing.id && change.taskId == task.id) { "编辑不能改变时段身份或任务归属" }
+            mapOf(task.id to task)
+        } else {
+            proposed.map { requireNotNull(it.taskId) }.distinct().sorted()
+                .associateWith { scope.requirePlannableTask(it).first }
         }
+        // 在展示冲突前核对预估，避免用户确认后才发现计划需要重新计算。
+        if (estimate != null) estimate.verify(tasksById.getValue(estimate.taskId).estimatedMinutes)
 
         val minStart = proposed.minOf { it.startsAt }
         val maxEnd = proposed.maxOf { it.endsAt }
@@ -93,7 +101,7 @@ internal object WorkSessionConflictChecker {
         val existingSessionConflicts = scope.listInRange(minStart, maxEnd)
             .filter {
                 it.ownerUserId == scope.ownerUserId &&
-                    it.id !in excludeIds &&
+                    it.id != editing?.id &&
                     it.status != WorkSessionStatus.CANCELLED
             }
             .mapNotNull { existing ->
@@ -161,7 +169,7 @@ internal object WorkSessionConflictChecker {
         }
 
         val key = buildConfirmationKey(
-            targetKey = targetKey,
+            targetKey = targetKey + estimate?.reviewKey().orEmpty(),
             zoneId = zone.id,
             proposed = proposed,
             tasksById = tasksById,

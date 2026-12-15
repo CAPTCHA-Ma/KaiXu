@@ -271,7 +271,7 @@ internal fun WorkspaceDirectoryPanel(
                         WorkspaceSearchField(
                             value = state.searchQuery,
                             onValueChange = vm::onSearchQueryChanged,
-                            placeholder = "搜索工作区名称…",
+                            placeholder = "搜索名称、课程编号、教师或负责人…",
                             testTag = "workspace-search",
                             enabled = !state.isSaving,
                             modifier = Modifier.widthIn(min = 180.dp, max = 236.dp),
@@ -567,7 +567,8 @@ private fun WorkspaceGridCard(
     val shape = RoundedCornerShape(cardRadius)
 
     val relationText = remember(space, linkedCourse, relatedProjectCount) {
-        buildRelationSummary(space, linkedCourse, relatedProjectCount)
+        listOfNotNull(space.cardSummary().ifBlank { null }, buildRelationSummary(space, linkedCourse, relatedProjectCount))
+            .joinToString(" · ").ifBlank { null }
     }
 
     Row(
@@ -735,7 +736,8 @@ private fun WorkspaceCompactListRow(
         label = "list-row-bd-${space.id}",
     )
     val relationText = remember(space, linkedCourse, relatedProjectCount) {
-        buildRelationSummary(space, linkedCourse, relatedProjectCount)
+        listOfNotNull(space.cardSummary().ifBlank { null }, buildRelationSummary(space, linkedCourse, relatedProjectCount))
+            .joinToString(" · ").ifBlank { null }
     }
 
     Row(

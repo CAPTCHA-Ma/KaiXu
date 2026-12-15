@@ -1,15 +1,19 @@
 package com.kaixu.desktop
 
+import java.time.Instant
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.room.execSQL
+import androidx.room.useWriterConnection
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -17,26 +21,30 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
-import androidx.room.execSQL
-import androidx.room.useWriterConnection
 import com.kaixu.app.di.AppGraph
 import com.kaixu.core.platform.LocalZone
+import com.kaixu.domain.model.scheduling.FixedEventTarget
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.datasource.local.entity.newLocalId
 import com.kaixu.desktop.app.DesktopApp
+import com.kaixu.desktop.app.LocalResourceDirectory
+import com.kaixu.desktop.presentation.ui.resources.LocalFileClipboard
+import com.kaixu.desktop.presentation.ui.resources.LocalFilePicker
+import com.kaixu.desktop.presentation.ui.scheduling.formatEventEditTime
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.scheduling.FixedEvent
-import com.kaixu.domain.model.scheduling.FixedEventTarget
+import com.kaixu.domain.model.scheduling.FixedEventDraft
+import com.kaixu.domain.model.scheduling.FocusMode
+import com.kaixu.domain.model.scheduling.FocusSegment
+import com.kaixu.domain.model.scheduling.FocusSession
+import com.kaixu.domain.model.scheduling.FocusSessionStatus
 import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.workspaces.WorkspaceKind
-import java.io.File
-import java.nio.file.Files
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Image
 import org.junit.After
@@ -44,6 +52,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.time.LocalDate
+import java.time.ZoneId
 
 class WorkspaceOverviewScreenTest {
     @get:Rule val compose = createComposeRule()
@@ -85,12 +97,6 @@ class WorkspaceOverviewScreenTest {
         }
     }
 
-    private fun awaitEnabledTag(tag: String) {
-        compose.waitUntil(5_000) {
-            compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-        }
-    }
-
     private fun awaitEnabled(text: String) {
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasText(text) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
@@ -99,7 +105,7 @@ class WorkspaceOverviewScreenTest {
 
     private fun awaitTagText(tag: String, text: String) {
         compose.waitUntil(5_000) {
-            compose.onAllNodes(hasTestTag(tag) and hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasTestTag(tag) and hasText(text)).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -107,8 +113,8 @@ class WorkspaceOverviewScreenTest {
         compose.onNodeWithTag("workspace-detail-scroll").fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange].value()
 
-    private fun screenshot(name: String) {
-        val image = compose.onRoot().captureToImage()
+    private fun screenshot(name: String, node: SemanticsNodeInteraction = compose.onRoot()) {
+        val image = node.captureToImage()
         val output = File("build/reports/workspaces/$name.png")
         output.parentFile.mkdirs()
         Image.makeFromBitmap(image.asSkiaBitmap()).use {
@@ -116,16 +122,1200 @@ class WorkspaceOverviewScreenTest {
         }
     }
 
-    private fun startApp() {
+    private lateinit var graph: AppGraph
+
+    private fun startApp(picked: List<File> = emptyList(), pasted: List<File> = emptyList()) {
         compose.setContent {
             if (visible.value) {
-                CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {
+                CompositionLocalProvider(
+                    LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner,
+                    LocalResourceDirectory provides directory.resolve("copies"),
+                    LocalFilePicker provides { picked }, LocalFileClipboard provides { FileSelection(pasted) },
+                ) {
                     Box(Modifier.fillMaxSize()) {
-                        DesktopApp(AppGraph(sources), localDataSources = sources)
+                        val currentGraph = androidx.compose.runtime.remember(sources) {
+                            AppGraph(sources).also { graph = it }
+                        }
+                        DesktopApp(currentGraph, localDataSources = sources)
                     }
                 }
             }
         }
+    }
+
+    private fun awaitEnabledTag(tag: String) {
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun executionShowsPrivateProgressAndFollowsThroughWithoutLosingTaskFilters() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val today = LocalDate.now(zone)
+        fun at(offset: Long, hour: Int, minute: Int = 0) =
+            today.plusDays(offset).atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
+        val project = runBlocking { sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "用户研究与原型设计") }
+        suspend fun task(title: String, estimate: Int?, due: Long?, complete: Boolean = false) =
+            sources.tasks.createTask(Task(title = title, workspaceId = project.id, estimatedMinutes = estimate,
+                deadlineDate = due?.let { today.plusDays(it).toString() },
+                status = if (complete) TaskStatus.COMPLETED else TaskStatus.TODO,
+                completedAt = if (complete) at(-1, 17) else null))
+        suspend fun book(task: Task, start: Long, end: Long, note: String) =
+            sources.workSessions.createWorkSession(WorkSession(newLocalId(), task.id, start, end, note = note))
+        suspend fun focus(session: WorkSession, minutes: Long) {
+            val end = session.startsAt + minutes * 60_000
+            val log = sources.focus.createFocusSession(FocusSession(newLocalId(), session.id, session.startsAt,
+                status = FocusSessionStatus.ENDED, endedAt = end))
+            sources.focus.appendFocusSegment(FocusSegment(newLocalId(), log.id, newLocalId(),
+                session.startsAt, end, FocusMode.FOREGROUND))
+        }
+        val (report, missed, third) = runBlocking {
+            val report = task("整理访谈记录，提炼高频需求", 180, 2)
+            val proposal = task("完成可用性测试方案", 90, 3)
+            val prototype = task("制作交互原型与演示动线", 120, 5)
+            val summary = task("整理评审意见", 45, 6)
+            task("联系访谈对象", null, null)
+            val closed = task("确定用户研究范围", 60, -1, true)
+            task("完成问卷设计", 30, -2, true)
+            val one = book(closed, at(-2, 10), at(-2, 11), "确定招募条件")
+            val two = book(report, at(-1, 9), at(-1, 10), "核对第一轮访谈")
+            focus(one, 42)
+            focus(two, 50)
+            listOf(one, two).forEach { sources.workSessions.updateWorkSession(it.copy(status = WorkSessionStatus.COMPLETED)) }
+            val missed = book(report, at(-1, 16), at(-1, 16, 30), "标注核心引文")
+            book(report, at(1, 9), at(1, 9, 45), "归纳共性需求")
+            book(proposal, at(1, 10), at(1, 10, 30), "整理测试脚本")
+            book(prototype, at(1, 14), at(1, 15), "串联关键页面")
+            book(summary, at(3, 9), at(3, 9, 45), "确认优先级")
+            book(proposal, at(4, 10), at(4, 10, 30), "收集反馈")
+            sources.workSessions.createWorkSession(WorkSession(newLocalId(), report.id, at(1, 12), at(1, 13),
+                ownerUserId = newLocalId(), note = "不应显示的个人备注"))
+            Triple(report, missed, summary)
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${project.id}")
+        clickTag("workspace-card-${project.id}")
+        awaitTag("execution-panel")
+        compose.onNodeWithTag("execution-panel").performScrollTo()
+        compose.onNodeWithTag("execution-open-FOCUS").assertTextContains("1 小时 32 分")
+        compose.onNodeWithTag("execution-open-WORKLOAD").assertTextContains("3 小时 15 分")
+        compose.onNodeWithTag("execution-open-SESSIONS").assertTextContains("2 / 8 段")
+        compose.onNodeWithTag("execution-open-WEEK").assertTextContains("3 小时 30 分")
+        screenshot("execution-overview")
+        screenshot("execution-panel", compose.onNodeWithTag("execution-panel"))
+        clickTag("overview-status-COMPLETED", scroll = true)
+        awaitTag("overview-deadline-ALL")
+        compose.onNodeWithTag("overview-task-${report.id}").assertDoesNotExist()
+        compose.onNodeWithTag("execution-open-WORKLOAD").assertTextContains("3 小时 15 分")
+        clickTag("execution-details", scroll = true)
+        awaitTag("execution-manage-${missed.id}")
+        compose.onNodeWithTag("execution-sessions-REVIEW").assertIsSelected()
+        compose.onNodeWithTag("execution-sessions-UPCOMING").assertTextContains("4")
+        screenshot("execution-review", compose.onNodeWithTag("execution-dialog"))
+        clickTag("execution-page-WEEK")
+        clickTag("execution-day-${today.plusDays(1)}")
+        compose.onNodeWithText("不应显示的个人备注").assertDoesNotExist()
+        screenshot("execution-week", compose.onNodeWithTag("execution-dialog"))
+        clickTag("execution-day-${today.plusDays(3)}")
+        compose.onNodeWithTag("execution-dialog").assertExists()
+        compose.onNode(hasText(third.title) and hasAnyAncestor(hasTestTag("execution-dialog"))).assertIsDisplayed()
+        clickTag("execution-day-${today.plusDays(2)}")
+        compose.onNodeWithTag("execution-empty").assertIsDisplayed()
+        clickTag("execution-page-FOCUS")
+        compose.onNodeWithTag("execution-headline").assertTextContains("1小时32分")
+        screenshot("execution-focus", compose.onNodeWithTag("execution-dialog"))
+        clickTag("execution-focus-${report.id}")
+        compose.onNodeWithText("专注 50 分钟").assertIsDisplayed()
+        screenshot("execution-focus-expanded", compose.onNodeWithTag("execution-dialog"))
+        clickTag("execution-page-WEEK")
+        compose.onNodeWithTag("execution-day-${today.plusDays(2)}").assertIsSelected()
+        clickTag("execution-page-FOCUS")
+        compose.onNodeWithText("专注 50 分钟").assertIsDisplayed()
+        clickTag("execution-focus-${report.id}")
+        compose.onNodeWithText("专注 50 分钟").assertDoesNotExist()
+        compose.onNodeWithTag("execution-focus-${report.id}").assertIsDisplayed()
+        clickTag("execution-page-WORKLOAD")
+        compose.onNodeWithTag("execution-gap-${report.id}").assertTextContains("75")
+        screenshot("execution-workload", compose.onNodeWithTag("execution-dialog"))
+        clickTag("execution-plan-UNKNOWN")
+        compose.onNode(hasText("联系访谈对象") and hasAnyAncestor(hasTestTag("execution-dialog"))).assertIsDisplayed()
+        clickTag("execution-plan-COVERED")
+        compose.onNodeWithTag("execution-gap-${third.id}").assertTextContains("已覆盖")
+        clickTag("execution-page-SESSIONS")
+        clickTag("execution-resolve-${missed.id}")
+        awaitTag("session-complete-confirm")
+        clickTag("session-action-back")
+        gone("session-action-card")
+        compose.onNodeWithTag("execution-resolve-${missed.id}").assertIsDisplayed()
+        clickTag("execution-resolve-${missed.id}")
+        awaitTag("session-complete-confirm")
+        clickTag("session-complete-confirm")
+        awaitTagText("execution-headline", "3 / 8 段")
+        compose.onNodeWithTag("execution-manage-${missed.id}").assertDoesNotExist()
+        clickTag("execution-page-WORKLOAD")
+        compose.onNodeWithTag("execution-plan-COVERED").assertIsSelected()
+        clickTag("execution-plan-GAP")
+        compose.onNodeWithTag("execution-gap-${report.id}").assertTextContains("45")
+        clickTag("execution-schedule-${report.id}")
+        awaitTag("plan-duration")
+        compose.onNodeWithTag("plan-duration").assertTextContains("45")
+        clickTag("plan-day-${today.plusDays(1)}")
+        compose.onNodeWithTag("plan-start").performTextReplacement("1600")
+        clickTag("plan-save")
+        gone("plan-dialog")
+        awaitTagText("execution-headline", "2 小时")
+        compose.onNodeWithTag("execution-plan-GAP").assertTextContains("2")
+        clickTag("execution-close")
+        compose.onNodeWithTag("overview-status-COMPLETED").assertIsSelected()
+        compose.onNodeWithTag("execution-open-WORKLOAD").assertTextContains("2 小时")
+        assertEquals(TaskStatus.TODO, runBlocking { sources.tasks.findTaskById(report.id)?.status })
+    }
+
+    @Test
+    fun executionChangingOnlyEstimateAndCancellingAnOvernightSessionUpdatesEveryEntry() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val first = LocalDate.now(zone).plusDays(1)
+        val second = first.plusDays(1)
+        val (space, task, session) = runBlocking {
+            val space = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "作品集整理")
+            val task = sources.tasks.createTask(Task(title = "整理原型并导出作品集", workspaceId = space.id,
+                estimatedMinutes = 120, deadlineDate = second.toString()))
+            val session = sources.workSessions.createWorkSession(WorkSession(newLocalId(), task.id,
+                first.atTime(23, 40).atZone(zone).toInstant().toEpochMilli(),
+                second.atTime(0, 40).atZone(zone).toInstant().toEpochMilli()))
+            Triple(space, task, session)
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${space.id}")
+        clickTag("workspace-card-${space.id}")
+        awaitTagText("execution-details", "去补齐")
+        clickTag("execution-details", scroll = true)
+        compose.onNodeWithTag("execution-gap-${task.id}").assertTextContains("60")
+        clickTag("execution-schedule-${task.id}")
+        awaitTag("estimate-open")
+        clickTag("estimate-open")
+        clickTag("estimate-60")
+        clickTag("estimate-apply")
+        clickTag("estimate-only")
+        clickTag("estimate-confirm-only")
+        gone("plan-dialog")
+        awaitTagText("execution-headline", "已覆盖")
+        compose.onNodeWithTag("execution-gap-${task.id}").assertTextContains("已覆盖")
+        clickTag("execution-close")
+        awaitTagText("execution-details", "查看安排")
+        compose.onNodeWithTag("execution-panel").performScrollTo()
+        screenshot("execution-covered", compose.onNodeWithTag("execution-panel"))
+        assertEquals(listOf(session), runBlocking { sources.workSessions.listWorkSessions() })
+        clickTag("execution-details")
+        compose.onNodeWithTag("execution-day-$first").assertIsSelected()
+        compose.onNodeWithTag("execution-session-${session.id}").assertTextContains("23:40 – 24:00")
+        clickTag("execution-day-$second")
+        compose.onNodeWithTag("execution-session-${session.id}").assertTextContains("00:00 – 00:40")
+        compose.onNodeWithTag("execution-session-${session.id}").assertTextContains("完整时段 1 小时", substring = true)
+        screenshot("execution-overnight", compose.onNodeWithTag("execution-dialog"))
+        clickTag("execution-manage-${session.id}")
+        awaitTag("session-manage-cancel")
+        clickTag("session-manage-cancel")
+        clickTag("session-cancel-confirm")
+        awaitTag("execution-empty")
+        clickTag("execution-close")
+        awaitTagText("execution-details", "去补齐")
+        compose.onNodeWithTag("execution-open-WEEK").assertTextContains("未安排")
+        compose.onNodeWithTag("execution-open-WORKLOAD").assertTextContains("1 小时")
+        compose.onNodeWithTag("overview-task-${task.id}").assertTextContains("待排 60 分钟")
+        screenshot("execution-after-cancel", compose.onNodeWithTag("execution-panel"))
+        clickTag("execution-open-SESSIONS")
+        compose.onNodeWithTag("execution-sessions-CANCELLED").assertIsSelected()
+    }
+
+    @Test
+    fun executionRescheduleFromReviewRecomputesGapsAndAgendaForTheSameSession() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val day = LocalDate.now(zone).plusDays(1)
+        fun at(hour: Int) = day.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+        val (space, task, session) = runBlocking {
+            val project = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "需求评审")
+            val task = sources.tasks.createTask(Task(title = "整理评审意见", workspaceId = project.id,
+                estimatedMinutes = 90, deadlineAt = at(12)))
+            val session = sources.workSessions.createWorkSession(WorkSession(newLocalId(), task.id,
+                at(14), at(15), note = "补充访谈样本"))
+            Triple(project, task, session)
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${space.id}")
+        clickTag("workspace-card-${space.id}")
+        awaitTagText("execution-open-WORKLOAD", "1 小时 30 分")
+        clickTag("execution-details", scroll = true)
+        clickTag("execution-resolve-${session.id}")
+        awaitTag("plan-edit-summary")
+        compose.onNodeWithTag("plan-start").performTextReplacement("0900")
+        clickTag("plan-save")
+        gone("plan-dialog")
+        awaitTagText("execution-sessions-REVIEW", "0")
+        compose.onNodeWithTag("execution-sessions-UPCOMING").assertTextContains("1")
+        clickTag("execution-page-WEEK")
+        compose.onNodeWithTag("execution-session-${session.id}").assertTextContains("09:00 – 10:00")
+        clickTag("execution-page-WORKLOAD")
+        compose.onNodeWithTag("execution-gap-${task.id}").assertTextContains("30")
+        clickTag("execution-close")
+        awaitTagText("execution-open-WORKLOAD", "30 分钟")
+        compose.onNodeWithTag("execution-open-WEEK").assertTextContains("1 小时")
+        val saved = runBlocking { sources.workSessions.listWorkSessions().single() }
+        assertEquals(session.id, saved.id)
+        assertEquals(session.note, saved.note)
+        assertEquals(at(9), saved.startsAt)
+    }
+
+    @Test
+    fun executionOverdueGapLinksToTaskInsteadOfSuggestingAnImpossibleSlot() {
+        val yesterday = LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(1)
+        val (space, task) = runBlocking {
+            val project = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "产品设计")
+            project to sources.tasks.createTask(Task(title = "提交设计图", workspaceId = project.id,
+                estimatedMinutes = 90, deadlineDate = yesterday.toString()))
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${space.id}")
+        clickTag("workspace-card-${space.id}")
+        awaitTagText("execution-details", "查看工时")
+        clickTag("execution-details", scroll = true)
+        compose.onNodeWithTag("execution-schedule-${task.id}").assertDoesNotExist()
+        clickTag("execution-deadline-${task.id}")
+        awaitTagText("record-title", task.title)
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions() }.isEmpty())
+    }
+
+    @Test
+    fun executionArchivedWorkspaceAllowsInspectionButNoChanges() {
+        val (space, task, session) = runBlocking {
+            val space = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "已结题项目")
+            val task = sources.tasks.createTask(Task(title = "交接资料", workspaceId = space.id, estimatedMinutes = 90))
+            val session = sources.workSessions.createWorkSession(WorkSession(newLocalId(), task.id, 60_000L, 180_000L))
+            sources.workspaces.archiveWorkspace(space.id)
+            Triple(space, task, session)
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitEnabled("已归档 (1)")
+        clickTag("workspace-status-ARCHIVED")
+        awaitTag("workspace-card-${space.id}")
+        clickTag("workspace-card-${space.id}")
+        awaitTag("execution-panel")
+        clickTag("execution-open-WORKLOAD", scroll = true)
+        compose.onNodeWithTag("execution-task-${task.id}").assertIsDisplayed()
+        compose.onNodeWithTag("execution-schedule-${task.id}").assertDoesNotExist()
+        clickTag("execution-page-SESSIONS")
+        compose.onNodeWithTag("execution-session-${session.id}").assertIsDisplayed()
+        compose.onNodeWithTag("execution-manage-${session.id}").assertDoesNotExist()
+    }
+
+    @Test
+    fun workspaceSchedulesSuggestedTimeOnlyAfterSaveAndKeepsTaskAndFilter() {
+        val (space, task) = runBlocking {
+            val project = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "用户研究与需求分析")
+            val zone = ZoneId.of("Asia/Shanghai")
+            val today = LocalDate.now(zone)
+            fun at(hour: Int, minute: Int = 0) = today.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
+            sources.fixedEvents.createEvent(FixedEvent(newLocalId(), "需求分析课", at(9), at(10, 30)))
+            sources.fixedEvents.createEvent(FixedEvent(newLocalId(), "小组例会", at(13), at(14)))
+            sources.fixedEvents.createEvent(FixedEvent(newLocalId(), "访谈回访", at(17), at(18)))
+            val task = sources.tasks.createTask(Task(title = "整理访谈，提炼用户需求", workspaceId = project.id,
+                estimatedMinutes = 45, deadlineDate = today.plusDays(2).toString()))
+            sources.workSessions.createWorkSession(WorkSession(
+                newLocalId(), task.id, 1L, 60_001L, ownerUserId = newLocalId(),
+            ))
+            project to task
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${space.id}")
+        clickTag("workspace-card-${space.id}")
+        awaitTag("overview-status-TODO")
+        clickTag("overview-status-TODO")
+        val action = "overview-plan-${task.id}"
+        awaitTag(action)
+        compose.onNodeWithTag("overview-task-${task.id}").assertTextContains("未排期")
+        clickTag(action, scroll = true)
+        awaitTag("plan-choice-0")
+        compose.onNodeWithTag("plan-choice-0").assertIsSelected()
+        compose.onNodeWithTag("plan-start").performTextReplacement("0900")
+        compose.onNodeWithTag("plan-timeline").performMouseInput { click(center) }
+        compose.onNodeWithTag("plan-start").assertTextContains("15:00", substring = true)
+        compose.onNodeWithTag("plan-end").assertTextContains("15:45", substring = true)
+        compose.onNodeWithTag("plan-note").performTextReplacement("这条会被放弃")
+        clickTag("plan-dismiss")
+        clickTag("plan-discard")
+        assertTrue(runBlocking { sources.workSessions.listWorkSessionsByOwnerAndTask(LOCAL_ACTOR_ID, task.id) }.isEmpty())
+
+        clickTag(action)
+        awaitTag("plan-choice-0")
+        clickTag("plan-choice-0")
+        screenshot("plan-time", compose.onNodeWithTag("plan-dialog"))
+        clickTag("plan-save")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("overview-task-${task.id}") and hasText("已排 1 段", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        val saved = runBlocking { sources.workSessions.listWorkSessionsByOwnerAndTask(LOCAL_ACTOR_ID, task.id).single() }
+        assertEquals(45 * 60_000L, saved.endsAt - saved.startsAt)
+        assertTrue(runBlocking { sources.fixedEvents.listEvents() }.none { saved.startsAt < it.endsAt && it.startsAt < saved.endsAt })
+        assertEquals(listOf(saved), runBlocking {
+            val ids = (1..1_000).mapTo(linkedSetOf()) { "other-$it" } + task.id
+            sources.workSessions.listWorkSessionsByOwnerAndTasks(LOCAL_ACTOR_ID, ids)
+        })
+        assertEquals(task, runBlocking { sources.tasks.findTaskById(task.id) })
+        compose.onNodeWithTag("overview-status-TODO").assertIsSelected()
+        awaitTag("overview-session-${saved.id}")
+        compose.onNodeWithTag("overview-session-${saved.id}").performScrollTo()
+        screenshot("planned-task")
+        clickTag("overview-session-${saved.id}")
+        awaitTag("session-open-task")
+        compose.onNodeWithTag("record-title").assertTextEquals(task.title)
+        clickTag("record-back")
+        awaitTag(action)
+        clickTag(action)
+        awaitTag("plan-duration")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("30")
+        clickTag("plan-choice-0")
+        clickTag("plan-save")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("overview-task-${task.id}") and hasText("已排 2 段", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        val planned = runBlocking { sources.workSessions.listWorkSessionsByOwnerAndTask(LOCAL_ACTOR_ID, task.id) }
+        val second = planned.single { it.id != saved.id }
+        assertEquals(30 * 60_000L, second.endsAt - second.startsAt)
+        assertTrue(second.startsAt >= saved.endsAt || second.endsAt <= saved.startsAt)
+        stopApp()
+        database.close()
+        database = openDesktopDatabase(directory.resolve("test.db"))
+        sources = LocalDataSources(database)
+        assertEquals(planned, runBlocking { sources.workSessions.listWorkSessionsByOwnerAndTask(LOCAL_ACTOR_ID, task.id) })
+    }
+
+    private fun openPlanner(title: String, minutes: Int, date: LocalDate, deadlineAt: Long? = null): Task {
+        val (space, task) = runBlocking {
+            val space = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "用户研究与需求分析")
+            space to sources.tasks.createTask(Task(title = title, workspaceId = space.id,
+                estimatedMinutes = minutes, deadlineAt = deadlineAt,
+                deadlineDate = if (deadlineAt == null) date.plusDays(3).toString() else null))
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${space.id}")
+        clickTag("workspace-card-${space.id}")
+        awaitTag("overview-plan-${task.id}")
+        clickTag("overview-plan-${task.id}", scroll = true)
+        awaitTag("plan-start")
+        clickTag("plan-day-$date")
+        return task
+    }
+
+    @Test
+    fun batchSplitsAroundMeetingsPreservesNotesAndCommitsAllPartsTogether() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val day = LocalDate.now(zone).plusDays(1)
+        fun at(hour: Int, minute: Int) = day.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
+        runBlocking {
+            sources.fixedEvents.createEvent(FixedEvent(newLocalId(), "研究例会", at(9, 50), at(10, 30)))
+            sources.fixedEvents.createEvent(FixedEvent(newLocalId(), "午间课程", at(12, 10), at(13, 30)))
+            sources.fixedEvents.createEvent(FixedEvent(newLocalId(), "导师答疑", at(16, 0), at(17, 0)))
+        }
+        val task = openPlanner("整理用户访谈，提炼核心需求", 135, day)
+        compose.onNodeWithTag("plan-start").performTextReplacement("0900")
+        compose.onNodeWithTag("plan-note").performTextReplacement("整理录音与逐字稿")
+        clickTag("plan-split")
+        awaitTag("plan-split-limit")
+        clickTag("plan-split-from-true")
+        compose.onNodeWithTag("plan-split-from-true").assertIsSelected()
+        clickTag("plan-split-from-false")
+        compose.onNodeWithTag("plan-split-limit").performTextReplacement("0")
+        compose.onNodeWithTag("plan-split-apply").assertIsNotEnabled()
+        compose.onNodeWithTag("plan-split-limit").performTextReplacement("45")
+        awaitTag("plan-preview-2")
+        screenshot("plan-split", compose.onNodeWithTag("plan-studio"))
+        clickTag("plan-split-apply")
+        awaitTag("plan-part-2")
+        compose.onNodeWithTag("plan-total").assertTextContains("135 分钟")
+        clickTag("plan-part-1")
+        compose.onNodeWithTag("plan-start").assertTextContains("10:30")
+        compose.onNodeWithTag("plan-note").performTextReplacement("归纳高频问题")
+        clickTag("plan-part-2")
+        compose.onNodeWithTag("plan-note").performTextReplacement("提炼需求并标注优先级")
+        clickTag("plan-part-1")
+        screenshot("plan-batch", compose.onNodeWithTag("plan-dialog"))
+        clickTag("plan-remove-1")
+        compose.onNodeWithTag("plan-total").assertTextContains("90 分钟")
+        clickTag("plan-undo")
+        compose.onNodeWithTag("plan-note").assertTextContains("归纳高频问题")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("37")
+        compose.onNodeWithTag("plan-end").assertTextContains("11:07")
+        compose.onNodeWithTag("plan-total").assertTextContains("127 分钟")
+        compose.onNodeWithTag("plan-budget").assertTextContains("还可安排 8 分钟")
+        screenshot("plan-adjusted", compose.onNodeWithTag("plan-dialog"))
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+        clickTag("plan-save")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("overview-task-${task.id}") and hasText("已排 3 段", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        val saved = runBlocking { sources.workSessions.listWorkSessionsByOwnerAndTask(LOCAL_ACTOR_ID, task.id) }
+        assertEquals(listOf(at(9, 0), at(10, 30), at(11, 25)), saved.map { it.startsAt })
+        assertEquals(listOf(45L, 37L, 45L), saved.map { (it.endsAt - it.startsAt) / 60_000L })
+        assertEquals(listOf("整理录音与逐字稿", "归纳高频问题", "提炼需求并标注优先级"), saved.map { it.note })
+        compose.onNodeWithTag("overview-session-${saved.last().id}").performScrollTo()
+        screenshot("planned-batch")
+        clickTag("overview-plan-${task.id}", scroll = true)
+        awaitTag("plan-duration")
+        compose.onNodeWithTag("plan-duration").assertTextContains("8")
+        clickTag("plan-dismiss")
+        clickTag("nav-schedule")
+        awaitTag("schedule-mode-day")
+        clickTag("schedule-mode-day")
+        if (day.dayOfWeek.value == 1) clickTag("schedule-next-week")
+        awaitTag("schedule-quick-day-$day")
+        clickTag("schedule-quick-day-$day")
+        saved.forEach { awaitTag("schedule-entry-${it.id}") }
+        compose.onNodeWithTag("schedule-entry-${saved[1].id}").assertIsDisplayed()
+            .assertTextContains("10:30–11:07", substring = true).assertTextContains("仅我", substring = true)
+        screenshot("plan-in-calendar")
+        stopApp()
+        database.close()
+        database = openDesktopDatabase(directory.resolve("test.db"))
+        sources = LocalDataSources(database)
+        assertEquals(saved, runBlocking { sources.workSessions.listWorkSessionsByOwnerAndTask(LOCAL_ACTOR_ID, task.id) })
+    }
+
+    @Test
+    fun smartDistributesAcrossDaysFiltersPreviewAndRestoresTheOriginalDraft() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val day = LocalDate.now(zone).plusDays(1)
+        fun at(h: Int, m: Int) = day.plusDays(1).atTime(h, m).atZone(zone).toInstant().toEpochMilli()
+        runBlocking {
+            sources.fixedEvents.createEvent(FixedEvent(newLocalId(), "校外调研", at(8, 35), at(22, 0)))
+        }
+        val task = openPlanner("整理访谈记录，完成用户研究报告", 285, day)
+        compose.onNodeWithTag("plan-start").performTextReplacement("0900")
+        compose.onNodeWithTag("plan-note").performTextReplacement("先核对录音和问卷")
+        clickTag("plan-split")
+        clickTag("plan-pace-BALANCED")
+        clickTag("plan-preset-60")
+        compose.onNodeWithTag("plan-allocated").assertTextContains("285 分钟")
+        val limited = "plan-load-${day.plusDays(1)}"
+        compose.onNodeWithTag(limited).assertContentDescriptionContains("${day.plusDays(1)}，35 分钟")
+        compose.onNodeWithTag("plan-preview-6").assertIsDisplayed()
+        screenshot("smart-balanced", compose.onNodeWithTag("plan-studio"))
+        clickTag(limited)
+        compose.onNodeWithTag(limited).assertIsSelected()
+        compose.onNodeWithTag("plan-preview-1").assertDoesNotExist()
+        clickTag("plan-show-all")
+        clickTag("plan-split-apply")
+        awaitTag("plan-part-1")
+        compose.onNodeWithTag("plan-note").assertTextContains("先核对录音和问卷")
+        compose.onNodeWithTag("plan-total").assertTextContains("285 分钟")
+        clickTag("plan-undo")
+        compose.onNodeWithTag("plan-part-1").assertDoesNotExist()
+        compose.onNodeWithTag("plan-start").assertTextContains("09:00")
+        compose.onNodeWithTag("plan-duration").assertTextContains("285")
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+        clickTag("plan-split")
+        clickTag("plan-pace-BALANCED")
+        clickTag("plan-split-apply")
+        clickTag("plan-save")
+        gone("plan-dialog")
+        val saved = runBlocking { sources.workSessions.listWorkSessionsByOwnerAndTask(LOCAL_ACTOR_ID, task.id) }
+        assertEquals(285L, saved.sumOf { (it.endsAt - it.startsAt) / 60_000L })
+        assertEquals(4, saved.map { formatEventEditTime(it.startsAt).take(10) }.distinct().size)
+        assertEquals(1, saved.count { it.note != null })
+    }
+
+    @Test
+    fun smartFillAppendsOnlyMissingMinutesAndKeepsManualWork() {
+        val day = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
+        val task = openPlanner("完成可用性测试与复盘", 180, day)
+        compose.onNodeWithTag("plan-start").performTextReplacement("0900")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("45")
+        compose.onNodeWithTag("plan-note").performTextReplacement("先整理测试记录")
+        compose.onNodeWithTag("plan-budget").assertTextContains("还可安排 135 分钟")
+        screenshot("smart-remaining", compose.onNodeWithTag("plan-dialog"))
+        clickTag("plan-fill")
+        compose.onNodeWithTag("plan-allocated").assertTextContains("135 分钟")
+        compose.onNodeWithTag("plan-projection").assertTextContains("180 / 180")
+        compose.onNodeWithText("保留").assertIsDisplayed()
+        screenshot("smart-fill", compose.onNodeWithTag("plan-studio"))
+        clickTag("plan-split-back")
+        compose.onNodeWithTag("plan-total").assertTextContains("45 分钟")
+        clickTag("plan-fill")
+        clickTag("plan-split-apply")
+        compose.onNodeWithTag("plan-total").assertTextContains("180 分钟")
+        compose.onNodeWithTag("plan-fill").assertDoesNotExist()
+        clickTag("plan-undo")
+        compose.onNodeWithTag("plan-note").assertTextContains("先整理测试记录")
+        clickTag("plan-fill")
+        clickTag("plan-split-apply")
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+        clickTag("plan-save")
+        gone("plan-dialog")
+        val saved = runBlocking { sources.workSessions.listWorkSessionsByOwnerAndTask(LOCAL_ACTOR_ID, task.id) }
+        assertEquals(4, saved.size)
+        assertEquals("先整理测试记录", saved.first().note)
+        assertEquals("$day 09:00", formatEventEditTime(saved.first().startsAt))
+        assertEquals("$day 09:55", formatEventEditTime(saved[1].startsAt))
+        assertTrue(saved.drop(1).all { it.note == null })
+    }
+
+    @Test
+    fun smartShortfallCanBeRecoveredOrExplicitlyAppliedWithoutSavingTheRemainder() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val day = LocalDate.now(zone).plusDays(1)
+        val deadline = day.atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
+        val task = openPlanner("提交研究报告与演示文稿", 180, day, deadline)
+        compose.onNodeWithTag("plan-start").performTextReplacement("0800")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("180")
+        clickTag("plan-split")
+        compose.onNodeWithTag("plan-shortage").assertTextContains("截止前还差 80 分钟")
+        compose.onNodeWithTag("plan-split-apply").assertTextContains("先安排 100 分钟")
+        screenshot("smart-shortage", compose.onNodeWithTag("plan-studio"))
+        clickTag("plan-recover")
+        compose.onNodeWithTag("plan-allocated").assertTextContains("180 分钟")
+        compose.onNodeWithTag("plan-improvement").assertTextContains("缺口 80 → 0 分钟", substring = true)
+        screenshot("smart-recovered", compose.onNodeWithTag("plan-studio"))
+        clickTag("plan-recover-undo")
+        compose.onNodeWithTag("plan-shortage").assertTextContains("截止前还差 80 分钟")
+        clickTag("plan-split-back")
+        clickTag("plan-split")
+        clickTag("plan-split-apply")
+        compose.onNodeWithTag("plan-total").assertTextContains("100 分钟")
+        compose.onNodeWithTag("plan-budget").assertTextContains("还可安排 80 分钟")
+        clickTag("plan-undo")
+        compose.onNodeWithTag("plan-duration").assertTextContains("180")
+        clickTag("plan-split")
+        clickTag("plan-split-apply")
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+        clickTag("plan-save")
+        gone("plan-dialog")
+        awaitTagText("overview-task-${task.id}", "待排 80 分钟")
+        compose.onNodeWithTag("overview-task-${task.id}").performScrollTo()
+        screenshot("smart-resume")
+        clickTag("overview-plan-${task.id}", scroll = true)
+        awaitTag("plan-duration")
+        compose.onNodeWithTag("plan-duration").assertTextContains("80")
+        val saved = runBlocking { sources.workSessions.listWorkSessionsByOwnerAndTask(LOCAL_ACTOR_ID, task.id) }
+        assertEquals(100L, saved.sumOf { (it.endsAt - it.startsAt) / 60_000 })
+        assertEquals(deadline, saved.last().endsAt)
+    }
+
+    @Test
+    fun smartEstimateCanBeRevisedUndoneFilledAndPersistedWithThePlan() {
+        val day = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
+        val task = openPlanner("完成访谈整理与原型评审", 90, day)
+        fun estimate() = runBlocking { sources.tasks.findTaskById(task.id)?.estimatedMinutes }
+        compose.onNodeWithTag("plan-start").performTextReplacement("0900")
+        compose.onNodeWithTag("plan-note").performTextReplacement("先核对访谈原文")
+        clickTag("estimate-open")
+        clickTag("estimate-180")
+        compose.onNodeWithTag("estimate-impact").assertTextContains("还需安排 90 分钟")
+        screenshot("smart-estimate", compose.onNodeWithTag("estimate-editor").onParent().onParent())
+        clickTag("estimate-apply")
+        compose.onNodeWithTag("estimate-value").assertTextContains("180 分钟")
+        compose.onNodeWithTag("plan-duration").assertTextContains("90")
+        assertEquals(90, estimate())
+        clickTag("plan-undo")
+        compose.onNodeWithTag("estimate-value").assertTextContains("90 分钟")
+        clickTag("estimate-open")
+        clickTag("estimate-30")
+        compose.onNodeWithTag("estimate-impact").assertTextContains("超出预估 60 分钟")
+        clickTag("estimate-resize")
+        compose.onNodeWithTag("estimate-impact").assertTextContains("已覆盖全部预估")
+        clickTag("estimate-apply")
+        compose.onNodeWithTag("plan-end").assertTextContains("09:30")
+        clickTag("plan-undo")
+        compose.onNodeWithTag("plan-end").assertTextContains("10:30")
+        clickTag("estimate-open")
+        compose.onNodeWithTag("estimate-input").performTextReplacement("0")
+        compose.onNodeWithTag("estimate-apply").assertIsNotEnabled()
+        compose.onNodeWithTag("estimate-input").performTextReplacement("175")
+        clickTag("estimate-apply")
+        clickTag("plan-fill")
+        compose.onNodeWithTag("plan-allocated").assertTextContains("85 分钟")
+        compose.onNodeWithTag("plan-hours-end").performTextReplacement("0800")
+        compose.onNodeWithTag("plan-split-apply").assertIsNotEnabled()
+        compose.onNodeWithTag("plan-hours-end").performTextReplacement("1700")
+        clickTag("plan-split-apply")
+        compose.onNodeWithTag("plan-total").assertTextContains("175 分钟")
+        clickTag("estimate-open")
+        clickTag("estimate-60")
+        clickTag("estimate-resize")
+        compose.onNodeWithTag("estimate-trim").assertTextContains("移除 2 段", substring = true)
+        screenshot("smart-trim", compose.onNodeWithTag("estimate-editor").onParent().onParent())
+        clickTag("estimate-apply")
+        compose.onNodeWithTag("plan-total").assertTextContains("60 分钟")
+        compose.onNodeWithTag("plan-note").assertTextContains("先核对访谈原文")
+        compose.onNodeWithTag("plan-end").assertTextContains("10:00")
+        clickTag("plan-undo")
+        compose.onNodeWithTag("estimate-value").assertTextContains("175 分钟")
+        compose.onNodeWithTag("plan-total").assertTextContains("175 分钟")
+        assertEquals(90, estimate())
+        clickTag("plan-save")
+        gone("plan-dialog")
+        awaitTagText("overview-task-${task.id}", "已排满")
+        stopApp()
+        database.close()
+        database = openDesktopDatabase(directory.resolve("test.db"))
+        sources = LocalDataSources(database)
+        assertEquals(175, estimate())
+        val saved = runBlocking { sources.workSessions.listWorkSessionsByOwnerAndTask(LOCAL_ACTOR_ID, task.id) }
+        assertEquals(175L, saved.sumOf { (it.endsAt - it.startsAt) / 60_000L })
+        assertEquals("先核对访谈原文", saved.first().note)
+    }
+
+    @Test
+    fun smartEstimateOnlyLeavesSessionsAloneAndReopeningUsesTheNewValue() {
+        val day = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
+        val task = openPlanner("排练报告", 90, day)
+        clickTag("estimate-open")
+        clickTag("estimate-clear")
+        clickTag("estimate-apply")
+        compose.onNodeWithTag("plan-fill").assertDoesNotExist()
+        clickTag("estimate-only")
+        clickTag("estimate-confirm-only")
+        gone("plan-dialog")
+        assertEquals(null, runBlocking { sources.tasks.findTaskById(task.id)?.estimatedMinutes })
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+        clickTag("overview-plan-${task.id}", scroll = true)
+        awaitTag("estimate-value")
+        compose.onNodeWithTag("estimate-value").assertTextContains("未设置")
+        clickTag("estimate-open")
+        clickTag("estimate-120")
+        clickTag("estimate-apply")
+        clickTag("plan-dismiss")
+        clickTag("plan-discard")
+        assertEquals(null, runBlocking { sources.tasks.findTaskById(task.id)?.estimatedMinutes })
+    }
+
+    @Test
+    fun changedConflictCanJumpToSecondDraftWithoutLosingNotes() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val day = LocalDate.now(zone).plusDays(1)
+        fun at(hour: Int, minute: Int) = day.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
+        val meeting = runBlocking {
+            sources.fixedEvents.createEvent(FixedEvent(newLocalId(), "小组讨论", at(14, 30), at(15, 10)))
+        }
+        val task = openPlanner("整理访谈，提交研究提纲", 120, day, at(15, 30))
+        compose.onNodeWithTag("plan-start").performTextReplacement("1400")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("60")
+        clickTag("plan-add")
+        awaitTag("plan-part-1")
+        compose.onNodeWithTag("plan-day-$day").assertIsSelected()
+        compose.onNodeWithTag("plan-start").performTextReplacement("1500")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("60")
+        compose.onNodeWithTag("plan-note").performTextReplacement("补齐关键引文")
+        clickTag("plan-save")
+        awaitTag("record-conflict-confirm")
+        compose.onNodeWithText("小组讨论").assertExists()
+        runBlocking { assertTrue(sources.fixedEvents.updateEvent(meeting.copy(title = "项目中期评审"))) }
+        clickTag("record-conflict-confirm")
+        awaitTagText("record-conflict-confirm", "重新确认 2 段")
+        compose.onNodeWithText("项目中期评审").assertExists()
+        compose.onNodeWithText("晚于关联任务截止").assertExists()
+        screenshot("review-changed", compose.onNodeWithTag("session-review"))
+        clickTag("review-edit-1")
+        awaitTag("plan-part-1")
+        compose.onNodeWithTag("plan-part-1").assertIsSelected()
+        compose.onNodeWithTag("plan-note").assertTextContains("补齐关键引文")
+        compose.onNodeWithTag("plan-start").performTextReplacement("13:00")
+        screenshot("review-corrected", compose.onNodeWithTag("plan-dialog"))
+        clickTag("plan-save")
+        awaitTag("record-conflict-confirm")
+        compose.onNodeWithText("晚于关联任务截止").assertDoesNotExist()
+        compose.onNodeWithTag("review-edit-1").assertDoesNotExist()
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+        clickTag("record-conflict-confirm")
+        awaitTag("overview-plan-${task.id}")
+        val saved = runBlocking { sources.workSessions.listWorkSessions() }
+        assertEquals(2, saved.size)
+        assertEquals(at(14, 0), saved.single { it.overlapConfirmed }.startsAt)
+        assertEquals("补齐关键引文", saved.single { it.startsAt == at(13, 0) }.note)
+    }
+
+    @Test
+    fun refreshAfterNewMeetingRechecksAvailabilityWithoutMovingDraft() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val day = LocalDate.now(zone).plusDays(1)
+        fun at(hour: Int) = day.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+        openPlanner("准备用户访谈", 60, day)
+        compose.onNodeWithTag("plan-start").performTextReplacement("0900")
+        compose.onNodeWithTag("plan-note").performTextReplacement("先确认提纲")
+        runBlocking { graph.fixedEventUseCases.create(FixedEventDraft("项目例会", at(9), at(10))) }
+        awaitTag("plan-refresh")
+        clickTag("plan-refresh")
+        awaitTagText("plan-summary", "与已有日程重叠")
+        compose.onNodeWithTag("plan-refresh").assertDoesNotExist()
+        compose.onNodeWithTag("plan-start").assertTextContains("09:00")
+        compose.onNodeWithTag("plan-note").assertTextContains("先确认提纲")
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+    }
+
+    @Test
+    fun concurrentEstimateChangeKeepsDraftAndRequiresExplicitChoiceBeforeRetry() {
+        val day = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
+        val task = openPlanner("梳理访谈结果", 90, day)
+        compose.onNodeWithTag("plan-start").performTextReplacement("0900")
+        compose.onNodeWithTag("plan-note").performTextReplacement("核对原始录音")
+        clickTag("estimate-open")
+        clickTag("estimate-180")
+        clickTag("estimate-apply")
+        runBlocking { assertTrue(sources.tasks.updateTask(task.copy(estimatedMinutes = 120))) }
+        clickTag("plan-save")
+        awaitTag("estimate-use-latest")
+        screenshot("review-estimate", compose.onNodeWithTag("estimate-review"))
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+        clickTag("estimate-keep-draft")
+        awaitTag("plan-start")
+        compose.onNodeWithTag("estimate-value").assertTextContains("180 分钟")
+        assertEquals(120, runBlocking { sources.tasks.findTaskById(task.id)?.estimatedMinutes })
+        runBlocking { assertTrue(sources.tasks.updateTask(task.copy(estimatedMinutes = 150))) }
+        clickTag("plan-save")
+        awaitTag("estimate-use-latest")
+        clickTag("estimate-use-latest")
+        awaitTag("plan-start")
+        compose.onNodeWithTag("estimate-value").assertTextContains("150 分钟")
+        compose.onNodeWithTag("plan-undo").assertDoesNotExist()
+        compose.onNodeWithTag("plan-start").assertTextContains("09:00")
+        compose.onNodeWithTag("plan-note").assertTextContains("核对原始录音")
+        clickTag("plan-save")
+        awaitTag("overview-plan-${task.id}")
+        assertEquals(150, runBlocking { sources.tasks.findTaskById(task.id)?.estimatedMinutes })
+        assertEquals("核对原始录音", runBlocking { sources.workSessions.listWorkSessions().single().note })
+    }
+
+    @Test
+    fun batchOverlapCanBeCorrectedWithoutPartialWritesAndCancellationDiscardsAll() {
+        val day = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
+        val task = openPlanner("阅读案例", 60, day)
+        compose.onNodeWithTag("plan-start").performTextReplacement("1400")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("37")
+        clickTag("plan-add")
+        awaitTag("plan-part-1")
+        compose.onNodeWithTag("plan-duration").assertTextContains("23")
+        compose.onNodeWithTag("plan-start").performTextReplacement("1415")
+        clickTag("plan-save")
+        awaitTag("record-conflict-confirm")
+        compose.onNodeWithText("新排时段重叠").assertExists()
+        compose.onNodeWithText("第 1、2 段", substring = true).assertExists()
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+        compose.onNodeWithText("返回微调").performClick()
+        awaitTag("plan-part-0")
+        clickTag("plan-part-1")
+        compose.onNodeWithTag("plan-end").performTextReplacement("13:00")
+        clickTag("plan-part-0")
+        clickTag("plan-save")
+        awaitTag("plan-error")
+        compose.onNodeWithTag("plan-error").assertTextContains("第 2 段", substring = true)
+        compose.onNodeWithTag("plan-part-1").assertIsSelected()
+        clickTag("plan-dismiss")
+        clickTag("plan-discard")
+        awaitTag("overview-plan-${task.id}")
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+    }
+
+    @Test
+    fun batchUsesDragMonthPickerAndOvernightWithoutTypingDates() {
+        val day = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
+        val task = openPlanner("跨日排期", 0, day)
+        // 默认草稿会随当前时间变化。先让它落在晚间窗口外，验证切换偏好后的首个空档。
+        val start = compose.onNodeWithTag("plan-start")
+        start.performTextReplacement("0900")
+        compose.onNodeWithTag("plan-more").assertIsEnabled()
+        clickTag("plan-more")
+        clickTag("plan-period-EVENING")
+        val firstChoice = compose.onNodeWithTag("plan-choice-0")
+        firstChoice.assertTextContains("18:00", substring = true).assertIsNotSelected()
+        // 已选时段完全落在空档内时，推荐卡应保留用户选定的时间。
+        start.performTextReplacement("1818")
+        firstChoice.assertTextContains("18:18", substring = true).assertIsSelected()
+        clickTag("plan-period-CUSTOM")
+        compose.onNodeWithTag("plan-window-start").performTextReplacement("0617")
+        compose.onNodeWithTag("plan-window-end").performTextReplacement("0600")
+        compose.onNodeWithTag("plan-window-apply").assertIsNotEnabled()
+        compose.onNodeWithTag("plan-window-end").performTextReplacement("0717")
+        clickTag("plan-window-apply")
+        compose.onNodeWithTag("plan-choice-0").assertTextContains("06:17", substring = true)
+        clickTag("plan-period-USUAL")
+        start.performTextReplacement("0900")
+        compose.onNodeWithTag("plan-timeline").performMouseInput { moveTo(center) }
+        compose.onNodeWithTag("plan-timeline-hint").assertTextContains("15:00", substring = true)
+        compose.onNodeWithTag("plan-timeline").performMouseInput {
+            dragAndDrop(center.copy(x = width * .25f), center.copy(x = width * .5f))
+        }
+        compose.onNodeWithTag("plan-end").assertTextContains("15:00")
+        clickTag("plan-month")
+        clickTag("plan-cal-day-$day")
+        compose.onNodeWithTag("plan-start").performTextReplacement("2350")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("37")
+        compose.onNodeWithTag("plan-overnight").assertTextContains("次日")
+        compose.onNodeWithTag("plan-end").assertTextContains("00:27")
+        clickTag("plan-save")
+        awaitTag("overview-plan-${task.id}")
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("plan-dialog").fetchSemanticsNodes().isEmpty() }
+        val session = runBlocking { sources.workSessions.listWorkSessions().single() }
+        assertEquals(37 * 60_000L, session.endsAt - session.startsAt)
+        assertEquals("$day 23:50", formatEventEditTime(session.startsAt))
+        assertEquals("${day.plusDays(1)} 00:27", formatEventEditTime(session.endsAt))
+    }
+
+    @Test
+    fun batchTaskDetailEntryKeepsTheSingleSessionEditorAndRefreshesAllRows() {
+        val day = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
+        val task = openPlanner("复盘访谈", 90, day)
+        compose.onNodeWithTag("plan-note").performTextReplacement("临时草稿")
+        clickTag("plan-dismiss")
+        clickTag("plan-discard")
+        clickTag("overview-task-${task.id}", scroll = true)
+        awaitTag("task-plan-batch")
+        compose.onNodeWithTag("task-schedule-session").assertExists()
+        clickTag("task-plan-batch")
+        awaitTag("plan-start")
+        clickTag("plan-day-$day")
+        compose.onNodeWithTag("plan-start").performTextReplacement("1000")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("45")
+        clickTag("plan-add")
+        clickTag("plan-save")
+        compose.waitUntil(5_000) { runBlocking { sources.workSessions.listWorkSessionsByTask(task.id).size == 2 } }
+        val rows = runBlocking { sources.workSessions.listWorkSessionsByTask(task.id) }
+        rows.forEach { awaitTag("task-session-row-${it.id}") }
+    }
+
+    private data class SessionFixture(val task: Task, val first: WorkSession, val next: WorkSession, val last: WorkSession)
+
+    private fun openSessionProject(): SessionFixture {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val day = LocalDate.now(zone).plusDays(1)
+        fun at(h: Int, m: Int = 0, offset: Long = 0) =
+            day.plusDays(offset).atTime(h, m).atZone(zone).toInstant().toEpochMilli()
+        val fixture = runBlocking {
+            val space = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "用户研究与需求分析")
+            val task = sources.tasks.createTask(Task(title = "整理用户访谈，提炼核心需求", workspaceId = space.id,
+                estimatedMinutes = 135, deadlineDate = day.plusDays(3).toString()))
+            sources.fixedEvents.createEvent(FixedEvent(newLocalId(), "研究例会", at(9, 50), at(10, 30)))
+            val first = sources.workSessions.createWorkSession(WorkSession(newLocalId(), task.id, at(9), at(9, 45),
+                note = "整理录音与逐字稿", isLocked = true, focusTargetSeconds = 1500))
+            val next = sources.workSessions.createWorkSession(WorkSession(newLocalId(), task.id, at(11, 25), at(12, 10),
+                note = "归纳高频问题"))
+            val last = sources.workSessions.createWorkSession(WorkSession(newLocalId(), task.id, at(23, 45, 1), at(0, 30, 2),
+                note = "提炼需求并标注优先级"))
+            SessionFixture(task, first, next, last)
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${fixture.task.workspaceId}")
+        clickTag("workspace-card-${fixture.task.workspaceId}")
+        awaitTag("overview-manage-${fixture.first.id}")
+        return fixture
+    }
+
+    private fun manage(session: WorkSession) {
+        val tag = "overview-manage-${session.id}"
+        awaitTag(tag)
+        clickTag(tag, scroll = true)
+        awaitTag("session-action-card")
+    }
+
+    private fun gone(tag: String) {
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() }
+    }
+
+    private fun stored(row: WorkSession) = runBlocking { sources.workSessions.findWorkSessionById(row.id) }
+
+    @Test
+    fun lifecycleDragsBothHandlesMovesExactMinutesAndDrawsBackwardsWithoutSaving() {
+        val (_, first) = openSessionProject()
+        manage(first)
+        clickTag("session-manage-edit")
+        awaitTag("plan-timeline")
+        val axis = compose.onNodeWithTag("plan-timeline")
+        val start = compose.onNodeWithTag("plan-start")
+        val end = compose.onNodeWithTag("plan-end")
+        start.performTextReplacement("0907")
+        fun drag(from: Int, to: Int) {
+            axis.performMouseInput {
+                dragAndDrop(center.copy(x = width * from / 840f), center.copy(x = width * to / 840f))
+            }
+        }
+        // 08:00 为刻度原点，平移时保留键盘输入的非整五分钟。
+        drag(90, 120)
+        start.assertTextContains("09:37")
+        end.assertTextContains("10:22")
+        drag(97, 82)
+        start.assertTextContains("09:22")
+        end.assertTextContains("10:22")
+        drag(142, 162)
+        start.assertTextContains("09:22")
+        end.assertTextContains("10:42")
+        axis.performMouseInput {
+            moveTo(center.copy(x = width * .5f))
+            press()
+            moveTo(center.copy(x = width * 5 / 14f))
+        }
+        compose.onNodeWithTag("plan-timeline-hint").assertTextContains("120 分钟", substring = true)
+        start.assertTextContains("13:00")
+        end.assertTextContains("15:00")
+        compose.onNodeWithTag("plan-edit-summary").assertTextContains("延长 75 分钟")
+        compose.onNodeWithTag("plan-summary").assertTextContains("上海时间", substring = true)
+        assertEquals(first, stored(first))
+        screenshot("lifecycle-drag", compose.onNodeWithTag("plan-dialog"))
+        axis.performMouseInput { release() }
+        start.assertTextContains("13:00")
+        end.assertTextContains("15:00")
+        clickTag("plan-edit-reset")
+        start.assertTextContains("09:00")
+        compose.onNodeWithTag("plan-save").assertIsNotEnabled()
+        assertEquals(first, stored(first))
+    }
+
+    @Test
+    fun lifecycleZoomKeepsShortSlotsEditableAtMinutePrecisionAndExitsOutsideTheWindow() {
+        val (_, first) = openSessionProject()
+        manage(first)
+        clickTag("session-manage-edit")
+        awaitTag("plan-timeline")
+        val start = compose.onNodeWithTag("plan-start")
+        val end = compose.onNodeWithTag("plan-end")
+        start.performTextReplacement("2350")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("8")
+        clickTag("plan-zoom")
+        compose.onNodeWithTag("plan-timeline-hint").assertTextContains("1 分钟", substring = true)
+        compose.onNodeWithTag("plan-timeline").performMouseInput {
+            dragAndDrop(center.copy(x = width * 230 / 240f), center.copy(x = width * 227 / 240f))
+        }
+        start.assertTextContains("23:47")
+        end.assertTextContains("23:58")
+        compose.onNodeWithTag("plan-duration").assertTextContains("11")
+        start.performTextReplacement("1000")
+        compose.onNodeWithTag("plan-zoom").assertTextContains("放大")
+        end.assertTextContains("10:11")
+        assertEquals(first, stored(first))
+    }
+
+    @Test
+    fun lifecycleAdjustsOnlyTheChosenSessionAfterConflictAndPreservesMetadataOnReopen() {
+        val (task, first, next, last) = openSessionProject()
+        compose.onNodeWithTag("overview-session-${last.id}").performScrollTo().assertTextContains("次日")
+        screenshot("lifecycle-overview")
+        manage(first)
+        screenshot("lifecycle-manage", compose.onNodeWithText("管理工作时段").onParent().onParent())
+        clickTag("session-manage-edit")
+        awaitTag("plan-edit-summary")
+        compose.onNodeWithTag("plan-save").assertIsNotEnabled()
+        compose.onNodeWithTag("plan-add").assertDoesNotExist()
+        clickTag("plan-start-up")
+        clickTag("plan-edit-reset")
+        compose.onNodeWithTag("plan-save").assertIsNotEnabled()
+        compose.onNodeWithTag("plan-start").assertTextContains("09:00")
+        compose.onNodeWithTag("plan-start").performTextReplacement("1000")
+        compose.onNodeWithTag("plan-note").performTextReplacement("整理录音，补充关键引文")
+        clickTag("plan-save")
+        awaitTag("record-conflict-confirm")
+        assertEquals(first, stored(first))
+        compose.onNodeWithText("返回微调").performClick()
+        awaitTag("plan-start")
+        compose.onNodeWithTag("plan-start").performTextReplacement("1030")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("50")
+        compose.onNodeWithTag("plan-edit-summary").assertTextContains("延长 5 分钟")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("40")
+        compose.onNodeWithTag("plan-edit-remaining").assertTextContains("调整后还需安排 5 分钟")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("50")
+        compose.onNodeWithTag("plan-edit-remaining").assertDoesNotExist()
+        screenshot("lifecycle-edit", compose.onNodeWithTag("plan-dialog"))
+        clickTag("plan-zoom")
+        screenshot("lifecycle-zoom", compose.onNodeWithTag("plan-dialog"))
+        clickTag("plan-zoom")
+        compose.onNodeWithTag("plan-end").assertTextContains("11:20")
+        clickTag("plan-save")
+        gone("plan-dialog")
+        val edited = first.copy(startsAt = first.startsAt + 90 * 60_000,
+            endsAt = first.endsAt + 95 * 60_000, note = "整理录音，补充关键引文")
+        assertEquals(edited, stored(first))
+        assertEquals(next, stored(next))
+        assertEquals(last, stored(last))
+        assertEquals(3, runBlocking { sources.workSessions.listWorkSessionsByTask(task.id) }.size)
+        stopApp()
+        database.close()
+        database = openDesktopDatabase(directory.resolve("test.db"))
+        sources = LocalDataSources(database)
+        assertEquals(edited, stored(first))
+    }
+
+    @Test
+    fun lifecycleCompleteCancelDeleteRemainIndependentFromTheTaskAndEachOther() {
+        val (task, first, next, last) = openSessionProject()
+        manage(first)
+        clickTag("session-manage-complete")
+        clickTag("session-complete-confirm")
+        gone("session-action-card")
+        assertEquals(WorkSessionStatus.COMPLETED, stored(first)?.status)
+        manage(next)
+        clickTag("session-manage-cancel")
+        clickTag("session-action-back")
+        assertEquals(next, stored(next))
+        clickTag("session-manage-cancel")
+        clickTag("session-cancel-confirm")
+        gone("overview-session-${next.id}")
+        awaitTag("overview-toggle-cancelled")
+        clickTag("overview-toggle-cancelled", scroll = true)
+        manage(next)
+        compose.onNodeWithTag("session-manage-edit").assertDoesNotExist()
+        clickTag("session-manage-delete")
+        clickTag("session-action-back")
+        assertEquals(WorkSessionStatus.CANCELLED, stored(next)?.status)
+        clickTag("session-manage-delete")
+        clickTag("session-delete-confirm")
+        gone("overview-session-${next.id}")
+        stopApp()
+        database.close()
+        database = openDesktopDatabase(directory.resolve("test.db"))
+        sources = LocalDataSources(database)
+        assertEquals(null, stored(next))
+        assertEquals(WorkSessionStatus.COMPLETED, stored(first)?.status)
+        assertEquals(last, stored(last))
+        assertEquals(TaskStatus.TODO, runBlocking { sources.tasks.findTaskById(task.id) }?.status)
+    }
+
+    @Test
+    fun lifecycleCompletionRechecksThePreviewAndReopeningDoesNotReviveCancelledTime() {
+        val (task, first, next, last) = openSessionProject()
+        val toggle = "overview-toggle-task-${task.id}"
+        clickTag(toggle, scroll = true)
+        awaitTag("task-future-summary")
+        screenshot("lifecycle-future", compose.onNodeWithTag("task-future-actions").onParent().onParent())
+        clickTag("task-complete-dismiss")
+        assertEquals(task, runBlocking { sources.tasks.findTaskById(task.id) })
+        clickTag(toggle)
+        awaitTag("task-future-summary")
+        runBlocking { sources.workSessions.updateWorkSession(next.copy(note = "更新后的安排")) }
+        clickTag("task-complete-cancel-future")
+        awaitTag("task-decision-refreshed")
+        compose.onNodeWithText("更新后的安排").assertExists()
+        assertEquals(first, stored(first))
+        assertEquals(task, runBlocking { sources.tasks.findTaskById(task.id) })
+        clickTag("task-complete-cancel-future")
+        gone("overview-plan-${task.id}")
+        listOf(first, next, last).forEach { assertEquals(WorkSessionStatus.CANCELLED, stored(it)?.status) }
+        clickTag(toggle, scroll = true)
+        awaitTag("overview-plan-${task.id}")
+        assertEquals(WorkSessionStatus.CANCELLED, stored(last)?.status)
+    }
+
+    @Test
+    fun lifecycleOvernightDetailKeepsDatesAndWarnsBeforeInterruptingFocus() {
+        val (_, first, _, last) = openSessionProject()
+        clickTag("overview-session-${last.id}", scroll = true)
+        awaitTag("edit-record")
+        clickTag("edit-record")
+        awaitTag("session-edit-days-1")
+        compose.onNodeWithTag("session-edit-days-1").assertIsSelected()
+        compose.onNodeWithTag("session-edit-note").performTextReplacement("核对访谈记录")
+        clickTag("session-edit-save")
+        gone("session-edit-save")
+        assertEquals(last.copy(note = "核对访谈记录"), stored(last))
+        clickTag("session-focus-start")
+        awaitTag("session-focus-pause")
+        clickTag("session-complete-button")
+        awaitTag("session-focus-warning")
+        clickTag("session-action-back")
+        awaitTag("session-focus-pause")
+        clickTag("session-complete-button")
+        awaitTag("session-complete-confirm")
+        clickTag("session-complete-confirm")
+        gone("session-action-card")
+        assertEquals(FocusSessionStatus.INTERRUPTED, runBlocking {
+            sources.focus.listFocusSessions(LOCAL_ACTOR_ID, last.id).single().status
+        })
+        assertEquals(first, stored(first))
+    }
+
+    @Test
+    fun lifecycleTaskDetailKeepsFutureSessionsAndAllowsClosingOneLater() {
+        val (task, first, next) = openSessionProject()
+        clickTag("overview-task-${task.id}", scroll = true)
+        awaitTag("task-complete-button")
+        clickTag("task-complete-button")
+        awaitTag("task-complete-keep-future")
+        clickTag("task-complete-keep-future")
+        gone("task-future-summary")
+        assertEquals(TaskStatus.COMPLETED, runBlocking { sources.tasks.findTaskById(task.id) }?.status)
+        assertEquals(first, stored(first))
+        awaitTag("task-session-cancel-${first.id}")
+        clickTag("task-session-cancel-${first.id}")
+        awaitTag("session-cancel-confirm")
+        assertEquals(first, stored(first))
+        clickTag("session-cancel-confirm")
+        gone("session-action-card")
+        assertEquals(WorkSessionStatus.CANCELLED, stored(first)?.status)
+        assertEquals(next, stored(next))
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun fileImportFromPickerAndClipboardPreservesFiltersAndOpensOriginalRecord() {
+        val course = runBlocking {
+            val course = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "系统分析与设计")
+            sources.resources.createResource(course.id, "第六周 · 访谈记录", "需求分析与范围确认", ResourceKind.TEXT, textContent = "笔记")
+            sources.resources.createResource(course.id, "课程主页", null, ResourceKind.LINK, url = "https://example.org/course")
+            course
+        }
+        val pdf = directory.resolve("第六讲 · 数据建模.pdf").apply { writeText("lecture") }
+        val sheet = directory.resolve("项目分工.xlsx").apply { writeText("sample") }
+        val notes = directory.resolve("研讨记录.txt").apply { writeText("notes") }
+        startApp(picked = listOf(pdf, sheet), pasted = listOf(sheet, notes, directory))
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${course.id}")
+        clickTag("workspace-card-${course.id}")
+        awaitTagText("resource-count", "资料 · 2")
+        click("全部资料")
+        awaitTag("resource-browse")
+        compose.onNodeWithTag("resource-drop-zone").assertIsFocused()
+        clickTag("resource-browse")
+        awaitTagText("resource-count", "资料 · 4")
+        clickTag("resource-paste")
+        awaitTagText("resource-count", "资料 · 5")
+        compose.onNodeWithTag("resource-import-status").assertTextContains("跳过 1 个重复文件", substring = true)
+            .assertTextContains("1 个失败", substring = true)
+        click("收起")
+        screenshot("workspace-files")
+        compose.onNodeWithTag("resource-drop-zone").performKeyInput {
+            keyDown(Key.CtrlLeft)
+            pressKey(Key.V)
+            keyUp(Key.CtrlLeft)
+        }
+        awaitTagText("resource-import-status", "已添加 0 个文件  ·  跳过 2 个重复文件  ·  1 个失败")
+        click("收起")
+        clickTag("resource-filter-FILE")
+        compose.onNodeWithText("课程主页").assertDoesNotExist()
+        compose.onNodeWithTag("resource-search").performTextInput("第六讲")
+        val saved = runBlocking { sources.resources.listResourcesByWorkspace(course.id).single { it.name == pdf.name } }
+        clickTag("resource-${saved.id}", scroll = true)
+        awaitTagText("resource-record-title", pdf.name)
+        compose.onNodeWithTag("resource-file-name").assertDoesNotExist()
+        compose.onNodeWithTag("resource-file-open").assertExists()
+        screenshot("workspace-file-detail")
+        clickTag("resource-edit")
+        compose.onNodeWithTag("resource-kind-LINK").assertDoesNotExist()
+        compose.onNodeWithTag("resource-name").performTextReplacement("第六讲 · 讲义")
+        clickTag("resource-save")
+        awaitTagText("resource-record-title", "第六讲 · 讲义")
+        awaitTagText("resource-file-name", pdf.name)
+        clickTag("resource-back")
+        awaitTagText("resource-${saved.id}", "第六讲 · 讲义")
+        compose.onNodeWithTag("resource-search").assertTextContains("第六讲")
+        compose.onNodeWithTag("resource-search").performTextReplacement("数据建模.pdf")
+        awaitTagText("resource-${saved.id}", "第六讲 · 讲义")
+        assertEquals("lecture", pdf.readText())
     }
 
     @Test
@@ -486,6 +1676,10 @@ class WorkspaceOverviewScreenTest {
         clickTag("overview-task-mode-KANBAN")
         awaitTag("workspace-kanban-board")
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("workspace-context-panel").fetchSemanticsNodes().isEmpty() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("overview-plan-${fixture.task.id}").assertIsEnabled()
+        compose.onNodeWithTag("overview-toggle-task-${fixture.task.id}").assertIsEnabled()
+        screenshot("workspace-kanban")
         clickTag("overview-task-mode-LIST")
         awaitTag("workspace-context-panel")
 

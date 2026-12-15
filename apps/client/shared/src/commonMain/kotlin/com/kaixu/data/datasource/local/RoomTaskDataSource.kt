@@ -13,6 +13,8 @@ class RoomTaskDataSource(
     private val access: SpaceAccess = SpaceAccess(),
     private val actorId: String = LOCAL_ACTOR_ID,
 ) : TaskDataSource {
+    override val supportsEstimateUpdates = true
+
     override suspend fun listTasks(): List<Task> =
         access.read { dao.list().map { it.toDomain() } }
     override suspend fun findTaskById(id: String): Task? =

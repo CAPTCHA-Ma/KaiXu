@@ -61,6 +61,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.kaixu.core.platform.CalendarDate
+import com.kaixu.desktop.presentation.components.DesktopPillButton
+import com.kaixu.desktop.presentation.components.DesktopPillTone
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
 import com.kaixu.domain.model.tasks.TaskPriority
@@ -120,6 +122,7 @@ internal fun CalendarSideDrawer(
                     onToggleComplete = onToggleTaskComplete,
                     onClickTask = onOpenTaskEditor,
                     onScheduleTask = onScheduleTask,
+                    onPlanTask = editor::planTask,
                     onStartCreateTask = onStartCreateTask,
                 )
                 CalendarDrawerMode.EDITOR -> key(editor.draft.target, editor.draft.draftId) {
@@ -131,6 +134,8 @@ internal fun CalendarSideDrawer(
                         changed = editor.changed,
                         error = editor.error,
                         onDraftChange = editor::change,
+                        onPlanDraft = editor::planDraft,
+                        onManage = editor::manageSession,
                         onBack = onEditorBackToList,
                         onLeave = { editor.leave(onEditorBackToList) },
                         onSave = onEditorSave,
@@ -156,6 +161,7 @@ private fun TaskDrawerListContent(
     onToggleComplete: (CalendarTaskCardModel) -> Unit,
     onClickTask: (CalendarTaskCardModel) -> Unit,
     onScheduleTask: (CalendarTaskCardModel) -> Unit,
+    onPlanTask: (CalendarTaskCardModel) -> Unit,
     onStartCreateTask: () -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -431,6 +437,7 @@ private fun TaskDrawerListContent(
                             onToggleComplete = { onToggleComplete(task) },
                             onClick = { onClickTask(task) },
                             onSchedule = { onScheduleTask(task) },
+                            onPlan = { onPlanTask(task) },
                         )
                     }
                 }
@@ -726,6 +733,7 @@ private fun DrawerTaskCard(
     onToggleComplete: () -> Unit,
     onClick: () -> Unit,
     onSchedule: () -> Unit,
+    onPlan: () -> Unit,
 ) {
     val fx = rememberCalendarPointerFx()
     val hovered = fx.isHovered
@@ -844,74 +852,44 @@ private fun DrawerTaskCard(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        task.workspaceName?.let { ws ->
-                            MiniTagPill(
-                                text = ws,
-                                bg = CalendarWorkspaceStyle.PillTrackBg.copy(alpha = .75f),
-                                fg = CalendarWorkspaceStyle.Muted,
-                            )
-                        }
-                        if (task.deadlineDate != null || task.isOverdue) {
-                            MiniTagPill(
-                                text = task.deadlineLabel,
-                                bg = if (task.isOverdue) CalendarWorkspaceStyle.HighlightOngoingTint else CalendarWorkspaceStyle.PillTrackBg,
-                                fg = if (task.isOverdue) CalendarWorkspaceStyle.HighlightOngoing else CalendarWorkspaceStyle.Muted,
-                            )
-                        }
-                        if (task.isScheduled) {
-                            MiniTagPill(
-                                text = "已排 ${task.activeSessionCount} 段",
-                                bg = CalendarWorkspaceStyle.WorkSessionTint,
-                                fg = CalendarWorkspaceStyle.WorkSessionAccent,
-                            )
-                        }
+                    task.workspaceName?.let { ws ->
+                        MiniTagPill(
+                            text = ws,
+                            bg = CalendarWorkspaceStyle.PillTrackBg.copy(alpha = .75f),
+                            fg = CalendarWorkspaceStyle.Muted,
+                        )
                     }
-
-                    AnimatedVisibility(
-                        visible = task.canEdit && !task.isCompleted && (hovered || !task.isScheduled),
-                        enter = fadeIn(tween(140)),
-                        exit = fadeOut(tween(120)),
+                    if (task.deadlineDate != null || task.isOverdue) {
+                        MiniTagPill(
+                            text = task.deadlineLabel,
+                            bg = if (task.isOverdue) CalendarWorkspaceStyle.HighlightOngoingTint else CalendarWorkspaceStyle.PillTrackBg,
+                            fg = if (task.isOverdue) CalendarWorkspaceStyle.HighlightOngoing else CalendarWorkspaceStyle.Muted,
+                        )
+                    }
+                    if (task.isScheduled) {
+                        MiniTagPill(
+                            text = "已排 ${task.activeSessionCount} 段",
+                            bg = CalendarWorkspaceStyle.WorkSessionTint,
+                            fg = CalendarWorkspaceStyle.WorkSessionAccent,
+                        )
+                    }
+                }
+                if (task.canEdit && !task.isCompleted) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                     ) {
-                        val schedFx = rememberCalendarPointerFx()
-                        val schedBg by animateColorAsState(
-                            targetValue = if (schedFx.isHovered) accent else CalendarWorkspaceStyle.PrimarySoft,
-                            animationSpec = CalendarMotion.colorTween(160),
-                            label = "task-sched-bg-${task.id}",
+                        val inset = PaddingValues(horizontal = 11.dp, vertical = 4.dp)
+                        DesktopPillButton(
+                            "单段", onSchedule, Modifier.testTag("schedule-task-schedule-${task.id}"),
+                            tone = DesktopPillTone.GHOST, padding = inset,
                         )
-                        val schedFg by animateColorAsState(
-                            targetValue = if (schedFx.isHovered) Color.White else accent,
-                            animationSpec = CalendarMotion.colorTween(160),
-                            label = "task-sched-fg-${task.id}",
+                        DesktopPillButton(
+                            "智能排期", onPlan, Modifier.testTag("schedule-task-plan-${task.id}"),
+                            tone = DesktopPillTone.SOFT, padding = inset,
                         )
-                        Box(
-                            modifier = Modifier
-                                .calendarPressBounce(schedFx, pressScale = .92f)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(schedBg)
-                                .border(.8.dp, if (schedFx.isHovered) accent else CalendarWorkspaceStyle.PrimaryBorder, RoundedCornerShape(999.dp))
-                                .hoverable(schedFx.interaction)
-                                .clickable(
-                                    interactionSource = schedFx.interaction,
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClick = onSchedule,
-                                )
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                                .testTag("schedule-task-schedule-${task.id}"),
-                        ) {
-                            Text(
-                                text = "排期",
-                                style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
-                                color = schedFg,
-                            )
-                        }
                     }
                 }
             }
@@ -947,6 +925,8 @@ private fun InlineEditorContent(
     changed: Boolean,
     error: String?,
     onDraftChange: (CalendarEditorDraft) -> Unit,
+    onPlanDraft: () -> Unit,
+    onManage: () -> Unit,
     onBack: () -> Unit,
     onLeave: () -> Unit,
     onSave: () -> Unit,
@@ -980,6 +960,12 @@ private fun InlineEditorContent(
                 style = CalendarWorkspaceStyle.HeaderTitleStyle.copy(fontSize = 17.sp),
                 color = CalendarWorkspaceStyle.Text,
             )
+            if (isSession && draft.session != null) {
+                Spacer(Modifier.weight(1f))
+                DesktopPillButton("管理时段", onManage, Modifier.testTag("schedule-manage-session"),
+                    tone = DesktopPillTone.SOFT, enabled = !busy && !changed,
+                    padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp))
+            }
             if (draft.isOccurrence) {
                 MiniTagPill("每周重复", CalendarWorkspaceStyle.FixedEventTint, CalendarWorkspaceStyle.FixedEventAccent)
             }
@@ -1026,6 +1012,13 @@ private fun InlineEditorContent(
 
             if (isSession) {
                 LinkedTaskField(draft, availableTasks, editable, onDraftChange)
+                if (draft.isCreating && draft.linkedTaskId != null && editable) {
+                    DesktopPillButton(
+                        "智能排期 · 添加更多时段", onPlanDraft,
+                        Modifier.fillMaxWidth().testTag("schedule-editor-plan"),
+                        tone = DesktopPillTone.SOFT, enabled = !busy,
+                    )
+                }
             } else {
                 EditorFieldBlock("名称") {
                     EditorTextInput(

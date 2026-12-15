@@ -9,6 +9,7 @@ import com.kaixu.domain.model.scheduling.TaskWorkSessionsSnapshot
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
 import com.kaixu.domain.model.scheduling.WorkSessionDetail
+import com.kaixu.domain.model.tasks.CompleteTaskResult
 import com.kaixu.domain.model.tasks.TaskDetail
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.usecase.scheduling.FixedEventConfirmation
@@ -86,8 +87,10 @@ sealed interface RecordActionOutcome {
     ) : RecordActionOutcome
 
     data class NeedsFutureSessionDecision(
-        val futureSessions: List<WorkSession>,
-    ) : RecordActionOutcome
+        val decision: CompleteTaskResult.NeedsFutureSessionDecision,
+    ) : RecordActionOutcome {
+        val futureSessions: List<WorkSession> get() = decision.futureSessions
+    }
 
     data class NeedsWorkSessionConfirmation(
         val confirmation: WorkSessionConfirmation,

@@ -12,13 +12,17 @@ import com.kaixu.android.presentation.ui.tasks.TaskEditorRoute
 import com.kaixu.presentation.viewmodel.tasks.TaskEditorViewModel
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.android.presentation.ui.scheduling.ScheduleDayRoute
+import com.kaixu.android.presentation.ui.workspaces.WorkspaceRoute
+import com.kaixu.android.presentation.viewmodel.WorkspaceViewModel
+import com.kaixu.android.data.SignIn
 
 /** 导航层决定显示哪个页面，并为各导航条目取得页面 ViewModel。 */
 @Composable
-fun AndroidNavigation(
+internal fun AndroidNavigation(
     graph: AppGraph,
-    sources: LocalDataSources? = null,
+    auth: SignIn,
     modifier: Modifier = Modifier,
+    sources: LocalDataSources? = null,
 ) {
     val navController = rememberNavController()
     NavHost(
@@ -33,6 +37,9 @@ fun AndroidNavigation(
             }
             TaskEditorRoute(
                 viewModel = editor,
+                onOpenWorkspaces = {
+                    navController.navigate(AndroidDestination.ONLINE) { launchSingleTop = true }
+                },
                 onOpenSchedule = if (sources == null) null else {
                     {
                         navController.navigate(AndroidDestination.SCHEDULE) { launchSingleTop = true }
@@ -44,6 +51,12 @@ fun AndroidNavigation(
                     }
                 },
             )
+        }
+        composable(AndroidDestination.ONLINE) { entry ->
+            val online = viewModel<WorkspaceViewModel>(viewModelStoreOwner = entry) {
+                WorkspaceViewModel(auth)
+            }
+            WorkspaceRoute(online, onClose = { navController.popBackStack() })
         }
         if (sources != null) {
             composable(AndroidDestination.SCHEDULE) {

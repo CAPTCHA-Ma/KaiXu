@@ -363,6 +363,27 @@ class WorkSessionAndFocusDomainUseCasesTest {
     }
 
     @Test
+    fun cannotSilentlyInterruptFocusStartedAfterTheUserReviewedTheSession() = runTest {
+        val task = Task(id = "report", title = "访谈报告", createdBy = owner)
+        // 预设目标，确保启动专注时不会改变时段内容，单独验证确认范围。
+        val original = WorkSession("one", task.id, at("2026-11-10", 9), at("2026-11-10", 10), owner, focusTargetSeconds = 3600)
+        store.putTask(task)
+        store.putWorkSession(original)
+        val active = focusUseCases.start(original.id, original.startsAt)
+        assertFailsWith<IllegalArgumentException> {
+            workSessionUseCases.changeStatus(original.id, WorkSessionStatus.CANCELLED, original, emptySet())
+        }
+        assertFailsWith<IllegalArgumentException> {
+            workSessionUseCases.delete(original.id, original, emptySet())
+        }
+        assertEquals(original, workSessionUseCases.findById(original.id))
+        assertEquals(active, focusUseCases.findSessionById(active.id))
+        focusUseCases.pause(active.id)
+        assertEquals(WorkSessionStatus.COMPLETED,
+            workSessionUseCases.changeStatus(original.id, WorkSessionStatus.COMPLETED, original, setOf(active.id)).status)
+    }
+
+    @Test
     fun observeTaskWorkSessionsAndDetailReactImmediatelyToSessionAndFocusRevisions() = runTest {
         val t1 = Task(id = "t-obs-1", title = "论文精读", createdBy = owner)
         val t2 = Task(id = "t-obs-2", title = "实验复现", createdBy = owner)

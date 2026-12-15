@@ -7,6 +7,7 @@ import com.kaixu.data.datasource.WorkSessionDataSource
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.data.repository.DefaultWorkspaceOverviewRepository
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.model.scheduling.FixedEvent
@@ -43,6 +44,7 @@ class WorkspaceOverviewViewModelTest {
     private lateinit var source: OverviewSources
     private lateinit var vm: WorkspaceOverviewViewModel
     private var windowReads = 0
+    private var clock = WorkspaceDeadlineWindow("2026-11-08", 1_794_099_600_000L, "2026-11-15", 1_794_672_000_000L)
 
     @BeforeTest
     fun setUp() {
@@ -50,9 +52,9 @@ class WorkspaceOverviewViewModelTest {
         store = ViewModelStore()
         source = OverviewSources()
         windowReads = 0
-        vm = WorkspaceOverviewViewModel(WorkspaceOverviewUseCase(DefaultWorkspaceOverviewRepository(source, source, source, source)), "me") {
+        vm = WorkspaceOverviewViewModel(WorkspaceOverviewUseCase(DefaultWorkspaceOverviewRepository(source, source, source, source, actorId = "me")), "me") {
             windowReads++
-            WorkspaceDeadlineWindow("2026-11-08", 1_794_099_600_000L, "2026-11-15", 1_794_672_000_000L)
+            clock
         }
         store.put("overview", vm)
     }
@@ -61,6 +63,50 @@ class WorkspaceOverviewViewModelTest {
     fun tearDown() {
         store.clear()
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun tickingReevaluatesExactCutoffWithoutReadingStorageUntilMidnight() = runTest {
+        val task = Task("t", "临期任务", workspaceId = "a", deadlineAt = clock.nowMillis + 30_000L)
+        source.records = listOf(task)
+        vm.refresh("a")
+        advanceUntilIdle()
+        vm.onDeadlineFilterChanged(WorkspaceDeadlineFilter.NEXT_SEVEN_DAYS)
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.overview?.tasks?.size)
+        source.records = emptyList()
+        clock = clock.copy(nowMillis = clock.nowMillis + 60_000L)
+        vm.advanceClock()
+        advanceUntilIdle()
+        val projected = assertNotNull(vm.uiState.value.overview)
+        assertTrue(projected.tasks.isEmpty())
+        assertTrue(projected.upcomingTasks.isEmpty())
+        assertEquals(1, projected.allTaskCount)
+        clock = WorkspaceDeadlineWindow("2026-11-09", clock.nowMillis + 86_400_000L,
+            "2026-11-16", clock.upcomingEndMillisExclusive + 86_400_000L)
+        vm.advanceClock()
+        advanceUntilIdle()
+        assertEquals(0, vm.uiState.value.overview?.allTaskCount)
+    }
+
+    @Test
+    fun taskFiltersUpdateImmediatelyWithoutClearingTheDashboardOrReadingAgain() = runTest {
+        val task = Task("t", "写报告", workspaceId = "a", estimatedMinutes = 30)
+        source.records = listOf(task)
+        vm.refresh("a")
+        advanceUntilIdle()
+        val snapshot = assertNotNull(vm.uiState.value.overview)
+        source.read = { error("切换筛选无需重读") }
+        vm.onStatusFilterChanged(TaskStatus.COMPLETED)
+        assertTrue(assertNotNull(vm.uiState.value.overview).tasks.isEmpty())
+        vm.onDeadlineFilterChanged(WorkspaceDeadlineFilter.NO_DEADLINE)
+        vm.onStatusFilterChanged(null)
+        advanceUntilIdle()
+        val state = vm.uiState.value
+        assertEquals(listOf(task), state.overview?.tasks)
+        assertSame(snapshot.execution, state.overview?.execution)
+        assertNull(state.loadError)
+        assertFalse(state.isLoading)
     }
 
     @Test
@@ -180,7 +226,9 @@ class WorkspaceOverviewViewModelTest {
         }
         override suspend fun findWorkspaceById(id: String) = listWorkspaces(null).firstOrNull { it.id == id }
         override suspend fun listProjectsForCourse(courseId: String, status: WorkspaceStatus?) = emptyList<Workspace>()
-        override suspend fun createWorkspace(kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?): Workspace = error("概览为只读")
+        override suspend fun createWorkspace(
+            kind: WorkspaceKind, name: String, description: String?, linkedCourseId: String?, details: WorkspaceDetails,
+        ): Workspace = error("概览为只读")
         override suspend fun updateWorkspace(id: String, name: String, description: String?, linkedCourseId: String?) = error("概览为只读")
         override suspend fun archiveWorkspace(id: String) = error("概览为只读")
         override suspend fun restoreWorkspace(id: String) = error("概览为只读")

@@ -97,7 +97,7 @@ class AppGraph(
 
     val workspaceOverview = if (workspaces != null && workSessions != null) {
         WorkspaceOverviewUseCase(DefaultWorkspaceOverviewRepository(
-            source, fixedEventSource, workSessions, workspaces, transaction,
+            source, fixedEventSource, workSessions, workspaces, transaction, focusSource, actorId = ownerUserId,
         ))
     } else null
 
