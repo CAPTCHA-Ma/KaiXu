@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.delay
 import com.kaixu.android.BuildConfig
 import com.kaixu.android.presentation.viewmodel.WorkspaceViewModel
 
@@ -45,14 +46,20 @@ internal fun WorkspaceRoute(model: WorkspaceViewModel, onClose: () -> Unit) {
         }
     }
 
+    LaunchedEffect(model) {
+        while (true) {
+            delay(60_000)
+            model.poll()
+        }
+    }
     val state by model.state.collectAsState()
     val back: () -> Unit = {
         if (state.nested) model.back() else {
-            model.signOut()
             onClose()
         }
     }
     BackHandler(onBack = back)
     WorkspaceScreen(state, back, model::login, { model.signOut() }, model::search, model::applyFilter,
-        model::openWorkspace, model::openCourse, model::openTask, model::next, model::refresh)
+        model::openWorkspace, model::openCourse, model::openTask, model::next, model::refresh,
+        model::register, model::perform)
 }

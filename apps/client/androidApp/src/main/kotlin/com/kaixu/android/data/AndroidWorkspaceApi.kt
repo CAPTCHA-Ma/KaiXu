@@ -7,39 +7,138 @@ import com.kaixu.data.datasource.remote.WorkspaceReads
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.coroutines.EmptyCoroutineContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 
-internal class OnlineSession(val context: SpaceContext, val lifetimeMs: Long, val reads: WorkspaceReads)
+internal class SessionStore {
+    var current: OnlineSession? = null
+}
+
+internal class OnlineSession(
+    val context: SpaceContext,
+    val lifetimeMs: Long,
+    val reads: WorkspaceReads,
+    val account: AccountApi? = null,
+)
 
 internal fun interface SignIn {
     suspend fun login(email: String, password: String, generation: Long): OnlineSession
+    suspend fun register(email: String, password: String, name: String, generation: Long): OnlineSession =
+        error("Registration unavailable")
+}
+
+internal interface Transport {
+    suspend fun send(
+        path: String, body: JsonObject? = null, bearer: String? = null,
+        method: String = if (body == null) "GET" else "POST", key: String? = null,
+    ): JsonObject
 }
 
 internal class AndroidWorkspaceApi(
-    private val root: String = BuildConfig.API_ROOT,
+    private val transport: Transport = AndroidHttp(),
     private val deviceId: () -> String,
 ) : SignIn {
-    override suspend fun login(email: String, password: String, generation: Long): OnlineSession {
-        val auth = send("/auth/login", body = buildJsonObject {
+    override suspend fun login(email: String, password: String, generation: Long) =
+        authenticate(email, password, null, generation)
+
+    override suspend fun register(email: String, password: String, name: String, generation: Long) =
+        authenticate(email, password, name, generation)
+
+    private suspend fun authenticate(email: String, password: String, name: String?, generation: Long): OnlineSession {
+        val auth = transport.send(if (name == null) "/auth/login" else "/auth/register", buildJsonObject {
             put("email", email.trim())
             put("password", password)
             put("deviceId", deviceId())
+            if (name != null) put("displayName", name.trim())
         })
-        val id = auth.getValue("user").jsonObject.getValue("id").jsonPrimitive.content
-        val context = SpaceContext.account(id, generation)
-        val token = auth.getValue("accessToken").jsonPrimitive.also {
-            require(it.isString && it.content.isNotBlank() && it.content.none(Char::isWhitespace))
-        }.content
-        val ttl = auth.getValue("expiresIn").jsonPrimitive.long.also { require(it > 0) }
-        return OnlineSession(context, Math.multiplyExact(ttl, 1000L),
-            WorkspaceReads(context) { path -> send(path, bearer = token) })
+        val context = SpaceContext.account(auth.getValue("user").jsonObject.text("id"), generation)
+        val api = AccountApi(transport, requireNotNull(context.accountId), auth)
+        api.verify()
+        return OnlineSession(context, api.ttl, WorkspaceReads(context) { api.call(it) }, api)
+    }
+}
+
+internal fun JsonObject.text(field: String) = getValue(field).jsonPrimitive.also {
+    require(it.isString && it.content.isNotBlank())
+}.content
+
+private fun JsonObject.credential(field: String) = text(field).also { token ->
+    require(token.none { it.isWhitespace() || it.isISOControl() })
+}
+
+private fun JsonObject.lifetime() = Math.multiplyExact(
+    getValue("expiresIn").jsonPrimitive.long.also { require(it > 0) }, 1000L,
+)
+
+// Only this instance owns the rotating credentials for one verified login.
+internal class AccountApi(private val http: Transport, val user: String, auth: JsonObject) {
+    private val rotation = Mutex()
+    private var access = auth.credential("accessToken")
+    private var refresh = auth.credential("refreshToken")
+    private var closed = false
+    var ttl = auth.lifetime()
+        private set
+
+    private fun ensureOpen() {
+        if (closed) throw SyncProblem(401, null)
     }
 
+    suspend fun verify() {
+        if (http.send("/me", bearer = access).text("id") != user) throw SyncProblem(401, null)
+    }
+
+    suspend fun renew(observed: String = access) = rotation.withLock {
+        ensureOpen()
+        if (observed != access) return@withLock
+        // A lost refresh response may already have consumed the token. Never reuse it.
+        try {
+            val next = http.send("/auth/refresh", buildJsonObject { put("refreshToken", refresh) })
+            if (next.getValue("user").jsonObject.text("id") != user) throw SyncProblem(401, null)
+            val token = next.credential("accessToken")
+            if (http.send("/me", bearer = token).text("id") != user) throw SyncProblem(401, null)
+            ttl = next.lifetime()
+            refresh = next.credential("refreshToken")
+            access = token
+        } catch (e: Exception) {
+            closed = true
+            if (e is CancellationException) throw e
+            throw SyncProblem(401, null)
+        }
+    }
+
+    suspend fun call(
+        path: String, body: JsonObject? = null,
+        method: String = if (body == null) "GET" else "POST", key: String? = null,
+    ): JsonObject {
+        ensureOpen()
+        val before = access
+        val result = try {
+            http.send(path, body, before, method, key)
+        } catch (e: SyncProblem) {
+            if (e.status != 401) throw e
+            renew(before)
+            http.send(path, body, access, method, key)
+        }
+        ensureOpen()
+        return result
+    }
+
+    suspend fun logout() = rotation.withLock {
+        closed = true
+        try {
+            http.send("/auth/logout", bearer = access, method = "POST")
+        } finally {
+            access = ""
+            refresh = ""
+        }
+    }
+}
+
+private class AndroidHttp(private val root: String = BuildConfig.API_ROOT) : Transport {
     // 禁止重定向和 HTTP 缓存。错误只传状态码，不向日志或界面传递 URL、凭据或正文。
-    private suspend fun send(path: String, body: JsonObject? = null, bearer: String? = null) =
+    override suspend fun send(path: String, body: JsonObject?, bearer: String?, method: String, key: String?) =
         withContext(Dispatchers.IO) {
             val url = URL(root + path)
             require(url.protocol == "https" || BuildConfig.DEBUG &&
@@ -58,14 +157,16 @@ internal class AndroidWorkspaceApi(
                     http.setRequestProperty("Cache-Control", "no-store")
                     http.setRequestProperty("Accept", "application/json")
                     if (bearer != null) http.setRequestProperty("Authorization", "Bearer $bearer")
+                    http.requestMethod = method
+                    if (key != null) http.setRequestProperty("Idempotency-Key", key)
                     if (body != null) {
-                        http.requestMethod = "POST"
                         http.doOutput = true
                         http.setRequestProperty("Content-Type", "application/json")
                         http.outputStream.use { it.write(body.toString().toByteArray()) }
                     }
                     val status = http.responseCode
-                    if (status != 200) throw SyncProblem(status, null)
+                    if (status !in 200..299) throw SyncProblem(status, null)
+                    if (status == 204) return@runCatching buildJsonObject {}
                     http.inputStream.bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonObject }
                 }
                 http.disconnect()
