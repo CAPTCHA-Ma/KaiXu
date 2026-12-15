@@ -256,8 +256,8 @@ class WorkspaceScreenTest {
         awaitTag("workspace-shared-member-bar")
         screenshot("private-owner")
         clickTag("workspace-edit-btn")
-        clickTag("workspace-course")
-        click("解除关联")
+        compose.onNodeWithTag("workspace-course").assertExists()
+        compose.onNodeWithText("解除关联").assertIsDisplayed().performClick()
         save()
         awaitTag("sync-${project.id}")
         compose.onNodeWithTag("sync-${project.id}").assertTextContains("待同步")
@@ -292,11 +292,16 @@ class WorkspaceScreenTest {
         save()
         awaitText("小组项目")
 
-        // 归档动作收纳于顶栏 ··· 菜单，归档后顶栏直接出现唯一「恢复工作区」按钮
-        clickTag("workspace-overflow-menu")
+        // 归档动作直达顶栏，页内展开确认，彻底移除 ··· 浮层菜单
+        compose.onNodeWithTag("workspace-overflow-menu").assertDoesNotExist()
         awaitTag("workspace-action-archive")
         clickTag("workspace-action-archive")
         awaitTag("workspace-confirm-archive")
+        compose.onNodeWithText("取消").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("workspace-confirm-archive").assertDoesNotExist()
+        val beforeArchive = runBlocking { sources.workspaces.listWorkspaces(null) }
+        assertEquals(WorkspaceStatus.ACTIVE, beforeArchive.single { it.kind == WorkspaceKind.PROJECT }.status)
+        clickTag("workspace-action-archive")
         clickTag("workspace-confirm-archive")
         awaitTag("workspace-restore-btn")
         compose.onNodeWithTag("overview-archived").assertTextContains("归档项目")
@@ -306,14 +311,16 @@ class WorkspaceScreenTest {
 
         clickTag("workspace-back")
         awaitTag("workspace-create-btn")
-        // 切换紧凑列表视图与名称排序
+        // 切换紧凑列表视图与页内名称排序滑块（无浮层下拉菜单）
         clickTag("workspace-view-LIST")
         compose.onNodeWithTag("workspace-view-LIST").assertIsSelected()
-        clickTag("workspace-sort-btn")
+        compose.onNodeWithTag("workspace-sort-btn").assertDoesNotExist()
         awaitTag("workspace-sort-NAME_ASC")
         clickTag("workspace-sort-NAME_ASC")
+        compose.onNodeWithTag("workspace-sort-NAME_ASC").assertIsSelected()
         clickTag("workspace-view-GRID")
         compose.onNodeWithTag("workspace-view-GRID").assertIsSelected()
+        compose.onNodeWithTag("workspace-sort-NAME_ASC").assertIsSelected()
         screenshot("directory")
 
         val saved = runBlocking { sources.workspaces.listWorkspaces() }

@@ -1,5 +1,11 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -49,7 +55,7 @@ private fun WeekStrip(planner: SessionPlanner, today: LocalDate, gaps: List<Work
     var monthOpen by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("${current.year} 年 ${current.monthValue} 月  ▾", Modifier.testTag("plan-month")
-            .desktopInteractive(remember { MutableInteractionSource() }, enabled) { monthOpen = true }
+            .desktopInteractive(remember { MutableInteractionSource() }, enabled) { monthOpen = !monthOpen }
             .padding(vertical = 4.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = palette.ink)
         Spacer(Modifier.weight(1f))
         DesktopPillButton("今天", { planner.move(today) }, Modifier.testTag("plan-today"),
@@ -87,14 +93,35 @@ private fun WeekStrip(planner: SessionPlanner, today: LocalDate, gaps: List<Work
             }
         }
     }
-    if (monthOpen) {
-        var month by remember { mutableStateOf(current.withDayOfMonth(1)) }
-        RecordModalShell(title = "选择开始日期", onDismiss = { monthOpen = false }) {
-            MiniMonthCalendar(month.year, month.monthValue, current.toString(), today.toString(),
-                onPrevMonth = { if (month.year > 1 || month.monthValue > 1) month = month.minusMonths(1) },
-                onNextMonth = { if (month.year < 9999 || month.monthValue < 12) month = month.plusMonths(1) },
-                tagPrefix = "plan", onSelectDate = { planner.move(LocalDate.parse(it)); monthOpen = false })
-            DesktopPillButton("返回", { monthOpen = false })
+    AnimatedVisibility(
+        visible = monthOpen,
+        enter = fadeIn(tween(140)) + expandVertically(tween(150)),
+        exit = fadeOut(tween(110)) + shrinkVertically(tween(120)),
+    ) {
+        var month by remember(current) { mutableStateOf(current.withDayOfMonth(1)) }
+        DesktopSubSurface(Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MiniMonthCalendar(
+                    year = month.year,
+                    month = month.monthValue,
+                    selectedDate = current.toString(),
+                    today = today.toString(),
+                    onPrevMonth = { if (month.year > 1 || month.monthValue > 1) month = month.minusMonths(1) },
+                    onNextMonth = { if (month.year < 9999 || month.monthValue < 12) month = month.plusMonths(1) },
+                    tagPrefix = "plan",
+                    onSelectDate = {
+                        planner.move(LocalDate.parse(it))
+                        monthOpen = false
+                    },
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    DesktopPillButton("返回", { monthOpen = false }, tone = DesktopPillTone.GHOST,
+                        padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp))
+                }
+            }
         }
     }
 }
@@ -121,7 +148,6 @@ private fun GapChoices(planner: SessionPlanner, today: LocalDate, gaps: List<Wor
     val part = planner.displayed
     val minutes = part.minutes
     var editingWindow by remember { mutableStateOf(false) }
-    if (editingWindow) CustomWindowDialog(planner) { editingWindow = false }
     val options = remember(gaps, minutes, part.date) {
         gaps.filter { minutes != null && it.minutes >= minutes }
             .sortedBy { dayOf(it.startsAt) != part.date }
@@ -136,7 +162,12 @@ private fun GapChoices(planner: SessionPlanner, today: LocalDate, gaps: List<Wor
                 val hovered by interaction.collectIsHoveredAsState()
                 Column(Modifier.testTag("plan-period-$period").semantics { selected = active }
                     .desktopInteractive(interaction, enabled, Role.RadioButton) {
-                        if (period == PlanPeriod.CUSTOM) editingWindow = true else planner.filter(period)
+                        if (period == PlanPeriod.CUSTOM) {
+                            editingWindow = !editingWindow
+                        } else {
+                            editingWindow = false
+                            planner.filter(period)
+                        }
                     }.padding(horizontal = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(period.label, Modifier.padding(vertical = 5.dp), fontSize = 12.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
@@ -146,6 +177,13 @@ private fun GapChoices(planner: SessionPlanner, today: LocalDate, gaps: List<Wor
             }
             StepArrow(false, "plan-earlier", "上一组空档", enabled && page > 0) { page-- }
             StepArrow(true, "plan-more", "下一组空档", enabled && (page + 1) * 3 < options.size) { page++ }
+        }
+        AnimatedVisibility(
+            visible = editingWindow,
+            enter = fadeIn(tween(140)) + expandVertically(tween(150)),
+            exit = fadeOut(tween(110)) + shrinkVertically(tween(120)),
+        ) {
+            InlineCustomWindowPanel(planner) { editingWindow = false }
         }
         if (options.isEmpty() || minutes == null) {
             val longest = gaps.maxOfOrNull { it.minutes } ?: 0

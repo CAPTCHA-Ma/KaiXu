@@ -45,14 +45,14 @@ class WorkspaceDetailsScreenTest {
     private val timetable = directory.resolve("课表.csv")
     private val courseName = "系统分析与设计"
 
-    private fun start(compact: Boolean = false, mounted: LocalDataSources = sources) {
+    private fun start(viewport: Modifier = Modifier, mounted: LocalDataSources = sources) {
         val graph = AppGraph(mounted)
         compose.setContent {
             if (visible.value) CompositionLocalProvider(
                 LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner,
                 LocalTimetablePicker provides { timetable },
             ) {
-                Box(if (compact) Modifier.size(740.dp, 460.dp) else Modifier) {
+                Box(viewport) {
                     DesktopApp(graph, localDataSources = mounted)
                 }
             }
@@ -197,13 +197,18 @@ class WorkspaceDetailsScreenTest {
         val task = runBlocking { sources.tasks.listTasksByWorkspace(course.id).single() }
         waitFor("overview-task-${task.id}")
         tag("course-add").performClick()
-        input("lesson-date", workspaceToday().plusDays(1).toString())
+        tag("workspace-tasks-panel").assertIsDisplayed()
+        val firstLesson = workspaceToday().plusDays(1)
+        val extraDay = firstLesson.plusDays(2).dayOfWeek.value
+        input("lesson-date", firstLesson.toString())
         tag("lesson-weekly-true").performClick()
+        tag("lesson-day-$extraDay").performScrollTo().performClick()
         screenshot("weekly-form", "workspace-form")
         save()
         waitFor("course-saved")
         val event = runBlocking { sources.fixedEvents.listEventsByWorkspace(course.id).single() }
-        waitFor("course-event-${event.id}@${workspaceToday().plusDays(1)}")
+        assertEquals(setOf(firstLesson.dayOfWeek.value, extraDay), event.repeatWeekdays)
+        waitFor("course-event-${event.id}@$firstLesson")
         screenshot("course-profile")
         stop()
         val reopened = openDesktopDatabase(file)
@@ -248,7 +253,7 @@ class WorkspaceDetailsScreenTest {
     }
 
     @Test fun compactViewportAndDatePickerDoNotTrapAnOpenDraft() {
-        start(compact = true)
+        start(Modifier.size(740.dp, 460.dp))
         click("新建工作区")
         tag("workspace-kind-PROJECT").performClick()
         input("workspace-name", "小窗口测试")
@@ -261,6 +266,22 @@ class WorkspaceDetailsScreenTest {
         tag("workspace-name").assertTextEquals("")
         click("取消")
         assertTrue(runBlocking { sources.workspaces.listWorkspaces().isEmpty() })
+    }
+
+    @Test fun inlineProjectEditorKeepsCourseSelectionReachableInShortSplitView() {
+        val course = runBlocking { sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "交互设计") }
+        val project = runBlocking { sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "原型验证") }
+        start(Modifier.size(1000.dp, 500.dp))
+        tag("workspace-card-${project.id}").performClick()
+        waitFor("workspace-edit-btn")
+        tag("workspace-edit-btn").performClick()
+        tag("project-start-picker").performClick()
+        compose.onNodeWithText("今天").performScrollTo().assertIsDisplayed()
+        screenshot("inline-project-picker")
+        compose.onNodeWithText(course.name).performScrollTo().assertIsDisplayed().performClick()
+        tag("workspace-editor-save").assertIsDisplayed().performClick()
+        waitFor("workspace-linked-course-chip")
+        assertEquals(course.id, runBlocking { sources.workspaces.findWorkspaceById(project.id)?.linkedCourseId })
     }
 
     @Test fun archivedWorkspaceHidesWriteActions() {
@@ -276,6 +297,7 @@ class WorkspaceDetailsScreenTest {
         tag("overview-create-task").assertDoesNotExist()
         tag("course-add").assertDoesNotExist()
         tag("course-import").assertDoesNotExist()
-        compose.onNodeWithText("编辑信息").assertDoesNotExist()
+        tag("workspace-edit-btn").assertDoesNotExist()
+        tag("workspace-restore-btn").assertIsDisplayed()
     }
 }

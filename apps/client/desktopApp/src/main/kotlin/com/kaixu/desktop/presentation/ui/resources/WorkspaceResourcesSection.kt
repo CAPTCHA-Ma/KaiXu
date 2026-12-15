@@ -1,33 +1,28 @@
 package com.kaixu.desktop.presentation.ui.resources
 
-import com.kaixu.desktop.app.ImportResult
-import com.kaixu.desktop.app.LocalResourceDirectory
-import com.kaixu.desktop.app.WorkspaceFiles
-import java.io.File
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -38,21 +33,24 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kaixu.data.datasource.local.LocalDataSources
+import com.kaixu.desktop.app.ImportResult
+import com.kaixu.desktop.app.LocalResourceDirectory
+import com.kaixu.desktop.app.WorkspaceFiles
 import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
-import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
-import com.kaixu.desktop.presentation.components.desktopInteractive
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceAlertBanner
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceIconKind
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspacePorcelainCard
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceSectionEmptyHint
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceSlimLoadingBar
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceTintedIconBadge
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceVectorIcon
-import com.kaixu.desktop.presentation.ui.workspaces.rememberWorkspacePointerFx
 import com.kaixu.domain.model.resources.Resource
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,12 +59,16 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private data class ResourceListState(
-    val records: List<Resource> = emptyList(), val loaded: Boolean = false,
-    val loading: Boolean = false, val error: String? = null, val query: String = "",
+    val records: List<Resource> = emptyList(),
+    val loaded: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val query: String = "",
     val filter: ResourceKind? = null,
     val importing: Boolean = false,
     val notice: String? = null,
     val failures: List<String> = emptyList(),
+    val creating: Boolean = false,
 )
 
 private class ResourceListViewModel(private val sources: LocalDataSources) : ViewModel() {
@@ -78,6 +80,7 @@ private class ResourceListViewModel(private val sources: LocalDataSources) : Vie
     fun search(query: String) { state.update { it.copy(query = query) } }
     fun filter(kind: ResourceKind?) { state.update { it.copy(filter = kind) } }
     fun clearNotice() { state.update { it.copy(notice = null, failures = emptyList()) } }
+    fun setCreating(creating: Boolean) { state.update { it.copy(creating = creating) } }
 
     fun importFiles(workspaceId: String, library: WorkspaceFiles, files: List<File>) {
         if (state.value.importing || files.isEmpty()) return
@@ -134,10 +137,10 @@ private class ResourceListViewModel(private val sources: LocalDataSources) : Vie
         }
     }
 }
+
 /**
  * 工作区资料区块（概览摘要态 & 右栏二级全部资料态共用同一 ViewModel）：
- * - 统一联动工作区顶栏的刷新信号（不再重复堆放“刷新资料”按钮）；
- * - 同一导航条目保留搜索关键词与已读缓存，详情返回时无闪烁重读。
+ * 资料条目全面采用与事件详情关联资料一致的白瓷追光卡片，新建资料采用页内展开卡片，零模态弹窗。
  */
 @Composable
 fun WorkspaceResourcesSection(
@@ -153,7 +156,6 @@ fun WorkspaceResourcesSection(
         ResourceListViewModel(sources)
     }
     val state by model.uiState.collectAsState()
-    var creating by remember(workspace.id) { mutableStateOf(false) }
     val active = workspace.status == WorkspaceStatus.ACTIVE
 
     LaunchedEffect(workspace.id, refreshSignal) {
@@ -163,10 +165,14 @@ fun WorkspaceResourcesSection(
     val directory = LocalResourceDirectory.current
     val library = remember(sources, directory) { WorkspaceFiles(sources, directory) }
     val shown = remember(state.records, state.filter, state.query, summary) {
-        if (summary) state.records.take(3) else state.records.filter {
-            (state.filter == null || state.filter == it.kind) &&
-                (it.name.contains(state.query.trim(), ignoreCase = true) ||
-                    it.file?.originalName?.contains(state.query.trim(), ignoreCase = true) == true)
+        if (summary) {
+            state.records.take(3)
+        } else {
+            state.records.filter {
+                (state.filter == null || state.filter == it.kind) &&
+                    (it.name.contains(state.query.trim(), ignoreCase = true) ||
+                        it.file?.originalName?.contains(state.query.trim(), ignoreCase = true) == true)
+            }
         }
     }
     val listScroll = rememberScrollState()
@@ -200,7 +206,10 @@ fun WorkspaceResourcesSection(
                             text = "新建",
                             tone = DesktopPillTone.SOFT,
                             padding = PaddingValues(horizontal = 10.dp, vertical = 4.5.dp),
-                            onClick = { creating = true },
+                            onClick = {
+                                model.setCreating(true)
+                                onOpenAll()
+                            },
                             modifier = Modifier.testTag("resource-create-summary"),
                             leading = {
                                 WorkspaceVectorIcon(
@@ -215,20 +224,23 @@ fun WorkspaceResourcesSection(
                         text = "全部资料",
                         tone = DesktopPillTone.GHOST,
                         padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                        onClick = onOpenAll,
+                        onClick = {
+                            model.setCreating(false)
+                            onOpenAll()
+                        },
                         modifier = Modifier.testTag("resource-open-all"),
                     )
                 } else if (active) {
                     DesktopPillButton(
                         text = "新建资料",
-                        tone = DesktopPillTone.SOFT,
+                        tone = if (state.creating) DesktopPillTone.PRIMARY else DesktopPillTone.SOFT,
                         padding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
-                        onClick = { creating = true },
+                        onClick = { model.setCreating(!state.creating) },
                         modifier = Modifier.testTag("resource-create"),
                         leading = {
                             WorkspaceVectorIcon(
                                 kind = WorkspaceIconKind.PLUS,
-                                color = palette.primary,
+                                color = if (state.creating) Color.White else palette.primary,
                                 modifier = Modifier.size(11.5.dp),
                             )
                         },
@@ -239,16 +251,54 @@ fun WorkspaceResourcesSection(
 
         if (!summary) {
             if (active) {
-                ResourceImportBar(!state.importing) { model.importFiles(workspace.id, library, it) }
-            } else Text("工作区已归档，资料只读。", color = palette.muted)
-            state.notice?.let { notice ->
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text(notice, Modifier.weight(1f).testTag("resource-import-status"), color = palette.ink,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                    if (!state.importing) DesktopPillButton("收起", model::clearNotice, tone = DesktopPillTone.GHOST)
+                AnimatedVisibility(
+                    visible = state.creating,
+                    enter = fadeIn(tween(150)) + expandVertically(tween(165)),
+                    exit = fadeOut(tween(115)) + shrinkVertically(tween(130)),
+                ) {
+                    ResourceInlineEditor(
+                        workspace = workspace,
+                        sources = sources,
+                        original = null,
+                        onCancel = { model.setCreating(false) },
+                    ) { saved ->
+                        model.setCreating(false)
+                        model.refresh(workspace.id)
+                        onOpenResource(saved.id)
+                    }
                 }
-                state.failures.forEach { Text(it, color = palette.liveAccent, style = MaterialTheme.typography.bodySmall) }
+
+                ResourceImportBar(!state.importing) { model.importFiles(workspace.id, library, it) }
             }
+
+            state.notice?.let { notice ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = notice,
+                        modifier = Modifier.weight(1f).testTag("resource-import-status"),
+                        color = palette.ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+                    )
+                    if (!state.importing) {
+                        DesktopPillButton(
+                            text = "收起",
+                            onClick = model::clearNotice,
+                            tone = DesktopPillTone.GHOST,
+                            padding = PaddingValues(horizontal = 9.dp, vertical = 3.5.dp),
+                        )
+                    }
+                }
+                state.failures.forEach { failMsg ->
+                    Text(
+                        text = failMsg,
+                        color = palette.liveAccent,
+                        style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                    )
+                }
+            }
+
             ResourceFilters(state.query, state.filter, model::search, model::filter)
         }
 
@@ -264,10 +314,10 @@ fun WorkspaceResourcesSection(
 
         if (state.loaded && !state.loading && state.error == null && shown.isEmpty()) {
             WorkspaceSectionEmptyHint(
-                if (state.records.isEmpty()) "暂无资料" else "没有符合名称的资料",
+                if (state.records.isEmpty()) "暂无资料" else "没有符合条件的资料",
             )
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 shown.forEach { resource ->
                     ResourceListItemCard(
                         resource = resource,
@@ -275,19 +325,6 @@ fun WorkspaceResourcesSection(
                     )
                 }
             }
-        }
-    }
-
-    if (creating) {
-        ResourceEditorDialog(
-            workspace = workspace,
-            sources = sources,
-            original = null,
-            onCancel = { creating = false },
-        ) { saved ->
-            creating = false
-            model.refresh(workspace.id)
-            onOpenResource(saved.id)
         }
     }
 }
@@ -298,39 +335,35 @@ private fun ResourceListItemCard(
     onClick: () -> Unit,
 ) {
     val palette = currentKaiXuPalette
-    val fx = rememberWorkspacePointerFx()
-    val shape = RoundedCornerShape(10.dp)
-    val isLink = resource.kind == ResourceKind.LINK
+    val (accent, iconKind) = remember(resource, palette) { resourceAccentAndIcon(resource, palette) }
     val subtitle = remember(resource) {
-        if (isLink) resource.url
-        else if (resource.kind == ResourceKind.FILE) resource.file?.let { file ->
-            listOfNotNull(file.originalName.takeIf { it != resource.name }, formattedSize(file.byteCount)).joinToString(" · ")
+        when (resource.kind) {
+            ResourceKind.LINK -> resource.url
+            ResourceKind.FILE -> resource.file?.let { file ->
+                listOfNotNull(file.originalName.takeIf { it != resource.name }, formattedSize(file.byteCount))
+                    .joinToString(" · ")
+            }
+            ResourceKind.TEXT -> resource.description?.takeIf { it.isNotBlank() }
+                ?: resource.textContent?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
         }
-        else resource.description?.takeIf { it.isNotBlank() }
-            ?: resource.textContent?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
     }
 
-    Row(
+    WorkspacePorcelainCard(
+        accent = accent,
+        onClick = onClick,
+        cornerRadius = 11.dp,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(if (fx.isHovered) DesktopSurfaceTokens.SubCardHoverBg else DesktopSurfaceTokens.SubCardBg)
-            .border(
-                1.dp,
-                if (fx.isHovered) palette.primaryBorder else DesktopSurfaceTokens.SubCardBorder,
-                shape,
-            )
-            .desktopInteractive(fx.interaction, pressScale = .988f, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.5.dp)
             .testTag("resource-${resource.id}"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        WorkspaceVectorIcon(
-            kind = if (isLink) WorkspaceIconKind.LINK else WorkspaceIconKind.DOC_TEXT,
-            color = palette.primary,
-            modifier = Modifier.size(14.dp),
-        )
+        WorkspaceTintedIconBadge(accent = accent, size = 28.dp) {
+            WorkspaceVectorIcon(
+                kind = iconKind,
+                color = accent,
+                modifier = Modifier.size(13.5.dp),
+            )
+        }
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -345,7 +378,7 @@ private fun ResourceListItemCard(
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = TextStyle(fontSize = 11.5.sp),
+                    style = TextStyle(fontSize = 11.5.sp, fontFeatureSettings = "tnum"),
                     color = palette.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -354,9 +387,14 @@ private fun ResourceListItemCard(
         }
         Text(
             text = resourceKindLabel(resource.kind),
-            style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+            style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
             color = palette.subtle,
             maxLines = 1,
+        )
+        WorkspaceVectorIcon(
+            kind = WorkspaceIconKind.ARROW_UP_RIGHT,
+            color = palette.subtle,
+            modifier = Modifier.size(12.dp),
         )
     }
 }

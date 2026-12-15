@@ -30,7 +30,12 @@ internal fun EstimateButton(data: WorkSessionSuggestions, changed: Boolean, enab
 }
 
 @Composable
-internal fun EstimateEditor(planner: SessionPlanner, data: WorkSessionSuggestions, onClose: () -> Unit) {
+internal fun EstimateEditor(
+    planner: SessionPlanner,
+    data: WorkSessionSuggestions,
+    fullScreen: Boolean = false,
+    onClose: () -> Unit,
+) {
     val palette = currentKaiXuPalette
     val current = planner.estimate?.takeIf { it > 0 }
     var input by remember { mutableStateOf(current?.toString().orEmpty()) }
@@ -60,7 +65,7 @@ internal fun EstimateEditor(planner: SessionPlanner, data: WorkSessionSuggestion
         delta < 0 -> "超出预估 ${-delta} 分钟"
         else -> "已覆盖全部预估"
     }
-    RecordModalShell("调整任务总预估", "已完成的记录会保留。保存前可以撤销本次调整。", onDismiss = onClose) {
+    RecordModalShell("调整任务总预估", "已完成的记录会保留。保存前可以撤销本次调整。", onDismiss = onClose, fullScreen = fullScreen) {
         Column(Modifier.fillMaxWidth().testTag("estimate-editor"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth().background(DesktopSurfaceTokens.SubCardBg, RoundedCornerShape(12.dp))
                 .padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -124,7 +129,12 @@ internal fun EstimateEditor(planner: SessionPlanner, data: WorkSessionSuggestion
 }
 
 @Composable
-internal fun EstimateReview(planner: SessionPlanner, data: WorkSessionSuggestions, onClose: () -> Unit) {
+internal fun EstimateReview(
+    planner: SessionPlanner,
+    data: WorkSessionSuggestions,
+    fullScreen: Boolean = false,
+    onClose: () -> Unit,
+) {
     val palette = currentKaiXuPalette
     val latest = data.task.estimatedMinutes
     val canKeep = data.canEditEstimate && planner.estimateChanged && planner.estimate != latest
@@ -134,6 +144,7 @@ internal fun EstimateReview(planner: SessionPlanner, data: WorkSessionSuggestion
         subtitle = "重新计算剩余工时，保留 ${planner.parts.size} 段草稿的时间和备注。",
         modifier = Modifier.testTag("estimate-review"),
         onDismiss = onClose,
+        fullScreen = fullScreen,
     ) {
         Row(Modifier.fillMaxWidth().background(palette.primarySoft, RoundedCornerShape(12.dp)).padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)) {

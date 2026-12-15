@@ -40,6 +40,7 @@ internal fun RecordWorkSessionConflictModal(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     onAdjust: ((String) -> Unit)? = null,
+    fullScreen: Boolean = false,
 ) {
     val palette = currentKaiXuPalette
     val firstReview = remember { confirmation }
@@ -85,6 +86,7 @@ internal fun RecordWorkSessionConflictModal(
         modifier = Modifier.testTag("session-review"),
         onDismiss = onDismiss,
         dismissEnabled = !busy,
+        fullScreen = fullScreen,
     ) {
         key(confirmation) {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp),

@@ -1,13 +1,7 @@
 package com.kaixu.desktop.presentation.ui.workspaces
 
-import com.kaixu.desktop.presentation.ui.scheduling.dayOf
-import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
-import com.kaixu.desktop.presentation.ui.scheduling.SessionRequest
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.drop
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -35,7 +29,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,9 +46,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
@@ -63,7 +58,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -88,8 +82,13 @@ import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
 import com.kaixu.desktop.presentation.components.desktopInteractive
 import com.kaixu.desktop.presentation.theme.DesktopChromeColors
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.ui.records.FutureSessionsDialog
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
+import com.kaixu.desktop.presentation.ui.scheduling.SessionManagementDialog
+import com.kaixu.desktop.presentation.ui.scheduling.SessionRequest
+import com.kaixu.desktop.presentation.ui.scheduling.WorkSessionPlannerDialog
+import com.kaixu.desktop.presentation.ui.scheduling.dayOf
 import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.ScheduleOccurrence
 import com.kaixu.domain.model.scheduling.WorkSession
@@ -102,6 +101,7 @@ import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
+import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
 import com.kaixu.domain.usecase.tasks.TaskUseCases
 import com.kaixu.domain.usecase.workspaces.WorkspaceDeadlineFilter
 import com.kaixu.domain.usecase.workspaces.WorkspaceOverview
@@ -115,6 +115,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 private val DetailSplitThreshold = 860.dp
@@ -124,7 +126,23 @@ private val RangeClockFmt = DateTimeFormatter.ofPattern("HH:mm")
 
 internal enum class WorkspaceTaskViewMode { LIST, KANBAN }
 
-internal enum class WorkspaceRightSubView { OVERVIEW, RESOURCES, MEMBERS }
+internal enum class WorkspaceRightSubView {
+    OVERVIEW,
+    RESOURCES,
+    MEMBERS,
+    SHARE_PREVIEW,
+    CREATE_EVENT,
+    COURSE_MEETING,
+}
+
+private enum class WorkspaceFullScreenLayer {
+    DETAIL,
+    EXECUTION,
+    TIMETABLE_IMPORT,
+    PLANNER,
+    SESSION_MANAGE,
+    FUTURE_SESSIONS,
+}
 
 @Composable
 internal fun WorkspaceDetailScaffold(
@@ -145,8 +163,8 @@ internal fun WorkspaceDetailScaffold(
     onOpenSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val palette = currentKaiXuPalette
     val scope = rememberCoroutineScope()
+    val stateHolder = rememberSaveableStateHolder()
     val archived = space.status == WorkspaceStatus.ARCHIVED
     val isSharedProject = space.kind == WorkspaceKind.PROJECT && space.visibility == "SHARED"
     val actorId = sources?.actorId
@@ -164,9 +182,20 @@ internal fun WorkspaceDetailScaffold(
     var rightSubView by rememberSaveable(space.id, state.detailNavigationRevision) {
         mutableStateOf(WorkspaceRightSubView.OVERVIEW)
     }
+    var executionPage by rememberSaveable(space.id, state.detailNavigationRevision) {
+        mutableStateOf<ExecutionPage?>(null)
+    }
+    var importingTimetable by rememberSaveable(space.id) { mutableStateOf(false) }
+    var courseSavedNotice by remember(space.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(courseSavedNotice) {
+        if (courseSavedNotice != null) {
+            delay(5000)
+            courseSavedNotice = null
+        }
+    }
+
     var savedTaskId by remember(space.id) { mutableStateOf<String?>(null) }
-    var showQuickTaskModal by remember(space.id) { mutableStateOf(false) }
-    var showQuickEventModal by remember(space.id) { mutableStateOf(false) }
+    var showInlineTaskComposer by remember(space.id) { mutableStateOf(false) }
 
     // 共享项目成员与邀请状态
     var members by remember(space.id) { mutableStateOf<List<WorkspaceMemberItem>>(emptyList()) }
@@ -174,27 +203,28 @@ internal fun WorkspaceDetailScaffold(
     var latestIssuedInvite by remember(space.id) { mutableStateOf<WorkspaceInvitationItem?>(null) }
     var collabLoading by remember(space.id) { mutableStateOf(false) }
     var collabError by remember(space.id) { mutableStateOf<String?>(null) }
-    var memberPendingRemoval by remember(space.id) { mutableStateOf<WorkspaceMemberItem?>(null) }
     var confirmLeaveProject by remember(space.id) { mutableStateOf(false) }
     var collabActionBusy by remember(space.id) { mutableStateOf(false) }
 
-    // 个人项目转共享预览状态
-    var showSharePreview by remember(space.id) { mutableStateOf(false) }
+    // 个人项目转共享预览状态（右栏子视图，无浮层弹窗）
     var sharingPreview by remember(space.id) { mutableStateOf<WorkspaceSharingPreview?>(null) }
     var sharePreviewLoading by remember(space.id) { mutableStateOf(false) }
     var shareConfirmBusy by remember(space.id) { mutableStateOf(false) }
     var shareError by remember(space.id) { mutableStateOf<String?>(null) }
 
-    // 概览数据订阅与刷新
     val overviewState by (overviewViewModel?.uiState?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(WorkspaceOverviewUiState()) })
+    val activeOverview = overviewState.overview?.takeIf { it.workspaceId == space.id }
 
     val actions = if (overviewViewModel != null && sources != null && workSessionUseCases != null && taskUseCases != null) {
-        workspaceActions(space, overviewViewModel, sources.actorId, workSessionUseCases, taskUseCases)
+        rememberWorkspaceActions(space, overviewViewModel, sources.actorId, workSessionUseCases, taskUseCases)
     } else null
     val tools = if (!accountSpace && sources != null && fixedEventUseCases != null && onOpenRecord != null) {
-        WorkspaceTools(sources.actorId, fixedEventUseCases, onOpenRecord) { overviewViewModel?.refresh(it) }
+        remember(sources.actorId, fixedEventUseCases, onOpenRecord, overviewViewModel) {
+            WorkspaceTools(sources.actorId, fixedEventUseCases, onOpenRecord) { overviewViewModel?.refresh(it) }
+        }
     } else null
+
     LaunchedEffect(space.id, overviewViewModel, sources, workSessionUseCases, fixedEventUseCases, taskUseCases) {
         val model = overviewViewModel ?: return@LaunchedEffect
         model.refresh(space.id)
@@ -203,8 +233,10 @@ internal fun WorkspaceDetailScaffold(
             launch { signal.drop(1).collect { model.refresh(space.id, background = true) } }
         }
         val source = sources?.workspaces
-        if (source?.account == true) launch {
-            source.changes.collect { model.refresh(space.id, background = true) }
+        if (source?.account == true) {
+            launch {
+                source.changes.collect { model.refresh(space.id, background = true) }
+            }
         }
         while (true) {
             delay(60_000L - System.currentTimeMillis().mod(60_000L))
@@ -212,7 +244,6 @@ internal fun WorkspaceDetailScaffold(
         }
     }
 
-    // 共享项目在线成员同步
     LaunchedEffect(space.id, isSharedProject, isOwner, accountHost, refreshSeq) {
         if (!isSharedProject || accountHost == null || !accountHost.hasOnlineSession) return@LaunchedEffect
         collabLoading = true
@@ -237,429 +268,531 @@ internal fun WorkspaceDetailScaffold(
         refreshSeq += 1
     }
 
-    // 保留滚动位置（跳转任务/事件/时段/资料详情后返回精确还原）
     val leftScroll = rememberSaveable(space.id, saver = ScrollState.Saver) { ScrollState(0) }
     val rightScroll = rememberSaveable(space.id, saver = ScrollState.Saver) { ScrollState(0) }
     val singleScroll = rememberSaveable(space.id, saver = ScrollState.Saver) { ScrollState(0) }
 
     val kindAccent = if (archived) Color(0xFF94A3B8) else workspaceKindAccent(space.kind, shared = isSharedProject)
 
-    BoxWithConstraints(
+    val activeLayer = when {
+        actions?.decision != null -> WorkspaceFullScreenLayer.FUTURE_SESSIONS
+        actions?.sessionRequest != null && workSessionUseCases != null -> WorkspaceFullScreenLayer.SESSION_MANAGE
+        actions?.planningTaskId != null && workSessionUseCases != null -> WorkspaceFullScreenLayer.PLANNER
+        importingTimetable && tools != null -> WorkspaceFullScreenLayer.TIMETABLE_IMPORT
+        executionPage != null && activeOverview != null -> WorkspaceFullScreenLayer.EXECUTION
+        else -> WorkspaceFullScreenLayer.DETAIL
+    }
+
+    AnimatedContent(
+        targetState = activeLayer,
+        transitionSpec = {
+            val forward = targetState.ordinal > initialState.ordinal
+            if (forward) {
+                (fadeIn(tween(170)) + slideInHorizontally(tween(190)) { it / 22 })
+                    .togetherWith(fadeOut(tween(120)) + slideOutHorizontally(tween(150)) { -it / 28 })
+            } else {
+                (fadeIn(tween(165)) + slideInHorizontally(tween(185)) { -it / 24 })
+                    .togetherWith(fadeOut(tween(115)) + slideOutHorizontally(tween(145)) { it / 24 })
+            }
+        },
         modifier = modifier
             .fillMaxSize()
-            .background(DesktopChromeColors.Color0)
-            .testTag("workspace-detail-scaffold"),
-    ) {
-        val isSplit = maxWidth >= DetailSplitThreshold
-        // 看板态且未打开右栏二级视图时，自动平滑折叠右栏以释放 100% 三列看板宽度
-        val rightPanelExpanded = rightSubView != WorkspaceRightSubView.OVERVIEW || taskViewMode == WorkspaceTaskViewMode.LIST
-        val rightProgress by animateFloatAsState(
-            targetValue = if (rightPanelExpanded) 1f else 0f,
-            animationSpec = WorkspaceMotion.DrawerCollapseSpring,
-            label = "workspace-right-panel-collapse",
-        )
-
-        @Composable
-        fun HeaderPanel() {
-            WorkspaceDetailHeroBanner(
-                space = space,
-                state = state,
-                vm = vm,
-                kindAccent = kindAccent,
-                archived = archived,
-                isSharedProject = isSharedProject,
-                isOwner = isOwner,
-                canUpdate = canUpdate,
-                canArchive = canArchive,
-                canRestore = canRestore,
-                accountSpace = accountSpace,
-                accountHost = accountHost,
-                actorId = actorId,
-                members = members,
-                isRefreshing = state.isLoading || overviewState.isLoading,
-                onRefresh = triggerUnifiedRefresh,
-                onOpenMembers = { rightSubView = WorkspaceRightSubView.MEMBERS },
-                onRequestShareProject = {
-                    showSharePreview = true
-                    sharingPreview = null
-                    shareError = null
-                    if (accountHost != null) {
-                        sharePreviewLoading = true
-                        scope.launch {
-                            try {
-                                sharingPreview = accountHost.prepareProjectSharing(space.id)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (failure: Throwable) {
-                                shareError = failure.message ?: "无法加载共享预览。"
-                            } finally {
-                                sharePreviewLoading = false
+            .background(DesktopChromeColors.Color0),
+        label = "workspace-detail-fullscreen-layer",
+    ) { layer ->
+        when (layer) {
+            WorkspaceFullScreenLayer.FUTURE_SESSIONS -> {
+                val pending = actions?.decision
+                if (pending != null) {
+                    FutureSessionsDialog(
+                        decision = pending,
+                        busy = actions.changing,
+                        onDismiss = actions.dismissDecision,
+                        onChoose = actions.chooseDecision,
+                        fullScreen = true,
+                    )
+                }
+            }
+            WorkspaceFullScreenLayer.SESSION_MANAGE -> {
+                val request = actions?.sessionRequest
+                if (request != null && workSessionUseCases != null) {
+                    SessionManagementDialog(
+                        request = request,
+                        cases = workSessionUseCases,
+                        onDismiss = actions.dismissManage,
+                        onApplied = actions.onManageApplied,
+                        fullScreen = true,
+                    )
+                }
+            }
+            WorkspaceFullScreenLayer.PLANNER -> {
+                val taskId = actions?.planningTaskId
+                if (taskId != null && workSessionUseCases != null) {
+                    WorkSessionPlannerDialog(
+                        taskId = taskId,
+                        useCases = workSessionUseCases,
+                        onDismiss = actions.dismissPlan,
+                        onEstimateSaved = actions.onEstimateSaved,
+                        onSaved = actions.onPlanSaved,
+                        fullScreen = true,
+                    )
+                }
+            }
+            WorkspaceFullScreenLayer.TIMETABLE_IMPORT -> {
+                if (tools != null) {
+                    WorkspaceTimetableImportScreen(
+                        space = space,
+                        tools = tools,
+                        onClose = { notice ->
+                            importingTimetable = false
+                            if (notice != null) {
+                                courseSavedNotice = notice
+                                tools.onSaved(space.id)
+                                refreshSeq += 1
                             }
-                        }
-                    } else {
-                        shareError = "当前未连接在线会话，请先登录账号。"
-                    }
-                },
-                onRequestLeaveProject = { confirmLeaveProject = true },
-                onOpenSettings = onOpenSettings,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .workspaceStaggeredEntrance(space.id, delayMillis = 0, slideDp = 5.dp),
-            )
-        }
-
-        @Composable
-        fun TasksMainContent(scrollable: Boolean) {
-            WorkspaceTasksPanelBody(
-                space = space,
-                archived = archived,
-                isSharedProject = isSharedProject,
-                canCreateTask = canCreateTask && taskUseCases != null && sources != null,
-                overviewState = overviewState,
-                overviewViewModel = overviewViewModel,
-                actions = actions,
-                viewMode = taskViewMode,
-                onViewModeChange = { next ->
-                    taskViewMode = next
-                    if (next == WorkspaceTaskViewMode.KANBAN) {
-                        rightSubView = WorkspaceRightSubView.OVERVIEW
-                        if (overviewState.statusFilter != null) {
-                            overviewViewModel?.onStatusFilterChanged(null)
-                        }
-                    }
-                },
-                savedTaskId = savedTaskId,
-                onDismissSavedTask = { savedTaskId = null },
-                onCreateTaskClick = { showQuickTaskModal = true },
-                onOpenRecord = onOpenRecord,
-                scrollState = if (scrollable) leftScroll else null,
-            )
-        }
-
-        @Composable
-        fun RightContextContent(scrollable: Boolean) {
-            AnimatedContent(
-                targetState = rightSubView,
-                transitionSpec = {
-                    val forward = targetState != WorkspaceRightSubView.OVERVIEW
-                    if (forward) {
-                        (slideInHorizontally(tween(190)) { it / 5 } + fadeIn(tween(170)))
-                            .togetherWith(slideOutHorizontally(tween(150)) { -it / 6 } + fadeOut(tween(120)))
-                    } else {
-                        (slideInHorizontally(tween(190)) { -it / 5 } + fadeIn(tween(170)))
-                            .togetherWith(slideOutHorizontally(tween(150)) { it / 6 } + fadeOut(tween(120)))
-                    }
-                },
-                label = "workspace-right-subview",
-            ) { subView ->
-                when (subView) {
-                    WorkspaceRightSubView.OVERVIEW -> {
-                        WorkspaceRightOverviewColumn(
-                            space = space,
-                            state = state,
-                            vm = vm,
-                            archived = archived,
-                            overview = overviewState.overview?.takeIf { it.workspaceId == space.id },
-                            tools = tools,
-                            actions = actions,
-                            canCreateEvent = !archived && fixedEventUseCases != null && isOwner,
-                            onCreateEventClick = { showQuickEventModal = true },
-                            onOpenSchedule = onOpenScheduleForWorkspace?.let { cb -> { cb(space.id) } },
-                            onOpenRecord = onOpenRecord,
-                            resourcesContent = resourcesContent,
-                            refreshSeq = refreshSeq,
-                            onOpenAllResources = { rightSubView = WorkspaceRightSubView.RESOURCES },
-                            scrollState = if (scrollable) rightScroll else null,
-                        )
-                    }
-                    WorkspaceRightSubView.RESOURCES -> {
-                        Column(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            DesktopPillButton(
-                                text = "← 返回概览",
-                                tone = DesktopPillTone.GHOST,
-                                padding = PaddingValues(horizontal = 10.dp, vertical = 4.5.dp),
-                                onClick = { rightSubView = WorkspaceRightSubView.OVERVIEW },
-                                modifier = Modifier.testTag("workspace-resources-back"),
-                            )
-                            Box(Modifier.weight(1f, fill = scrollable).fillMaxWidth().then(
-                                if (scrollable) Modifier else Modifier.heightIn(max = 560.dp)
-                            )) {
-                                resourcesContent?.invoke(space, false, refreshSeq) {}
-                            }
-                        }
-                    }
-                    WorkspaceRightSubView.MEMBERS -> {
-                        WorkspaceMembersDrillDownPanel(
-                            space = space,
-                            archived = archived,
-                            isOwner = isOwner,
-                            actorId = actorId,
-                            members = members,
-                            invitations = invitations,
-                            latestIssuedInvite = latestIssuedInvite,
-                            loading = collabLoading,
-                            busy = collabActionBusy,
-                            errorMessage = collabError,
-                            onlineAvailable = accountHost?.hasOnlineSession == true,
-                            onBack = { rightSubView = WorkspaceRightSubView.OVERVIEW },
-                            onIssueInvite = {
-                                val host = accountHost ?: return@WorkspaceMembersDrillDownPanel
-                                collabActionBusy = true
-                                collabError = null
-                                scope.launch {
-                                    try {
-                                        val issued = host.issueProjectInvitation(space.id)
-                                        latestIssuedInvite = issued
-                                        val (m, inv) = host.loadProjectCollaboration(space.id, includeInvitations = true)
-                                        members = m
-                                        invitations = inv
-                                        onMembersLoaded(space.id, m)
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (failure: Throwable) {
-                                        collabError = failure.message ?: "生成邀请码失败。"
-                                    } finally {
-                                        collabActionBusy = false
-                                    }
-                                }
+                        },
+                    )
+                }
+            }
+            WorkspaceFullScreenLayer.EXECUTION -> {
+                val page = executionPage
+                if (page != null && activeOverview != null) {
+                    stateHolder.SaveableStateProvider("execution-${space.id}") {
+                        ExecutionDetails(
+                            workspaceName = space.name,
+                            overview = activeOverview,
+                            page = page,
+                            editable = actions?.editable == true,
+                            onPage = { executionPage = it },
+                            onPlan = { actions?.plan?.invoke(it) },
+                            onManage = { actions?.manage?.invoke(it) },
+                            onOpen = { target ->
+                                executionPage = null
+                                onOpenRecord?.invoke(target)
                             },
-                            onRevokeInvite = { invId ->
-                                val host = accountHost ?: return@WorkspaceMembersDrillDownPanel
-                                collabActionBusy = true
-                                collabError = null
-                                scope.launch {
-                                    try {
-                                        host.revokeProjectInvitation(space.id, invId)
-                                        invitations = invitations.filterNot { it.invitationId == invId }
-                                        if (latestIssuedInvite?.invitationId == invId) latestIssuedInvite = null
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (failure: Throwable) {
-                                        collabError = failure.message ?: "撤销邀请失败。"
-                                    } finally {
-                                        collabActionBusy = false
-                                    }
-                                }
-                            },
-                            onRequestRemoveMember = { memberPendingRemoval = it },
+                            onClose = { executionPage = null },
                         )
                     }
                 }
             }
-        }
-
-        val gap = DesktopSurfaceTokens.PanelGap
-        if (isSplit) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                HeaderPanel()
-
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val targetRightWidth = (maxWidth * .38f).coerceIn(310.dp, 430.dp)
-                    val clamped = rightProgress.coerceIn(0f, 1f)
-                    val occupiedRight = (targetRightWidth + gap) * clamped
-                    val leftWidth = (maxWidth - occupiedRight).coerceAtLeast(0.dp)
-                    val renderedRightWidth = (targetRightWidth * clamped).coerceAtLeast(0.dp)
-
-                    DesktopPanelSurface(
+            WorkspaceFullScreenLayer.DETAIL -> {
+                stateHolder.SaveableStateProvider("detail-${space.id}") {
+                    BoxWithConstraints(
                         modifier = Modifier
-                            .width(leftWidth)
-                            .fillMaxHeight()
-                            .align(Alignment.CenterStart)
-                            .workspaceStaggeredEntrance(space.id, delayMillis = 25, slideDp = 7.dp)
-                            .testTag("workspace-tasks-panel"),
+                            .fillMaxSize()
+                            .background(DesktopChromeColors.Color0)
+                            .testTag("workspace-detail-scaffold"),
                     ) {
-                        TasksMainContent(scrollable = true)
-                    }
+                        val isSplit = maxWidth >= DetailSplitThreshold
+                        val rightPanelExpanded = rightSubView != WorkspaceRightSubView.OVERVIEW ||
+                            taskViewMode == WorkspaceTaskViewMode.LIST
+                        val rightProgress by animateFloatAsState(
+                            targetValue = if (rightPanelExpanded) 1f else 0f,
+                            animationSpec = WorkspaceMotion.DrawerCollapseSpring,
+                            label = "workspace-right-panel-collapse",
+                        )
 
-                    if (clamped > .005f) {
-                        DesktopPanelSurface(
-                            modifier = Modifier
-                                .width(renderedRightWidth)
-                                .fillMaxHeight()
-                                .align(Alignment.CenterEnd)
-                                .graphicsLayer {
-                                    alpha = (1f - (1f - clamped) * (1f - clamped)).coerceIn(0f, 1f)
-                                    translationX = (1f - clamped) * 16.dp.toPx()
-                                    transformOrigin = TransformOrigin(1f, .5f)
+                        @Composable
+                        fun HeaderPanel() {
+                            WorkspaceDetailHeroBanner(
+                                space = space,
+                                scrollEditor = isSplit,
+                                state = state,
+                                vm = vm,
+                                kindAccent = kindAccent,
+                                archived = archived,
+                                isSharedProject = isSharedProject,
+                                isOwner = isOwner,
+                                canUpdate = canUpdate,
+                                canArchive = canArchive,
+                                canRestore = canRestore,
+                                accountSpace = accountSpace,
+                                accountHost = accountHost,
+                                actorId = actorId,
+                                members = members,
+                                isRefreshing = state.isLoading || overviewState.isLoading,
+                                confirmLeaveProject = confirmLeaveProject,
+                                collabActionBusy = collabActionBusy,
+                                collabError = collabError,
+                                onRefresh = triggerUnifiedRefresh,
+                                onOpenMembers = { rightSubView = WorkspaceRightSubView.MEMBERS },
+                                onRequestShareProject = {
+                                    rightSubView = WorkspaceRightSubView.SHARE_PREVIEW
+                                    sharingPreview = null
+                                    shareError = null
+                                    if (accountHost != null) {
+                                        sharePreviewLoading = true
+                                        scope.launch {
+                                            try {
+                                                sharingPreview = accountHost.prepareProjectSharing(space.id)
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (failure: Throwable) {
+                                                shareError = failure.message ?: "无法加载共享预览。"
+                                            } finally {
+                                                sharePreviewLoading = false
+                                            }
+                                        }
+                                    } else {
+                                        shareError = "当前未连接在线会话，请先登录账号。"
+                                    }
+                                },
+                                onRequestLeaveProject = {
+                                    collabError = null
+                                    confirmLeaveProject = true
+                                },
+                                onCancelLeaveProject = {
+                                    if (!collabActionBusy) confirmLeaveProject = false
+                                },
+                                onConfirmLeaveProject = {
+                                    val host = accountHost
+                                    val selfMembership = members.firstOrNull { it.userId == actorId }?.membershipId
+                                    if (host == null || selfMembership == null) {
+                                        collabError = "需要在线连接并核对成员身份后才能退出项目。"
+                                    } else {
+                                        collabActionBusy = true
+                                        collabError = null
+                                        scope.launch {
+                                            try {
+                                                host.leaveSharedProject(space.id, selfMembership)
+                                                confirmLeaveProject = false
+                                                vm.backToDirectory()
+                                                vm.refresh()
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (failure: Throwable) {
+                                                collabError = failure.message ?: "退出项目失败。"
+                                            } finally {
+                                                collabActionBusy = false
+                                            }
+                                        }
+                                    }
+                                },
+                                onOpenSettings = onOpenSettings,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .workspaceStaggeredEntrance(space.id, delayMillis = 0, slideDp = 5.dp),
+                            )
+                        }
+
+                        @Composable
+                        fun TasksMainContent(scrollable: Boolean) {
+                            WorkspaceTasksPanelBody(
+                                space = space,
+                                isSharedProject = isSharedProject,
+                                accountSpace = accountSpace,
+                                canCreateTask = canCreateTask && taskUseCases != null && sources != null,
+                                taskUseCases = taskUseCases,
+                                overviewState = overviewState,
+                                overviewViewModel = overviewViewModel,
+                                actions = actions,
+                                viewMode = taskViewMode,
+                                onViewModeChange = { next ->
+                                    taskViewMode = next
+                                    if (next == WorkspaceTaskViewMode.KANBAN) {
+                                        rightSubView = WorkspaceRightSubView.OVERVIEW
+                                        if (overviewState.statusFilter != null) {
+                                            overviewViewModel?.onStatusFilterChanged(null)
+                                        }
+                                    }
+                                },
+                                showInlineComposer = showInlineTaskComposer,
+                                onToggleInlineComposer = { showInlineTaskComposer = !showInlineTaskComposer },
+                                onTaskCreated = { created ->
+                                    showInlineTaskComposer = false
+                                    savedTaskId = created.id
+                                    overviewViewModel?.refresh(space.id)
+                                    refreshSeq += 1
+                                },
+                                savedTaskId = savedTaskId,
+                                onDismissSavedTask = { savedTaskId = null },
+                                onOpenExecutionPage = { targetPage -> executionPage = targetPage },
+                                onOpenRecord = onOpenRecord,
+                                scrollState = if (scrollable) leftScroll else null,
+                            )
+                        }
+
+                        @Composable
+                        fun RightContextContent(scrollable: Boolean) {
+                            AnimatedContent(
+                                targetState = rightSubView,
+                                transitionSpec = {
+                                    val forward = targetState != WorkspaceRightSubView.OVERVIEW
+                                    if (forward) {
+                                        (slideInHorizontally(tween(185)) { it / 5 } + fadeIn(tween(165)))
+                                            .togetherWith(slideOutHorizontally(tween(145)) { -it / 6 } + fadeOut(tween(115)))
+                                    } else {
+                                        (slideInHorizontally(tween(185)) { -it / 5 } + fadeIn(tween(165)))
+                                            .togetherWith(slideOutHorizontally(tween(145)) { it / 6 } + fadeOut(tween(115)))
+                                    }
+                                },
+                                label = "workspace-right-subview",
+                            ) { subView ->
+                                when (subView) {
+                                    WorkspaceRightSubView.OVERVIEW -> {
+                                        WorkspaceRightOverviewColumn(
+                                            space = space,
+                                            state = state,
+                                            vm = vm,
+                                            archived = archived,
+                                            overview = activeOverview,
+                                            tools = tools,
+                                            courseSavedNotice = courseSavedNotice,
+                                            actions = actions,
+                                            canCreateEvent = !archived && fixedEventUseCases != null && isOwner,
+                                            onCreateEventClick = { rightSubView = WorkspaceRightSubView.CREATE_EVENT },
+                                            onOpenAddCourseMeeting = { rightSubView = WorkspaceRightSubView.COURSE_MEETING },
+                                            onOpenImportTimetable = { importingTimetable = true },
+                                            onOpenSchedule = onOpenScheduleForWorkspace?.let { cb -> { cb(space.id) } },
+                                            onOpenRecord = onOpenRecord,
+                                            resourcesContent = resourcesContent,
+                                            refreshSeq = refreshSeq,
+                                            onOpenAllResources = { rightSubView = WorkspaceRightSubView.RESOURCES },
+                                            scrollState = if (scrollable) rightScroll else null,
+                                        )
+                                    }
+                                    WorkspaceRightSubView.RESOURCES -> {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 18.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            WorkspaceBackPill(
+                                                label = "← 返回概览",
+                                                onClick = { rightSubView = WorkspaceRightSubView.OVERVIEW },
+                                                modifier = Modifier.testTag("workspace-resources-back"),
+                                            )
+                                            Box(
+                                                Modifier
+                                                    .weight(1f, fill = scrollable)
+                                                    .fillMaxWidth()
+                                                    .then(if (scrollable) Modifier else Modifier.heightIn(max = 560.dp)),
+                                            ) {
+                                                resourcesContent?.invoke(space, false, refreshSeq) {}
+                                            }
+                                        }
+                                    }
+                                    WorkspaceRightSubView.MEMBERS -> {
+                                        WorkspaceMembersDrillDownPanel(
+                                            space = space,
+                                            archived = archived,
+                                            isOwner = isOwner,
+                                            actorId = actorId,
+                                            members = members,
+                                            invitations = invitations,
+                                            latestIssuedInvite = latestIssuedInvite,
+                                            loading = collabLoading,
+                                            busy = collabActionBusy,
+                                            errorMessage = collabError,
+                                            onlineAvailable = accountHost?.hasOnlineSession == true,
+                                            onBack = { rightSubView = WorkspaceRightSubView.OVERVIEW },
+                                            onIssueInvite = {
+                                                val host = accountHost ?: return@WorkspaceMembersDrillDownPanel
+                                                collabActionBusy = true
+                                                collabError = null
+                                                scope.launch {
+                                                    try {
+                                                        val issued = host.issueProjectInvitation(space.id)
+                                                        latestIssuedInvite = issued
+                                                        val (m, inv) = host.loadProjectCollaboration(space.id, includeInvitations = true)
+                                                        members = m
+                                                        invitations = inv
+                                                        onMembersLoaded(space.id, m)
+                                                    } catch (cancelled: CancellationException) {
+                                                        throw cancelled
+                                                    } catch (failure: Throwable) {
+                                                        collabError = failure.message ?: "生成邀请码失败。"
+                                                    } finally {
+                                                        collabActionBusy = false
+                                                    }
+                                                }
+                                            },
+                                            onRevokeInvite = { invId ->
+                                                val host = accountHost ?: return@WorkspaceMembersDrillDownPanel
+                                                collabActionBusy = true
+                                                collabError = null
+                                                scope.launch {
+                                                    try {
+                                                        host.revokeProjectInvitation(space.id, invId)
+                                                        invitations = invitations.filterNot { it.invitationId == invId }
+                                                        if (latestIssuedInvite?.invitationId == invId) latestIssuedInvite = null
+                                                    } catch (cancelled: CancellationException) {
+                                                        throw cancelled
+                                                    } catch (failure: Throwable) {
+                                                        collabError = failure.message ?: "撤销邀请失败。"
+                                                    } finally {
+                                                        collabActionBusy = false
+                                                    }
+                                                }
+                                            },
+                                            onConfirmRemoveMember = { targetMember ->
+                                                val host = accountHost ?: return@WorkspaceMembersDrillDownPanel
+                                                collabActionBusy = true
+                                                collabError = null
+                                                scope.launch {
+                                                    try {
+                                                        host.removeProjectMember(space.id, targetMember.userId, targetMember.membershipId)
+                                                        members = members.filterNot { it.membershipId == targetMember.membershipId }
+                                                        onMembersLoaded(space.id, members)
+                                                    } catch (cancelled: CancellationException) {
+                                                        throw cancelled
+                                                    } catch (failure: Throwable) {
+                                                        collabError = failure.message ?: "移除成员失败。"
+                                                    } finally {
+                                                        collabActionBusy = false
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
+                                    WorkspaceRightSubView.SHARE_PREVIEW -> {
+                                        WorkspaceSharePreviewSubPanel(
+                                            preview = sharingPreview,
+                                            loading = sharePreviewLoading,
+                                            busy = shareConfirmBusy,
+                                            errorMessage = shareError,
+                                            onBack = { rightSubView = WorkspaceRightSubView.OVERVIEW },
+                                            onConfirm = {
+                                                val host = accountHost ?: return@WorkspaceSharePreviewSubPanel
+                                                val preview = sharingPreview ?: return@WorkspaceSharePreviewSubPanel
+                                                shareConfirmBusy = true
+                                                shareError = null
+                                                scope.launch {
+                                                    try {
+                                                        host.confirmProjectSharing(preview)
+                                                        rightSubView = WorkspaceRightSubView.OVERVIEW
+                                                        triggerUnifiedRefresh()
+                                                    } catch (cancelled: CancellationException) {
+                                                        throw cancelled
+                                                    } catch (failure: Throwable) {
+                                                        shareError = failure.message ?: "开启共享失败，请重试。"
+                                                    } finally {
+                                                        shareConfirmBusy = false
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
+                                    WorkspaceRightSubView.CREATE_EVENT -> {
+                                        if (fixedEventUseCases != null) {
+                                            WorkspaceInlineEventPanel(
+                                                workspace = space,
+                                                fixedEventUseCases = fixedEventUseCases,
+                                                onCreated = {
+                                                    rightSubView = WorkspaceRightSubView.OVERVIEW
+                                                    overviewViewModel?.refresh(space.id)
+                                                    refreshSeq += 1
+                                                },
+                                                onBack = { rightSubView = WorkspaceRightSubView.OVERVIEW },
+                                            )
+                                        }
+                                    }
+                                    WorkspaceRightSubView.COURSE_MEETING -> {
+                                        if (tools != null) {
+                                            WorkspaceCourseMeetingSubPanel(
+                                                space = space,
+                                                tools = tools,
+                                                onClose = { notice ->
+                                                    rightSubView = WorkspaceRightSubView.OVERVIEW
+                                                    if (notice != null) {
+                                                        courseSavedNotice = notice
+                                                        tools.onSaved(space.id)
+                                                        refreshSeq += 1
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
-                                .workspaceStaggeredEntrance(space.id, delayMillis = 48, slideDp = 8.dp)
-                                .testTag("workspace-context-panel"),
-                        ) {
-                            RightContextContent(scrollable = true)
+                            }
+                        }
+
+                        val gap = DesktopSurfaceTokens.PanelGap
+                        if (isSplit) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(gap),
+                            ) {
+                                HeaderPanel()
+
+                                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                                    val targetRightWidth = (maxWidth * .38f).coerceIn(310.dp, 430.dp)
+                                    val clamped = rightProgress.coerceIn(0f, 1f)
+                                    val occupiedRight = (targetRightWidth + gap) * clamped
+                                    val leftWidth = (maxWidth - occupiedRight).coerceAtLeast(0.dp)
+                                    val renderedRightWidth = (targetRightWidth * clamped).coerceAtLeast(0.dp)
+
+                                    DesktopPanelSurface(
+                                        modifier = Modifier
+                                            .width(leftWidth)
+                                            .fillMaxHeight()
+                                            .align(Alignment.CenterStart)
+                                            .workspaceStaggeredEntrance(space.id, delayMillis = 25, slideDp = 7.dp)
+                                            .testTag("workspace-tasks-panel"),
+                                    ) {
+                                        TasksMainContent(scrollable = true)
+                                    }
+
+                                    if (clamped > .005f) {
+                                        DesktopPanelSurface(
+                                            modifier = Modifier
+                                                .width(renderedRightWidth)
+                                                .fillMaxHeight()
+                                                .align(Alignment.CenterEnd)
+                                                .graphicsLayer {
+                                                    alpha = (1f - (1f - clamped) * (1f - clamped)).coerceIn(0f, 1f)
+                                                    translationX = (1f - clamped) * 16.dp.toPx()
+                                                    transformOrigin = TransformOrigin(1f, .5f)
+                                                }
+                                                .workspaceStaggeredEntrance(space.id, delayMillis = 48, slideDp = 8.dp)
+                                                .testTag("workspace-context-panel"),
+                                        ) {
+                                            RightContextContent(scrollable = true)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Box(Modifier.fillMaxSize()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("workspace-detail-scroll")
+                                        .verticalScroll(singleScroll),
+                                    verticalArrangement = Arrangement.spacedBy(gap),
+                                ) {
+                                    HeaderPanel()
+                                    DesktopPanelSurface(
+                                        modifier = Modifier.fillMaxWidth().testTag("workspace-tasks-panel"),
+                                        fillMaxSize = false,
+                                    ) {
+                                        TasksMainContent(scrollable = false)
+                                    }
+                                    if (rightPanelExpanded) {
+                                        DesktopPanelSurface(
+                                            modifier = Modifier.fillMaxWidth().testTag("workspace-context-panel"),
+                                            fillMaxSize = false,
+                                        ) {
+                                            RightContextContent(scrollable = false)
+                                        }
+                                    }
+                                }
+                                WorkspaceVerticalScrollbar(singleScroll, Modifier.align(Alignment.CenterEnd))
+                            }
                         }
                     }
                 }
-            }
-        } else {
-            Box(Modifier.fillMaxSize()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("workspace-detail-scroll")
-                        .verticalScroll(singleScroll),
-                    verticalArrangement = Arrangement.spacedBy(gap),
-                ) {
-                    HeaderPanel()
-                    DesktopPanelSurface(
-                        modifier = Modifier.fillMaxWidth().testTag("workspace-tasks-panel"),
-                        fillMaxSize = false,
-                    ) {
-                        TasksMainContent(scrollable = false)
-                    }
-                    if (rightPanelExpanded) {
-                        DesktopPanelSurface(
-                            modifier = Modifier.fillMaxWidth().testTag("workspace-context-panel"),
-                            fillMaxSize = false,
-                        ) {
-                            RightContextContent(scrollable = false)
-                        }
-                    }
-                }
-                WorkspaceVerticalScrollbar(singleScroll, Modifier.align(Alignment.CenterEnd))
             }
         }
-    }
-
-    // ==================== 详情页关联模态弹窗 ====================
-
-    if (showQuickTaskModal && taskUseCases != null && sources != null) {
-        WorkspaceQuickTaskModal(
-            workspace = space,
-            allowEstimate = !accountSpace,
-            taskUseCases = taskUseCases,
-            onCreated = {
-                showQuickTaskModal = false
-                savedTaskId = it.id
-                overviewViewModel?.refresh(space.id)
-                refreshSeq += 1
-            },
-            onDismiss = { showQuickTaskModal = false },
-        )
-    }
-
-    if (showQuickEventModal && fixedEventUseCases != null) {
-        WorkspaceQuickEventModal(
-            workspace = space,
-            fixedEventUseCases = fixedEventUseCases,
-            onCreated = {
-                showQuickEventModal = false
-                overviewViewModel?.refresh(space.id)
-                refreshSeq += 1
-            },
-            onDismiss = { showQuickEventModal = false },
-        )
-    }
-
-    if (showSharePreview) {
-        WorkspaceSharePreviewModal(
-            workspaceName = space.name,
-            preview = sharingPreview,
-            loading = sharePreviewLoading,
-            busy = shareConfirmBusy,
-            errorMessage = shareError,
-            onDismiss = { showSharePreview = false },
-            onConfirm = {
-                val host = accountHost ?: return@WorkspaceSharePreviewModal
-                val preview = sharingPreview ?: return@WorkspaceSharePreviewModal
-                shareConfirmBusy = true
-                shareError = null
-                scope.launch {
-                    try {
-                        host.confirmProjectSharing(preview)
-                        showSharePreview = false
-                        triggerUnifiedRefresh()
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Throwable) {
-                        shareError = failure.message ?: "开启共享失败，请重试。"
-                    } finally {
-                        shareConfirmBusy = false
-                    }
-                }
-            },
-        )
-    }
-
-    memberPendingRemoval?.let { targetMember ->
-        WorkspaceConfirmModal(
-            title = "移除成员？",
-            message = "移除「${targetMember.displayName}」后，对方将无法继续访问该共享项目的任务与日程，项目既有历史将保留。",
-            confirmLabel = "确认移除",
-            danger = true,
-            busy = collabActionBusy,
-            errorMessage = collabError,
-            onDismiss = { if (!collabActionBusy) memberPendingRemoval = null },
-            onConfirm = {
-                val host = accountHost ?: return@WorkspaceConfirmModal
-                collabActionBusy = true
-                collabError = null
-                scope.launch {
-                    try {
-                        host.removeProjectMember(space.id, targetMember.userId, targetMember.membershipId)
-                        members = members.filterNot { it.membershipId == targetMember.membershipId }
-                        onMembersLoaded(space.id, members)
-                        memberPendingRemoval = null
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Throwable) {
-                        collabError = failure.message ?: "移除成员失败。"
-                    } finally {
-                        collabActionBusy = false
-                    }
-                }
-            },
-        )
-    }
-
-    if (confirmLeaveProject) {
-        WorkspaceConfirmModal(
-            title = "退出共享项目？",
-            message = "退出后你将无法继续访问「${space.name}」的共享任务与日程，你已安排的个人工作时段将脱链保留在本人日程中。",
-            confirmLabel = "确认退出",
-            danger = true,
-            busy = collabActionBusy,
-            errorMessage = collabError,
-            onDismiss = { if (!collabActionBusy) confirmLeaveProject = false },
-            onConfirm = {
-                val host = accountHost
-                val selfMembership = members.firstOrNull { it.userId == actorId }?.membershipId
-                if (host == null || selfMembership == null) {
-                    collabError = "需要在线连接并核对成员身份后才能退出项目。"
-                    return@WorkspaceConfirmModal
-                }
-                collabActionBusy = true
-                collabError = null
-                scope.launch {
-                    try {
-                        host.leaveSharedProject(space.id, selfMembership)
-                        confirmLeaveProject = false
-                        vm.backToDirectory()
-                        vm.refresh()
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Throwable) {
-                        collabError = failure.message ?: "退出项目失败。"
-                    } finally {
-                        collabActionBusy = false
-                    }
-                }
-            },
-        )
     }
 }
 
-// ==================== 面板 1：顶部通栏概览英雄卡 ====================
+// ==================== 面板 1：顶部通栏概览英雄卡（支持原地编辑与页内确认，零浮层菜单） ====================
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WorkspaceDetailHeroBanner(
     space: Workspace,
+    scrollEditor: Boolean,
     state: WorkspaceUiState,
     vm: WorkspaceViewModel,
     kindAccent: Color,
@@ -674,57 +807,35 @@ private fun WorkspaceDetailHeroBanner(
     actorId: String?,
     members: List<WorkspaceMemberItem>,
     isRefreshing: Boolean,
+    confirmLeaveProject: Boolean,
+    collabActionBusy: Boolean,
+    collabError: String?,
     onRefresh: () -> Unit,
     onOpenMembers: () -> Unit,
     onRequestShareProject: () -> Unit,
     onRequestLeaveProject: () -> Unit,
+    onCancelLeaveProject: () -> Unit,
+    onConfirmLeaveProject: () -> Unit,
     onOpenSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val palette = currentKaiXuPalette
     var descriptionExpanded by rememberSaveable(space.id) { mutableStateOf(false) }
-
-    val overflowActions = buildList {
-        if (accountSpace && space.kind == WorkspaceKind.PROJECT && space.visibility == "PERSONAL" && isOwner && !archived) {
-            add(
-                WorkspaceMenuAction(
-                    label = "转为共享项目",
-                    icon = WorkspaceIconKind.SHARE,
-                    tag = "workspace-action-share",
-                    onClick = onRequestShareProject,
-                ),
-            )
-        }
-        if (canArchive) {
-            add(
-                WorkspaceMenuAction(
-                    label = "归档工作区",
-                    icon = WorkspaceIconKind.ARCHIVE,
-                    danger = true,
-                    tag = "workspace-action-archive",
-                    onClick = { vm.requestArchive(space.id) },
-                ),
-            )
-        }
-        if (accountSpace && isSharedProject && !isOwner) {
-            add(
-                WorkspaceMenuAction(
-                    label = "退出共享项目",
-                    icon = WorkspaceIconKind.LOGOUT,
-                    danger = true,
-                    tag = "workspace-action-leave",
-                    onClick = onRequestLeaveProject,
-                ),
-            )
-        }
-    }
+    val isEditing = state.draft != null && state.draft?.workspaceId == space.id
+    val confirmingArchive = state.archiveConfirmationId == space.id
+    val canSharePersonalProject = accountSpace &&
+        space.kind == WorkspaceKind.PROJECT &&
+        space.visibility == "PERSONAL" &&
+        isOwner &&
+        !archived
 
     DesktopPanelSurface(
         modifier = modifier.testTag("workspace-banner-panel"),
+        borderColor = if (isEditing) palette.primaryBorder else DesktopChromeColors.ContentBorder,
         fillMaxSize = false,
     ) {
         val gradient = Brush.verticalGradient(
-            0f to kindAccent.copy(alpha = .045f),
+            0f to kindAccent.copy(alpha = if (isEditing) .065f else .042f),
             .58f to kindAccent.copy(alpha = .010f),
             1f to Color.Transparent,
         )
@@ -732,13 +843,13 @@ private fun WorkspaceDetailHeroBanner(
             modifier = Modifier
                 .fillMaxWidth()
                 .drawBehind { drawRect(brush = gradient) }
-                .animateContentSize(spring(dampingRatio = .86f, stiffness = 520f))
+                .animateContentSize(spring(dampingRatio = .86f, stiffness = 500f))
                 .padding(horizontal = 24.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            WorkspaceSlimLoadingBar(visible = isRefreshing)
+            WorkspaceSlimLoadingBar(visible = isRefreshing || state.isSaving)
 
-            // 第一行：导航返回 + 类型/归档胶囊 + 项目的关联课程直达胶囊  |  唯一刷新 + 编辑/恢复 + 更多菜单
+            // 第一行：返回与状态胶囊  |  原地动作栏（彻底移除 ··· 浮层菜单）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -749,43 +860,32 @@ private fun WorkspaceDetailHeroBanner(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    // 返回目录胶囊
-                    val backInteraction = remember { MutableInteractionSource() }
-                    val backHovered by backInteraction.collectIsHoveredAsState()
-                    val backBg by animateColorAsState(
-                        if (backHovered) Color.White else DesktopSurfaceTokens.PillTrackBg.copy(alpha = .7f),
-                        DesktopSurfaceTokens.colorTween(140),
-                        label = "ws-back-bg",
-                    )
-                    val backBorder by animateColorAsState(
-                        if (backHovered) DesktopSurfaceTokens.StrongNeutralBorder else Color.Transparent,
-                        DesktopSurfaceTokens.colorTween(140),
-                        label = "ws-back-bd",
-                    )
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(backBg)
-                            .border(1.dp, backBorder, RoundedCornerShape(999.dp))
-                            .desktopInteractive(
-                                interactionSource = backInteraction,
-                                enabled = !state.isSaving,
-                                pressScale = .95f,
-                                onClick = vm::backToDirectory,
+                    if (isEditing) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(palette.primarySoft)
+                                .border(1.dp, palette.primaryBorder, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(Modifier.size(5.5.dp).background(palette.primary, CircleShape))
+                            Text(
+                                text = if (state.draft?.correct == true) "比较并修正" else "编辑中",
+                                style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                                color = palette.primary,
                             )
-                            .padding(horizontal = 10.dp, vertical = 4.5.dp)
-                            .testTag("workspace-back"),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "← 返回工作区",
-                            style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                            color = if (backHovered) palette.ink else palette.muted,
-                            maxLines = 1,
+                        }
+                    } else {
+                        WorkspaceBackPill(
+                            label = "← 返回工作区",
+                            enabled = !state.isSaving,
+                            onClick = vm::backToDirectory,
+                            modifier = Modifier.testTag("workspace-back"),
                         )
                     }
 
-                    // 类型与归档状态胶囊（正常态不标“进行中”，归档态明确标“归档课程 / 归档项目”）
                     val badgeLabel = when {
                         archived && space.kind == WorkspaceKind.COURSE -> "归档课程"
                         archived -> "归档项目"
@@ -814,8 +914,7 @@ private fun WorkspaceDetailHeroBanner(
                         )
                     }
 
-                    // 项目的所属课程快捷跳转胶囊（W-H05：PRIVATE 私人课程时不显示该胶囊）
-                    if (space.kind == WorkspaceKind.PROJECT && space.courseRelationState != CourseRelationState.PRIVATE) {
+                    if (!isEditing && space.kind == WorkspaceKind.PROJECT && space.courseRelationState != CourseRelationState.PRIVATE) {
                         val course = state.linkedCourse
                         if (course != null) {
                             val courseInteraction = remember { MutableInteractionSource() }
@@ -851,10 +950,10 @@ private fun WorkspaceDetailHeroBanner(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Text(
-                                    text = "↗",
-                                    style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                                WorkspaceVectorIcon(
+                                    kind = WorkspaceIconKind.ARROW_UP_RIGHT,
                                     color = if (courseHovered) palette.primary else palette.subtle,
+                                    modifier = Modifier.size(11.dp),
                                 )
                             }
                         } else if (space.linkedCourseId != null) {
@@ -870,183 +969,366 @@ private fun WorkspaceDetailHeroBanner(
                     WorkspaceSyncBadge(workspaceId = space.id, syncState = space.syncState)
                 }
 
-                // 右侧动作组（无重复按钮）
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    if (accountSpace && accountHost != null) {
-                        AccountSyncStatusPill(host = accountHost, onOpenSettings = onOpenSettings)
-                    }
-
-                    DesktopPillButton(
-                        text = "刷新",
-                        tone = DesktopPillTone.GHOST,
-                        enabled = !isRefreshing && !state.isSaving,
-                        onClick = onRefresh,
-                        padding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("workspace-refresh"),
-                        leading = {
-                            WorkspaceVectorIcon(
-                                kind = WorkspaceIconKind.REFRESH,
-                                color = palette.muted,
-                                modifier = Modifier.size(12.5.dp),
-                            )
-                        },
-                    )
-
-                    if (canRestore) {
+                    if (isEditing) {
                         DesktopPillButton(
-                            text = if (state.isSaving) "正在恢复…" else "恢复工作区",
+                            text = "取消",
+                            tone = DesktopPillTone.GHOST,
+                            enabled = !state.isSaving,
+                            padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            onClick = vm::cancelDraft,
+                        )
+                        DesktopPillButton(
+                            text = if (state.isSaving) "保存中…" else "保存",
                             tone = DesktopPillTone.PRIMARY,
                             enabled = !state.isSaving,
-                            onClick = { vm.restoreWorkspace(space.id) },
-                            modifier = Modifier.testTag("workspace-restore-btn"),
-                            leading = {
-                                WorkspaceVectorIcon(
-                                    kind = WorkspaceIconKind.RESTORE,
-                                    color = Color.White,
-                                    modifier = Modifier.size(12.5.dp),
-                                )
-                            },
+                            padding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            onClick = vm::saveDraft,
+                            modifier = Modifier.testTag("workspace-editor-save"),
                         )
-                    } else if (canUpdate) {
-                        DesktopPillButton(
-                            text = "编辑工作区",
-                            tone = DesktopPillTone.SECONDARY,
-                            enabled = !state.isSaving,
-                            onClick = { vm.beginEdit(space.id) },
-                            modifier = Modifier.testTag("workspace-edit-btn"),
-                            leading = {
-                                WorkspaceVectorIcon(
-                                    kind = WorkspaceIconKind.EDIT,
-                                    color = palette.ink,
-                                    modifier = Modifier.size(12.5.dp),
-                                )
-                            },
-                        )
-                    }
-
-                    if (overflowActions.isNotEmpty()) {
-                        WorkspaceOverflowMenuAnchor(actions = overflowActions)
-                    }
-                }
-            }
-
-            // 第二行：大标题
-            Text(
-                text = space.name,
-                style = TextStyle(
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-.25).sp,
-                ),
-                color = if (archived) palette.ink.copy(alpha = .76f) else palette.ink,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("workspace-detail-title"),
-            )
-
-            // 第三行（按需）：工作区说明（有才显，超长可折叠并在展开态具备限高滚动，绝不挤出页面核心控件）
-            val desc = space.description?.takeIf { it.isNotBlank() }
-            if (desc != null) {
-                val isMultiLineLong = desc.lines().size > 3 || desc.length > 140
-                val descScroll = rememberScrollState()
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(
-                        modifier = if (descriptionExpanded && isMultiLineLong) {
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 148.dp)
-                                .testTag("workspace-description-scroll")
-                                .verticalScroll(descScroll)
-                        } else {
-                            Modifier.fillMaxWidth()
-                        },
-                    ) {
-                        Text(
-                            text = desc,
-                            style = TextStyle(fontSize = 13.sp, lineHeight = 20.sp),
-                            color = palette.muted,
-                            maxLines = if (descriptionExpanded || !isMultiLineLong) Int.MAX_VALUE else 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (isMultiLineLong) {
-                        DesktopPillButton(
-                            text = if (descriptionExpanded) "收起说明" else "展开完整说明",
-                            tone = DesktopPillTone.GHOST,
-                            padding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
-                            onClick = { descriptionExpanded = !descriptionExpanded },
-                            modifier = Modifier.testTag("workspace-description-toggle"),
-                        )
-                    }
-                }
-            }
-
-            // 第四行（按需 W-H04）：仅为共享项目时显现的成员栏（标注组长 + 右侧管理入口）
-            if (isSharedProject) {
-                val displayMembers = remember(space, actorId, members) {
-                    resolveSharedCardMembers(space, actorId, members)
-                }
-                DesktopSubSurface(
-                    modifier = Modifier.fillMaxWidth().testTag("workspace-shared-member-bar"),
-                    backgroundColor = DesktopSurfaceTokens.SubCardBg.copy(alpha = .85f),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        FlowRow(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            displayMembers.take(6).forEach { (memberName, isLeader) ->
-                                WorkspaceMemberAvatarChip(name = memberName, isLeader = isLeader)
-                            }
-                            if (displayMembers.size > 6) {
-                                Text(
-                                    text = "等 ${displayMembers.size} 人",
-                                    style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
-                                    color = palette.muted,
-                                    modifier = Modifier.align(Alignment.CenterVertically),
-                                )
-                            }
+                    } else {
+                        if (accountSpace && accountHost != null) {
+                            AccountSyncStatusPill(host = accountHost, onOpenSettings = onOpenSettings)
                         }
 
                         DesktopPillButton(
-                            text = "成员与邀请 →",
-                            tone = DesktopPillTone.SOFT,
-                            padding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
-                            onClick = onOpenMembers,
-                            modifier = Modifier.testTag("workspace-open-members"),
+                            text = "刷新",
+                            tone = DesktopPillTone.GHOST,
+                            enabled = !isRefreshing && !state.isSaving,
+                            onClick = onRefresh,
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 5.5.dp),
+                            modifier = Modifier.testTag("workspace-refresh"),
+                            leading = {
+                                WorkspaceVectorIcon(
+                                    kind = WorkspaceIconKind.REFRESH,
+                                    color = palette.muted,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            },
+                        )
+
+                        if (canSharePersonalProject) {
+                            DesktopPillButton(
+                                text = "转为共享",
+                                tone = DesktopPillTone.SOFT,
+                                enabled = !state.isSaving,
+                                padding = PaddingValues(horizontal = 11.dp, vertical = 5.5.dp),
+                                onClick = onRequestShareProject,
+                                modifier = Modifier.testTag("workspace-action-share"),
+                                leading = {
+                                    WorkspaceVectorIcon(
+                                        kind = WorkspaceIconKind.SHARE,
+                                        color = palette.primary,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                },
+                            )
+                        }
+
+                        if (canRestore) {
+                            DesktopPillButton(
+                                text = if (state.isSaving) "正在恢复…" else "恢复工作区",
+                                tone = DesktopPillTone.PRIMARY,
+                                enabled = !state.isSaving,
+                                onClick = { vm.restoreWorkspace(space.id) },
+                                modifier = Modifier.testTag("workspace-restore-btn"),
+                                leading = {
+                                    WorkspaceVectorIcon(
+                                        kind = WorkspaceIconKind.RESTORE,
+                                        color = Color.White,
+                                        modifier = Modifier.size(12.5.dp),
+                                    )
+                                },
+                            )
+                        } else if (canUpdate) {
+                            DesktopPillButton(
+                                text = "编辑工作区",
+                                tone = DesktopPillTone.SECONDARY,
+                                enabled = !state.isSaving,
+                                padding = PaddingValues(horizontal = 12.dp, vertical = 5.5.dp),
+                                onClick = { vm.beginEdit(space.id) },
+                                modifier = Modifier.testTag("workspace-edit-btn"),
+                                leading = {
+                                    WorkspaceVectorIcon(
+                                        kind = WorkspaceIconKind.EDIT,
+                                        color = palette.ink,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                },
+                            )
+                        }
+
+                        if (canArchive) {
+                            DesktopPillButton(
+                                text = "归档",
+                                tone = if (confirmingArchive) DesktopPillTone.SOFT else DesktopPillTone.GHOST,
+                                enabled = !state.isSaving,
+                                padding = PaddingValues(horizontal = 10.dp, vertical = 5.5.dp),
+                                onClick = {
+                                    if (confirmingArchive) vm.cancelArchive() else vm.requestArchive(space.id)
+                                },
+                                modifier = Modifier.testTag("workspace-action-archive"),
+                                leading = {
+                                    WorkspaceVectorIcon(
+                                        kind = WorkspaceIconKind.ARCHIVE,
+                                        color = if (confirmingArchive) palette.liveAccent else palette.muted,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                },
+                            )
+                        }
+
+                        if (accountSpace && isSharedProject && !isOwner) {
+                            DesktopPillButton(
+                                text = "退出项目",
+                                tone = DesktopPillTone.GHOST,
+                                accentOverride = palette.liveAccent,
+                                enabled = !collabActionBusy,
+                                padding = PaddingValues(horizontal = 10.dp, vertical = 5.5.dp),
+                                onClick = onRequestLeaveProject,
+                                modifier = Modifier.testTag("workspace-action-leave"),
+                                leading = {
+                                    WorkspaceVectorIcon(
+                                        kind = WorkspaceIconKind.LOGOUT,
+                                        color = palette.liveAccent,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 页内展开式二次确认栏（归档 / 退出共享项目，彻底取代模态确认弹窗）
+            AnimatedVisibility(
+                visible = confirmingArchive && !isEditing,
+                enter = fadeIn(tween(140)) + expandVertically(tween(150)),
+                exit = fadeOut(tween(110)) + shrinkVertically(tween(120)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(palette.liveTint)
+                        .border(1.dp, palette.liveAccent.copy(alpha = .28f), RoundedCornerShape(11.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "归档此工作区？任务、日程与资料均会完整保留，可随时恢复。",
+                        style = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
+                        color = palette.ink,
+                        modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DesktopPillButton(
+                            text = "取消",
+                            tone = DesktopPillTone.GHOST,
+                            enabled = !state.isSaving,
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 4.5.dp),
+                            onClick = vm::cancelArchive,
+                        )
+                        DesktopPillButton(
+                            text = if (state.isSaving) "正在归档…" else "确认归档",
+                            tone = DesktopPillTone.DANGER,
+                            enabled = !state.isSaving,
+                            padding = PaddingValues(horizontal = 12.dp, vertical = 4.5.dp),
+                            onClick = vm::confirmArchive,
+                            modifier = Modifier.testTag("workspace-confirm-archive"),
                         )
                     }
                 }
             }
 
-            // 第五行（按需 W-H07 / W-G06）：同步冲突/错误横幅
-            space.issue?.let { issue ->
-                val reason = when (issue.code) {
-                    "VERSION_CONFLICT" -> "服务器版本已变化"
-                    "FORBIDDEN" -> "当前权限不足"
-                    "MEMBERSHIP_REVOKED" -> "正在重新核对权限"
-                    "WORKSPACE_NAME_CONFLICT" -> "名称已被占用"
-                    "VALIDATION_FAILED" -> "请检查输入或关联课程"
-                    "WORKSPACE_ARCHIVED" -> "服务器已归档此工作区"
-                    "DEPENDENCY_UNSATISFIED" -> "等待前置操作成功"
-                    else -> "尚未收到成功确认"
+            AnimatedVisibility(
+                visible = confirmLeaveProject && !isEditing,
+                enter = fadeIn(tween(140)) + expandVertically(tween(150)),
+                exit = fadeOut(tween(110)) + shrinkVertically(tween(120)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(palette.liveTint)
+                        .border(1.dp, palette.liveAccent.copy(alpha = .28f), RoundedCornerShape(11.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "退出共享项目？退出后本人已安排的个人工作时段仍会保留。",
+                            style = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
+                            color = palette.ink,
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DesktopPillButton(
+                                text = "取消",
+                                tone = DesktopPillTone.GHOST,
+                                enabled = !collabActionBusy,
+                                padding = PaddingValues(horizontal = 10.dp, vertical = 4.5.dp),
+                                onClick = onCancelLeaveProject,
+                            )
+                            DesktopPillButton(
+                                text = if (collabActionBusy) "处理中…" else "确认退出",
+                                tone = DesktopPillTone.DANGER,
+                                enabled = !collabActionBusy,
+                                padding = PaddingValues(horizontal = 12.dp, vertical = 4.5.dp),
+                                onClick = onConfirmLeaveProject,
+                            )
+                        }
+                    }
+                    if (!collabError.isNullOrBlank()) {
+                        Text(
+                            text = collabError,
+                            style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                            color = palette.liveAccent,
+                        )
+                    }
                 }
-                WorkspaceAlertBanner(
-                    message = "$reason，本地修改已保留。",
-                    actionLabel = if (issue.canCorrect) "比较并修正" else null,
-                    onAction = if (issue.canCorrect) ({ vm.beginEdit(space.id, correct = true) }) else null,
-                    isError = true,
-                )
+            }
+
+            // 主体：只读浏览态 vs 页内直接编辑态
+            AnimatedContent(
+                targetState = isEditing,
+                // 单栏由整个详情页滚动，双栏仅滚动编辑字段，保留顶栏保存和取消按钮。
+                modifier = if (isEditing && scrollEditor) Modifier.verticalScroll(rememberScrollState()) else Modifier,
+                transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(110))) },
+                label = "workspace-hero-edit-switch",
+            ) { editingMode ->
+                if (editingMode) {
+                    WorkspaceInlineEditFields(
+                        space = space,
+                        state = state,
+                        vm = vm,
+                        accountSpace = accountSpace,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = space.name,
+                            style = TextStyle(
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-.25).sp,
+                            ),
+                            color = if (archived) palette.ink.copy(alpha = .76f) else palette.ink,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("workspace-detail-title"),
+                        )
+
+                        val desc = space.description?.takeIf { it.isNotBlank() }
+                        if (desc != null) {
+                            val isMultiLineLong = desc.lines().size > 3 || desc.length > 140
+                            val descScroll = rememberScrollState()
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(
+                                    modifier = if (descriptionExpanded && isMultiLineLong) {
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 148.dp)
+                                            .testTag("workspace-description-scroll")
+                                            .verticalScroll(descScroll)
+                                    } else {
+                                        Modifier.fillMaxWidth()
+                                    },
+                                ) {
+                                    Text(
+                                        text = desc,
+                                        style = TextStyle(fontSize = 13.sp, lineHeight = 20.sp),
+                                        color = palette.muted,
+                                        maxLines = if (descriptionExpanded || !isMultiLineLong) Int.MAX_VALUE else 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (isMultiLineLong) {
+                                    DesktopPillButton(
+                                        text = if (descriptionExpanded) "收起说明" else "展开完整说明",
+                                        tone = DesktopPillTone.GHOST,
+                                        padding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+                                        onClick = { descriptionExpanded = !descriptionExpanded },
+                                        modifier = Modifier.testTag("workspace-description-toggle"),
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isSharedProject) {
+                            val displayMembers = remember(space, actorId, members) {
+                                resolveSharedCardMembers(space, actorId, members)
+                            }
+                            DesktopSubSurface(
+                                modifier = Modifier.fillMaxWidth().testTag("workspace-shared-member-bar"),
+                                backgroundColor = DesktopSurfaceTokens.SubCardBg.copy(alpha = .85f),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    FlowRow(
+                                        modifier = Modifier.weight(1f),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        displayMembers.take(6).forEach { (memberName, isLeader) ->
+                                            WorkspaceMemberAvatarChip(name = memberName, isLeader = isLeader)
+                                        }
+                                        if (displayMembers.size > 6) {
+                                            Text(
+                                                text = "等 ${displayMembers.size} 人",
+                                                style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+                                                color = palette.muted,
+                                                modifier = Modifier.align(Alignment.CenterVertically),
+                                            )
+                                        }
+                                    }
+
+                                    DesktopPillButton(
+                                        text = "成员与邀请 →",
+                                        tone = DesktopPillTone.SOFT,
+                                        padding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
+                                        onClick = onOpenMembers,
+                                        modifier = Modifier.testTag("workspace-open-members"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!isEditing) {
+                space.issue?.let { issue ->
+                    val reason = when (issue.code) {
+                        "VERSION_CONFLICT" -> "服务器版本已变化"
+                        "FORBIDDEN" -> "当前权限不足"
+                        "MEMBERSHIP_REVOKED" -> "正在重新核对权限"
+                        "WORKSPACE_NAME_CONFLICT" -> "名称已被占用"
+                        "VALIDATION_FAILED" -> "请检查输入或关联课程"
+                        "WORKSPACE_ARCHIVED" -> "服务器已归档此工作区"
+                        "DEPENDENCY_UNSATISFIED" -> "等待前置操作成功"
+                        else -> "尚未收到成功确认"
+                    }
+                    WorkspaceAlertBanner(
+                        message = "$reason，本地修改已保留。",
+                        actionLabel = if (issue.canCorrect) "比较并修正" else null,
+                        onAction = if (issue.canCorrect) ({ vm.beginEdit(space.id, correct = true) }) else null,
+                        isError = true,
+                    )
+                }
             }
             state.actionError?.let { msg ->
                 WorkspaceAlertBanner(
@@ -1068,23 +1350,27 @@ private fun WorkspaceDetailHeroBanner(
     }
 }
 
-// ==================== 面板 2：左下进度汇总与任务列表/看板面板 ====================
+// ==================== 面板 2：左下进度汇总与统一白瓷任务卡片面板 ====================
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WorkspaceTasksPanelBody(
     space: Workspace,
-    archived: Boolean,
     isSharedProject: Boolean,
+    accountSpace: Boolean,
     canCreateTask: Boolean,
+    taskUseCases: TaskUseCases?,
     overviewState: WorkspaceOverviewUiState,
     overviewViewModel: WorkspaceOverviewViewModel?,
     actions: WorkspaceActions?,
     viewMode: WorkspaceTaskViewMode,
     onViewModeChange: (WorkspaceTaskViewMode) -> Unit,
+    showInlineComposer: Boolean,
+    onToggleInlineComposer: () -> Unit,
+    onTaskCreated: (Task) -> Unit,
     savedTaskId: String?,
     onDismissSavedTask: () -> Unit,
-    onCreateTaskClick: () -> Unit,
+    onOpenExecutionPage: (ExecutionPage) -> Unit,
     onOpenRecord: ((LocalRecordTarget) -> Unit)?,
     scrollState: ScrollState?,
 ) {
@@ -1100,7 +1386,13 @@ private fun WorkspaceTasksPanelBody(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (scrollState != null) Modifier.fillMaxHeight().verticalScroll(scrollState).testTag("workspace-tasks-scroll") else Modifier)
+                .then(
+                    if (scrollState != null) {
+                        Modifier.fillMaxHeight().verticalScroll(scrollState).testTag("workspace-tasks-scroll")
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(horizontal = 22.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -1116,17 +1408,22 @@ private fun WorkspaceTasksPanelBody(
                 SavedTaskLink(savedTaskId, { onOpenRecord(LocalRecordTarget(RecordKind.TASK, it)) }, onDismissSavedTask)
             }
             actions?.error?.let { WorkspaceAlertBanner(message = it, isError = true) }
-            if (archived) Text("工作区已归档，可在日历中调整或取消本人的工作时段。", color = palette.muted, fontSize = 12.sp)
+
             if (data != null && data.allTaskCount > 0 && actions != null && onOpenRecord != null) {
-                WorkspaceExecutionPanel(space.name, data, actions.editable, actions.plan, actions.manage, onOpenRecord)
-            } else if (data != null) {
+                WorkspaceExecutionPanel(
+                    data = data,
+                    editable = actions.editable,
+                    onOpenPage = onOpenExecutionPage,
+                )
+            } else if (data != null && data.allTaskCount > 0) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     WorkspaceInlineMetric("未完成", data.incompleteTaskCount, palette.primary)
                     WorkspaceInlineMetric("已完成", data.completedTaskCount, palette.muted)
                     WorkspaceInlineMetric("近期截止", data.upcomingTasks.size, palette.muted)
                 }
             }
-            // 4.2 任务标题栏：[列表 | 看板] + 展开切换 + 唯一 [+ 新建任务]
+
+            // 任务标题栏：[列表 | 看板] + 展开切换 + 页内新建任务触发
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1175,14 +1472,14 @@ private fun WorkspaceTasksPanelBody(
                     if (canCreateTask) {
                         DesktopPillButton(
                             text = "新建任务",
-                            tone = DesktopPillTone.SOFT,
+                            tone = if (showInlineComposer) DesktopPillTone.PRIMARY else DesktopPillTone.SOFT,
                             padding = PaddingValues(horizontal = 12.dp, vertical = 5.5.dp),
-                            onClick = onCreateTaskClick,
+                            onClick = onToggleInlineComposer,
                             modifier = Modifier.testTag("overview-create-task"),
                             leading = {
                                 WorkspaceVectorIcon(
                                     kind = WorkspaceIconKind.PLUS,
-                                    color = palette.primary,
+                                    color = if (showInlineComposer) Color.White else palette.primary,
                                     modifier = Modifier.size(11.5.dp),
                                 )
                             },
@@ -1191,7 +1488,23 @@ private fun WorkspaceTasksPanelBody(
                 }
             }
 
-            // 筛选栏（看板态自动收起状态筛选行，仅保留截止筛选）
+            // 页内白瓷新建任务展开卡（彻底移除模态浮层）
+            if (canCreateTask && taskUseCases != null) {
+                AnimatedVisibility(
+                    visible = showInlineComposer,
+                    enter = fadeIn(tween(150)) + expandVertically(tween(170)),
+                    exit = fadeOut(tween(115)) + shrinkVertically(tween(135)),
+                ) {
+                    WorkspaceInlineTaskComposer(
+                        workspace = space,
+                        allowEstimate = !accountSpace,
+                        taskUseCases = taskUseCases,
+                        onCreated = onTaskCreated,
+                        onDismiss = { onToggleInlineComposer() },
+                    )
+                }
+            }
+
             if (overviewViewModel != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AnimatedVisibility(
@@ -1240,13 +1553,10 @@ private fun WorkspaceTasksPanelBody(
                 }
             }
 
-            // 任务内容体：列表模式 vs 三列看板模式
             if (data != null) {
                 AnimatedContent(
                     targetState = viewMode,
-                    transitionSpec = {
-                        fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
-                    },
+                    transitionSpec = { fadeIn(tween(160)).togetherWith(fadeOut(tween(120))) },
                     label = "workspace-tasks-view-switch",
                 ) { activeMode ->
                     when (activeMode) {
@@ -1258,7 +1568,7 @@ private fun WorkspaceTasksPanelBody(
                             if (shown.isEmpty()) {
                                 WorkspaceSectionEmptyHint("没有符合条件的任务")
                             } else {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                     shown.forEach { task ->
                                         WorkspaceTaskRowCard(
                                             task = task,
@@ -1312,25 +1622,16 @@ private fun WorkspaceInlineMetric(
     label: String,
     count: Int,
     valueColor: Color,
-    highlight: Boolean = false,
 ) {
     val palette = currentKaiXuPalette
     Row(
-        modifier = if (highlight) {
-            Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(palette.liveTint)
-                .padding(horizontal = 8.dp, vertical = 2.dp)
-        } else {
-            Modifier
-        },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             text = label,
             style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
-            color = if (highlight) palette.liveAccent else palette.muted,
+            color = palette.muted,
         )
         Text(
             text = count.toString(),
@@ -1340,6 +1641,10 @@ private fun WorkspaceInlineMetric(
     }
 }
 
+/**
+ * 与工作区卡片及事件详情关联资料同源的白瓷追光任务卡片：
+ * 左侧灵动弹簧勾选徽章 + 双行克制信息流 + 右侧单颗排期胶囊。
+ */
 @Composable
 private fun WorkspaceTaskRowCard(
     task: Task,
@@ -1351,133 +1656,106 @@ private fun WorkspaceTaskRowCard(
 ) {
     val palette = currentKaiXuPalette
     val completed = task.status == TaskStatus.COMPLETED
-    val fx = rememberWorkspacePointerFx()
-    val shape = RoundedCornerShape(11.dp)
-    val hovered = fx.isHovered
-
-    val bg by animateColorAsState(
-        if (hovered) DesktopSurfaceTokens.SubCardHoverBg else DesktopSurfaceTokens.SubCardBg.copy(alpha = .72f),
-        DesktopSurfaceTokens.colorTween(140),
-        label = "ws-task-bg-${task.id}",
-    )
-    val border by animateColorAsState(
-        if (hovered) palette.primaryBorder else DesktopSurfaceTokens.SubCardBorder,
-        DesktopSurfaceTokens.colorTween(140),
-        label = "ws-task-bd-${task.id}",
-    )
-
     val (deadlineLabel, isOverdue) = remember(task.deadlineDate, task.deadlineAt, completed, data.execution.nowMillis) {
         formatWorkspaceTaskDeadline(task, completed, data.execution.nowMillis)
     }
+    val cardAccent = when {
+        completed -> palette.subtle
+        isOverdue -> palette.liveAccent
+        task.priority == TaskPriority.HIGH || task.priority == TaskPriority.URGENT -> palette.liveAccent
+        else -> palette.primary
+    }
 
-    Row(
+    val accentSignals = buildList {
+        when (task.priority) {
+            TaskPriority.HIGH, TaskPriority.URGENT -> add("高优" to palette.liveAccent)
+            TaskPriority.LOW -> add("低优" to palette.subtle)
+            TaskPriority.NORMAL -> Unit
+        }
+        task.estimatedMinutes?.takeIf { it > 0 }?.let { est ->
+            add("预估 ${formatMinutesShort(est)}" to palette.muted)
+        }
+        if (isSharedProject && !task.assigneeUserId.isNullOrBlank()) {
+            add("负责人 ${task.assigneeUserId!!.take(8)}" to palette.sharedAccent)
+        }
+        if (deadlineLabel != null) {
+            add(deadlineLabel to if (isOverdue) palette.liveAccent else palette.muted)
+        }
+    }
+    val scheduleSignals = remember(task, data, sessions) {
+        buildTaskScheduleSignals(task, data, sessions)
+    }
+
+    WorkspacePorcelainCard(
+        accent = cardAccent,
+        onClick = onClick,
+        cornerRadius = 12.dp,
+        restTopTint = if (completed) Color(0xFFFAFBFD) else Color.White,
+        restBottomTint = if (completed) Color(0xFFF5F7FB) else Color(0xFFF9FAFD),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(bg)
-            .border(1.dp, border, shape)
-            .desktopInteractive(fx.interaction, role = Role.Button, pressScale = .992f, onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 10.5.dp)
+            .alpha(if (completed) .86f else 1f)
             .testTag("overview-task-${task.id}"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        DesktopRecordGlyph(
-            kind = DesktopRecordGlyphKind.TASK_DIAMOND,
-            color = when (task.status) {
-                TaskStatus.COMPLETED -> palette.subtle
-                TaskStatus.IN_PROGRESS -> palette.primary
-                TaskStatus.TODO -> palette.muted
-            },
-            filled = task.status != TaskStatus.TODO,
-            modifier = Modifier.size(9.5.dp),
+        WorkspaceTaskCheckBadge(
+            status = task.status,
+            accent = if (completed) palette.sessionAccent else palette.primary,
+            enabled = actions?.changing != true,
+            onToggle = if (actions?.editable == true) ({ actions.toggle(task) }) else null,
+            modifier = if (actions?.editable == true) Modifier.testTag("overview-toggle-task-${task.id}") else Modifier,
         )
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(3.5.dp),
         ) {
-            Text(
-                text = task.title,
-                style = TextStyle(
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textDecoration = if (completed) TextDecoration.LineThrough else TextDecoration.None,
-                ),
-                color = if (completed) palette.muted else palette.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            // 次要元数据信号行（仅渲染有值项，零噪音）
-            val metaParts = buildList {
-                when (task.priority) {
-                    TaskPriority.HIGH, TaskPriority.URGENT -> add("高优先级" to palette.liveAccent)
-                    TaskPriority.LOW -> add("低优先级" to palette.subtle)
-                    TaskPriority.NORMAL -> Unit
-                }
-                val est = task.estimatedMinutes?.takeIf { it > 0 }
-                if (est != null) {
-                    add("预计 ${formatMinutesShort(est)}" to palette.muted)
-                }
-                if (isSharedProject && !task.assigneeUserId.isNullOrBlank()) {
-                    add("负责人 ${task.assigneeUserId!!.take(8)}" to palette.sharedAccent)
-                }
-                if (deadlineLabel != null) {
-                    add(deadlineLabel to if (isOverdue) palette.liveAccent else palette.muted)
-                }
-            }
-            if (metaParts.isNotEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    metaParts.forEachIndexed { idx, (label, color) ->
-                        if (idx > 0) {
-                            Text("·", style = TextStyle(fontSize = 11.sp), color = palette.subtle)
-                        }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Text(
+                    text = task.title,
+                    style = TextStyle(
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = if (completed) TextDecoration.LineThrough else TextDecoration.None,
+                    ),
+                    color = if (completed) palette.muted else palette.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (task.status == TaskStatus.IN_PROGRESS) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.primarySoft)
+                            .padding(horizontal = 7.dp, vertical = 1.5.dp),
+                    ) {
                         Text(
-                            text = label,
-                            style = TextStyle(
-                                fontSize = 11.5.sp,
-                                fontWeight = if (color == palette.liveAccent) FontWeight.SemiBold else FontWeight.Normal,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            color = color,
-                            maxLines = 1,
+                            text = "进行中",
+                            style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+                            color = palette.primary,
                         )
                     }
                 }
             }
-            TaskScheduleActions(task, data, sessions, actions)
+
+            TaskMetaSignalsRow(
+                signals = scheduleSignals,
+                accentSignals = accentSignals,
+            )
         }
 
-        val statusText = when (task.status) {
-            TaskStatus.TODO -> "待办"
-            TaskStatus.IN_PROGRESS -> "进行中"
-            TaskStatus.COMPLETED -> "已完成"
-        }
-        val statusColor = when (task.status) {
-            TaskStatus.IN_PROGRESS -> palette.primary
-            TaskStatus.COMPLETED -> palette.subtle
-            TaskStatus.TODO -> palette.muted
-        }
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(if (task.status == TaskStatus.IN_PROGRESS) palette.primarySoft else Color.White)
-                .border(
-                    1.dp,
-                    if (task.status == TaskStatus.IN_PROGRESS) palette.primaryBorder else DesktopSurfaceTokens.NeutralBorder,
-                    RoundedCornerShape(999.dp),
-                )
-                .padding(horizontal = 8.5.dp, vertical = 3.dp),
-        ) {
-            Text(
-                text = statusText,
-                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                color = statusColor,
-                maxLines = 1,
+        if (actions?.editable == true && !completed) {
+            DesktopPillButton(
+                text = if (sessions.isEmpty()) "排期" else "再安排",
+                onClick = { actions.plan(task.id) },
+                modifier = Modifier.testTag("overview-plan-${task.id}"),
+                tone = DesktopPillTone.SOFT,
+                enabled = !actions.changing,
+                padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
             )
         }
     }
@@ -1513,11 +1791,11 @@ private fun WorkspaceKanbanBoard(
             }
             DesktopSubSurface(
                 modifier = Modifier.weight(1f).heightIn(min = 220.dp),
-                backgroundColor = DesktopSurfaceTokens.SubCardBg.copy(alpha = .78f),
+                backgroundColor = DesktopSurfaceTokens.SubCardBg.copy(alpha = .76f),
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
@@ -1582,75 +1860,94 @@ private fun WorkspaceKanbanCard(
 ) {
     val palette = currentKaiXuPalette
     val completed = task.status == TaskStatus.COMPLETED
-    val fx = rememberWorkspacePointerFx()
-    val shape = RoundedCornerShape(10.dp)
     val (deadlineLabel, isOverdue) = remember(task.deadlineDate, task.deadlineAt, completed, data.execution.nowMillis) {
         formatWorkspaceTaskDeadline(task, completed, data.execution.nowMillis)
     }
+    val accent = if (isOverdue) palette.liveAccent else palette.primary
 
-    Column(
+    val accentSignals = buildList {
+        if (task.priority == TaskPriority.HIGH || task.priority == TaskPriority.URGENT) {
+            add("高优" to palette.liveAccent)
+        } else if (task.priority == TaskPriority.LOW) {
+            add("低优" to palette.subtle)
+        }
+        task.estimatedMinutes?.takeIf { it > 0 }?.let { add(formatMinutesShort(it) to palette.muted) }
+        if (isSharedProject && !task.assigneeUserId.isNullOrBlank()) {
+            add(task.assigneeUserId!!.take(6) to palette.sharedAccent)
+        }
+        if (deadlineLabel != null) {
+            add(deadlineLabel to if (isOverdue) palette.liveAccent else palette.muted)
+        }
+    }
+    val scheduleSignals = remember(task, data, sessions) {
+        buildTaskScheduleSignals(task, data, sessions)
+    }
+
+    WorkspacePorcelainCard(
+        accent = accent,
+        onClick = onClick,
+        cornerRadius = 11.dp,
+        contentPadding = PaddingValues(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .workspaceHoverLift(fx, shape, palette.primary, lift = 1.5.dp, hoverElevation = 6.dp, pressScale = .985f)
-            .clip(shape)
-            .background(Color.White)
-            .border(
-                1.dp,
-                if (fx.isHovered) palette.primaryBorder else DesktopSurfaceTokens.NeutralBorder,
-                shape,
-            )
-            .desktopInteractive(fx.interaction, role = Role.Button, pressScale = 1f, onClick = onClick)
-            .padding(11.dp)
             .testTag("overview-task-${task.id}"),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Text(
-            text = task.title,
-            style = TextStyle(
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                lineHeight = 18.sp,
-                textDecoration = if (completed) TextDecoration.LineThrough else TextDecoration.None,
-            ),
-            color = if (completed) palette.muted else palette.ink,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-
-        val tags = buildList {
-            if (task.priority == TaskPriority.HIGH || task.priority == TaskPriority.URGENT) {
-                add("高" to palette.liveAccent)
-            } else if (task.priority == TaskPriority.LOW) {
-                add("低" to palette.subtle)
-            }
-            task.estimatedMinutes?.takeIf { it > 0 }?.let { add(formatMinutesShort(it) to palette.muted) }
-            if (isSharedProject && !task.assigneeUserId.isNullOrBlank()) {
-                add(task.assigneeUserId!!.take(6) to palette.sharedAccent)
-            }
-            if (deadlineLabel != null) {
-                add(deadlineLabel to if (isOverdue) palette.liveAccent else palette.muted)
-            }
-        }
-        if (tags.isNotEmpty()) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                tags.forEach { (txt, color) ->
-                    Text(
-                        text = txt,
-                        style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
-                        color = color,
-                        maxLines = 1,
+                WorkspaceTaskCheckBadge(
+                    status = task.status,
+                    accent = if (completed) palette.sessionAccent else palette.primary,
+                    enabled = actions?.changing != true,
+                    onToggle = if (actions?.editable == true) ({ actions.toggle(task) }) else null,
+                    size = 23.dp,
+                    modifier = if (actions?.editable == true) Modifier.testTag("overview-toggle-task-${task.id}") else Modifier,
+                )
+                Text(
+                    text = task.title,
+                    style = TextStyle(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 18.sp,
+                        textDecoration = if (completed) TextDecoration.LineThrough else TextDecoration.None,
+                    ),
+                    color = if (completed) palette.muted else palette.ink,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            TaskMetaSignalsRow(
+                signals = scheduleSignals,
+                accentSignals = accentSignals,
+            )
+
+            if (actions?.editable == true && !completed) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    DesktopPillButton(
+                        text = if (sessions.isEmpty()) "排期" else "再安排",
+                        onClick = { actions.plan(task.id) },
+                        modifier = Modifier.testTag("overview-plan-${task.id}"),
+                        tone = DesktopPillTone.SOFT,
+                        enabled = !actions.changing,
+                        padding = PaddingValues(horizontal = 9.5.dp, vertical = 4.dp),
                     )
                 }
             }
         }
-        TaskScheduleActions(task, data, sessions, actions)
     }
 }
 
-// ==================== 面板 3 默认态：关联项目 + 近期日程与时段 + 资料摘要 ====================
+// ==================== 面板 3 默认态：档案 + 关联项目 + 近期日程与时段 + 资料摘要 ====================
 
 private sealed interface WorkspaceTimelineItem {
     val startsAt: Long
@@ -1681,9 +1978,12 @@ private fun WorkspaceRightOverviewColumn(
     archived: Boolean,
     overview: WorkspaceOverview?,
     tools: WorkspaceTools?,
+    courseSavedNotice: String?,
     actions: WorkspaceActions?,
     canCreateEvent: Boolean,
     onCreateEventClick: () -> Unit,
+    onOpenAddCourseMeeting: () -> Unit,
+    onOpenImportTimetable: () -> Unit,
     onOpenSchedule: (() -> Unit)?,
     onOpenRecord: ((LocalRecordTarget) -> Unit)?,
     resourcesContent: (@Composable (Workspace, Boolean, Int, () -> Unit) -> Unit)?,
@@ -1696,18 +1996,21 @@ private fun WorkspaceRightOverviewColumn(
     var includeCancelled by rememberSaveable(space.id) { mutableStateOf(false) }
     val cancelled = overview?.workSessions.orEmpty().count { it.status == WorkSessionStatus.CANCELLED }
     val timelineItems = remember(overview, includeCancelled) {
-        if (overview == null) emptyList()
-        else {
+        if (overview == null) {
+            emptyList()
+        } else {
             val occMap = overview.recurringOccurrences.associateBy { it.eventId to it.startsAt }
             val events = overview.fixedEvents.map { ev ->
                 WorkspaceTimelineItem.EventItem(ev, occMap[ev.id to ev.startsAt])
             }
-            val sessions = overview.workSessions.filter { includeCancelled || it.status != WorkSessionStatus.CANCELLED }.map { ws ->
-                val title = ws.taskId?.let { overview.sessionTaskTitles[it] }
-                    ?: ws.note?.takeIf { it.isNotBlank() }
-                    ?: "工作时段"
-                WorkspaceTimelineItem.SessionItem(ws, title)
-            }
+            val sessions = overview.workSessions
+                .filter { includeCancelled || it.status != WorkSessionStatus.CANCELLED }
+                .map { ws ->
+                    val title = ws.taskId?.let { overview.sessionTaskTitles[it] }
+                        ?: ws.note?.takeIf { it.isNotBlank() }
+                        ?: "工作时段"
+                    WorkspaceTimelineItem.SessionItem(ws, title)
+                }
             (events + sessions).sortedWith(compareBy({ it.startsAt }, { it.sortKey }))
         }
     }
@@ -1727,22 +2030,23 @@ private fun WorkspaceRightOverviewColumn(
                     },
                 )
                 .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            WorkspaceProfile(space, tools, onEdit = { vm.beginEdit(space.id) })
-            // 4.4 关联项目区块（仅课程工作区显示）
+            WorkspaceProfile(
+                space = space,
+                tools = tools,
+                savedNotice = courseSavedNotice,
+                onOpenAddCourseMeeting = onOpenAddCourseMeeting,
+                onOpenImportTimetable = onOpenImportTimetable,
+            )
+
+            // 关联项目区块（统一白瓷追光卡片 + 柔光图标徽章）
             if (space.kind == WorkspaceKind.COURSE) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    WorkspaceSectionHeader(
+                        title = "关联项目",
+                        badge = state.relatedProjects.size.takeIf { it > 0 }?.toString(),
                     ) {
-                        Text(
-                            text = if (state.relatedProjects.isEmpty()) "关联项目" else "关联项目 · ${state.relatedProjects.size}",
-                            style = TextStyle(fontSize = 14.5.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
-                            color = palette.ink,
-                        )
                         if (!archived) {
                             DesktopPillButton(
                                 text = "创建关联项目",
@@ -1764,33 +2068,29 @@ private fun WorkspaceRightOverviewColumn(
                     if (state.relatedProjects.isEmpty()) {
                         WorkspaceSectionEmptyHint("暂无关联项目")
                     } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             state.relatedProjects.forEach { project ->
-                                val fx = rememberWorkspacePointerFx()
                                 val projArchived = project.status == WorkspaceStatus.ARCHIVED
-                                val shape = RoundedCornerShape(10.dp)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(shape)
-                                        .background(if (fx.isHovered) DesktopSurfaceTokens.SubCardHoverBg else DesktopSurfaceTokens.SubCardBg)
-                                        .border(
-                                            1.dp,
-                                            if (fx.isHovered) palette.primaryBorder else DesktopSurfaceTokens.SubCardBorder,
-                                            shape,
-                                        )
-                                        .desktopInteractive(fx.interaction, pressScale = .985f) {
-                                            vm.openWorkspace(project.id)
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 9.5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                val projShared = project.visibility == "SHARED"
+                                val accent = when {
+                                    projArchived -> palette.subtle
+                                    projShared -> palette.sharedAccent
+                                    else -> palette.primary
+                                }
+                                WorkspacePorcelainCard(
+                                    accent = accent,
+                                    onClick = { vm.openWorkspace(project.id) },
+                                    cornerRadius = 11.dp,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.5.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    WorkspaceVectorIcon(
-                                        kind = WorkspaceIconKind.PROJECT,
-                                        color = if (projArchived) palette.subtle else palette.primary,
-                                        modifier = Modifier.size(13.dp),
-                                    )
+                                    WorkspaceTintedIconBadge(accent = accent, size = 28.dp) {
+                                        WorkspaceVectorIcon(
+                                            kind = WorkspaceIconKind.PROJECT,
+                                            color = if (projArchived) palette.muted else accent,
+                                            modifier = Modifier.size(13.5.dp),
+                                        )
+                                    }
                                     Text(
                                         text = project.name,
                                         style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
@@ -1805,14 +2105,18 @@ private fun WorkspaceRightOverviewColumn(
                                             style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                                             color = palette.subtle,
                                         )
-                                    } else if (project.visibility == "SHARED") {
+                                    } else if (projShared) {
                                         Text(
                                             text = "共享",
                                             style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                                             color = palette.sharedAccent,
                                         )
                                     }
-                                    Text("↗", style = TextStyle(fontSize = 11.sp), color = palette.subtle)
+                                    WorkspaceVectorIcon(
+                                        kind = WorkspaceIconKind.ARROW_UP_RIGHT,
+                                        color = palette.subtle,
+                                        modifier = Modifier.size(12.dp),
+                                    )
                                 }
                             }
                         }
@@ -1821,95 +2125,80 @@ private fun WorkspaceRightOverviewColumn(
                 DesktopHairlineDivider()
             }
 
-            // 4.3 执行时间板块：固定事件与本人工作时段（无冗余说明废话）
+            // 近期日程与工作时段（统一白瓷追光卡片 + 柔光图标徽章）
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                WorkspaceSectionHeader(
+                    title = "近期日程",
+                    badge = timelineItems.size.takeIf { it > 0 }?.toString(),
                 ) {
-                    Text(
-                        text = "近期日程",
-                        style = TextStyle(fontSize = 14.5.sp, fontWeight = FontWeight.Bold),
-                        color = palette.ink,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (onOpenSchedule != null) {
-                            DesktopPillButton(
-                                text = "日程 ↗",
-                                tone = DesktopPillTone.GHOST,
-                                padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                                onClick = onOpenSchedule,
-                                modifier = Modifier.testTag("overview-open-schedule"),
-                            )
-                        }
-                        if (canCreateEvent) {
-                            DesktopPillButton(
-                                text = "新建",
-                                tone = DesktopPillTone.SOFT,
-                                padding = PaddingValues(horizontal = 10.dp, vertical = 4.5.dp),
-                                onClick = onCreateEventClick,
-                                modifier = Modifier.testTag("overview-create-event"),
-                                leading = {
-                                    WorkspaceVectorIcon(
-                                        kind = WorkspaceIconKind.PLUS,
-                                        color = palette.primary,
-                                        modifier = Modifier.size(11.dp),
-                                    )
-                                },
-                            )
-                        }
+                    if (cancelled > 0) {
+                        DesktopPillButton(
+                            text = if (includeCancelled) "收起已取消" else "已取消 $cancelled",
+                            onClick = { includeCancelled = !includeCancelled },
+                            modifier = Modifier.testTag("overview-toggle-cancelled"),
+                            tone = DesktopPillTone.GHOST,
+                            padding = PaddingValues(horizontal = 8.5.dp, vertical = 4.dp),
+                        )
+                    }
+                    if (onOpenSchedule != null) {
+                        DesktopPillButton(
+                            text = "日程 ↗",
+                            tone = DesktopPillTone.GHOST,
+                            padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                            onClick = onOpenSchedule,
+                            modifier = Modifier.testTag("overview-open-schedule"),
+                        )
+                    }
+                    if (canCreateEvent) {
+                        DesktopPillButton(
+                            text = "新建",
+                            tone = DesktopPillTone.SOFT,
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 4.5.dp),
+                            onClick = onCreateEventClick,
+                            modifier = Modifier.testTag("overview-create-event"),
+                            leading = {
+                                WorkspaceVectorIcon(
+                                    kind = WorkspaceIconKind.PLUS,
+                                    color = palette.primary,
+                                    modifier = Modifier.size(11.dp),
+                                )
+                            },
+                        )
                     }
                 }
 
-            if (cancelled > 0) DesktopPillButton(
-                if (includeCancelled) "收起已取消" else "查看已取消 $cancelled 段",
-                { includeCancelled = !includeCancelled }, Modifier.testTag("overview-toggle-cancelled"),
-                tone = DesktopPillTone.GHOST)
                 if (overview != null && timelineItems.isEmpty()) {
                     WorkspaceSectionEmptyHint("暂无相关日程")
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         timelineItems.forEach { item ->
                             when (item) {
                                 is WorkspaceTimelineItem.EventItem -> {
                                     val ev = item.event
                                     val occ = item.occurrence
-                                    val fx = rememberWorkspacePointerFx()
                                     val tag = if (occ == null) "overview-event-${ev.id}" else "overview-event-${occ.key}"
-                                    val shape = RoundedCornerShape(10.dp)
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(shape)
-                                            .background(if (fx.isHovered) DesktopSurfaceTokens.SubCardHoverBg else DesktopSurfaceTokens.SubCardBg)
-                                            .border(
-                                                1.dp,
-                                                if (fx.isHovered) palette.fixedAccent.copy(alpha = .35f) else DesktopSurfaceTokens.SubCardBorder,
-                                                shape,
-                                            )
-                                            .desktopInteractive(fx.interaction, pressScale = .988f) {
-                                                if (occ != null && occ.seriesId != null && occ.originalDate != null) {
-                                                    onOpenRecord?.invoke(
-                                                        LocalRecordTarget(RecordKind.EVENT, occ.seriesId!!, occ.originalDate),
-                                                    )
-                                                } else {
-                                                    onOpenRecord?.invoke(LocalRecordTarget(RecordKind.EVENT, ev.id))
-                                                }
+                                    WorkspacePorcelainCard(
+                                        accent = palette.fixedAccent,
+                                        onClick = {
+                                            if (occ != null && occ.seriesId != null && occ.originalDate != null) {
+                                                onOpenRecord?.invoke(
+                                                    LocalRecordTarget(RecordKind.EVENT, occ.seriesId!!, occ.originalDate),
+                                                )
+                                            } else {
+                                                onOpenRecord?.invoke(LocalRecordTarget(RecordKind.EVENT, ev.id))
                                             }
-                                            .padding(horizontal = 12.dp, vertical = 9.5.dp)
-                                            .testTag(tag),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                        },
+                                        cornerRadius = 11.dp,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                        modifier = Modifier.fillMaxWidth().testTag(tag),
                                     ) {
-                                        DesktopRecordGlyph(
-                                            kind = DesktopRecordGlyphKind.EVENT_DOT,
-                                            color = palette.fixedAccent,
-                                            modifier = Modifier.size(8.dp),
-                                        )
+                                        WorkspaceTintedIconBadge(accent = palette.fixedAccent, size = 28.dp) {
+                                            WorkspaceVectorIcon(
+                                                kind = WorkspaceIconKind.CALENDAR,
+                                                color = palette.fixedAccent,
+                                                modifier = Modifier.size(13.5.dp),
+                                            )
+                                        }
                                         Column(
                                             modifier = Modifier.weight(1f),
                                             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1944,41 +2233,40 @@ private fun WorkspaceRightOverviewColumn(
                                                 }
                                             }
                                         }
+                                        WorkspaceVectorIcon(
+                                            kind = WorkspaceIconKind.ARROW_UP_RIGHT,
+                                            color = palette.subtle,
+                                            modifier = Modifier.size(12.dp),
+                                        )
                                     }
                                 }
                                 is WorkspaceTimelineItem.SessionItem -> {
                                     val ws = item.session
-                                val highlight = overview?.execution?.needsReview(ws) == true
-                                    val fx = rememberWorkspacePointerFx()
-                                    val shape = RoundedCornerShape(10.dp)
-                                    val statusLabel = when (ws.status) {
-                                        WorkSessionStatus.PLANNED -> "已安排"
-                                        WorkSessionStatus.COMPLETED -> "已完成"
-                                        WorkSessionStatus.CANCELLED -> "已取消"
+                                    val highlight = overview?.execution?.needsReview(ws) == true
+                                    val cancelledSession = ws.status == WorkSessionStatus.CANCELLED
+                                    val accent = when {
+                                        highlight -> palette.liveAccent
+                                        cancelledSession -> palette.subtle
+                                        else -> palette.sessionAccent
                                     }
-                                    Row(
+                                    WorkspacePorcelainCard(
+                                        accent = accent,
+                                        restBorder = if (highlight) palette.liveAccent.copy(alpha = .42f) else DesktopSurfaceTokens.HairlineDivider,
+                                        onClick = { onOpenRecord?.invoke(LocalRecordTarget(RecordKind.SESSION, ws.id)) },
+                                        cornerRadius = 11.dp,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(shape)
-                                            .background(if (fx.isHovered) DesktopSurfaceTokens.SubCardHoverBg else DesktopSurfaceTokens.SubCardBg)
-                                            .border(
-                                                1.dp,
-                                        if (highlight) palette.liveAccent else if (fx.isHovered) palette.sessionAccent.copy(alpha = .35f) else DesktopSurfaceTokens.SubCardBorder,
-                                                shape,
-                                            )
-                                            .desktopInteractive(fx.interaction, pressScale = .988f) {
-                                                onOpenRecord?.invoke(LocalRecordTarget(RecordKind.SESSION, ws.id))
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 9.5.dp)
+                                            .alpha(if (cancelledSession) .78f else 1f)
                                             .testTag("overview-session-${ws.id}"),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(9.dp),
                                     ) {
-                                        DesktopRecordGlyph(
-                                            kind = DesktopRecordGlyphKind.SESSION_PILL,
-                                            color = if (ws.status == WorkSessionStatus.CANCELLED) palette.subtle else palette.sessionAccent,
-                                            modifier = Modifier.size(width = 11.dp, height = 8.dp),
-                                        )
+                                        WorkspaceTintedIconBadge(accent = accent, size = 28.dp) {
+                                            DesktopRecordGlyph(
+                                                kind = DesktopRecordGlyphKind.SESSION_PILL,
+                                                color = accent,
+                                                modifier = Modifier.size(width = 12.dp, height = 8.5.dp),
+                                            )
+                                        }
                                         Column(
                                             modifier = Modifier.weight(1f),
                                             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1986,37 +2274,62 @@ private fun WorkspaceRightOverviewColumn(
                                             Text(
                                                 text = item.resolvedTitle,
                                                 style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                                                color = if (ws.status == WorkSessionStatus.CANCELLED) palette.muted else palette.ink,
+                                                color = if (cancelledSession) palette.muted else palette.ink,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
-                                            Text(
-                                                text = formatTimeInterval(ws.startsAt, ws.endsAt),
-                                                style = TextStyle(fontSize = 11.5.sp, fontFeatureSettings = "tnum"),
-                                                color = palette.muted,
-                                                maxLines = 1,
-                                            )
-                                        val days = dayOf(ws.endsAt).toEpochDay() - dayOf(ws.startsAt).toEpochDay()
-                                        if (days > 0) Text(if (days == 1L) "次日" else "+$days 天",
-                                            fontSize = 11.sp, color = palette.primary)
-                                        ws.note?.let { Text(it, fontSize = 11.sp, color = palette.muted, maxLines = 2) }
-                                        if (highlight) Text(overview?.execution?.reason(ws).orEmpty(), color = palette.liveAccent, fontSize = 11.sp)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(
+                                                    text = formatTimeInterval(ws.startsAt, ws.endsAt),
+                                                    style = TextStyle(fontSize = 11.5.sp, fontFeatureSettings = "tnum"),
+                                                    color = palette.muted,
+                                                    maxLines = 1,
+                                                )
+                                                val days = dayOf(ws.endsAt).toEpochDay() - dayOf(ws.startsAt).toEpochDay()
+                                                if (days > 0) {
+                                                    Text(
+                                                        text = if (days == 1L) "次日" else "+$days 天",
+                                                        style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                                                        color = palette.primary,
+                                                    )
+                                                }
+                                                if (highlight) {
+                                                    Text(
+                                                        text = overview?.execution?.reason(ws).orEmpty(),
+                                                        style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                                                        color = palette.liveAccent,
+                                                        maxLines = 1,
+                                                    )
+                                                } else if (ws.status == WorkSessionStatus.COMPLETED || cancelledSession) {
+                                                    Text(
+                                                        text = if (cancelledSession) "已取消" else "已完成",
+                                                        style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                                                        color = palette.subtle,
+                                                    )
+                                                }
+                                            }
+                                            ws.note?.takeIf { it.isNotBlank() }?.let { noteText ->
+                                                Text(
+                                                    text = noteText,
+                                                    style = TextStyle(fontSize = 11.5.sp),
+                                                    color = palette.muted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                         }
-                                        Text(
-                                            text = statusLabel,
-                                            style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                                            color = when (ws.status) {
-                                                WorkSessionStatus.PLANNED -> palette.sessionAccent
-                                                WorkSessionStatus.COMPLETED -> palette.muted
-                                                WorkSessionStatus.CANCELLED -> palette.subtle
-                                            },
-                                            maxLines = 1,
-                                        )
-                                    if (!archived && actions != null) DesktopPillButton(
-                                        if (highlight) "处理" else "管理", { actions.manage(SessionRequest(ws)) },
-                                        Modifier.testTag("overview-manage-"+ws.id),
-                                        tone = if (highlight) DesktopPillTone.SOFT else DesktopPillTone.GHOST,
-                                        padding = PaddingValues(8.dp, 4.dp))
+                                        if (!archived && actions != null) {
+                                            DesktopPillButton(
+                                                text = if (highlight) "处理" else "管理",
+                                                onClick = { actions.manage(SessionRequest(ws)) },
+                                                modifier = Modifier.testTag("overview-manage-${ws.id}"),
+                                                tone = if (highlight) DesktopPillTone.SOFT else DesktopPillTone.GHOST,
+                                                padding = PaddingValues(horizontal = 8.5.dp, vertical = 4.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2025,7 +2338,6 @@ private fun WorkspaceRightOverviewColumn(
                 }
             }
 
-            // 4.5 工作区资料摘要（W-R01）
             if (resourcesContent != null) {
                 DesktopHairlineDivider()
                 resourcesContent(space, true, refreshSeq, onOpenAllResources)
@@ -2038,7 +2350,7 @@ private fun WorkspaceRightOverviewColumn(
     }
 }
 
-// ==================== 面板 3 二级视图 B：共享项目成员与邀请管理（W-M02~06） ====================
+// ==================== 面板 3 子视图：成员与邀请管理（页内确认移除，零浮层弹窗） ====================
 
 @Composable
 private fun WorkspaceMembersDrillDownPanel(
@@ -2056,10 +2368,11 @@ private fun WorkspaceMembersDrillDownPanel(
     onBack: () -> Unit,
     onIssueInvite: () -> Unit,
     onRevokeInvite: (String) -> Unit,
-    onRequestRemoveMember: (WorkspaceMemberItem) -> Unit,
+    onConfirmRemoveMember: (WorkspaceMemberItem) -> Unit,
 ) {
     val palette = currentKaiXuPalette
     var copiedToken by remember(latestIssuedInvite?.issuedToken) { mutableStateOf(false) }
+    var pendingRemoveId by remember(space.id) { mutableStateOf<String?>(null) }
     val scroll = rememberScrollState()
 
     val effectiveMembers = remember(space, actorId, members) {
@@ -2089,10 +2402,8 @@ private fun WorkspaceMembersDrillDownPanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            DesktopPillButton(
-                text = "← 返回概览",
-                tone = DesktopPillTone.GHOST,
-                padding = PaddingValues(horizontal = 10.dp, vertical = 4.5.dp),
+            WorkspaceBackPill(
+                label = "← 返回概览",
                 onClick = onBack,
                 modifier = Modifier.testTag("workspace-members-back"),
             )
@@ -2115,10 +2426,9 @@ private fun WorkspaceMembersDrillDownPanel(
             }
         }
 
-        Text(
-            text = "成员与邀请 · ${effectiveMembers.size}",
-            style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
-            color = palette.ink,
+        WorkspaceSectionHeader(
+            title = "成员与邀请",
+            badge = effectiveMembers.size.toString(),
         )
 
         WorkspaceSlimLoadingBar(visible = loading)
@@ -2127,7 +2437,6 @@ private fun WorkspaceMembersDrillDownPanel(
             WorkspaceAlertBanner(message = errorMessage, isError = true)
         }
 
-        // 新签发的单次邀请码复制区（仅首次返回时可见）
         if (!latestIssuedInvite?.issuedToken.isNullOrBlank()) {
             val tokenValue = latestIssuedInvite?.issuedToken.orEmpty()
             DesktopSubSurface(
@@ -2172,83 +2481,108 @@ private fun WorkspaceMembersDrillDownPanel(
             }
         }
 
-        // 待接受邀请列表（仅组长且有未用邀请时显示）
         if (isOwner && invitations.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text(
-                    text = "待接受邀请 (${invitations.size})",
-                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
-                    color = palette.muted,
-                )
+                FormCaption("待接受邀请 (${invitations.size})")
                 invitations.forEach { inv ->
-                    DesktopSubSurface(Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                    WorkspacePorcelainCard(
+                        accent = palette.primary,
+                        cornerRadius = 11.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.5.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "邀请 #${inv.invitationId.take(8)}",
-                                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
-                                    color = palette.ink,
-                                )
-                                if (inv.expiresAt.isNotBlank()) {
-                                    Text(
-                                        text = "到期 ${inv.expiresAt.take(10)}",
-                                        style = TextStyle(fontSize = 11.sp, fontFeatureSettings = "tnum"),
-                                        color = palette.subtle,
-                                    )
-                                }
-                            }
-                            DesktopPillButton(
-                                text = "撤销",
-                                tone = DesktopPillTone.GHOST,
-                                enabled = !busy,
-                                padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                                onClick = { onRevokeInvite(inv.invitationId) },
+                            Text(
+                                text = "邀请 #${inv.invitationId.take(8)}",
+                                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                                color = palette.ink,
                             )
+                            if (inv.expiresAt.isNotBlank()) {
+                                Text(
+                                    text = "到期 ${inv.expiresAt.take(10)}",
+                                    style = TextStyle(fontSize = 11.sp, fontFeatureSettings = "tnum"),
+                                    color = palette.subtle,
+                                )
+                            }
                         }
+                        DesktopPillButton(
+                            text = "撤销",
+                            tone = DesktopPillTone.GHOST,
+                            enabled = !busy,
+                            padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                            onClick = { onRevokeInvite(inv.invitationId) },
+                        )
                     }
                 }
             }
             DesktopHairlineDivider()
         }
 
-        // 活跃成员清单
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             effectiveMembers.forEach { member ->
                 val isMemberLeader = member.role == "OWNER"
-                DesktopSubSurface(Modifier.fillMaxWidth()) {
+                val confirmingRemove = pendingRemoveId == member.membershipId
+                WorkspacePorcelainCard(
+                    accent = if (confirmingRemove) palette.liveAccent else palette.sharedAccent,
+                    restBorder = if (confirmingRemove) palette.liveAccent.copy(alpha = .4f) else DesktopSurfaceTokens.HairlineDivider,
+                    cornerRadius = 11.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.5.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        modifier = Modifier.weight(1f),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(9.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            WorkspaceMemberAvatarChip(name = member.displayName, isLeader = isMemberLeader)
-                            if (!member.joinedAt.isNullOrBlank()) {
-                                Text(
-                                    text = member.joinedAt.take(10),
-                                    style = TextStyle(fontSize = 11.sp, fontFeatureSettings = "tnum"),
-                                    color = palette.subtle,
-                                    maxLines = 1,
+                        WorkspaceMemberAvatarChip(name = member.displayName, isLeader = isMemberLeader)
+                        if (!member.joinedAt.isNullOrBlank() && !confirmingRemove) {
+                            Text(
+                                text = member.joinedAt.take(10),
+                                style = TextStyle(fontSize = 11.sp, fontFeatureSettings = "tnum"),
+                                color = palette.subtle,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    if (isOwner && !isMemberLeader && onlineAvailable) {
+                        AnimatedContent(
+                            targetState = confirmingRemove,
+                            transitionSpec = { fadeIn(tween(130)).togetherWith(fadeOut(tween(100))) },
+                            label = "member-remove-confirm",
+                        ) { confirming ->
+                            if (confirming) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    DesktopPillButton(
+                                        text = "取消",
+                                        tone = DesktopPillTone.GHOST,
+                                        enabled = !busy,
+                                        padding = PaddingValues(horizontal = 8.dp, vertical = 3.5.dp),
+                                        onClick = { pendingRemoveId = null },
+                                    )
+                                    DesktopPillButton(
+                                        text = if (busy) "移除中…" else "确认移除",
+                                        tone = DesktopPillTone.DANGER,
+                                        enabled = !busy,
+                                        padding = PaddingValues(horizontal = 10.dp, vertical = 3.5.dp),
+                                        onClick = {
+                                            onConfirmRemoveMember(member)
+                                            pendingRemoveId = null
+                                        },
+                                    )
+                                }
+                            } else {
+                                DesktopPillButton(
+                                    text = "移除",
+                                    tone = DesktopPillTone.GHOST,
+                                    enabled = !busy,
+                                    padding = PaddingValues(horizontal = 9.dp, vertical = 3.5.dp),
+                                    onClick = { pendingRemoveId = member.membershipId },
                                 )
                             }
-                        }
-
-                        if (isOwner && !isMemberLeader && onlineAvailable) {
-                            DesktopPillButton(
-                                text = "移除",
-                                tone = DesktopPillTone.GHOST,
-                                enabled = !busy,
-                                padding = PaddingValues(horizontal = 9.dp, vertical = 3.5.dp),
-                                onClick = { onRequestRemoveMember(member) },
-                            )
                         }
                     }
                 }
@@ -2265,7 +2599,7 @@ internal fun WorkspaceSectionEmptyHint(text: String) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(DesktopSurfaceTokens.SubCardBg.copy(alpha = .55f))
-            .padding(horizontal = 14.dp, vertical = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(

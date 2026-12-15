@@ -1,31 +1,51 @@
 package com.kaixu.desktop.presentation.ui.resources
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draganddrop.*
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
 import com.kaixu.desktop.presentation.components.DesktopSubSurface
 import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceIconKind
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceTintedIconBadge
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceVectorIcon
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Toolkit
@@ -42,7 +62,6 @@ internal fun filesFrom(transfer: Transferable?): List<File> {
     return (transfer.getTransferData(flavor) as? List<*>)?.filterIsInstance<File>().orEmpty()
 }
 
-/** Windows 同盘拖放可能默认请求移动。读取前明确协商复制，拒绝仅支持移动的来源。 */
 internal fun filesFromDrop(
     sourceActions: Int,
     acceptDrop: (Int) -> Unit,
@@ -83,6 +102,7 @@ internal fun ResourceImportBar(
     val focus = remember { FocusRequester() }
     val accept by rememberUpdatedState(onImport)
     val active by rememberUpdatedState(enabled)
+
     fun receive(selecting: Boolean = false, read: () -> List<File>): Boolean {
         if (!active) return false
         error = null
@@ -93,7 +113,7 @@ internal fun ResourceImportBar(
             return false
         }
         if (files.isEmpty()) {
-            if (!selecting) error = "请先在文件资源管理器中复制文件。"
+            if (!selecting) error = "剪贴板中未找到文件。"
             return false
         }
         accept(files)
@@ -113,8 +133,11 @@ internal fun ResourceImportBar(
         }
     }
     LaunchedEffect(Unit) { focus.requestFocus() }
+
     DesktopSubSurface(
-        modifier = Modifier.fillMaxWidth().testTag("resource-drop-zone")
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("resource-drop-zone")
             .dragAndDropTarget(
                 shouldStartDragAndDrop = {
                     val drag = it.nativeEvent as? DropTargetDragEvent
@@ -129,42 +152,70 @@ internal fun ResourceImportBar(
                     true
                 } else false
             }
-            .focusRequester(focus).focusable(),
-        backgroundColor = if (dragging) palette.primarySoft else DesktopSurfaceTokens.SubCardBg,
+            .focusRequester(focus)
+            .focusable(),
+        backgroundColor = if (dragging) palette.primarySoft else DesktopSurfaceTokens.SubCardBg.copy(alpha = .8f),
         borderColor = if (dragging) palette.primary else DesktopSurfaceTokens.SubCardBorder,
     ) {
         FlowRow(
-            Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 11.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(Modifier.widthIn(min = 220.dp).weight(1f), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Canvas(Modifier.size(40.dp)) {
-                    val u = size.width / 40
-                    val radius = CornerRadius(4 * u)
-                    rotate(-12f) {
-                        drawRoundRect(palette.primaryBorder, Offset(5*u, 4*u), Size(23*u, 29*u), radius)
-                    }
-                    drawRoundRect(palette.onPrimary, Offset(12*u, 6*u), Size(23*u, 30*u), radius)
-                    drawRoundRect(palette.primary, Offset(12*u, 6*u), Size(23*u, 30*u), radius, Stroke(1.6f*u))
-                    drawLine(palette.primary, Offset(18*u, 21*u), Offset(29*u, 21*u), 2*u, StrokeCap.Round)
-                    drawLine(palette.primary, Offset(23.5f*u, 15.5f*u), Offset(23.5f*u, 26.5f*u), 2*u, StrokeCap.Round)
+            Row(
+                modifier = Modifier.widthIn(min = 180.dp).weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                WorkspaceTintedIconBadge(accent = palette.primary, size = 30.dp) {
+                    WorkspaceVectorIcon(
+                        kind = WorkspaceIconKind.PAPERCLIP,
+                        color = palette.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(if (dragging) "松开即可添加" else "拖放文件到这里",
-                        color = palette.ink, style = MaterialTheme.typography.titleSmall)
-                    Text("支持多选和 Ctrl+V · 复制到本机，保留原件",
-                        color = palette.muted, style = MaterialTheme.typography.bodySmall)
+                Column(verticalArrangement = Arrangement.spacedBy(1.5.dp)) {
+                    Text(
+                        text = if (dragging) "松开以导入文件" else "拖放文件至此",
+                        color = palette.ink,
+                        style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    )
+                    Text(
+                        text = "支持多选与 Ctrl+V",
+                        color = palette.muted,
+                        style = TextStyle(fontSize = 11.5.sp),
+                    )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                DesktopPillButton("粘贴文件", { receive { filesFrom(clipboard()) } },
-                    Modifier.testTag("resource-paste"), enabled = enabled)
-                DesktopPillButton("选择文件", { receive(true, chooseFiles) },
-                    Modifier.testTag("resource-browse"), tone = DesktopPillTone.PRIMARY, enabled = enabled)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DesktopPillButton(
+                    text = "粘贴文件",
+                    onClick = { receive { filesFrom(clipboard()) } },
+                    modifier = Modifier.testTag("resource-paste"),
+                    tone = DesktopPillTone.SECONDARY,
+                    padding = PaddingValues(horizontal = 10.dp, vertical = 5.5.dp),
+                    enabled = enabled,
+                )
+                DesktopPillButton(
+                    text = "选择文件",
+                    onClick = { receive(true, chooseFiles) },
+                    modifier = Modifier.testTag("resource-browse"),
+                    tone = DesktopPillTone.PRIMARY,
+                    padding = PaddingValues(horizontal = 11.dp, vertical = 5.5.dp),
+                    enabled = enabled,
+                )
             }
-            error?.let { Text(it, Modifier.fillMaxWidth(), color = palette.liveAccent) }
+            error?.let {
+                Text(
+                    text = it,
+                    modifier = Modifier.fillMaxWidth(),
+                    color = palette.liveAccent,
+                    style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                )
+            }
         }
     }
 }

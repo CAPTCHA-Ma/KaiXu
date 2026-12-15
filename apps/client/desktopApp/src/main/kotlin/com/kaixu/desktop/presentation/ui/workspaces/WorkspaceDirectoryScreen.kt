@@ -1,11 +1,16 @@
 package com.kaixu.desktop.presentation.ui.workspaces
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollbarStyle
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -33,31 +38,32 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import com.kaixu.data.datasource.local.sync.SyncResult
 import com.kaixu.desktop.app.DesktopAppContainer
 import com.kaixu.desktop.app.WorkspaceMemberItem
@@ -74,13 +80,15 @@ import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.presentation.state.workspaces.WorkspaceUiState
 import com.kaixu.presentation.viewmodel.workspaces.WorkspaceViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 internal enum class WorkspaceDirectoryViewMode { GRID, LIST }
 
 internal enum class WorkspaceSortOption(val label: String) {
     UPDATED_DESC("最近更新"),
     CREATED_DESC("最新创建"),
-    NAME_ASC("名称排序"),
+    NAME_ASC("名称"),
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -98,11 +106,12 @@ internal fun WorkspaceDirectoryPanel(
     accountHost: DesktopAppContainer?,
     actorId: String?,
     cachedMembersByWorkspace: Map<String, List<WorkspaceMemberItem>>,
-    onRequestJoinProject: () -> Unit,
+    onJoinedWorkspace: (String) -> Unit,
     onOpenSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val palette = currentKaiXuPalette
+    var joinBarOpen by remember { mutableStateOf(false) }
 
     val sortedWorkspaces = remember(state.visibleWorkspaces, sortOption) {
         when (sortOption) {
@@ -135,14 +144,14 @@ internal fun WorkspaceDirectoryPanel(
             .testTag("workspace-directory-panel"),
     ) {
         Column(Modifier.fillMaxSize()) {
-            // 顶部紧凑两行控制头
+            // 顶部紧凑控制头（无悬浮二级菜单）
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 22.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // 第一行：标题 + 按需同步状态胶囊 + 加入项目 / 新建工作区
+                // 第一行：标题 + 按需同步状态胶囊 + 页内加入项目 / 新建工作区
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -177,14 +186,14 @@ internal fun WorkspaceDirectoryPanel(
                         if (accountSpace && accountHost != null) {
                             DesktopPillButton(
                                 text = "加入项目",
-                                tone = DesktopPillTone.SECONDARY,
+                                tone = if (joinBarOpen) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY,
                                 enabled = !state.isSaving,
-                                onClick = onRequestJoinProject,
+                                onClick = { joinBarOpen = !joinBarOpen },
                                 modifier = Modifier.testTag("workspace-join-btn"),
                                 leading = {
                                     WorkspaceVectorIcon(
                                         kind = WorkspaceIconKind.KEY_INVITE,
-                                        color = palette.ink,
+                                        color = if (joinBarOpen) palette.primary else palette.ink,
                                         modifier = Modifier.size(13.dp),
                                     )
                                 },
@@ -194,7 +203,10 @@ internal fun WorkspaceDirectoryPanel(
                             text = "新建工作区",
                             tone = DesktopPillTone.PRIMARY,
                             enabled = !state.isLoading && !state.isSaving,
-                            onClick = { vm.beginCreate() },
+                            onClick = {
+                                joinBarOpen = false
+                                vm.beginCreate()
+                            },
                             modifier = Modifier.testTag("workspace-create-btn"),
                             leading = {
                                 WorkspaceVectorIcon(
@@ -207,7 +219,25 @@ internal fun WorkspaceDirectoryPanel(
                     }
                 }
 
-                // 第二行：状态与类型滑块 + 搜索 + 排序 + 视图切换
+                // 页内展开的邀请码加入栏（彻底取代浮层弹窗）
+                if (accountSpace && accountHost != null) {
+                    AnimatedVisibility(
+                        visible = joinBarOpen,
+                        enter = fadeIn(tween(150)) + expandVertically(tween(170)),
+                        exit = fadeOut(tween(110)) + shrinkVertically(tween(130)),
+                    ) {
+                        WorkspaceInlineJoinBar(
+                            onAcceptToken = accountHost::acceptProjectInvitation,
+                            onJoined = { joinedId ->
+                                joinBarOpen = false
+                                onJoinedWorkspace(joinedId)
+                            },
+                            onCancel = { joinBarOpen = false },
+                        )
+                    }
+                }
+
+                // 第二行：状态与类型滑块 + 搜索 + 页内排序滑块 + 视图切换
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -264,22 +294,31 @@ internal fun WorkspaceDirectoryPanel(
                         )
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         WorkspaceSearchField(
                             value = state.searchQuery,
                             onValueChange = vm::onSearchQueryChanged,
-                            placeholder = "搜索名称、课程编号、教师或负责人…",
+                            placeholder = "搜索名称、编号或教师…",
                             testTag = "workspace-search",
                             enabled = !state.isSaving,
-                            modifier = Modifier.widthIn(min = 180.dp, max = 236.dp),
+                            modifier = Modifier.widthIn(min = 172.dp, max = 224.dp),
                         )
 
-                        WorkspaceSortAnchor(
+                        WorkspaceSegmentedTrack(
+                            options = WorkspaceSortOption.entries.map { opt ->
+                                WorkspaceSegmentOption(
+                                    value = opt,
+                                    label = opt.label,
+                                    tag = "workspace-sort-${opt.name}",
+                                )
+                            },
                             selected = sortOption,
                             onSelect = onSortOptionChange,
+                            compact = true,
+                            modifier = Modifier.testTag("workspace-sort-track"),
                         )
 
                         WorkspaceSegmentedTrack(
@@ -310,7 +349,6 @@ internal fun WorkspaceDirectoryPanel(
             DesktopHairlineDivider()
             WorkspaceSlimLoadingBar(visible = state.isLoading)
 
-            // 错误提示条（仅在出错时展开）
             if (state.loadError != null || state.actionError != null) {
                 Column(
                     modifier = Modifier
@@ -335,7 +373,6 @@ internal fun WorkspaceDirectoryPanel(
                 }
             }
 
-            // 目录内容区
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     !state.isLoading && state.loadError == null && sortedWorkspaces.isEmpty() -> {
@@ -382,25 +419,42 @@ internal fun WorkspaceDirectoryPanel(
                                     }
                                 }
                                 WorkspaceDirectoryViewMode.LIST -> {
-                                    LazyColumn(
-                                        state = listState,
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        items(sortedWorkspaces, key = { it.id }) { space ->
-                                            WorkspaceCompactListRow(
-                                                space = space,
-                                                linkedCourse = space.linkedCourseId?.let(courseById::get),
-                                                relatedProjectCount = projectCountByCourse[space.id] ?: 0,
-                                                members = resolveSharedCardMembers(
+                                    Box(Modifier.fillMaxSize()) {
+                                        LazyColumn(
+                                            state = listState,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(9.dp),
+                                        ) {
+                                            items(sortedWorkspaces, key = { it.id }) { space ->
+                                                WorkspaceCompactListRow(
                                                     space = space,
-                                                    actorId = actorId,
-                                                    cached = cachedMembersByWorkspace[space.id],
-                                                ),
-                                                onClick = { vm.openWorkspace(space.id) },
-                                            )
+                                                    linkedCourse = space.linkedCourseId?.let(courseById::get),
+                                                    relatedProjectCount = projectCountByCourse[space.id] ?: 0,
+                                                    members = resolveSharedCardMembers(
+                                                        space = space,
+                                                        actorId = actorId,
+                                                        cached = cachedMembersByWorkspace[space.id],
+                                                    ),
+                                                    onClick = { vm.openWorkspace(space.id) },
+                                                )
+                                            }
                                         }
+                                        VerticalScrollbar(
+                                            adapter = rememberScrollbarAdapter(listState),
+                                            modifier = Modifier
+                                                .align(Alignment.CenterEnd)
+                                                .fillMaxHeight()
+                                                .padding(vertical = 6.dp, horizontal = 2.dp),
+                                            style = ScrollbarStyle(
+                                                minimalHeight = 32.dp,
+                                                thickness = 4.dp,
+                                                shape = RoundedCornerShape(999.dp),
+                                                hoverDurationMillis = 250,
+                                                unhoverColor = palette.subtle.copy(alpha = .22f),
+                                                hoverColor = palette.muted.copy(alpha = .46f),
+                                            ),
+                                        )
                                     }
                                 }
                             }
@@ -412,11 +466,146 @@ internal fun WorkspaceDirectoryPanel(
     }
 }
 
-/**
- * 账号空间同步状态胶囊：
- * 正常已同步时完全不渲染；仅在同步进行中或出现异常/重登提示时浮现。
- * 当状态为 NEED_LOGIN 时，点击直接前往设置页重新登录（J-OUT07）。
- */
+@Composable
+private fun WorkspaceInlineJoinBar(
+    onAcceptToken: suspend (String) -> String,
+    onJoined: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    var token by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var focused by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    val inputBg by animateColorAsState(
+        if (focused) Color.White else DesktopSurfaceTokens.SubCardBg,
+        DesktopSurfaceTokens.colorTween(140),
+        label = "join-input-bg",
+    )
+    val inputBorder by animateColorAsState(
+        when {
+            error != null -> palette.liveAccent
+            focused -> palette.primary
+            else -> DesktopSurfaceTokens.NeutralBorder
+        },
+        DesktopSurfaceTokens.colorTween(140),
+        label = "join-input-bd",
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .workspacePorcelainCard(
+                fx = null,
+                restBorder = palette.primaryBorder,
+                hoverBorder = palette.primaryBorder,
+                cornerRadius = 12.dp,
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .testTag("workspace-join-modal"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            WorkspaceTintedIconBadge(accent = palette.primary, size = 28.dp) {
+                WorkspaceVectorIcon(
+                    kind = WorkspaceIconKind.KEY_INVITE,
+                    color = palette.primary,
+                    modifier = Modifier.size(13.5.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(inputBg)
+                    .border(if (focused || error != null) 1.2.dp else 1.dp, inputBorder, RoundedCornerShape(9.dp))
+                    .padding(horizontal = 11.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (token.isEmpty()) {
+                    Text(
+                        text = "粘贴单次邀请码…",
+                        style = TextStyle(fontSize = 12.5.sp),
+                        color = palette.subtle,
+                        maxLines = 1,
+                    )
+                }
+                BasicTextField(
+                    value = token,
+                    onValueChange = {
+                        token = it
+                        error = null
+                    },
+                    enabled = !busy,
+                    singleLine = true,
+                    cursorBrush = SolidColor(palette.primary),
+                    textStyle = TextStyle(
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.ink,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { focused = it.isFocused }
+                        .testTag("workspace-join-token"),
+                )
+            }
+            DesktopPillButton(
+                text = "取消",
+                tone = DesktopPillTone.GHOST,
+                enabled = !busy,
+                padding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                onClick = onCancel,
+            )
+            DesktopPillButton(
+                text = if (busy) "正在加入…" else "确认加入",
+                tone = DesktopPillTone.PRIMARY,
+                enabled = !busy,
+                padding = PaddingValues(horizontal = 13.dp, vertical = 6.dp),
+                modifier = Modifier.testTag("workspace-join-confirm"),
+                onClick = {
+                    val cleaned = token.trim()
+                    if (cleaned.isEmpty()) {
+                        error = "邀请码不能为空。"
+                    } else if (!busy) {
+                        busy = true
+                        error = null
+                        scope.launch {
+                            try {
+                                val joinedId = onAcceptToken(cleaned)
+                                onJoined(joinedId)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Throwable) {
+                                error = failure.message ?: "加入项目失败，请重试。"
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                },
+            )
+        }
+        error?.let { err ->
+            Text(
+                text = err,
+                style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                color = palette.liveAccent,
+                modifier = Modifier.padding(start = 38.dp),
+            )
+        }
+    }
+}
+
 @Composable
 internal fun AccountSyncStatusPill(
     host: DesktopAppContainer,
@@ -485,70 +674,7 @@ internal fun AccountSyncStatusPill(
     }
 }
 
-@Composable
-private fun WorkspaceSortAnchor(
-    selected: WorkspaceSortOption,
-    onSelect: (WorkspaceSortOption) -> Unit,
-) {
-    val palette = currentKaiXuPalette
-    val density = LocalDensity.current
-    var expanded by remember { mutableStateOf(false) }
-    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val shape = RoundedCornerShape(999.dp)
-
-    Box {
-        Row(
-            modifier = Modifier
-                .height(31.dp)
-                .clip(shape)
-                .background(if (expanded) palette.primarySoft else Color.White)
-                .border(1.dp, if (expanded) palette.primaryBorder else DesktopSurfaceTokens.NeutralBorder, shape)
-                .desktopInteractive(interaction, pressScale = .96f) { expanded = !expanded }
-                .padding(horizontal = 10.5.dp)
-                .testTag("workspace-sort-btn"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            WorkspaceVectorIcon(
-                kind = WorkspaceIconKind.SORT,
-                color = if (expanded) palette.primary else palette.muted,
-                modifier = Modifier.size(12.5.dp),
-            )
-            Text(
-                text = selected.label,
-                style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
-                color = if (expanded) palette.primary else palette.ink,
-                maxLines = 1,
-            )
-        }
-
-        if (expanded) {
-            val yOffset = with(density) { 36.dp.roundToPx() }
-            Popup(
-                alignment = Alignment.TopEnd,
-                offset = IntOffset(0, yOffset),
-                onDismissRequest = { expanded = false },
-                properties = PopupProperties(focusable = true),
-            ) {
-                WorkspacePopoverCard(
-                    actions = WorkspaceSortOption.entries.map { opt ->
-                        WorkspaceMenuAction(
-                            label = opt.label,
-                            icon = WorkspaceIconKind.SORT,
-                            selected = opt == selected,
-                            tag = "workspace-sort-${opt.name}",
-                            onClick = { onSelect(opt) },
-                        )
-                    },
-                    onDismiss = { expanded = false },
-                    minWidth = 150.dp,
-                )
-            }
-        }
-    }
-}
-
-// ==================== 零噪音网格卡片 & 紧凑列表行 ====================
+// ==================== 白瓷网格卡片 & 白瓷紧凑列表卡片 ====================
 
 @Composable
 private fun WorkspaceGridCard(
@@ -598,7 +724,6 @@ private fun WorkspaceGridCard(
             .alpha(if (archived) .82f else 1f)
             .testTag("workspace-card-${space.id}"),
     ) {
-        // 左侧圆润主题色条（进行中用主题色，归档用灰阶）
         Box(
             modifier = Modifier
                 .padding(start = 10.dp, top = 14.dp, bottom = 14.dp)
@@ -615,8 +740,7 @@ private fun WorkspaceGridCard(
                 .padding(horizontal = 16.dp, vertical = 15.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                // 顶行：类型标签（仅归档时弱化附已归档） + 非正常同步徽标
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -624,13 +748,19 @@ private fun WorkspaceGridCard(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
-                        WorkspaceVectorIcon(
-                            kind = if (space.kind == WorkspaceKind.COURSE) WorkspaceIconKind.COURSE else WorkspaceIconKind.PROJECT,
-                            color = if (archived) palette.subtle else accent,
-                            modifier = Modifier.size(12.5.dp),
-                        )
+                        WorkspaceTintedIconBadge(
+                            accent = if (archived) palette.subtle else accent,
+                            size = 24.dp,
+                            cornerRadius = 7.dp,
+                        ) {
+                            WorkspaceVectorIcon(
+                                kind = if (space.kind == WorkspaceKind.COURSE) WorkspaceIconKind.COURSE else WorkspaceIconKind.PROJECT,
+                                color = if (archived) palette.muted else accent,
+                                modifier = Modifier.size(12.5.dp),
+                            )
+                        }
                         Text(
                             text = workspaceKindLabel(space.kind),
                             style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
@@ -650,7 +780,6 @@ private fun WorkspaceGridCard(
                     WorkspaceSyncBadge(workspaceId = space.id, syncState = space.syncState)
                 }
 
-                // 标题（不展示冗余说明摘要）
                 Text(
                     text = space.name,
                     style = TextStyle(
@@ -665,7 +794,6 @@ private fun WorkspaceGridCard(
                 )
             }
 
-            // 底部按需信息区（有关联或为多人共享项目时才渲染，否则干净留白）
             if (relationText != null || (isSharedProject && members.isNotEmpty())) {
                 Column(
                     modifier = Modifier.padding(top = 12.dp),
@@ -721,45 +849,33 @@ private fun WorkspaceCompactListRow(
     val archived = space.status == WorkspaceStatus.ARCHIVED
     val isSharedProject = space.kind == WorkspaceKind.PROJECT && space.visibility == "SHARED"
     val accent = if (archived) Color(0xFFBEC6D4) else workspaceKindAccent(space.kind, shared = isSharedProject)
-    val fx = rememberWorkspacePointerFx()
-    val shape = RoundedCornerShape(11.dp)
-    val hovered = fx.isHovered
-
-    val bg by animateColorAsState(
-        if (hovered) DesktopSurfaceTokens.SubCardHoverBg else DesktopSurfaceTokens.SubCardBg.copy(alpha = .75f),
-        DesktopSurfaceTokens.colorTween(140),
-        label = "list-row-bg-${space.id}",
-    )
-    val border by animateColorAsState(
-        if (hovered) accent.copy(alpha = .38f) else DesktopSurfaceTokens.SubCardBorder,
-        DesktopSurfaceTokens.colorTween(140),
-        label = "list-row-bd-${space.id}",
-    )
     val relationText = remember(space, linkedCourse, relatedProjectCount) {
         listOfNotNull(space.cardSummary().ifBlank { null }, buildRelationSummary(space, linkedCourse, relatedProjectCount))
             .joinToString(" · ").ifBlank { null }
     }
 
-    Row(
+    WorkspacePorcelainCard(
+        accent = if (archived) palette.subtle else accent,
+        onClick = onClick,
+        cornerRadius = 12.dp,
+        restBorder = DesktopSurfaceTokens.NeutralBorder,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.5.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(bg)
-            .border(1.dp, border, shape)
-            .desktopInteractive(fx.interaction, role = Role.Button, pressScale = .993f, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.5.dp)
-            .alpha(if (archived) .8f else 1f)
+            .alpha(if (archived) .82f else 1f)
             .testTag("workspace-card-${space.id}"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .width(3.5.dp)
-                .height(20.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(accent),
-        )
+        WorkspaceTintedIconBadge(
+            accent = if (archived) palette.subtle else accent,
+            size = 28.dp,
+            cornerRadius = 8.dp,
+        ) {
+            WorkspaceVectorIcon(
+                kind = if (space.kind == WorkspaceKind.COURSE) WorkspaceIconKind.COURSE else WorkspaceIconKind.PROJECT,
+                color = if (archived) palette.muted else accent,
+                modifier = Modifier.size(13.5.dp),
+            )
+        }
         Text(
             text = space.name,
             style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
@@ -774,6 +890,8 @@ private fun WorkspaceCompactListRow(
                 style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
                 color = palette.muted,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 260.dp),
             )
         }
         if (isSharedProject && members.isNotEmpty()) {

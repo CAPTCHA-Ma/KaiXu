@@ -12,36 +12,31 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,8 +48,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -68,7 +63,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -77,7 +71,6 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -87,31 +80,31 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
-import com.kaixu.desktop.presentation.components.DesktopHairlineDivider
 import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
+import com.kaixu.desktop.presentation.components.DesktopRecordGlyph
+import com.kaixu.desktop.presentation.components.DesktopRecordGlyphKind
 import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
 import com.kaixu.desktop.presentation.components.desktopInteractive
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.workspaces.SyncState
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 工作区模块专属弹簧物理动效、指针追光修饰符与定制控件套件：
- * 全部采用有界收敛弹簧与缓动曲线，兼顾高帧率微交互手感与 Compose UI 测试确定性。
+ * 工作区模块统一弹簧物理动效、白瓷追光卡面与克制交互组件库：
+ * 与事项详情（RecordCardChrome / RecordInlineFields）及日历工作台保持同一套视觉基因，
+ * 所有动画均为有界收敛弹簧与缓动曲线，无悬浮二级菜单。
  */
 internal object WorkspaceMotion {
     val HoverSpring: AnimationSpec<Float> = spring(dampingRatio = .88f, stiffness = 440f)
     val PressSpring: AnimationSpec<Float> = spring(dampingRatio = .62f, stiffness = 840f)
-    val PopoverSpring: AnimationSpec<Float> = spring(dampingRatio = .80f, stiffness = 560f)
     val DrawerCollapseSpring: AnimationSpec<Float> = spring(dampingRatio = .84f, stiffness = 300f)
+    val ContentExpandSpring: AnimationSpec<Float> = spring(dampingRatio = .84f, stiffness = 420f)
     val EntranceEasing = CubicBezierEasing(.08f, .82f, .16f, 1f)
 }
 
@@ -171,10 +164,10 @@ internal fun Modifier.workspaceHoverLift(
     fx: WorkspacePointerFx,
     shape: Shape,
     shadowTint: Color,
-    lift: Dp = 1.8.dp,
+    lift: Dp = 1.6.dp,
     restElevation: Dp = 0.dp,
-    hoverElevation: Dp = 9.dp,
-    pressScale: Float = .984f,
+    hoverElevation: Dp = 8.dp,
+    pressScale: Float = .985f,
     restShadowAlpha: Float = .04f,
     hoverShadowAlpha: Float = .18f,
 ): Modifier = graphicsLayer {
@@ -197,9 +190,9 @@ internal fun Modifier.workspaceSpotlight(
     fx: WorkspacePointerFx,
     glow: Color,
     cornerRadius: Dp,
-    radius: Dp = 175.dp,
-    glowAlpha: Float = .075f,
-    rimAlpha: Float = .32f,
+    radius: Dp = 165.dp,
+    glowAlpha: Float = .08f,
+    rimAlpha: Float = .34f,
 ): Modifier = drawBehind {
     val h = fx.hover
     val p = fx.pointer
@@ -256,6 +249,282 @@ internal fun Modifier.workspacePorcelainCard(
         style = Stroke(hairline),
     )
     drawContent()
+}
+
+/**
+ * 与工作区网格卡片及事件详情关联资料同源的白瓷追光交互卡片容器：
+ * 统一提供微渐变瓷白卡面、悬停弹簧上浮、主题色柔光阴影与指针追光边缘折射。
+ */
+@Composable
+internal fun WorkspacePorcelainCard(
+    accent: Color,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 12.dp,
+    lift: Dp = 1.4.dp,
+    hoverElevation: Dp = 7.dp,
+    pressScale: Float = .986f,
+    restBorder: Color = DesktopSurfaceTokens.HairlineDivider,
+    hoverBorder: Color = accent.copy(alpha = .38f),
+    restTopTint: Color = Color.White,
+    restBottomTint: Color = Color(0xFFF9FAFD),
+    spotlightRadius: Dp = 150.dp,
+    enabled: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 13.dp, vertical = 10.5.dp),
+    content: @Composable RowScope.(WorkspacePointerFx) -> Unit,
+) {
+    val fx = rememberWorkspacePointerFx()
+    val shape = RoundedCornerShape(cornerRadius)
+    Row(
+        modifier = modifier
+            .then(
+                if (onClick != null && enabled) {
+                    Modifier.workspaceHoverLift(
+                        fx = fx,
+                        shape = shape,
+                        shadowTint = accent,
+                        lift = lift,
+                        hoverElevation = hoverElevation,
+                        pressScale = pressScale,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .clip(shape)
+            .workspacePorcelainCard(
+                fx = if (onClick != null && enabled) fx else null,
+                restBorder = restBorder,
+                hoverBorder = hoverBorder,
+                cornerRadius = cornerRadius,
+                restTopTint = restTopTint,
+                restBottomTint = restBottomTint,
+            )
+            .then(
+                if (onClick != null && enabled) {
+                    Modifier
+                        .workspaceSpotlight(fx, glow = accent, cornerRadius = cornerRadius, radius = spotlightRadius)
+                        .workspaceTrackPointer(fx)
+                        .desktopInteractive(fx.interaction, role = Role.Button, pressScale = 1f, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            )
+            .padding(contentPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        content(fx)
+    }
+}
+
+/** 与事件详情关联资料一致的 28dp 圆角柔光图标徽章。 */
+@Composable
+internal fun WorkspaceTintedIconBadge(
+    accent: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 28.dp,
+    cornerRadius: Dp = 8.dp,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(accent.copy(alpha = .09f)),
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
+}
+
+/**
+ * 任务卡片左侧灵动状态/完成切换徽章：
+ * 支持弹簧按压缩放与勾选回弹，与白瓷卡片完美融合。
+ */
+@Composable
+internal fun WorkspaceTaskCheckBadge(
+    status: TaskStatus,
+    accent: Color,
+    enabled: Boolean,
+    onToggle: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    size: Dp = 26.dp,
+) {
+    val palette = currentKaiXuPalette
+    val completed = status == TaskStatus.COMPLETED
+    val inProgress = status == TaskStatus.IN_PROGRESS
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val checkScale by animateFloatAsState(
+        targetValue = if (completed) 1f else if (hovered && enabled && onToggle != null) .96f else .9f,
+        animationSpec = spring(dampingRatio = .62f, stiffness = 620f),
+        label = "ws-task-chk-scale",
+    )
+    val bg by animateColorAsState(
+        targetValue = when {
+            completed -> accent.copy(alpha = .14f)
+            inProgress -> accent.copy(alpha = .12f)
+            hovered && enabled && onToggle != null -> accent.copy(alpha = .10f)
+            else -> accent.copy(alpha = .06f)
+        },
+        animationSpec = DesktopSurfaceTokens.colorTween(150),
+        label = "ws-task-chk-bg",
+    )
+    val border by animateColorAsState(
+        targetValue = when {
+            completed -> accent.copy(alpha = .42f)
+            inProgress -> accent.copy(alpha = .38f)
+            hovered && enabled && onToggle != null -> accent.copy(alpha = .48f)
+            else -> DesktopSurfaceTokens.NeutralBorder
+        },
+        animationSpec = DesktopSurfaceTokens.colorTween(150),
+        label = "ws-task-chk-bd",
+    )
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = checkScale
+                scaleY = checkScale
+            }
+            .clip(shape)
+            .background(bg)
+            .border(1.1.dp, border, shape)
+            .then(
+                if (onToggle != null) {
+                    Modifier.desktopInteractive(
+                        interactionSource = interaction,
+                        enabled = enabled,
+                        role = Role.Checkbox,
+                        pressScale = .88f,
+                        onClick = onToggle,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            completed -> {
+                WorkspaceVectorIcon(
+                    kind = WorkspaceIconKind.CHECK,
+                    color = accent,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+            hovered && enabled && onToggle != null -> {
+                WorkspaceVectorIcon(
+                    kind = WorkspaceIconKind.CHECK,
+                    color = accent.copy(alpha = .72f),
+                    modifier = Modifier.size(11.5.dp),
+                )
+            }
+            else -> {
+                DesktopRecordGlyph(
+                    kind = DesktopRecordGlyphKind.TASK_DIAMOND,
+                    color = if (inProgress) accent else palette.muted,
+                    filled = inProgress,
+                    modifier = Modifier.size(9.5.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 与 RecordHeroBanner 同源的返回导航胶囊。 */
+@Composable
+internal fun WorkspaceBackPill(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val palette = currentKaiXuPalette
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val bg by animateColorAsState(
+        if (hovered && enabled) Color.White else DesktopSurfaceTokens.PillTrackBg.copy(alpha = .68f),
+        DesktopSurfaceTokens.colorTween(140),
+        label = "ws-back-pill-bg",
+    )
+    val border by animateColorAsState(
+        if (hovered && enabled) DesktopSurfaceTokens.StrongNeutralBorder else Color.Transparent,
+        DesktopSurfaceTokens.colorTween(140),
+        label = "ws-back-pill-bd",
+    )
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(999.dp))
+            .desktopInteractive(
+                interactionSource = interaction,
+                enabled = enabled,
+                pressScale = .95f,
+                onClick = onClick,
+            )
+            .padding(horizontal = 10.dp, vertical = 4.5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+            color = if (hovered && enabled) palette.ink else palette.muted,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 与事项详情 RecordSectionTitle 同源的克制分区标题栏。 */
+@Composable
+internal fun WorkspaceSectionHeader(
+    title: String,
+    badge: String? = null,
+    modifier: Modifier = Modifier,
+    titleTag: String? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+) {
+    val palette = currentKaiXuPalette
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Text(
+                text = title,
+                style = TextStyle(fontSize = 13.5.sp, fontWeight = FontWeight.Bold, letterSpacing = .2.sp, fontFeatureSettings = "tnum"),
+                color = palette.ink.copy(alpha = .88f),
+                modifier = if (titleTag != null) Modifier.testTag(titleTag) else Modifier,
+            )
+            if (!badge.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(DesktopSurfaceTokens.PillTrackBg)
+                        .padding(horizontal = 7.dp, vertical = 1.5.dp),
+                ) {
+                    Text(
+                        text = badge,
+                        style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                        color = palette.muted,
+                    )
+                }
+            }
+        }
+        if (trailing != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                content = trailing,
+            )
+        }
+    }
 }
 
 @Composable
@@ -359,6 +628,7 @@ internal enum class WorkspaceIconKind {
     SHARE,
     LOGOUT,
     TRASH,
+    CALENDAR,
 }
 
 @Composable
@@ -617,11 +887,23 @@ internal fun WorkspaceVectorIcon(
                 }
                 drawPath(body, color, style = lineStyle)
             }
+            WorkspaceIconKind.CALENDAR -> {
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(2.2f * u, 3.4f * u),
+                    size = Size(11.6f * u, 10.4f * u),
+                    cornerRadius = CornerRadius(2.0f * u),
+                    style = lineStyle,
+                )
+                drawLine(color, Offset(5.2f * u, 1.8f * u), Offset(5.2f * u, 4.5f * u), stroke, StrokeCap.Round)
+                drawLine(color, Offset(10.8f * u, 1.8f * u), Offset(10.8f * u, 4.5f * u), stroke, StrokeCap.Round)
+                drawLine(color, Offset(2.4f * u, 6.8f * u), Offset(13.6f * u, 6.8f * u), stroke, StrokeCap.Round)
+            }
         }
     }
 }
 
-// ==================== 分段胶囊、筛选胶囊、搜索框与悬浮菜单 ====================
+// ==================== 分段滑块胶囊、筛选胶囊与搜索框 ====================
 
 internal data class WorkspaceSegmentOption<T>(
     val value: T,
@@ -754,7 +1036,7 @@ internal fun <T> WorkspaceSegmentedTrack(
     }
 }
 
-/** 轻量单选筛选胶囊（用于任务状态与截止条件筛选，完整保留 selected 语义与 testTag）。 */
+/** 轻量单选筛选胶囊（与事项详情 RecordOptionChipRow 风格对齐，完整保留 selected 语义与 testTag）。 */
 @Composable
 internal fun WorkspaceFilterChipPill(
     label: String,
@@ -770,8 +1052,8 @@ internal fun WorkspaceFilterChipPill(
     val bg by animateColorAsState(
         when {
             selected -> palette.primarySoft
-            hovered && enabled -> DesktopSurfaceTokens.SubCardBg
-            else -> Color.White
+            hovered && enabled -> DesktopSurfaceTokens.SubCardHoverBg
+            else -> DesktopSurfaceTokens.PillTrackBg
         },
         DesktopSurfaceTokens.colorTween(140),
         label = "chip-bg-$label",
@@ -780,7 +1062,7 @@ internal fun WorkspaceFilterChipPill(
         when {
             selected -> palette.primaryBorder
             hovered && enabled -> DesktopSurfaceTokens.StrongNeutralBorder
-            else -> DesktopSurfaceTokens.NeutralBorder
+            else -> Color.Transparent
         },
         DesktopSurfaceTokens.colorTween(140),
         label = "chip-bd-$label",
@@ -925,228 +1207,6 @@ internal fun WorkspaceSearchField(
     }
 }
 
-// ==================== 定制悬浮菜单（排序菜单 & 更多菜单） ====================
-
-internal data class WorkspaceMenuAction(
-    val label: String,
-    val icon: WorkspaceIconKind,
-    val selected: Boolean = false,
-    val danger: Boolean = false,
-    val tag: String? = null,
-    val onClick: () -> Unit,
-)
-
-@Composable
-internal fun WorkspaceOverflowMenuAnchor(
-    actions: List<WorkspaceMenuAction>,
-    modifier: Modifier = Modifier,
-    tag: String = "workspace-overflow-menu",
-) {
-    if (actions.isEmpty()) return
-    val palette = currentKaiXuPalette
-    val density = LocalDensity.current
-    var expanded by remember { mutableStateOf(false) }
-    val fx = rememberWorkspacePointerFx()
-    val hovered = fx.isHovered
-
-    val triggerBg by animateColorAsState(
-        when {
-            expanded -> palette.primarySoft
-            hovered -> DesktopSurfaceTokens.SubCardBg
-            else -> Color.White
-        },
-        DesktopSurfaceTokens.colorTween(150),
-        label = "ws-overflow-bg",
-    )
-    val triggerBorder by animateColorAsState(
-        when {
-            expanded -> palette.primaryBorder
-            hovered -> DesktopSurfaceTokens.StrongNeutralBorder
-            else -> DesktopSurfaceTokens.NeutralBorder
-        },
-        DesktopSurfaceTokens.colorTween(150),
-        label = "ws-overflow-bd",
-    )
-    val dotColor by animateColorAsState(
-        when {
-            expanded -> palette.primary
-            hovered -> palette.ink
-            else -> palette.muted
-        },
-        DesktopSurfaceTokens.colorTween(150),
-        label = "ws-overflow-dot",
-    )
-    val spread by animateFloatAsState(
-        targetValue = if (expanded || hovered) 1f else 0f,
-        animationSpec = spring(dampingRatio = .72f, stiffness = 520f),
-        label = "ws-overflow-spread",
-    )
-    val triggerShape = RoundedCornerShape(999.dp)
-
-    Box(modifier) {
-        Box(
-            modifier = Modifier
-                .workspaceHoverLift(fx, triggerShape, palette.primary, lift = 1.dp, hoverElevation = 5.dp, pressScale = .93f)
-                .size(width = 34.dp, height = 30.dp)
-                .clip(triggerShape)
-                .background(triggerBg)
-                .border(1.dp, triggerBorder, triggerShape)
-                .desktopInteractive(fx.interaction, pressScale = .93f) { expanded = !expanded }
-                .semantics { contentDescription = "更多操作" }
-                .testTag(tag),
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(Modifier.size(16.dp)) {
-                val cy = size.height / 2f
-                val cx = size.width / 2f
-                val gap = (3.8.dp + 0.85.dp * spread).toPx()
-                val r = 1.35.dp.toPx()
-                drawCircle(dotColor, r, Offset(cx - gap, cy))
-                drawCircle(dotColor, r, Offset(cx, cy))
-                drawCircle(dotColor, r, Offset(cx + gap, cy))
-            }
-        }
-
-        if (expanded) {
-            val yOffset = with(density) { 36.dp.roundToPx() }
-            Popup(
-                alignment = Alignment.TopEnd,
-                offset = IntOffset(0, yOffset),
-                onDismissRequest = { expanded = false },
-                properties = PopupProperties(focusable = true),
-            ) {
-                WorkspacePopoverCard(
-                    actions = actions,
-                    onDismiss = { expanded = false },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun WorkspacePopoverCard(
-    actions: List<WorkspaceMenuAction>,
-    onDismiss: () -> Unit,
-    minWidth: Dp = 176.dp,
-) {
-    val palette = currentKaiXuPalette
-    val openProgress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        openProgress.animateTo(1f, WorkspaceMotion.PopoverSpring)
-    }
-
-    val (normalActions, dangerActions) = remember(actions) { actions.partition { !it.danger } }
-    val cardShape = RoundedCornerShape(14.dp)
-
-    Surface(
-        modifier = Modifier
-            .widthIn(min = minWidth, max = 230.dp)
-            .graphicsLayer {
-                val p = openProgress.value
-                alpha = p.coerceIn(0f, 1f)
-                val scale = .92f + .08f * p
-                scaleX = scale
-                scaleY = scale
-                translationY = -(1f - p) * 6.dp.toPx()
-                transformOrigin = TransformOrigin(.92f, 0f)
-            }
-            .shadow(
-                elevation = 16.dp,
-                shape = cardShape,
-                clip = false,
-                ambientColor = palette.ink.copy(alpha = .08f),
-                spotColor = palette.ink.copy(alpha = .16f),
-            ),
-        shape = cardShape,
-        color = Color.White,
-        border = BorderStroke(1.dp, DesktopSurfaceTokens.NeutralBorder),
-    ) {
-        Column(
-            modifier = Modifier.padding(6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            normalActions.forEach { WorkspacePopoverRow(it, onDismiss) }
-            if (normalActions.isNotEmpty() && dangerActions.isNotEmpty()) {
-                DesktopHairlineDivider(Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
-            }
-            dangerActions.forEach { WorkspacePopoverRow(it, onDismiss) }
-        }
-    }
-}
-
-@Composable
-private fun WorkspacePopoverRow(
-    item: WorkspaceMenuAction,
-    onDismiss: () -> Unit,
-) {
-    val palette = currentKaiXuPalette
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-
-    val rowBg by animateColorAsState(
-        when {
-            hovered && item.danger -> palette.liveTint
-            hovered || item.selected -> palette.primarySoft.copy(alpha = if (hovered) .8f else .5f)
-            else -> Color.Transparent
-        },
-        DesktopSurfaceTokens.colorTween(130),
-        label = "ws-pop-bg-${item.label}",
-    )
-    val fgColor by animateColorAsState(
-        when {
-            item.danger -> palette.liveAccent
-            hovered || item.selected -> palette.primary
-            else -> palette.ink
-        },
-        DesktopSurfaceTokens.colorTween(130),
-        label = "ws-pop-fg-${item.label}",
-    )
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
-            .background(rowBg)
-            .desktopInteractive(
-                interactionSource = interaction,
-                role = Role.Button,
-                pressScale = .97f,
-                onClick = {
-                    onDismiss()
-                    item.onClick()
-                },
-            )
-            .padding(horizontal = 9.dp, vertical = 7.dp)
-            .then(if (item.tag != null) Modifier.testTag(item.tag) else Modifier),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
-    ) {
-        WorkspaceVectorIcon(
-            kind = item.icon,
-            color = fgColor,
-            modifier = Modifier.size(14.dp),
-        )
-        Text(
-            text = item.label,
-            style = TextStyle(
-                fontSize = 12.5.sp,
-                fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
-            ),
-            color = fgColor,
-            maxLines = 1,
-            modifier = Modifier.weight(1f),
-        )
-        if (item.selected) {
-            WorkspaceVectorIcon(
-                kind = WorkspaceIconKind.CHECK,
-                color = palette.primary,
-                modifier = Modifier.size(12.5.dp),
-            )
-        }
-    }
-}
-
 // ==================== 零噪音状态徽标与内联警示条 ====================
 
 internal fun workspaceKindLabel(kind: WorkspaceKind): String =
@@ -1162,11 +1222,6 @@ internal fun workspaceKindAccent(kind: WorkspaceKind, shared: Boolean = false): 
     }
 }
 
-/**
- * 零噪音单记录同步标签：
- * 本地空间（LOCAL_ONLY）与正常已同步（SYNCED）完全静默不渲染；
- * 仅在待同步、同步中、冲突或同步失败时显现克制徽标。
- */
 @Composable
 internal fun WorkspaceSyncBadge(
     workspaceId: String,
