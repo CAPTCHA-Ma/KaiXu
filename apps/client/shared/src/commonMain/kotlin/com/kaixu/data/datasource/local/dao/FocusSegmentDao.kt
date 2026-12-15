@@ -3,8 +3,16 @@ package com.kaixu.data.datasource.local.dao
 import androidx.room.*
 import com.kaixu.data.datasource.local.entity.*
 
+data class SessionFocusTotal(val workSessionId: String, val millis: Long)
+
 @Dao
 abstract class FocusSegmentDao {
+    @Query("""SELECT s.work_session_id AS workSessionId, SUM(g.ends_at - g.starts_at) AS millis
+        FROM focus_segments g JOIN focus_sessions s ON s.id = g.session_id
+        WHERE s.owner_user_id = :ownerId AND s.work_session_id IN (:ids)
+        GROUP BY s.work_session_id""")
+    abstract suspend fun totalsByWorkSession(ownerId: String, ids: List<String>): List<SessionFocusTotal>
+
     @Query("SELECT * FROM focus_segments WHERE session_id = :sessionId ORDER BY starts_at, id")
     abstract suspend fun listBySession(sessionId: String): List<FocusSegmentEntity>
 

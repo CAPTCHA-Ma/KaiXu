@@ -10,6 +10,7 @@ data class WorkspaceRecords(
     val visibleEvents: List<FixedEvent>,
     val overrides: List<FixedEvent>,
     val sessions: List<WorkSession>,
+    val focusMillisBySession: Map<String, Long> = emptyMap(),
 )
 
 interface WorkspaceOverviewRepository {

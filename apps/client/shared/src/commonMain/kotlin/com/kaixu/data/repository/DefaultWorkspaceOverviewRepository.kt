@@ -1,6 +1,7 @@
 package com.kaixu.data.repository
 
 import com.kaixu.data.datasource.FixedEventDataSource
+import com.kaixu.data.datasource.FocusDataSource
 import com.kaixu.data.datasource.TaskDataSource
 import com.kaixu.data.datasource.WorkSessionDataSource
 import com.kaixu.data.datasource.WorkspaceDataSource
@@ -23,6 +24,7 @@ class DefaultWorkspaceOverviewRepository(
     private val sessions: WorkSessionDataSource,
     private val workspaces: WorkspaceDataSource,
     private val transaction: LocalTransaction = DirectTransaction,
+    private val focus: FocusDataSource? = null,
 ) : WorkspaceOverviewRepository {
     override suspend fun load(workspaceId: String, ownerUserId: String) = transaction.run {
         val accessible = workspaces.listWorkspaces(null)
@@ -31,6 +33,8 @@ class DefaultWorkspaceOverviewRepository(
         require(workspaceId in accessible) { "工作区不可用。" }
         val scoped = tasks.listTasksByWorkspace(workspaceId).filter { it.workspaceId == workspaceId }
         val ids = scoped.mapTo(mutableSetOf()) { it.id }
+        val personal = sessions.listWorkSessionsByOwnerAndTasks(ownerUserId, ids)
+            .filter { it.ownerUserId == ownerUserId && it.taskId in ids && it.detachedAt == null }
         WorkspaceRecords(
             tasks = scoped,
             events = events.listEventsByWorkspace(workspaceId).filter { it.workspaceId == workspaceId },
@@ -38,8 +42,8 @@ class DefaultWorkspaceOverviewRepository(
                 it.createdBy == ownerUserId || it.workspaceId != null && it.workspaceId in accessible
             },
             overrides = events.listOverridesIncludingDeleted(),
-            sessions = sessions.listWorkSessionsByOwnerAndTasks(ownerUserId, ids)
-                .filter { it.ownerUserId == ownerUserId && it.taskId in ids },
+            sessions = personal,
+            focusMillisBySession = focus?.focusMillisBySession(ownerUserId, personal.mapTo(mutableSetOf()) { it.id }).orEmpty(),
         )
     }
 }
