@@ -219,9 +219,9 @@ internal fun WorkspaceDetailScaffold(
     val actions = if (overviewViewModel != null && sources != null && workSessionUseCases != null && taskUseCases != null) {
         rememberWorkspaceActions(space, overviewViewModel, sources.actorId, workSessionUseCases, taskUseCases)
     } else null
-    val tools = if (!accountSpace && sources != null && fixedEventUseCases != null && onOpenRecord != null) {
+    val tools = if (sources != null && fixedEventUseCases != null && onOpenRecord != null) {
         remember(sources.actorId, fixedEventUseCases, onOpenRecord, overviewViewModel) {
-            WorkspaceTools(sources.actorId, fixedEventUseCases, onOpenRecord) { overviewViewModel?.refresh(it) }
+            WorkspaceTools(sources.actorId, fixedEventUseCases, onOpenRecord, allowImport = !accountSpace) { overviewViewModel?.refresh(it) }
         }
     } else null
 

@@ -13,6 +13,17 @@ interface SyncDao {
     @Update suspend fun update(row: SyncOutboxEntity): Int
     @Upsert suspend fun merge(row: WorkspaceEntity)
     @Upsert suspend fun merge(row: TaskEntity)
+    @Upsert suspend fun merge(row: FixedEventEntity)
+
+    @Query("SELECT * FROM fixed_events WHERE id = :id")
+    suspend fun event(id: String): FixedEventEntity?
+
+    @Query("SELECT * FROM fixed_events WHERE workspace_id IS :workspaceId")
+    suspend fun scopedEvents(workspaceId: String?): List<FixedEventEntity>
+
+    @Query("DELETE FROM fixed_events WHERE id = :id")
+    suspend fun removeEvent(id: String)
+
     @Upsert suspend fun advance(state: SyncScopeStateEntity)
 
     @Query("SELECT * FROM sync_scope_state")

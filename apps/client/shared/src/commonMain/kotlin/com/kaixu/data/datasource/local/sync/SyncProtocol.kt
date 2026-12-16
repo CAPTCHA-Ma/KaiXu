@@ -108,11 +108,13 @@ internal fun JsonObject.taskProjection(account: String): TaskEntity {
 
 internal data class Snapshot(
     val key: String, val revision: String, val space: Projection?, val tasks: List<TaskEntity>,
+    val events: List<EventProjection> = emptyList(),
 )
 
 internal suspend fun SyncRemote.snapshot(account: String, key: String, revision: String, limit: Int): Snapshot {
     val seen = mutableSetOf<String>()
     val tasks = mutableMapOf<String, TaskEntity>()
+    val events = mutableMapOf<String, EventProjection>()
     var workspace: Projection? = null
     var cursor: String? = null
     do {
@@ -134,6 +136,10 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
                     require((task.workspaceId?.let(::workspaceKey) ?: "me") == key)
                     require(tasks.put(task.id, task) == null)
                 }
+                "FIXED_EVENT" -> {
+                    val event = record.eventProjection(account, key)
+                    require(events.put(event.row.id, event) == null)
+                }
                 else -> error("未知快照类型")
             }
         }
@@ -143,5 +149,6 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
         if (cursor != null) require(cursor.isNotEmpty() && seen.add(cursor))
     } while (cursor != null)
     require((key == "me") == (workspace == null))
-    return Snapshot(key, revision, workspace, tasks.values.toList())
+    validateEventSeries(events)
+    return Snapshot(key, revision, workspace, tasks.values.toList(), events.values.toList())
 }

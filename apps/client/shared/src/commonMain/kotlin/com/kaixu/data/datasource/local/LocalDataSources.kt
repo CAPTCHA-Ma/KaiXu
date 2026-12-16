@@ -29,7 +29,9 @@ class LocalDataSources(
     val tasks: TaskDataSource = RoomTaskDataSource(database.taskDao(), access, actorId).let { source ->
         sync?.let { AccountTasks(this, database, it, source) } ?: source
     }
-    val fixedEvents: FixedEventDataSource = RoomFixedEventDataSource(database.fixedEventDao(), access)
+    val fixedEvents: FixedEventDataSource = RoomFixedEventDataSource(database.fixedEventDao(), access).let { source ->
+        sync?.let { AccountFixedEvents(this, database, it, source) } ?: source
+    }
     val workSessions: WorkSessionDataSource = RoomWorkSessionDataSource(database.workSessionDao(), access)
     val focus: FocusDataSource = RoomFocusDataSource(database.focusSessionDao(), database.focusSegmentDao(), access)
 

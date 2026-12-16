@@ -105,7 +105,9 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
     }
 
     private suspend fun mark(op: SyncOutboxEntity, state: SyncState, version: Long? = null) {
-        if (op.entityType == "WORKSPACE") {
+        if (op.entityType == "FIXED_EVENT") {
+            queue.markEvent(op, state, version)
+        } else if (op.entityType == "WORKSPACE") {
             val row = spaces.findById(op.entityId) ?: return
             // 旧回执可以记录最后已知服务器版本，但不能把后来的编辑标为已同步。
             val status = when {
@@ -171,6 +173,7 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                         completedAt = task.completedAt, updatedAt = task.updatedAt, serverVersion = task.serverVersion))
                 }
             }
+            queue.mergeEvents(workspaceId, snapshot.events)
             queue.advance(SyncScopeStateEntity(snapshot.key, snapshot.revision))
         }
     }

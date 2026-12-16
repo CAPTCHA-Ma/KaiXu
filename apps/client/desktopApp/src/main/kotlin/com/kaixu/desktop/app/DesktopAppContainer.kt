@@ -159,6 +159,7 @@ class DesktopAppContainer(
                 val result = sync.synchronize(remote)
                 // 即使撤权后另一范围读取失败，也要移除仓储内的旧任务快照。
                 try {
+                    space.graph.fixedEventUseCases.refresh()
                     space.graph.taskUseCases.refresh()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -226,6 +227,7 @@ class DesktopAppContainer(
         val sync = space.sources.sync ?: return
         publishIfCurrent(space) { account.value = account.value.copy(syncing = true) }
         val result = sync.synchronize(active)
+        runCatching { space.graph.fixedEventUseCases.refresh() }
         runCatching { space.graph.taskUseCases.refresh() }
         publishIfCurrent(space) {
             account.value = account.value.copy(syncing = false, result = result)

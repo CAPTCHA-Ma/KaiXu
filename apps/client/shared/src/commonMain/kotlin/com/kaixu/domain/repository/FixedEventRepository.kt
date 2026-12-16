@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
  */
 interface FixedEventWriteScope {
     val ownerUserId: String
+    val account: Boolean get() = false
     suspend fun listAllEvents(): List<FixedEvent>
     suspend fun listOverridesIncludingDeleted(): List<FixedEvent>
     suspend fun findEventById(id: String): FixedEvent?
@@ -24,6 +25,13 @@ interface FixedEventWriteScope {
     suspend fun replaceEvent(event: FixedEvent): Boolean
     suspend fun removeEventById(id: String): Boolean
     suspend fun truncateSeriesUntil(id: String, until: String): Boolean
+
+    /** 账号模式把一次拆分作为单条 UPDATE，避免网络中断只同步一半。 */
+    suspend fun splitSeries(series: FixedEvent, from: String, until: String?, next: FixedEvent): FixedEvent {
+        val changed = if (until == null) removeEventById(series.id) else truncateSeriesUntil(series.id, until)
+        check(changed) { "序列已不可用，请刷新后重试。" }
+        return insertEvent(next)
+    }
 }
 
 /** 固定事件的业务数据能力；实现位于 data/repository，调用方只依赖本接口。 */
