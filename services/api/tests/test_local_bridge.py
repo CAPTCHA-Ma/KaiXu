@@ -204,7 +204,7 @@ async def test_cancel_during_file_copy(local, monkeypatch, change):
     original = files.verify
 
     async def stall(chunks, stream, item, checks):
-        if str(stream.name).endswith(".part"):
+        if stream is not None and str(stream.name).endswith(".part"):
             event.set()
             await asyncio.sleep(20)
         return await original(chunks, stream, item, checks)
@@ -311,3 +311,72 @@ async def test_onebot_login_scoping_and_file(local, monkeypatch, caplog):
     assert (await c.post(QQ + "receive", json=req)).json()["sha256"] == SHA
     assert (output / "demo.txt").read_bytes() == DATA
     assert env["KAIXU_ONEBOT_TOKEN"] not in caplog.text and "do-not-forward" not in caplog.text
+
+
+async def test_user_initiated_download_rechecks_digest(local, monkeypatch):
+    c, env, cache, out = local
+    c.headers[TOKEN] = env["KAIXU_BRIDGE_TOKEN"]
+    export(env, cache)
+    clicks = []
+
+    async def download(env, item, root):
+        clicks.append(item["fileName"])
+        candidate = root / item["fileName"]
+        candidate.write_bytes(b"bad!")
+        return [candidate]
+
+    monkeypatch.setattr(files, "visible_download", download)
+    assert (await c.post(WX + "receive", json=body(**FILE))).json()["code"] == "FILE_MISSING"
+    assert not clicks
+    response = await c.post(WX + "receive", json=body(**FILE, allowUiDownload=True))
+    assert response.json()["code"] == "FILE_INVALID"
+    assert clicks == ["demo.txt"] and not list(out.iterdir())
+    (cache / "demo.txt").write_bytes(DATA)
+    result = await c.post(WX + "receive", json=body(**FILE, allowUiDownload=True))
+    assert result.json()["sha256"] == SHA and clicks == ["demo.txt"]
+
+
+async def test_onebot_history_pages_and_order(monkeypatch):
+    from kaixu_api.local_bridge.protocol import Messages
+    from kaixu_api.local_bridge.providers import OneBot
+
+    client = OneBot(
+        {"KAIXU_ONEBOT_PORT": "3000", "KAIXU_ONEBOT_TOKEN": secrets.token_urlsafe(32)}, None
+    )
+    cmd = Messages(**body(**SCOPE))
+    now = int(datetime.now(SHANGHAI).timestamp())
+
+    def event(n):
+        return {
+            "self_id": "a",
+            "group_id": "g",
+            "message_id": n,
+            "message_seq": n,
+            "user_id": "u1",
+            "time": now - 200 + n,
+            "message": [{"type": "text", "data": {"text": "test"}}],
+        }
+
+    pages = []
+
+    async def response(action, **params):
+        if action == "get_status":
+            return {"online": True}
+        if action == "get_login_info":
+            return {"user_id": "a"}
+        assert action == "get_group_msg_history" and params["group_id"] == "g"
+        pages.append(params.get("message_seq"))
+        if len(pages) == 1:
+            return {"messages": [event(n) for n in range(2, 102)]}
+        return {"messages": [event(1), event(2)]}
+
+    monkeypatch.setattr(client, "read", response)
+    rows = await client.messages(cmd, *cmd.window())
+    assert len(rows) == 101 and pages == [None, "2"]
+
+
+def test_qq_requires_independent_sha():
+    from kaixu_api.local_bridge.protocol import Failure
+
+    with pytest.raises(Failure, match="FILE_INVALID"):
+        files.expected({"fileName": "ok", "sizeBytes": 4, "md5": "a" * 32}, "QQ")

@@ -28,6 +28,12 @@ async def test_login_selection_replay_and_current_auth(api_client, selection, re
     path, h, batch = selection
     c = api_client
     url = path + ":ingest"
+    assert (await c.post(path + ":retrieve", headers=h)).json()[
+        "code"
+    ] == "LOCAL_SELECTION_REQUIRED"
+    assert (await c.patch(path, headers=h, json={"credential": "synthetic"})).json()[
+        "code"
+    ] == "LOCAL_CREDENTIAL"
     other = (await register_user("not-owner@example.com"))["headers"]
     assert (await c.post(url, json=batch)).status_code == 401
     assert (await c.post(url, headers={**h, **other}, json=batch)).status_code == 404

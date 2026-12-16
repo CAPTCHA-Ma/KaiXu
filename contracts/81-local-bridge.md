@@ -27,7 +27,9 @@ Refs #81 · [范围](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-
 
 groups/members/messages 另有可选 limit（默认 50，1–200）、cursor（续页原值）。统一 {items,hasMore,nextCursor}。ID 均为字符串。消息时间为上海带偏移 ISO 8601，窗口为上海当前时刻向前推 days 天至当前时刻。附件含 status（AVAILABLE、MISSING、EXPIRED 或 UNVERIFIED），入箱去掉 status。切号或切群立即 cancel、取消桌面协程并以账号/群/请求代次丢弃迟到回包。取消中操作 409 CANCELLED，既不改服务端 lastSuccessAt 也不撤权。接收失败用 409 FILE_MISSING、FILE_AMBIGUOUS、FILE_EXPIRED、FILE_INVALID、FILE_EXISTS。未配置 503 SOURCE_NOT_CONFIGURED，未登录/令牌失效 401 SOURCE_AUTH_FAILED，不可达/超时/5xx 503 SOURCE_UNAVAILABLE（无法连接时由桌面映射），授权只读能力受阻 503 SOURCE_BLOCKED。
 
-## 接口与断言对照（计划，非实测）
+## 接口与断言对照
+
+[本机配置及快照格式](../services/api/src/kaixu_api/local_bridge/README.md) · [验证范围与未验项](../docs/04-testing/81-local-bridge.md)
 
 边界按以下规则验收。
 
@@ -35,6 +37,7 @@ groups/members/messages 另有可选 limit（默认 50，1–200）、cursor（�
 - B1 缺失或错误本机令牌为 401 SOURCE_AUTH_FAILED，非法 Host/Origin 为 403 FORBIDDEN，意外携带 Authorization 为 400 UNEXPECTED_AUTHORIZATION。均不得回显请求头值和正文。
 - B2 不安全 Windows 文件名（含路径、保留名）为 409 FILE_INVALID，同名无法唯一核实为 409 FILE_AMBIGUOUS，取消或校验失败清理临时文件。
 - I1 缺少字面量 true 的 confirmed、重复 messageId 或记录格式无效为 422 VALIDATION_FAILED。合法格式但时间窗或成员越界为 403 SOURCE_SCOPE_MISMATCH。原始 UTF-8 JSON 恰 2097152 字节且 200 条可接收。首次成功同事务更新 lastSuccessAt，同键同参重放须仍符合现有范围，返回原回执且不更新成功时间。
+- 对有 memberIds 的 QQ/微信本机连接，上传 credential 或调用 :retrieve 分别返回 409 LOCAL_CREDENTIAL、LOCAL_SELECTION_REQUIRED，避免误走服务端网关。
 
 | 编号 | 接口 | 必验 |
 | --- | --- | --- |

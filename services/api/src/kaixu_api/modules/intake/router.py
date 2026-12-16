@@ -116,7 +116,9 @@ async def sources(
     }
 
 
-def check_courses(kind, account, scope):
+def check_configuration(kind, account, scope, credential):
+    if kind in {"QQ", "WECHAT"} and "memberIds" in scope and credential is not None:
+        raise conflict("LOCAL_CREDENTIAL", "请将本机授权保留在本机桥接进程。")
     if kind == "CANVAS" and not is_simulated(account) and scope.get("courseIds"):
         try:
             selected_courses(scope)
@@ -130,7 +132,7 @@ async def create_source(req: SourceCreate, request: Request, actor: Actor, db: D
         endpoint(request.app.state.settings, req.source_type, req.external_account_id)
         if req.credential is not None:
             raise conflict("TEST_CREDENTIAL", "测试来源无需凭据。")
-    check_courses(req.source_type, req.external_account_id, req.scope)
+    check_configuration(req.source_type, req.external_account_id, req.scope, req.credential)
     source = Source(
         id=generate_uuid7(), user_id=actor.user_id, **req.model_dump(exclude={"credential"})
     )
@@ -166,10 +168,15 @@ async def patch_source(
     row = await editable_source(db, actor, sourceId)
     if is_simulated(row.external_account_id) and req.credential is not None:
         raise conflict("TEST_CREDENTIAL", "测试来源无需凭据。")
+    check_configuration(
+        row.source_type,
+        row.external_account_id,
+        req.scope if req.scope is not None else row.scope,
+        req.credential,
+    )
     if req.display_name is not None:
         row.display_name = req.display_name
     if req.scope is not None:
-        check_courses(row.source_type, row.external_account_id, req.scope)
         row.scope = req.scope
     if req.credential:
         await save_secret(db, request.app.state.settings, row.id, req.credential)
@@ -297,6 +304,12 @@ async def queue_retrieval(
     row = await editable_source(db, actor, sourceId)
     if row.status == "PAUSED":
         raise conflict("SOURCE_PAUSED", "请先恢复来源。")
+    if (
+        row.source_type in {"QQ", "WECHAT"}
+        and "memberIds" in row.scope
+        and not is_simulated(row.external_account_id)
+    ):
+        raise conflict("LOCAL_SELECTION_REQUIRED", "请在本机浏览并勾选后再入箱。")
     if (
         row.source_type == "CANVAS"
         and request.app.state.settings.canvas_base_url

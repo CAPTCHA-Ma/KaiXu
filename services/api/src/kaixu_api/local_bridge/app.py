@@ -4,6 +4,7 @@ import asyncio
 import hmac
 import os
 import re
+from contextlib import nullcontext
 from uuid import UUID
 
 import httpx
@@ -51,7 +52,12 @@ async def run(env, platform, action, cmd, secret):
             raise Failure()
         port = port_number(env.get("KAIXU_NAPCAT_WEBUI_PORT"))
         return {"state": "INTERACTIVE", "loginUrl": f"http://127.0.0.1:{port}/webui/qq_login"}
-    async with httpx.AsyncClient(trust_env=False, timeout=12, follow_redirects=False) as client:
+    connection = (
+        httpx.AsyncClient(trust_env=False, timeout=12, follow_redirects=False)
+        if platform == "QQ"
+        else nullcontext()
+    )
+    async with connection as client:
         provider = (OneBot if platform == "QQ" else WeChat)(env, client)
         account = await provider.account()
         if action == "status":

@@ -117,9 +117,12 @@ def page(platform, cmd, items, secret):
 
     offset = 0
     if cmd.cursor is not None:
-        offset = int(cmd.cursor.split(".")[0])
-        if offset < 0 or not hmac.compare_digest(cmd.cursor, sign(offset)):
-            raise ValueError
+        prefix = cmd.cursor.split(".")[0]
+        if not cmd.cursor.isascii() or not prefix.isdigit():
+            raise Failure("VALIDATION_FAILED", 400)
+        offset = int(prefix)
+        if not hmac.compare_digest(cmd.cursor, sign(offset)):
+            raise Failure("VALIDATION_FAILED", 400)
     end = offset + cmd.limit
     return {
         "items": items[offset:end],

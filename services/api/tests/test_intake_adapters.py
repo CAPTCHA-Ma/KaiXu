@@ -387,3 +387,49 @@ async def test_canvas_limits_and_scope(api_client, connected, api_app):
         api_app.state.settings.canvas_base_url = origin
         with pytest.raises(AppError):
             endpoint(api_app.state.settings, "CANVAS", "a")
+
+
+@pytest.mark.parametrize("path", ["discovery", "retrieval"])
+async def test_canvas_boundaries_whole_operation(path):
+    from kaixu_api.jobs.canvas import CanvasLimit, discover_courses, fetch_canvas
+
+    async def active():
+        return True
+
+    async def execute(count, size):
+        seen = 0
+
+        def handler(r):
+            nonlocal seen
+            seen += 1
+            main = {"id": 7, "name": "A"}
+            if path == "discovery":
+                first = json.dumps([main]).encode()
+                more = seen == 1
+            else:
+                first = json.dumps(main).encode()
+                more = False
+            if seen == 1:
+                return httpx.Response(
+                    200,
+                    content=first,
+                    headers={"link": '<?enrollment_state=active&page=2>; rel="next"'}
+                    if more
+                    else {},
+                )
+            if seen == 2:
+                data = json.dumps([{"id": 8, "name": "B"}] * (count - 1)).encode()
+                extra = 4 if path == "retrieval" else 0
+                return httpx.Response(200, content=data.ljust(size - len(first) - extra))
+            return httpx.Response(200, json=[])
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            if path == "discovery":
+                return await discover_courses(client, ORIGIN, {}, active)
+            return await fetch_canvas(client, ORIGIN, {"courseIds": ["7"]}, {}, active, [])
+
+    assert len(await execute(499, 4194303)) == 2
+    with pytest.raises(CanvasLimit):
+        await execute(500, 4194303)
+    with pytest.raises(CanvasLimit):
+        await execute(499, 4194304)

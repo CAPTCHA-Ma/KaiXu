@@ -93,14 +93,13 @@ async def verify(chunks, stream, item, checks):
     hashes = {"sha256": hashlib.sha256()}
     if "md5" in checks:
         hashes["md5"] = hashlib.md5(usedforsecurity=False)
-    stream.seek(0)
-    stream.truncate()
     count = 0
     async for chunk in chunks:
         count += len(chunk)
         if count > item["sizeBytes"]:
             return None
-        stream.write(chunk)
+        if stream is not None:
+            stream.write(chunk)
         for digest in hashes.values():
             digest.update(chunk)
     if count != item["sizeBytes"] or any(
@@ -187,9 +186,8 @@ async def receive(env, platform, provider, cmd, item, check_account):
         for candidate in paths:
             if candidate.stat().st_size != item["sizeBytes"]:
                 continue
-            with tempfile.TemporaryFile(dir=output) as test:
-                if await verify(cached(candidate), test, item, checks):
-                    matches.append(candidate)
+            if await verify(cached(candidate), None, item, checks):
+                matches.append(candidate)
         if len(matches) > 1:
             raise Failure("FILE_AMBIGUOUS", 409)
         if paths and not matches:
