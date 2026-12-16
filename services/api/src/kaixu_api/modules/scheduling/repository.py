@@ -182,6 +182,7 @@ class SchedulingRepository:
         limit: int,
     ) -> list[WorkSession]:
         stmt = select(WorkSession).where(WorkSession.owner_user_id == user_id)
+        stmt = stmt.where(WorkSession.deleted_at.is_(None))
         if not include_cancelled:
             stmt = stmt.where(WorkSession.cancelled_at.is_(None))
         if task_id is not None:
@@ -231,6 +232,7 @@ class SchedulingRepository:
             .outerjoin(Task, Task.id == WorkSession.task_id)
             .where(
                 WorkSession.owner_user_id == user_id,
+                WorkSession.deleted_at.is_(None),
                 WorkSession.cancelled_at.is_(None),
                 WorkSession.starts_at < ends_at,
                 WorkSession.ends_at > starts_at,

@@ -473,6 +473,7 @@ class SchedulingService:
             starts_at=as_utc(fields.starts_at),
             ends_at=as_utc(fields.ends_at),
             note=fields.note,
+            is_locked=fields.is_locked,
             overlap_confirmed=fields.overlap_confirmed,
             version=1,
             created_at=now,
@@ -495,9 +496,18 @@ class SchedulingService:
         ws_session = await self._repo.get_session(session_id, for_update=True)
         if ws_session is None or ws_session.owner_user_id != user_id:
             raise policy.session_not_found()
-        if ws_session.cancelled_at is not None:
-            raise task_policy.invalid_state("已取消的工作时段无法再编辑。")
+        if ws_session.deleted_at is not None:
+            raise policy.session_not_found()
         policy.ensure_session_version(ws_session, base_version)
+        if fields.action == "REMOVE":
+            # 保留墓碑让离线设备清理同一条记录，不删除其历史专注片段。
+            ws_session.deleted_at = datetime.now(UTC)
+            return await self._save_session_change(user_id, ws_session)
+        if ws_session.cancelled_at is not None or ws_session.completed_at is not None:
+            raise task_policy.invalid_state("已结束的工作时段无法再编辑。")
+        if fields.action == "COMPLETE":
+            ws_session.completed_at = datetime.now(UTC)
+            return await self._save_session_change(user_id, ws_session)
 
         provided = fields.model_fields_set
         next_start = (
@@ -521,6 +531,11 @@ class SchedulingService:
         if "overlap_confirmed" in provided and fields.overlap_confirmed is not None:
             ws_session.overlap_confirmed = fields.overlap_confirmed
 
+        if fields.is_locked is not None:
+            ws_session.is_locked = fields.is_locked
+        return await self._save_session_change(user_id, ws_session)
+
+    async def _save_session_change(self, user_id: UUID, ws_session: WorkSession) -> WorkSession:
         ws_session.version += 1
         ws_session.updated_at = datetime.now(UTC)
         await self._db.flush()
@@ -537,18 +552,15 @@ class SchedulingService:
         ws_session = await self._repo.get_session(session_id, for_update=True)
         if ws_session is None or ws_session.owner_user_id != user_id:
             raise policy.session_not_found()
-        if ws_session.cancelled_at is not None:
-            raise task_policy.invalid_state("该工作时段已取消。")
+        if ws_session.deleted_at is not None:
+            raise policy.session_not_found()
+        if ws_session.cancelled_at is not None or ws_session.completed_at is not None:
+            raise task_policy.invalid_state("该工作时段已结束。")
         if base_version is not None:
             policy.ensure_session_version(ws_session, base_version)
 
-        now = datetime.now(UTC)
-        ws_session.cancelled_at = now
-        ws_session.version += 1
-        ws_session.updated_at = now
-        await self._db.flush()
-        await self._scopes.bump(ME_SCOPE, user_id=user_id)
-        return ws_session
+        ws_session.cancelled_at = datetime.now(UTC)
+        return await self._save_session_change(user_id, ws_session)
 
     # ------------------------------------------------------------------ 冲突检测（只读预览）
 

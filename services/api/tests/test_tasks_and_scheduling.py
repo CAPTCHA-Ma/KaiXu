@@ -510,3 +510,74 @@ async def test_scheduling_half_open_conflicts_archived_exception_and_sync_isolat
         headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
     )
     assert cancelled.status_code == 204
+
+
+async def test_private_session_lock_complete_and_remove(api_client, register_user):
+    owner, member, project = await _setup_shared_project(api_client, register_user, "session-sync")
+
+    def headers(user):
+        return {**user["headers"], "Idempotency-Key": str(uuid4())}
+
+    task_id, slot_id = str(uuid4()), str(uuid4())
+    task = await api_client.post(
+        f"{BASE}/tasks",
+        json={"id": task_id, "workspaceId": project, "title": "项目整理"},
+        headers=headers(owner),
+    )
+    assert task.status_code == 201
+    url = f"{BASE}/work-sessions"
+    item = f"{url}/{slot_id}"
+    start = datetime.now(UTC) + timedelta(days=1)
+    created = await api_client.post(
+        url,
+        json={
+            "id": slot_id,
+            "taskId": task_id,
+            "note": "仅本人可见",
+            "isLocked": True,
+            "startsAt": start.isoformat(),
+            "endsAt": (start + timedelta(hours=1)).isoformat(),
+        },
+        headers=headers(member),
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["isLocked"]
+    private = await api_client.get(url, headers=owner["headers"])
+    assert private.status_code == 200 and private.json()["items"] == []
+    mixed = await api_client.patch(
+        item,
+        json={"baseVersion": 1, "action": "COMPLETE", "isLocked": False},
+        headers=headers(member),
+    )
+    assert mixed.status_code == 400 and mixed.json()["code"] == "VALIDATION_FAILED"
+    denied = await api_client.patch(
+        item, json={"baseVersion": 1, "action": "REMOVE"}, headers=headers(owner)
+    )
+    assert denied.status_code == 404
+    changed = await api_client.patch(
+        item, json={"baseVersion": 1, "isLocked": False}, headers=headers(member)
+    )
+    assert not changed.json()["isLocked"] and changed.json()["note"] == "仅本人可见"
+    conflict = await api_client.patch(
+        item, json={"baseVersion": 1, "action": "COMPLETE"}, headers=headers(member)
+    )
+    assert conflict.status_code == 409
+    done = await api_client.patch(
+        item, json={"baseVersion": 2, "action": "COMPLETE"}, headers=headers(member)
+    )
+    assert done.json()["completedAt"] and not done.json()["cancelledAt"]
+    rejected = await api_client.patch(
+        item, json={"baseVersion": 3, "note": "过期更改"}, headers=headers(member)
+    )
+    assert rejected.status_code == 409
+    key = headers(member)
+    for _ in range(2):
+        removed = await api_client.patch(
+            item, json={"baseVersion": 3, "action": "REMOVE"}, headers=key
+        )
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["deletedAt"] and removed.json()["version"] == 4
+    listing = await api_client.get(
+        url, params={"includeCancelled": True}, headers=member["headers"]
+    )
+    assert listing.status_code == 200 and listing.json()["items"] == []

@@ -223,6 +223,9 @@ def normalize_payload_model(op_type: SyncOperationType, model: BaseModel) -> dic
     if op_type in _EMPTY_PAYLOAD_OP_TYPES:
         return {}
     data = model.model_dump(by_alias=True, mode="json")
+    if op_type == "WORK_SESSION_CREATE" and not data["isLocked"]:
+        # 旧客户端的创建回执不包含默认的未锁定标记。
+        data.pop("isLocked")
     if op_type == "FIXED_EVENT_CREATE":
         # 旧回执哈希包含 workspaceId / description 的 null，但没有新增字段。
         for key in (

@@ -203,6 +203,7 @@ internal fun WorkSessionPlannerDialog(
                 } else {
                     val current = data.copy(task = data.task.copy(estimatedMinutes = planner.estimate))
                     PlannerContent(
+                        account = useCases.sync != null,
                         planner = planner,
                         data = current,
                         saving = saving,
@@ -252,6 +253,7 @@ internal fun WorkSessionPlannerDialog(
 
 @Composable
 private fun PlannerContent(
+    account: Boolean,
     planner: SessionPlanner,
     data: WorkSessionSuggestions,
     saving: Boolean,
@@ -311,7 +313,7 @@ private fun PlannerContent(
             val tip = planner.message ?: planner.warning(planner.displayed, data)
             if (refresh != null) DesktopPillButton("刷新空档", refresh, Modifier.testTag("plan-refresh"),
                 DesktopPillTone.SOFT, enabled = !saving)
-            Text(tip ?: if (refresh != null) "日程有更新，刷新会保留草稿" else if (planner.estimateChanged) "预估与时段将在保存时一起更新" else "个人时段仅自己可见   ·   上海时间",
+            Text(tip ?: if (refresh != null) "日程有更新，刷新会保留草稿" else if (planner.estimateChanged) "预估与时段将在保存时一起更新" else if (account) "保存后同步到个人账号   ·   上海时间" else "个人时段仅自己可见   ·   上海时间",
                 modifier = Modifier.weight(1f).testTag(if (planner.message != null) "plan-error" else "plan-summary"),
                 color = if (tip != null) palette.liveAccent else palette.muted, fontSize = 12.sp)
             if (planner.estimateChanged) DesktopPillButton("只保存预估", onEstimateOnly,

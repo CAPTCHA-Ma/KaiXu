@@ -326,7 +326,7 @@
 
 ### 3.9 `work_session` 工作时段
 
-用途：本人安排的任务执行时段，私有。删除 `status`、`origin`、`is_locked`；用 `cancelled_at` 表达取消，锁定属于后置规则排程。
+本人安排的任务执行时段仅本人可见。客户端根据完成、取消和删除时间判断状态。
 
 | 字段 | 类型 | 空 | 默认 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -335,9 +335,12 @@
 | `owner_user_id` | uuid | 否 | — | 唯一可见者；FK `app_user.id` |
 | `starts_at` | timestamptz | 否 | — | 开始 |
 | `ends_at` | timestamptz | 否 | — | 结束；必须晚于开始 |
-| `note` | text | 否 | `''` | 本人说明；脱链后保留 |
+| `note` | text | 是 | null | 本人说明，脱链后保留 |
 | `overlap_confirmed` | boolean | 否 | `false` | 用户是否明确确认保留重叠 |
-| `cancelled_at` | timestamptz | 是 | null | 取消时间；历史仍保留 |
+| `is_locked` | boolean | 否 | `false` | 本人锁定时间的选择 |
+| `completed_at` | timestamptz | 是 | null | 完成时段的时间，与取消互斥 |
+| `deleted_at` | timestamptz | 是 | null | 删除标记，仅本人同步快照回传 |
+| `cancelled_at` | timestamptz | 是 | null | 取消时间，历史仍保留 |
 | `detached_at` | timestamptz | 是 | null | 任务删除后的脱链时间 |
 | `version` | bigint | 否 | `1` | 乐观锁 |
 | `created_at` | timestamptz | 否 | now() | 创建时间 |
@@ -856,7 +859,7 @@
 | `outbox_event`、`reminder` | 删除/后置 | 非核心功能 |
 | `resource_attachment`、`current_attachment_id` | 后置 | 附件版本属于 Extended |
 | `fixed_event` recurrence/series 字段 | 后置 | 重复事件属于 Extended |
-| `work_session.is_locked/origin/status` | 删除/后置 | 取消用 `cancelled_at`；锁定属于规则排程 |
+| `work_session.origin/status` | 删除/后置 | 状态由 `completed_at`、`cancelled_at`、`deleted_at` 表达，`is_locked` 自 0013 起独立保存 |
 | `workspace.created_by/sharing_confirmed_by` | 删除 | 与 owner/审计重复 |
 | `workspace_member.invited_by/version` | 删除 | 邀请表已有 inviter；成员变更在线串行 |
 | `task.deleted_by` | 删除 | 审计可记录 |

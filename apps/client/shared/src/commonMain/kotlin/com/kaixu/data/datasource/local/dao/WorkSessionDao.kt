@@ -56,7 +56,7 @@ abstract class WorkSessionDao {
     @Query("""UPDATE focus_sessions SET status = 'INTERRUPTED',
         ended_at = MAX(:at, started_at, COALESCE((SELECT MAX(ends_at) FROM focus_segments WHERE session_id = focus_sessions.id), started_at)),
         updated_at = :at WHERE work_session_id = :id AND status IN ('ACTIVE','PAUSED')""")
-    protected abstract suspend fun interruptFocusSessions(id: String, at: Long)
+    abstract suspend fun interruptFocusSessions(id: String, at: Long)
 
     @Transaction
     open suspend fun update(entity: WorkSessionEntity): Int {

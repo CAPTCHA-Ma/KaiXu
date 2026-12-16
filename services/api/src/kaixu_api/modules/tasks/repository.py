@@ -109,6 +109,8 @@ class TaskRepository:
         stmt = select(WorkSession).where(
             WorkSession.task_id == task_id,
             WorkSession.owner_user_id == user_id,
+            WorkSession.deleted_at.is_(None),
+            WorkSession.completed_at.is_(None),
             WorkSession.cancelled_at.is_(None),
         )
         if for_update:
@@ -124,9 +126,7 @@ class TaskRepository:
     ) -> set[UUID]:
         """任务软删时将所有成员关联到该任务的工作时段脱链，返回受影响的 owner_user_id 集合。"""
         affected_rows = await self._session.execute(
-            select(WorkSession.owner_user_id)
-            .where(WorkSession.task_id == task_id)
-            .distinct()
+            select(WorkSession.owner_user_id).where(WorkSession.task_id == task_id).distinct()
         )
         affected_users = set(affected_rows.scalars())
         if affected_users:

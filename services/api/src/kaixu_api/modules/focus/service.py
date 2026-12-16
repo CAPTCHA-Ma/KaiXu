@@ -132,8 +132,13 @@ class FocusService:
             work_session = await SchedulingRepository(self._db).get_session(fields.work_session_id)
             if work_session is None or work_session.owner_user_id != user_id:
                 raise _not_found("关联工作时段不存在或当前账号无权访问。")
-            if work_session.cancelled_at is not None or work_session.task_id != fields.task_id:
-                raise validation_error("workSessionId", "请选择属于该任务的本人未取消工作时段。")
+            if (
+                work_session.deleted_at is not None
+                or work_session.completed_at is not None
+                or work_session.cancelled_at is not None
+                or work_session.task_id != fields.task_id
+            ):
+                raise validation_error("workSessionId", "请选择该任务下本人尚未结束的工作时段。")
 
         session = await self._repo.try_start(user_id, fields, datetime.now(UTC))
         if session is not None:

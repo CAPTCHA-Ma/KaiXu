@@ -209,7 +209,10 @@ internal suspend fun KaiXuDatabase.enqueueChange(
     val queue = syncDao()
     val pending = queue.outstanding()
     val chain = pending.filter { it.entityType == type && it.entityId == id }
-    check(chain.none { it.status in terminalErrors }) { "该记录存在同步冲突，请先核对服务器版本" }
+    if (chain.any { it.status in terminalErrors }) {
+        if (type == "WORK_SESSION") throw IllegalArgumentException("请先在时段详情核对账号版本，本机草稿已保留。")
+        error("该记录存在同步冲突，请先核对服务器版本")
+    }
     val previous = chain.lastOrNull()
     val base = if (operation == "CREATE") null else previous?.let { (it.baseVersion ?: 0L) + 1 }
         ?: requireNotNull(version) { "旧版本本机记录没有服务器基线，请先核对后再编辑" }

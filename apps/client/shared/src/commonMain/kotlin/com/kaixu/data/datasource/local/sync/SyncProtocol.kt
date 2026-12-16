@@ -169,9 +169,17 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
                     require(key == "me")
                     val task = optional("taskId")?.let { uuid("taskId") }
                     val cancelled = millisOrNull("cancelledAt") != null
+                    val completed = millisOrNull("completedAt") != null
+                    require(!cancelled || !completed)
                     sessions += WorkSessionEntity(id, task, millis("startsAt"), millis("endsAt"),
                         ownerUserId = account, note = optional("note"),
-                        status = if (cancelled) WorkSessionStatus.CANCELLED else WorkSessionStatus.PLANNED,
+                        status = when {
+                        cancelled -> WorkSessionStatus.CANCELLED
+                        completed -> WorkSessionStatus.COMPLETED
+                        else -> WorkSessionStatus.PLANNED
+                    },
+                    isLocked = this["isLocked"]?.jsonPrimitive?.boolean ?: false,
+                    deletedAt = millisOrNull("deletedAt"),
                         overlapConfirmed = getValue("overlapConfirmed").jsonPrimitive.boolean,
                         detachedAt = millisOrNull("detachedAt"), detachReason = "TASK_DELETED".takeIf { task == null },
                         createdAt = millis("createdAt"), updatedAt = millis("updatedAt"),

@@ -17,6 +17,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaixu.desktop.presentation.components.*
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.ui.records.RecordMenuIconKind
+import com.kaixu.desktop.presentation.ui.records.RecordVectorIcon
 import com.kaixu.desktop.presentation.ui.records.RecordModalShell
 import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
 import com.kaixu.desktop.presentation.ui.records.displayRange
@@ -26,7 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 internal enum class SessionOperation(val title: String, val feedback: String = "") {
-    MANAGE("管理工作时段"),
+    MANAGE("管理工作时段", "已采用账号版本"),
     EDIT("调整时间与备注", "已保存调整"),
     COMPLETE("完成这个时段？", "时段已完成，任务状态不变"),
     CANCEL("取消这个时段？", "已取消时段，日历时间已释放"),
@@ -57,7 +59,10 @@ internal fun SessionManagementDialog(
 ) {
     val palette = currentKaiXuPalette
     val scope = rememberCoroutineScope()
-    val original = request.original
+    var original by remember(request, cases) { mutableStateOf(request.original) }
+    val sync = cases.sync
+    val state = sessionSyncStatus(sync, original)
+    val blocked = state?.blocked == true
     var operation by remember(request, cases) { mutableStateOf(request.operation) }
     var busy by remember(request, cases) { mutableStateOf(false) }
     var error by remember(request, cases) { mutableStateOf<String?>(null) }
@@ -73,7 +78,7 @@ internal fun SessionManagementDialog(
         }
     }
     val detail = lookup?.getOrNull()
-    if (detail == null || detail.session != original || !detail.allows(operation)) {
+    if (detail == null || detail.session != request.original || !detail.allows(operation)) {
         val message = when {
             lookup == null -> "正在读取时段…"
             lookup?.isFailure == true -> "读取失败，请重试。"
@@ -90,9 +95,11 @@ internal fun SessionManagementDialog(
     fun back() {
         if (busy) return
         error = null
-        if (operation == request.operation) onDismiss() else operation = request.operation
+        if (blocked || operation == request.operation) onDismiss() else operation = request.operation
     }
-    if (operation == SessionOperation.EDIT) {
+    // 已经打开的编辑器保留输入。后台冲突只阻止写入，不替换正在编辑的表单。
+    val editorOpened = remember(request, cases, operation) { operation == SessionOperation.EDIT && !blocked }
+    if (editorOpened) {
         WorkSessionPlannerDialog(
             taskId = requireNotNull(original.taskId), useCases = cases, original = original,
             onDismiss = ::back, onSaved = { onApplied(SessionOperation.EDIT, it.single()) },
@@ -101,24 +108,21 @@ internal fun SessionManagementDialog(
         return
     }
 
+    if (!busy && (state?.removed == true || state?.stored?.let { it != original } == true)) {
+        RecordModalShell("时段已更新", "这段安排已在其他位置更改，请返回查看最新内容。", onDismiss,
+            fullScreen = fullScreen) {
+            DesktopPillButton("返回", onDismiss)
+        }
+        return
+    }
     val openFocusIds = detail.focusSessions.openFocusIds()
-    fun confirm() {
+    fun save(change: suspend () -> Unit) {
         if (busy) return
-        val action = operation
         busy = true
         error = null
         scope.launch {
             try {
-                val result = when (action) {
-                    SessionOperation.COMPLETE -> cases.changeStatus(original.id, WorkSessionStatus.COMPLETED, original, openFocusIds)
-                    SessionOperation.CANCEL -> cases.changeStatus(original.id, WorkSessionStatus.CANCELLED, original, openFocusIds)
-                    SessionOperation.DELETE -> {
-                        check(cases.delete(original.id, original, openFocusIds)) { "时段已移除，请返回刷新。" }
-                        original
-                    }
-                    else -> return@launch
-                }
-                onApplied(action, result)
+                change()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -129,10 +133,26 @@ internal fun SessionManagementDialog(
         }
     }
 
-    RecordModalShell(operation.title, detail.task?.title ?: "已解除任务关联", ::back, dismissEnabled = !busy, fullScreen = fullScreen) {
+    fun confirm() = save {
+        val action = operation
+        val result = when (action) {
+            SessionOperation.COMPLETE -> cases.changeStatus(original.id, WorkSessionStatus.COMPLETED, original, openFocusIds)
+            SessionOperation.CANCEL -> cases.changeStatus(original.id, WorkSessionStatus.CANCELLED, original, openFocusIds)
+            SessionOperation.DELETE -> {
+                check(cases.delete(original.id, original, openFocusIds)) { "时段已移除，请返回刷新。" }
+                original
+            }
+            else -> return@save
+        }
+        onApplied(action, result)
+    }
+
+    RecordModalShell(if (blocked) "核对工作时段" else operation.title, detail.task?.title ?: "已解除任务关联",
+        ::back, dismissEnabled = !busy, modifier = Modifier.testTag("session-manager"), fullScreen = fullScreen) {
         Column(Modifier.fillMaxWidth().testTag("session-action-card")
             .background(DesktopSurfaceTokens.SubCardBg, RoundedCornerShape(12.dp))
             .padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (blocked) Text("本机草稿", color = palette.muted, fontSize = 12.sp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DesktopRecordGlyph(DesktopRecordGlyphKind.SESSION_PILL, palette.sessionAccent, modifier = Modifier.size(15.dp))
                 Text(original.displayRange(), Modifier.weight(1f), fontSize = 16.sp, color = palette.ink,
@@ -140,26 +160,47 @@ internal fun SessionManagementDialog(
                 Text(RecordTimeFormatter.formatDurationMillis(original.plannedDurationMillis),
                     fontSize = 13.sp, color = palette.sessionAccent)
             }
-            original.note?.let { Text(it, color = palette.muted, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+            original.note?.let { Text(it, color = palette.muted, fontSize = 13.sp, maxLines = if (blocked) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis) }
             val status = when (original.status) {
                 WorkSessionStatus.PLANNED -> "已安排"
                 WorkSessionStatus.COMPLETED -> "已完成"
                 WorkSessionStatus.CANCELLED -> "已取消"
             }
-            Text(listOfNotNull(status, if (original.isLocked) "已锁定" else null,
-                detail.focusDuration.totalMillis.takeIf { it > 0 }?.let { "已专注 " + RecordTimeFormatter.formatDurationMillis(it) },
-                "仅自己可见").joinToString("   ·   "), color = palette.muted, fontSize = 12.sp)
+            val toggle = !blocked && detail.canEdit && operation == SessionOperation.MANAGE
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(listOfNotNull(status, if (!toggle && original.isLocked) "已锁定" else null,
+                    detail.focusDuration.totalMillis.takeIf { it > 0 }?.let { "已专注 " + RecordTimeFormatter.formatDurationMillis(it) },
+                    if (sync == null) "仅存本机" else "仅自己可见").joinToString("   ·   "),
+                    Modifier.weight(1f), color = palette.muted, fontSize = 12.sp)
+                if (toggle) DesktopPillButton(if (original.isLocked) "已锁定" else "锁定时间",
+                    { save { original = cases.setLocked(original, !original.isLocked) } },
+                    Modifier.testTag("session-lock"), if (original.isLocked) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY,
+                    enabled = !busy, padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                    leading = {
+                        RecordVectorIcon(if (original.isLocked) RecordMenuIconKind.LOCK else RecordMenuIconKind.UNLOCK,
+                            if (original.isLocked) palette.primary else palette.muted, Modifier.size(14.dp))
+                    })
+            }
         }
-        if (operation == SessionOperation.MANAGE) {
+        error?.let { Text(it, color = palette.liveAccent, fontSize = 13.sp) }
+        if (sync != null && state?.blocked == true) {
+            SessionVersionReview(original, state, busy, openFocusIds.isNotEmpty(), sync::request, onDismiss) { remote ->
+                save {
+                    sync.acceptServer(original, remote)
+                    onApplied(if (remote.deleted) SessionOperation.DELETE else SessionOperation.MANAGE, remote.session)
+                }
+            }
+        } else if (operation == SessionOperation.MANAGE) {
+            if (sync != null) SessionSyncLine(state, sync::request)
             Column {
                 if (detail.canEdit) SessionAction("调整时间与备注", "查看空档，重新安排这一段", "edit") {
-                    operation = SessionOperation.EDIT
+                    if (!busy) operation = SessionOperation.EDIT
                 }
                 if (detail.canComplete) SessionAction("完成时段", "保留专注记录，任务状态不变", "complete") {
-                    operation = SessionOperation.COMPLETE
+                    if (!busy) operation = SessionOperation.COMPLETE
                 }
                 if (detail.canCancel) SessionAction("取消时段", "释放日历时间，保留取消记录", "cancel") {
-                    operation = SessionOperation.CANCEL
+                    if (!busy) operation = SessionOperation.CANCEL
                 }
                 if (!detail.canEdit && !detail.canComplete && !detail.canCancel) {
                     Text("此时段为只读，时间和备注已保留。", fontSize = 13.sp, color = palette.muted)
@@ -168,7 +209,7 @@ internal fun SessionManagementDialog(
             DesktopHairlineDivider()
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (detail.canDelete) DesktopPillButton("删除记录", { operation = SessionOperation.DELETE },
-                    Modifier.testTag("session-manage-delete"), DesktopPillTone.GHOST, accentOverride = palette.liveAccent)
+                    Modifier.testTag("session-manage-delete"), DesktopPillTone.GHOST, accentOverride = palette.liveAccent, enabled = !busy)
                 Spacer(Modifier.weight(1f))
                 DesktopPillButton("关闭", ::back, Modifier.testTag("session-manage-close"))
             }
@@ -186,7 +227,6 @@ internal fun SessionManagementDialog(
                 Text("此操作会中断尚未结束的专注计时。", Modifier.testTag("session-focus-warning"),
                     color = palette.liveAccent, fontSize = 13.sp)
             }
-            error?.let { Text(it, color = palette.liveAccent, fontSize = 13.sp) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 DesktopPillButton("返回", ::back, Modifier.testTag("session-action-back"), enabled = !busy)
                 DesktopPillButton(if (busy) "处理中…" else label, ::confirm, Modifier.testTag(tag),

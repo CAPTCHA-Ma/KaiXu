@@ -229,6 +229,7 @@ class WorkSessionCreateFields(StrictRequestModel):
     starts_at: datetime = Field(alias="startsAt")
     ends_at: datetime = Field(alias="endsAt")
     note: str | None = None
+    is_locked: bool = Field(default=False, alias="isLocked", strict=True)
     overlap_confirmed: bool = Field(default=False, alias="overlapConfirmed")
 
     @field_validator("starts_at", mode="before")
@@ -252,6 +253,8 @@ class WorkSessionPatchFields(StrictRequestModel):
     starts_at: datetime | None = Field(default=None, alias="startsAt")
     ends_at: datetime | None = Field(default=None, alias="endsAt")
     note: str | None = None
+    is_locked: bool | None = Field(default=None, alias="isLocked", strict=True)
+    action: Literal["COMPLETE", "REMOVE"] | None = None
     overlap_confirmed: bool | None = Field(default=None, alias="overlapConfirmed")
 
     @field_validator("starts_at", mode="before")
@@ -277,7 +280,12 @@ class WorkSessionPatchFields(StrictRequestModel):
 
     @model_validator(mode="after")
     def require_at_least_one(self) -> WorkSessionPatchFields:
-        if not ({"starts_at", "ends_at", "note", "overlap_confirmed"} & self.model_fields_set):
+        fields = self.model_fields_set - {"base_version"}
+        if "action" in fields and (fields != {"action"} or self.action is None):
+            raise ValueError("完成或删除时段须作为独立操作提交。")
+        if "is_locked" in fields and self.is_locked is None:
+            raise ValueError("isLocked 不能为 null。")
+        if not fields:
             raise ValueError("至少需要提供一个可修改的工作时段字段。")
         return self
 
@@ -293,6 +301,9 @@ class WorkSessionResponse(ResponseModel):
     ends_at: datetime
     note: str | None
     overlap_confirmed: bool
+    is_locked: bool = False
+    completed_at: datetime | None = None
+    deleted_at: datetime | None = None
     cancelled_at: datetime | None
     detached_at: datetime | None
     version: int
@@ -308,6 +319,9 @@ class WorkSessionResponse(ResponseModel):
             ends_at=to_shanghai(session.ends_at),  # type: ignore[arg-type]
             note=session.note,
             overlap_confirmed=session.overlap_confirmed,
+            is_locked=session.is_locked,
+            completed_at=to_shanghai(session.completed_at),
+            deleted_at=to_shanghai(session.deleted_at),
             cancelled_at=to_shanghai(session.cancelled_at),
             detached_at=to_shanghai(session.detached_at),
             version=session.version,
