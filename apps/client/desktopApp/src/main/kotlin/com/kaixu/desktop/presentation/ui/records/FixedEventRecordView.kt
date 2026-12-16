@@ -55,6 +55,10 @@ import kotlinx.coroutines.launch
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 
+internal fun FixedEventDraft.recordTimeInput() = RecordTimeInput(startsAt, endsAt).copy(
+    endDays = CalendarDate.daysBetween(RecordZone.localDateOf(startsAt), RecordZone.localDateOf(endsAt)),
+)
+
 private data class EventEditFormState(
     val title: String,
     val description: String,
@@ -74,7 +78,7 @@ private data class EventEditFormState(
                 title = draft.title,
                 description = draft.description.orEmpty(),
                 extras = extras,
-                time = RecordTimeInput(draft.startsAt, draft.endsAt),
+                time = draft.recordTimeInput(),
                 workspaceId = draft.workspaceId,
                 repeatEnabled = days.isNotEmpty(),
                 repeatDays = days,
@@ -375,6 +379,7 @@ internal fun FixedEventRecordView(
                         RecordOptionChipRow(
                             options = listOf(
                                 null to "不提醒",
+                                0 to "准时",
                                 5 to "5 分钟前",
                                 10 to "10 分钟前",
                                 15 to "15 分钟前",
@@ -412,7 +417,7 @@ internal fun FixedEventRecordView(
                         ),
                         RecordMetricItem(
                             label = "站内提醒",
-                            value = event.reminderOffsetMinutes?.let { "提前 $it 分钟" } ?: "未设提醒",
+                            value = event.reminderOffsetMinutes?.let { if (it == 0) "准时" else "提前 $it 分钟" } ?: "未设提醒",
                             icon = RecordMenuIconKind.BELL,
                             valueColor = if (event.reminderOffsetMinutes != null) palette.ink else palette.subtle,
                         ),

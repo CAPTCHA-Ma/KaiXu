@@ -204,6 +204,7 @@ internal class AccountWorkspaces(
 internal suspend fun KaiXuDatabase.enqueueChange(
     type: String, id: String, operation: String, scope: String, version: Long?,
     revision: Long, fields: JsonObject, task: String? = null,
+    prerequisites: List<SyncOutboxEntity> = emptyList(),
 ) {
     val queue = syncDao()
     val pending = queue.outstanding()
@@ -214,7 +215,7 @@ internal suspend fun KaiXuDatabase.enqueueChange(
         ?: requireNotNull(version) { "旧版本本机记录没有服务器基线，请先核对后再编辑" }
     val parent = pending.lastOrNull { it.entityType == "WORKSPACE" && it.scopeKey == scope }
     val related = pending.lastOrNull { it.entityType == "TASK" && it.entityId == task }
-    val dependencies = listOfNotNull(previous, parent, related).map { it.operationId }.distinct()
+    val dependencies = (listOfNotNull(previous, parent, related) + prerequisites).map { it.operationId }.distinct()
     queue.enqueue(SyncOutboxEntity(
         newLocalId(), scope, type, id, "${type}_$operation", base, revision, fields.toString(),
         JsonArray(dependencies.map(::JsonPrimitive)).toString(),

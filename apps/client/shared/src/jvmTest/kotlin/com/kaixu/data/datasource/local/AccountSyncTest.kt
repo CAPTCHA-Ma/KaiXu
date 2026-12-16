@@ -2,6 +2,12 @@ package com.kaixu.data.datasource.local
 
 import androidx.room.execSQL
 import com.kaixu.app.di.AppGraph
+import com.kaixu.core.platform.LocalZone
+import com.kaixu.data.datasource.local.entity.SyncScopeStateEntity
+import com.kaixu.domain.model.scheduling.EditScope
+import com.kaixu.domain.model.scheduling.FixedEventDraft
+import com.kaixu.domain.model.scheduling.FixedEventTarget
+import com.kaixu.domain.usecase.scheduling.FixedEventSaveResult
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionDraft
 import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
@@ -403,6 +409,69 @@ class AccountSyncTest {
         assertEquals(SyncResult.REVOKED, sync.synchronize(remote))
         assertEquals(SyncState.SYNCED, spaces.findWorkspaceById(c.id)?.syncState)
         assertTrue(dao.outstanding().isEmpty())
+    }
+
+    @Test fun offlineEventCancellationUsesOneExplicitOverrideAndAtomicSplitRollsBackOnQueueFailure() = runBlocking {
+        val zone = LocalZone.of("Asia/Shanghai")
+        val start = zone.atLocalDateTimeMillis("2027-01-04", 9 * 3_600_000L)
+        val course = spaces.createWorkspace(COURSE, "示例课程")
+        val events = AppGraph(local).fixedEventUseCases
+        val draft = FixedEventDraft("研讨", start, start + 3_600_000L, workspaceId = course.id,
+            repeatWeekdays = setOf(1), repeatUntil = "2027-02-01", reminderOffsetMinutes = 15)
+        val series = assertIs<FixedEventSaveResult.Saved>(events.create(draft, zone = zone)).event
+        val target = FixedEventTarget.Occurrence(series.id, "2027-01-11")
+        assertFailsWith<IllegalArgumentException> {
+            events.update(target, draft.copy(workspaceId = null), zone = zone)
+        }
+        assertTrue(events.delete(target, zone = zone))
+        val pending = dao.outstanding()
+        assertEquals(3, pending.size)
+        val cancel = pending.last()
+        assertEquals("FIXED_EVENT_CREATE", cancel.operationType)
+        assertContains(cancel.dependencies, pending[1].operationId)
+        val fields = Json.parseToJsonElement(cancel.payloadJson).jsonObject
+        assertEquals(course.id, fields.string("workspaceId"))
+        assertEquals(series.id, fields.string("seriesId"))
+        assertEquals("2027-01-11", fields.string("originalDate"))
+        assertEquals(1L, fields.version("seriesVersion"))
+        assertEquals(JsonPrimitive(true), fields["isCancelled"])
+        assertEquals(JsonPrimitive(true), fields["isOverride"])
+        val before = dao.scopedEvents(course.id)
+        db.useWriterConnection { it.execSQL(
+            "CREATE TRIGGER fail_event BEFORE INSERT ON sync_outbox BEGIN SELECT RAISE(ABORT,'test'); END"
+        ) }
+        val split = zone.atLocalDateTimeMillis("2027-01-18", 10 * 3_600_000L)
+        assertFailsWith<androidx.sqlite.SQLiteException> {
+            events.update(FixedEventTarget.Occurrence(series.id, "2027-01-18"),
+                draft.copy(startsAt = split, endsAt = split + 3_600_000L), EditScope.THIS_AND_FUTURE, zone = zone)
+        }
+        assertEquals(before, dao.scopedEvents(course.id))
+        assertEquals(pending, dao.outstanding())
+        reopen()
+        assertNull(AppGraph(local).fixedEventUseCases.getDetail(target, zone))
+    }
+
+    @Test fun reopenReloadsUnchangedPersonalRevisionUntilCompleteThenSkipsRepeatDownload() = runBlocking {
+        val starts = mutableListOf<String?>()
+        remote.scopes = mapOf("me" to "17")
+        remote.pull = { key, revision, _, cursor ->
+            starts += cursor
+            if (starts.size == 2) throw IOException("interrupted first refresh")
+            buildJsonObject {
+                put("scopeKey", key)
+                put("revision", revision)
+                put("items", JsonArray(emptyList()))
+                put("complete", cursor != null)
+                put("nextCursor", if (cursor == null) JsonPrimitive("p2") else JsonNull)
+            }
+        }
+        // 原库只有旧读取器完成的范围版本，即使服务端版本未变也不能沿用。
+        dao.advance(SyncScopeStateEntity("me", "17"))
+        reopen()
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        assertEquals(listOf(null, "p2", null, "p2"), starts)
     }
 
     @Test fun fixedPagesKeepCursorAndRollbackIncompleteOrChangedSnapshot() = runBlocking {

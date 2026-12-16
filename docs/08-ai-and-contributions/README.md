@@ -2,6 +2,7 @@
 
 | 日期 | 关联事项 | 工具与用途 | 核验记录 |
 | --- | --- | --- | --- |
+| 2026-12-16 | [#79](https://github.com/CAPTCHA-Ma/KaiXu/issues/79) · [PR #86](https://github.com/CAPTCHA-Ma/KaiXu/pull/86) | Codex，Windows 固定事件、例外课次与站内提醒，两次同步含 #85、#87、#83 的主线并复跑双目录联调 | [AI 使用报告](79-windows-fixed-events.md) · [验证记录](../04-testing/windows-fixed-event-sync.md)。待非作者审核与原生窗口复核。 |
 | 2026-12-16 | [#79](https://github.com/CAPTCHA-Ma/KaiXu/issues/79) · [固定事件同步后端](https://github.com/CAPTCHA-Ma/KaiXu/pulls?q=is%3Apr+head%3Afeat%2F79-fixed-event-sync) | Codex，周规则、提醒、例外与版本校验，Alembic 0010、脱敏样例和回归 | [AI 使用报告](79-fixed-event-sync.md) · [验证记录](../04-testing/79-fixed-event-sync.md)。待非作者审核和客户端联调。 |
 | 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [PR #87](https://github.com/CAPTCHA-Ma/KaiXu/pull/87) Windows 来源管理 | Codex，接入来源状态控制和候选预览，验证固定后端与账号隔离 | [AI 使用报告](81-desktop-source-management.md) · [验证记录](../04-testing/81-desktop/README.md)。三项真实来源受授权或接口限制，待非作者评审。 |
 | 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [PR #84](https://github.com/CAPTCHA-Ma/KaiXu/pull/84) | Codex，候选契约、受控测试适配器、任务控制和来源映射 | [AI 使用报告](81-intake-adapters.md) · [逐源核验](../04-testing/81-intake-adapters.md)。模拟器与临时库回归通过，真实授权、桌面联调及人工评审待完成。 |

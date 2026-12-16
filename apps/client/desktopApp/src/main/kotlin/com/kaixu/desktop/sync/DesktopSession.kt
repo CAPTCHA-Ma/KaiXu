@@ -171,7 +171,7 @@ internal class DesktopSession(private val api: DesktopApi, response: JsonObject)
 
     override suspend fun pull(key: String, revision: String, limit: Int, cursor: String?): JsonObject {
         fun encode(value: String) = URLEncoder.encode(value, Charsets.UTF_8)
-        val query = "scopeKey=${encode(key)}&revision=$revision&limit=$limit" +
+        val query = "scopeKey=${encode(key)}&revision=$revision&limit=$limit&includeRecurring=true" +
             (cursor?.let { "&cursor=${encode(it)}" } ?: "")
         return api.send("/sync/pull?$query", bearer = tokens.access)
     }

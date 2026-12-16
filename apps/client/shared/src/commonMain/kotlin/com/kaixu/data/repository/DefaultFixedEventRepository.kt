@@ -1,6 +1,7 @@
 package com.kaixu.data.repository
 
 import com.kaixu.core.platform.CalendarDate
+import com.kaixu.data.datasource.AccountSeriesWriter
 import com.kaixu.data.datasource.FixedEventDataSource
 import com.kaixu.data.datasource.TaskDataSource
 import com.kaixu.data.datasource.WorkSessionDataSource
@@ -129,6 +130,24 @@ class DefaultFixedEventRepository(
             override val ownerUserId: String
                 get() = this@DefaultFixedEventRepository.ownerUserId
 
+            override val account get() = source is AccountSeriesWriter
+
+            override suspend fun splitSeries(
+                series: FixedEvent, from: String, until: String?, next: FixedEvent,
+            ): FixedEvent {
+                if (source !is AccountSeriesWriter) return super.splitSeries(series, from, until, next)
+                if (until == null) {
+                    val edited = next.copy(id = series.id)
+                    check(replaceEvent(edited))
+                    return edited
+                }
+                val saved = source.splitSeries(series, from, until, next)
+                stagedMutations += StagedFixedEventMutation.Truncate(series.id, until, series.copy(repeatUntil = until))
+                stagedMutations += StagedFixedEventMutation.Insert(saved)
+                mutated = true
+                return saved
+            }
+
             override suspend fun listAllEvents(): List<FixedEvent> =
                 this@DefaultFixedEventRepository.listAll()
 
@@ -150,7 +169,7 @@ class DefaultFixedEventRepository(
             override suspend fun insertEvent(event: FixedEvent): FixedEvent {
                 val toSave = if (event.id.isBlank()) event.copy(id = newLocalId()) else event
                 val saved = source.createEvent(toSave)
-                stagedMutations += StagedFixedEventMutation.Insert(saved)
+                if (!saved.isCancelled) stagedMutations += StagedFixedEventMutation.Insert(saved)
                 mutated = true
                 return saved
             }
