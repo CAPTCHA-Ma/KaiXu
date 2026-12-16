@@ -1,11 +1,14 @@
 package com.kaixu.desktop
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kaixu.desktop.app.DesktopApp
 import com.kaixu.desktop.app.DesktopAppContainer
 import com.kaixu.desktop.app.DesktopSpace
@@ -71,6 +74,7 @@ class SourceLiveTest {
             }))
             registration.logout()
         }
+        val owner = TestHostOwner()
         val first = DesktopAppContainer(root = root.resolve("a"))
         val second = DesktopAppContainer(root = root.resolve("b"))
         val mounted = mutableStateOf<DesktopAppContainer?>(first)
@@ -86,7 +90,11 @@ class SourceLiveTest {
             }
         }
         try {
-            compose.setContent { mounted.value?.let { key(it) { DesktopApp(container = it) } } }
+            compose.setContent {
+                CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                    mounted.value?.let { key(it) { DesktopApp(container = it) } }
+                }
+            }
             val a = login(first)
             val b = login(second)
             fun open(online: Boolean = true) {
@@ -171,6 +179,10 @@ class SourceLiveTest {
         } finally {
             compose.runOnIdle { mounted.value = null }
             compose.waitForIdle()
+            compose.runOnUiThread {
+                owner.lifecycle.currentState = Lifecycle.State.DESTROYED
+                owner.viewModelStore.clear()
+            }
             runBlocking { first.shutdown(); second.shutdown() }
             root.deleteRecursively()
         }

@@ -16,6 +16,22 @@
 
 客户端不接收来源凭据或上游地址。改配置只发送显示名与范围。第三方授权和网关由获准渠道处理，现有 API 地址限制及服务端生产 HTTPS 限制保留。服务端保存连接成功只说明配置已登记，需以实际获取结果判断渠道是否可用。认证失败需重新授权，来源不可用可稍后重试，未配置需管理员开通，功能受限时禁止继续获取。
 
+## Windows 复验结果
+
+Windows，JBR 21.0.9，Python 3.13.5，使用 [PR #87](https://github.com/CAPTCHA-Ma/KaiXu/pull/87) 的桌面入口与固定服务端。应用通过正常登录建立两次独立会话，同一合成账号挂载在两个不同的临时 Room 目录。仅测试账号操作启用模拟服务。
+
+| 操作与检查 | 结果 |
+| --- | --- |
+| 下方 Windows Gradle 命令 | 8/8 通过。包含 6 项请求和状态测试、1 项本机空间导航测试与 1 项独立 API 联调。 |
+| 目录 A 新建模拟来源、获取、重抓、切换情景 | [原文及附件](preview.png)。按返回的键、ID 和版本断言同版去重、变更保留历史。 |
+| slow 取消、暂停、恢复 | [已暂停](paused.png)。获取按钮禁用，恢复后未自动获取。等待 5.5 秒后确认旧任务没有覆盖时间或候选。 |
+| unauthorized、unavailable、改回 updated 后重试 | [连接失败](unavailable.png)。失权提示重新授权，连接异常提示稍后重试。失败保留上次成功时间，重试成功后时间前移。 |
+| 目录 B 从正常导航查看新旧候选，然后退出 | [版本对照](versions.png)。两个目录数据一致。退出后旧仓储失效，界面返回登录引导。 |
+| 固定服务端 `.\.venv\Scripts\python.exe -m pytest -q tests/test_intake.py` | 12 项通过，含测试来源禁用、渠道受限及并发取消。 |
+| [CI 回归](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/49748763012) | `0434952` 上共享 JVM 250 项通过，桌面 153 项通过，显式联调 1 项按预期跳过。该次 CI 后修复了联调测试缺失的生命周期宿主，再完成上述 Windows 实测。 |
+
+四张截图只含模拟数据。来源键来自随机合成账号，不含真实平台记录或身份凭据。
+
 ## 可复验步骤
 
 使用 Windows、JBR 21、Python 3.13 与 uv。仅在隔离环境执行。将后端固定提交导出到**全新**临时目录，客户端留在本工作区。服务脚本仅绑定回环地址，创建临时 SQLite，关闭访问日志，清空真实适配器地址。两个终端分别执行。
@@ -38,10 +54,10 @@ $env:KAIXU_API_URL = 'http://127.0.0.1:58181/api/v1'
 $env:KAIXU_TEST_SOURCE_ENABLED = 'true'
 $env:KAIXU_SOURCE_EVIDENCE = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))).FullName
 Set-Location apps/client
-.\gradlew.bat "-PdesktopOnly=true" "-PjbrHome=$env:JBR_HOME" :desktopApp:test --tests '*SourceLiveTest'
+.\gradlew.bat --offline --console=plain --max-workers=2 "-PdesktopOnly=true" "-PjbrHome=$env:JBR_HOME" :desktopApp:test --tests '*Source*Test' --tests '*AppNavigationTest.localSpace*'
 ```
 
-使用合成账号与两个独立 Windows 数据目录。退出时关闭测试进程并清除本终端的三个临时环境变量。日常回归不启用联调。手工复核时从侧栏进入「来源管理」，本机空间可转到设置登录。在线后选择「连接来源 → 模拟 Canvas」，使用固定账号 `kaixu-test:demo`。仅显式开关与回环地址同时满足时才开放测试操作。切换场景需先保存配置，再手动获取。
+本次 Gradle 使用已缓存依赖，首次装机时去掉 `--offline`。重复联调可添加 `--rerun-tasks`。退出时关闭测试进程并清除本终端的三个临时环境变量。日常回归不启用联调。手工复核时从侧栏进入「来源管理」，本机空间可转到设置登录。在线后选择「连接来源 → 模拟 Canvas」，使用固定账号 `kaixu-test:demo`。仅显式开关与回环地址同时满足时才开放测试操作。切换场景需先保存配置，再手动获取。
 
 ## 固定后端实际 HTTP 核对
 

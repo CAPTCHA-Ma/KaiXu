@@ -441,7 +441,7 @@ class AppNavigationTest {
     }
 }
 
-private class TestHostOwner : LifecycleOwner, ViewModelStoreOwner {
+internal class TestHostOwner : LifecycleOwner, ViewModelStoreOwner {
     override val lifecycle = LifecycleRegistry.createUnsafe(this).apply {
         currentState = Lifecycle.State.RESUMED
     }
