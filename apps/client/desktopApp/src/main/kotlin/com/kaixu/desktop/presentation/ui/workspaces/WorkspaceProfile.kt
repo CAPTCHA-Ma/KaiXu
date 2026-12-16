@@ -46,6 +46,7 @@ class WorkspaceTools(
     val actorId: String,
     val events: FixedEventUseCases,
     val openRecord: (LocalRecordTarget) -> Unit,
+    val allowImport: Boolean = true,
     val onSaved: (String) -> Unit,
 )
 
@@ -258,7 +259,7 @@ private fun CourseCalendarSection(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                DesktopPillButton(
+                if (tools.allowImport) DesktopPillButton(
                     text = "导入课表",
                     onClick = onOpenImportTimetable,
                     modifier = Modifier.testTag("course-import"),

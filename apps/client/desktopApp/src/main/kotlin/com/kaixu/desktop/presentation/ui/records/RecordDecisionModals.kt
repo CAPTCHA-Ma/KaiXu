@@ -433,7 +433,7 @@ internal fun RecordEventScopeModal(
             ),
             RecordChoiceOption(
                 title = "本次及后续所有安排",
-                subtitle = "历史安排不受影响",
+                subtitle = if (isDelete) "历史安排不受影响" else "若本次或后续已有改期或取消，整段修改将被阻止",
                 highlighted = !isDelete,
                 danger = isDelete,
                 tag = "event-scope-future",

@@ -6,50 +6,8 @@ import com.kaixu.data.datasource.local.database.KaiXuDatabase
 import com.kaixu.data.datasource.local.entity.*
 import com.kaixu.domain.model.resources.*
 import com.kaixu.domain.model.scheduling.WorkSession
-import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import kotlinx.serialization.json.*
-
-internal class AccountEvents(
-    private val local: LocalDataSources,
-    private val db: KaiXuDatabase,
-    private val sync: AccountSync,
-    private val source: FixedEventDataSource,
-) : FixedEventDataSource by source {
-    private suspend fun save(id: String, op: String) {
-        val row = requireNotNull(db.syncDao().event(id))
-        require(row.createdBy == local.actorId)
-        require(row.repeatWeekdays == null && row.seriesId == null) { "账号空间暂不支持重复事件" }
-        val payload = buildJsonObject {
-            if (op != "DELETE") {
-                if (op == "CREATE") put("workspaceId", row.workspaceId)
-                put("title", row.title)
-                put("description", row.description)
-                put("startsAt", timestamp(row.startsAt))
-                put("endsAt", timestamp(row.endsAt))
-            }
-        }
-        db.enqueueChange("FIXED_EVENT", id, op, scopeOf(row.workspaceId), row.serverVersion, row.localRevision, payload)
-        db.syncDao().merge(row.copy(syncState = SyncState.PENDING))
-    }
-
-    override suspend fun createEvent(value: FixedEvent) = local.writeTransaction {
-        source.createEvent(value.copy(createdBy = local.actorId)).also { save(it.id, "CREATE") }
-    }.also { sync.request() }
-
-    override suspend fun updateEvent(value: FixedEvent) = local.writeTransaction {
-        val old = source.findEventById(value.id) ?: return@writeTransaction false
-        require(old.workspaceId == value.workspaceId && old.createdBy == value.createdBy)
-        source.updateEvent(value).also { if (it) save(value.id, "UPDATE") }
-    }.also { if (it) sync.request() }
-
-    override suspend fun deleteEventById(id: String) = local.writeTransaction {
-        source.deleteEventById(id).also { if (it) save(id, "DELETE") }
-    }.also { if (it) sync.request() }
-
-    override suspend fun truncateSeriesUntil(id: String, until: String?): Boolean =
-        error("账号空间暂不支持重复事件")
-}
 
 internal class AccountSessions(
     private val local: LocalDataSources,

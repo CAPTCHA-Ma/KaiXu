@@ -4,7 +4,6 @@ package com.kaixu.data.datasource.local.sync
 
 import com.kaixu.data.datasource.local.entity.SyncOutboxEntity
 import com.kaixu.data.datasource.local.entity.TaskEntity
-import com.kaixu.data.datasource.local.entity.FixedEventEntity
 import com.kaixu.data.datasource.local.entity.ResourceEntity
 import com.kaixu.data.datasource.local.entity.WorkSessionEntity
 import com.kaixu.domain.model.resources.ResourceKind
@@ -121,7 +120,7 @@ private fun JsonObject.millis(field: String) = requireNotNull(millisOrNull(field
 
 internal data class Snapshot(
     val key: String, val revision: String, val space: Projection?, val tasks: List<TaskEntity>,
-    val events: List<FixedEventEntity> = emptyList(),
+    val events: List<EventProjection> = emptyList(),
     val sessions: List<WorkSessionEntity> = emptyList(),
     val resources: List<ResourceEntity> = emptyList(),
     val remaining: Map<String, Int?> = emptyMap(),
@@ -130,7 +129,7 @@ internal data class Snapshot(
 internal suspend fun SyncRemote.snapshot(account: String, key: String, revision: String, limit: Int): Snapshot {
     val seen = mutableSetOf<String>()
     val tasks = mutableMapOf<String, TaskEntity>()
-    val events = mutableListOf<FixedEventEntity>()
+    val events = mutableMapOf<String, EventProjection>()
     val sessions = mutableListOf<WorkSessionEntity>()
     val resources = mutableListOf<ResourceEntity>()
     val remaining = mutableMapOf<String, Int?>()
@@ -159,15 +158,7 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
                     require((task.workspaceId?.let(::workspaceKey) ?: "me") == key)
                     require(tasks.put(task.id, task) == null)
                 }
-                "FIXED_EVENT" -> with(record) {
-                    val space = optional("workspaceId")
-                    val owner = uuid("ownerUserId")
-                    require(scopeOf(space) == key && (space != null || owner == account))
-                    events += FixedEventEntity(id, string("title"), millis("startsAt"), millis("endsAt"),
-                        description = optional("description"), workspaceId = space, createdBy = owner,
-                        createdAt = millis("createdAt"), updatedAt = millis("updatedAt"),
-                        serverVersion = version("version"), syncState = SyncState.SYNCED)
-                }
+                "FIXED_EVENT" -> events[id] = record.eventProjection(account, key)
                 "WORK_SESSION" -> with(record) {
                     require(key == "me")
                     val task = optional("taskId")?.let { uuid("taskId") }
@@ -208,5 +199,6 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
         if (cursor != null) require(cursor.isNotEmpty() && seen.add(cursor))
     } while (cursor != null)
     require((key == "me") == (workspace == null))
-    return Snapshot(key, revision, workspace, tasks.values.toList(), events, sessions, resources, remaining)
+    validateEventSeries(events)
+    return Snapshot(key, revision, workspace, tasks.values.toList(), events.values.toList(), sessions, resources, remaining)
 }

@@ -36,6 +36,7 @@ import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.desktop.presentation.ui.resources.ResourceRecordRoute
 import com.kaixu.desktop.presentation.ui.resources.AccountResourcesSection
 import com.kaixu.desktop.presentation.ui.resources.WorkspaceResourcesSection
+import com.kaixu.desktop.presentation.ui.scheduling.FixedEventReminderHost
 import com.kaixu.desktop.presentation.ui.scheduling.LocalScheduleRoute
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.presentation.viewmodel.workspaces.WorkspaceOverviewViewModel
@@ -261,5 +262,6 @@ fun DesktopNavigation(
                 }
             }
         }
+        if (sources != null) FixedEventReminderHost(graph.fixedEventUseCases, openRecord)
     }
 }

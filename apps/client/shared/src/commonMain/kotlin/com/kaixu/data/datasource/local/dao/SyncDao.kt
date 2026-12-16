@@ -58,6 +58,9 @@ interface SyncDao {
     @Query("SELECT * FROM fixed_events WHERE id = :id")
     suspend fun event(id: String): FixedEventEntity?
 
+    @Query("SELECT * FROM fixed_events WHERE workspace_id IS :workspaceId")
+    suspend fun scopedEvents(workspaceId: String?): List<FixedEventEntity>
+
     @Query("SELECT * FROM work_sessions WHERE id = :id")
     suspend fun session(id: String): WorkSessionEntity?
 

@@ -133,9 +133,7 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             "TASK" -> queue.task(op.entityId)?.let {
                 queue.merge(it.copy(serverVersion = version ?: it.serverVersion, syncState = next))
             }
-            "FIXED_EVENT" -> queue.event(op.entityId)?.let {
-                queue.merge(it.copy(serverVersion = version ?: it.serverVersion, syncState = next))
-            }
+            "FIXED_EVENT" -> queue.markEvent(op, next, version)
             "WORK_SESSION" -> queue.session(op.entityId)?.let {
                 queue.merge(it.copy(serverVersion = version ?: it.serverVersion, syncState = next))
             }
@@ -147,6 +145,7 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
     }
 
     suspend fun merge(snapshots: List<Snapshot>) = local.writeTransaction {
+        var eventConflict = false
         val pending = queue.outstanding().groupBy { it.scopeKey }
         // 所有页已齐。先写课程再写项目，缺失外键或任一行失败时连同 revision 一并回滚。
         for (snapshot in snapshots.sortedBy { it.space?.row?.kind == WorkspaceKind.PROJECT }) {
@@ -198,19 +197,7 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                         blockedNote = task.blockedNote))
                 }
             }
-            val events = snapshot.events.associateBy { it.id }
-            db.fixedEventDao().list().filter { it.workspaceId == workspaceId && it.syncState == SyncState.SYNCED &&
-                it.id !in events }.forEach { queue.removeEvent(it.id) }
-            for (row in snapshot.events) {
-                val old = queue.event(row.id)
-                if (old != null) {
-                    require(old.workspaceId == workspaceId)
-                    if (old.syncState != SyncState.SYNCED) continue
-                    require(row.serverVersion!! >= old.serverVersion!!)
-                }
-                queue.merge(row.copy(reminderOffsetMinutes = old?.reminderOffsetMinutes,
-                    localRevision = old?.localRevision ?: 0))
-            }
+            if (queue.mergeEvents(workspaceId, snapshot.events, ops)) eventConflict = true
             if (workspaceId != null) {
                 val ids = snapshot.resources.mapTo(mutableSetOf()) { it.id }
                 db.resourceDao().listByWorkspace(workspaceId).filter {
@@ -248,5 +235,6 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                     old.status else row.status,
             ))
         }
+        eventConflict
     }
 }
