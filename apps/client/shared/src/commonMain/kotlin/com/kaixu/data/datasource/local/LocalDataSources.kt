@@ -64,6 +64,7 @@ class LocalDataSources(
     suspend fun close() {
         invalidate()
         access.awaitIdle()
+        sync?.clearResourceAccess()
         database.close()
     }
 }

@@ -10,6 +10,8 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.UUID
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.*
@@ -65,8 +67,7 @@ internal class DesktopApi(
             val status = response.statusCode()
             if (status !in 200..299) {
                 val problem = runCatching { Json.parseToJsonElement(response.body()).jsonObject }.getOrNull()
-                throw SyncProblem(status, problem?.get("code")?.jsonPrimitive?.contentOrNull,
-                    problem?.get("scopeKey")?.jsonPrimitive?.contentOrNull)
+                throw problem.asProblem(status)
             }
             if (path == "/auth/logout") {
                 check(status == 204)
@@ -74,6 +75,36 @@ internal class DesktopApi(
             } else if (status == 204 || response.body().isBlank()) {
                 buildJsonObject {}
             } else Json.parseToJsonElement(response.body()).jsonObject
+        }
+
+    /** 只接受服务端约定的本站相对路径。票据和请求地址不能进入异常或日志。 */
+    suspend fun transfer(id: String, signedPath: String, bearer: String, bytes: ByteArray?): ByteArray =
+        runInterruptible(Dispatchers.IO) {
+            try {
+                val path = "/attachments/${UUID.fromString(id)}/content"
+                val ticket = signedPath.substringAfter("?ticket=", "")
+                require(ticket.matches(Regex("[a-zA-Z0-9._-]+")) &&
+                    signedPath == URI(root).rawPath + path + "?ticket=" + ticket)
+                val request = HttpRequest.newBuilder(URI(root + path + "?ticket=" + ticket))
+                    .timeout(Duration.ofSeconds(90)).header("Authorization", "Bearer $bearer")
+                if (bytes != null) request.PUT(HttpRequest.BodyPublishers.ofByteArray(bytes))
+                val response = client.send(request.build(), HttpResponse.BodyHandlers.ofInputStream())
+                response.body().use { stream ->
+                    if (response.statusCode() != if (bytes == null) 200 else 204) {
+                        val problem = runCatching {
+                            Json.parseToJsonElement(stream.readNBytes(8192).decodeToString()).jsonObject
+                        }.getOrNull()
+                        throw problem.asProblem(response.statusCode())
+                    }
+                    stream.readNBytes(MAX_RESOURCE_BYTES + 1)
+                }
+            } catch (e: SyncProblem) {
+                throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                throw IOException("附件传输未完成")
+            }
         }
 
     suspend fun login(email: String, password: String): DesktopSession {
@@ -85,6 +116,12 @@ internal class DesktopApi(
         return DesktopSession(this, response).also { it.verify() }
     }
 }
+
+private fun JsonObject?.asProblem(status: Int) = SyncProblem(status,
+    this?.get("code")?.jsonPrimitive?.contentOrNull, this?.get("scopeKey")?.jsonPrimitive?.contentOrNull,
+    (this?.get("linkedTaskIds") as? JsonArray).orEmpty().mapNotNull {
+        runCatching { UUID.fromString(it.jsonPrimitive.content).toString() }.getOrNull()
+    }.toSet())
 
 private fun JsonObject.id() = requireNotNull(SpaceContext.account(getValue("id").jsonPrimitive.content, 0).accountId)
 
@@ -139,7 +176,10 @@ internal class DesktopSession(private val api: DesktopApi, response: JsonObject)
         return api.send("/sync/pull?$query", bearer = tokens.access)
     }
 
-    private suspend fun authed(
+    internal suspend fun transfer(id: String, signedPath: String, bytes: ByteArray? = null) =
+        api.transfer(id, signedPath, tokens.access, bytes)
+
+    internal suspend fun authed(
         path: String,
         json: JsonObject? = null,
         method: String? = null,

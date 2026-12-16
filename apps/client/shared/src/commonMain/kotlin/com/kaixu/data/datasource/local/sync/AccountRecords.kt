@@ -62,11 +62,57 @@ internal class AccountResources(
     private val sync: AccountSync,
     private val source: ResourceDataSource,
 ) : ResourceDataSource by source {
+    private suspend fun visible(row: Resource): Resource? {
+        val space = db.workspaceDao().findById(row.workspaceId) ?: return null
+        val confirmed = sync.resourceScopes.value[space.id]
+        if (confirmed != null) {
+            if (row.id in confirmed.records) return row
+            return row.takeIf { it.createdBy == local.actorId && db.syncDao().resource(it.id)?.serverVersion == null }
+        }
+        if (space.visibility != "PERSONAL" || space.ownerUserId != local.actorId || row.kind == ResourceKind.FILE)
+            return null
+        // 尚未上传的本人草稿仍可编辑。已同步的私人缓存只读名称、说明等元数据。
+        return if (space.serverVersion == null) row else row.copy(url = null, textContent = null)
+    }
+
+    override suspend fun listResourcesByWorkspace(workspaceId: String) = local.writeTransaction {
+        source.listResourcesByWorkspace(workspaceId).mapNotNull { visible(it) }
+    }
+
+    override suspend fun findResourceById(id: String) = local.writeTransaction {
+        source.findResourceById(id)?.let { visible(it) }
+    }
+
+    override suspend fun linkedResourceIds(taskId: String): Set<String> = local.writeTransaction {
+        val scope = sync.resourceScopes.value.values.firstOrNull { taskId in it.taskTitles }
+        if (scope == null) emptySet() else source.linkedResourceIds(taskId).filterTo(mutableSetOf()) {
+            taskId in scope.records[it]?.linkedTaskIds.orEmpty()
+        }
+    }
+
+    override suspend fun linkedTaskTitles(resourceId: String): List<String> = local.writeTransaction {
+        val scope = sync.resourceScopes.value.values.firstOrNull { resourceId in it.records }
+        if (scope == null) emptyList() else scope.records.getValue(resourceId).linkedTaskIds
+            .mapNotNull(scope.taskTitles::get).sorted()
+    }
+
+    override suspend fun replaceTaskLinks(taskId: String, resourceIds: Set<String>): Unit =
+        error("账号资料关联需通过服务端更新。")
+
+    private suspend fun requireWritable(id: String) {
+        val space = requireNotNull(db.workspaceDao().findById(id))
+        require(space.status == WorkspaceStatus.ACTIVE)
+        require(sync.resourceScopes.value[id]?.writable == true ||
+            space.serverVersion == null && space.visibility == "PERSONAL" && space.ownerUserId == local.actorId) {
+            "请联网确认工作区权限。"
+        }
+    }
+
     override suspend fun registerFile(workspaceId: String, id: String, file: ResourceFile): Resource =
         error("本地文件不自动上传")
 
     private suspend fun save(row: ResourceEntity, op: String): Resource {
-        require(db.workspaceDao().findById(row.workspaceId)?.status == WorkspaceStatus.ACTIVE)
+        requireWritable(row.workspaceId)
         require(row.name.isNotBlank() && row.name.length <= 200)
         require(when (row.kind) {
             ResourceKind.LINK -> row.url?.let(::isResourceHttpUrl) == true && row.textContent == null
@@ -96,9 +142,11 @@ internal class AccountResources(
 
     override suspend fun deleteResource(id: String, expectedRevision: Long) = local.writeTransaction {
         val old = requireNotNull(db.resourceDao().findById(id))
-        require(old.kind != ResourceKind.FILE && old.localRevision == expectedRevision)
-        check(db.resourceDao().linkedTaskTitles(id).isEmpty()) { "仍有任务引用此资料，请先解除关联。" }
-        require(db.workspaceDao().findById(old.workspaceId)?.status == WorkspaceStatus.ACTIVE)
+        require(old.localRevision == expectedRevision)
+        requireWritable(old.workspaceId)
+        val confirmed = sync.resourceScopes.value[old.workspaceId]?.records?.get(id)
+        check(confirmed?.hasUnresolvedLinks != true && confirmed?.linkedTaskIds.isNullOrEmpty() &&
+            db.resourceDao().linkedTaskTitles(id).isEmpty()) { "仍有任务引用此资料，请先解除关联。" }
         val revision = expectedRevision + 1
         db.enqueueChange("RESOURCE", id, "DELETE", workspaceKey(old.workspaceId), old.serverVersion,
             revision, buildJsonObject {})

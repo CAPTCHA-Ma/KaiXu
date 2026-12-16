@@ -837,6 +837,10 @@ internal fun RecordLinkedResourcesSection(
     tagPrefix: String,
     title: String = "关联资料",
 ) {
+    LocalAccountTaskLinks.current?.let { online ->
+        online()
+        return
+    }
     if (resources.isEmpty()) return
     val palette = currentKaiXuPalette
     val uriHandler = LocalUriHandler.current
@@ -1106,6 +1110,7 @@ internal fun RecordWorkspaceLinksEditor(
     extraAction: (@Composable () -> Unit)? = null,
     onChange: (RecordLinks) -> Unit,
 ) {
+    if (LocalAccountTaskLinks.current != null) return
     key(workspaceId) {
         val available by produceState(emptyList<Resource>(), viewModel) {
             value = viewModel.loadWorkspaceResources(workspaceId)

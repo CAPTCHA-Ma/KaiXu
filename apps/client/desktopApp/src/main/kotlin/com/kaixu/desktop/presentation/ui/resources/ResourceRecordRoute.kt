@@ -180,9 +180,7 @@ fun ResourceRecordRoute(
     onOpenWorkspace: ((String) -> Unit)? = null,
 ) {
     if (sources.context.mode != SpaceMode.LOCAL) {
-        Box(Modifier.fillMaxSize().padding(24.dp)) {
-            WorkspaceBackPill(label = "← 返回", onClick = onBack)
-        }
+        AccountResourceDetails(id, sources, onBack)
         return
     }
     val palette = currentKaiXuPalette
@@ -756,13 +754,17 @@ private fun ResourceAttachmentSection(
     }
 }
 
-private fun chooseLocalFile(save: Boolean, title: String, defaultName: String? = null): File? = runCatching {
+internal fun chooseLocalFile(save: Boolean, title: String, defaultName: String? = null): File? = runCatching {
     val dialog = FileDialog(null as Frame?, title, if (save) FileDialog.SAVE else FileDialog.LOAD)
-    if (defaultName != null) dialog.file = defaultName
-    dialog.isVisible = true
-    val dir = dialog.directory
-    val name = dialog.file
-    if (dir != null && name != null) File(dir, name) else null
+    try {
+        if (defaultName != null) dialog.file = defaultName
+        dialog.isVisible = true
+        val dir = dialog.directory
+        val name = dialog.file
+        if (dir != null && name != null) File(dir, name) else null
+    } finally {
+        dialog.dispose()
+    }
 }.getOrNull()
 
 private fun formatFileSize(bytes: Long): String = when {

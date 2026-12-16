@@ -8,9 +8,6 @@ import kotlinx.serialization.json.*
 
 internal val terminalErrors = setOf("CONFLICT", "REJECTED")
 
-private val SyncOutboxEntity.deleteBlockedByReferences: Boolean
-    get() = operationType == "RESOURCE_DELETE" && status == "REJECTED" && lastErrorCode == "RESOURCE_IN_USE"
-
 /** 所有写入绑定原挂载。这里的事务仅执行本地操作，网络在 AccountSync 中调度。 */
 internal class SyncStore(private val local: LocalDataSources, private val db: KaiXuDatabase) {
     private val queue = db.syncDao()
@@ -101,7 +98,10 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             require(result.uuid("entityId") == op.entityId)
             result.version("entityVersion").also { require(it == (current.baseVersion ?: 0L) + 1L) }
         } else null
-        val extra = if ("currentVersion" in result) buildJsonObject {
+        val blocked = current.operationType == "RESOURCE_DELETE" && status == "REJECTED" && code == "RESOURCE_IN_USE"
+        val extra = if (blocked) buildJsonObject {
+            put("linkedTaskIds", JsonArray(result.linkIds().map(::JsonPrimitive)))
+        }.toString() else if ("currentVersion" in result) buildJsonObject {
             put("version", result.version("currentVersion"))
         }.toString() else null
         val state = when (status) {
@@ -110,11 +110,10 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             "REJECTED", "SKIPPED", "RETRYABLE" -> SyncState.FAILED
             else -> error("未知操作结果")
         }
-        val completed = current.copy(status = status, lastErrorCode = code, updatedAt = currentTimeMillis(),
-            serverPayloadJson = extra)
-        queue.update(completed)
-        if (completed.deleteBlockedByReferences) {
-            // 删除只在本机暂时隐藏。即使后续下载中断，也要立即恢复服务端拒删的资料。
+        queue.update(current.copy(status = status, lastErrorCode = code, updatedAt = currentTimeMillis(),
+            serverPayloadJson = extra))
+        if (blocked) {
+            // 旧客户端已乐观写入墓碑。即使后续拉取失败，拒删也须恢复原行。
             queue.resource(current.entityId)?.takeIf { it.localRevision == current.localRevision }?.let {
                 queue.merge(it.copy(deletedAt = null, syncState = SyncState.SYNCED))
             }
@@ -208,25 +207,29 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             }
             if (queue.mergeEvents(workspaceId, snapshot.events, ops)) eventConflict = true
             if (workspaceId != null) {
-                val refused = ops.filter { it.deleteBlockedByReferences }
-                val ids = snapshot.resources.mapTo(mutableSetOf()) { it.id }
+                val refused = ops.filter { it.operationType == "RESOURCE_DELETE" &&
+                    it.status == "REJECTED" && it.lastErrorCode == "RESOURCE_IN_USE" }
+                val ids = snapshot.resources.mapTo(mutableSetOf()) { it.row.id }
                 db.resourceDao().listByWorkspace(workspaceId).filter {
                     it.syncState == SyncState.SYNCED && it.id !in ids
                 }.forEach { queue.removeResource(it.id) }
-                for (row in snapshot.resources) {
+                for ((row) in snapshot.resources) {
                     val old = queue.resource(row.id)
                     if (old != null) {
                         require(old.workspaceId == workspaceId)
                         if (old.syncState != SyncState.SYNCED && refused.none {
                                 it.entityId == row.id && it.localRevision == old.localRevision
-                            }) continue
+                            }) {
+                            if (old.createdBy != row.createdBy) queue.merge(old.copy(createdBy = row.createdBy))
+                            continue
+                        }
                         require(row.serverVersion!! >= old.serverVersion!!)
                     }
-                    queue.merge(row.copy(createdBy = old?.createdBy ?: row.createdBy,
+                    queue.merge(row.copy(
                         localRevision = (old?.localRevision ?: 0) + if (row.serverVersion != old?.serverVersion) 1 else 0))
                 }
-                db.resourceDao().applySnapshotLinks(workspaceId, snapshot.resourceTasks)
-                // 已取回权威状态，解除引用后可以提交新的删除操作。
+                db.resourceDao().applySnapshotLinks(workspaceId, snapshot.resources.associate { it.row.id to it.links })
+                // 全量快照已取回。保留回执供追溯，之后解除引用可用新操作重试。
                 refused.forEach { queue.update(it.copy(status = "SUPERSEDED")) }
             }
             queue.advance(SyncScopeStateEntity(snapshot.key, snapshot.revision))

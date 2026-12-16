@@ -55,6 +55,7 @@ class AccountSyncTest {
             )
             val resource = project.with(
                 "id" to JsonPrimitive(resourceId), "workspaceId" to JsonPrimitive(id),
+                "createdBy" to JsonPrimitive(other), "currentAttachmentId" to JsonNull,
                 "kind" to JsonPrimitive("TEXT"), "url" to JsonNull, "textContent" to JsonPrimitive("正文"),
                 "linkedTaskIds" to buildJsonArray { if (linked) add(taskId) },
             )
@@ -64,10 +65,10 @@ class AccountSyncTest {
                 addJsonObject { put("entityType", "RESOURCE"); put("record", resource) }
             })
         }
-        suspend fun refresh(version: String) {
+        suspend fun refresh(version: String, expected: SyncResult = SyncResult.COMPLETE) {
             remote.scopes = mapOf(key to version)
             remote.pull = { _, revision, _, _ -> snapshot(revision) }
-            assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+            assertEquals(expected, sync.synchronize(remote))
         }
         suspend fun delete() {
             val row = assertNotNull(local.resources.findResourceById(resourceId))
@@ -89,8 +90,13 @@ class AccountSyncTest {
         remote.pull = { _, _, _, _ -> throw IOException("interrupted") }
         assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
         reopen()
+        assertNull(local.resources.findResourceById(resourceId)) // 重新联网授权前隐藏共享资料。
+        assertNull(assertNotNull(dao.resource(resourceId)).deletedAt)
+        assertTrue(local.resources.linkedTaskTitles(resourceId).isEmpty())
+        assertTrue(local.resources.linkedResourceIds(taskId).isEmpty())
+        refresh("3", SyncResult.REVIEW)
+        assertTrue(sync.resourceScopes.value.getValue(id).records.getValue(resourceId).deleteRejected)
         assertEquals("正文", local.resources.findResourceById(resourceId)?.textContent)
-        refresh("3")
         assertEquals(setOf(resourceId), local.resources.linkedResourceIds(taskId))
         assertFailsWith<IllegalStateException> { delete() }
         linked = false
@@ -200,6 +206,60 @@ class AccountSyncTest {
             calls += "pull"
             return pull.invoke(key, revision, limit, cursor)
         }
+    }
+
+    @Test fun restoredLegacyResourcesRequireCompleteSameRevisionPages() = runBlocking {
+        val resourceId = "58b0931f-31e6-4941-bc92-c7fd81de0eb1"
+        val attachment = "e6d2638a-d9f9-4b1e-b450-2ac3ee3d2d30"
+        val legacy = "00000000-0000-0000-0000-000000000000"
+        seed()
+        dao.merge(com.kaixu.data.datasource.local.entity.ResourceEntity(resourceId, id, createdBy = legacy,
+            name = "旧资料", kind = com.kaixu.domain.model.resources.ResourceKind.FILE,
+            serverVersion = 1, syncState = SyncState.SYNCED))
+        reopen()
+        assertNull(local.resources.findResourceById(resourceId))
+        var interrupted = true
+        val cursors = mutableListOf<String?>()
+        remote.pull = { scope, revision, _, cursor ->
+            cursors += cursor
+            val page = page(scope, revision, project)
+            if (cursor == null) page.with("nextCursor" to JsonPrimitive("page-2"), "complete" to JsonPrimitive(false))
+            else page.with("revision" to JsonPrimitive(if (interrupted) "2" else revision),
+                "items" to buildJsonArray {
+                    addJsonObject {
+                        put("entityType", "RESOURCE")
+                        putJsonObject("record") {
+                            put("id", resourceId)
+                            put("workspaceId", id)
+                            put("createdBy", other)
+                            put("kind", "ATTACHMENT")
+                            put("name", "课程文档")
+                            for (field in listOf("description", "url", "textContent")) put(field, JsonNull)
+                            put("currentAttachmentId", attachment)
+                            putJsonArray("linkedTaskIds") { add(other) } // 当前快照无权读取的任务
+                            put("createdAt", project.getValue("createdAt"))
+                            put("updatedAt", project.getValue("updatedAt"))
+                            put("version", 1)
+                        }
+                    }
+                })
+        }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote, 1))
+        assertEquals(legacy, dao.resource(resourceId)?.createdBy)
+        assertTrue(sync.resourceScopes.value.isEmpty())
+        interrupted = false
+        repeat(2) { assertEquals(SyncResult.COMPLETE, sync.synchronize(remote, 1)) }
+        assertEquals(listOf(null, "page-2", null, "page-2"), cursors)
+        val record = sync.resourceScopes.value.getValue(id).records.getValue(resourceId)
+        assertEquals(attachment, record.currentAttachmentId)
+        assertEquals(other, record.resource.createdBy)
+        assertTrue(record.linkedTaskIds.isEmpty())
+        assertEquals(other, dao.resource(resourceId)?.createdBy)
+        remote.lost = listOf(key)
+        remote.scopes = emptyMap()
+        assertEquals(SyncResult.REVOKED, sync.synchronize(remote))
+        assertTrue(sync.resourceScopes.value.isEmpty())
+        assertNull(dao.resource(resourceId))
     }
 
     private suspend fun seed(record: JsonObject = project) {
