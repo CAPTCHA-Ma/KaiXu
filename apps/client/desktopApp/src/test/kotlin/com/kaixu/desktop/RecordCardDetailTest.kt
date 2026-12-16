@@ -6,7 +6,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.onRoot
+import org.jetbrains.skia.Image
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -40,6 +43,9 @@ import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.datasource.local.entity.newLocalId
 import com.kaixu.data.datasource.local.sync.SyncRemote
 import com.kaixu.data.datasource.local.sync.SyncResult
+import com.kaixu.desktop.app.LocalResourceDirectory
+import com.kaixu.desktop.app.WorkspaceFiles
+import com.kaixu.desktop.presentation.ui.resources.LocalFilePicker
 import com.kaixu.desktop.presentation.theme.KaiXuTheme
 import com.kaixu.desktop.presentation.ui.records.LocalRecordRoute
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
@@ -127,10 +133,15 @@ class RecordCardDetailTest {
         onLocateInSchedule: (String) -> Unit = {},
         width: Dp = 1080.dp,
         dataSources: LocalDataSources = sources,
+        pickedFiles: List<java.io.File> = emptyList(),
     ) {
         compose.setContent {
             if (visible.value) {
-                CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {
+                CompositionLocalProvider(
+                    LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner,
+                    LocalResourceDirectory provides directory.resolve("resources"),
+                    LocalFilePicker provides { pickedFiles },
+                ) {
                     KaiXuTheme {
                         Box(Modifier.width(width).height(760.dp)) {
                             LocalRecordRoute(
@@ -334,6 +345,7 @@ class RecordCardDetailTest {
             workSessionUseCases = graph.workSessionUseCases,
             focusUseCases = graph.focusUseCases,
             workspaceSource = sources.workspaces,
+            resourceSource = sources.resources,
             zone = zone,
         )
         store.put("record-event", vm)
@@ -341,7 +353,11 @@ class RecordCardDetailTest {
             val loaded = awaitContent(vm) as RecordDetailContent.EventContent
             assertTrue(loaded.detail.supportsScopeSelection)
             val updatedDraft = loaded.detail.initialDraft.copy(title = "周三专题研讨")
-            val res = vm.saveFixedEvent(updatedDraft, scope = EditScope.THIS_OCCURRENCE)
+            val library = WorkspaceFiles(sources, directory.resolve("resources"))
+            val input = directory.resolve("课件.pdf").apply { writeText("资料") }
+            val res = vm.saveFixedEvent(updatedDraft, scope = EditScope.THIS_OCCURRENCE) { saved ->
+                library.saveEventResources(saved.id, saved.workspaceId, loaded.eventResources, listOf(input))
+            }
             assertTrue(res is RecordActionOutcome.Success)
             assertEquals("每周系统设计课", sources.fixedEvents.findEventById(series.id)?.title)
             val overrides = sources.fixedEvents.listEvents().filter { it.seriesId == series.id }
@@ -350,6 +366,8 @@ class RecordCardDetailTest {
             val after = awaitContent(vm) as RecordDetailContent.EventContent
             assertEquals(overrides.single().id, after.detail.record.id)
             assertEquals("周三专题研讨", after.detail.record.title)
+            assertEquals(listOf(input.name), after.eventResources.privateFiles.values.toList())
+            assertTrue(sources.resources.eventResources(series.id).privateFiles.isEmpty())
         } finally {
             withContext(Dispatchers.Main) { store.clear() }
         }
@@ -663,6 +681,90 @@ class RecordCardDetailTest {
         compose.onNodeWithText("请输入有效日期，且结束时间需晚于开始时间").assertDoesNotExist()
         clickTag("event-edit-cancel")
         assertEquals(event.endsAt, runBlocking { sources.fixedEvents.findEventById(event.id)?.endsAt })
+    }
+
+    @Test
+    fun eventUploadCommitsToWorkspaceOnlyOnSaveAndReusesExistingCopy() {
+        val input = directory.resolve("课程讲义.pdf").apply { writeText("原文") }
+        val workspace = runBlocking { sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "高数") }
+        val event = runBlocking {
+            sources.fixedEvents.createEvent(FixedEvent(
+                id = newLocalId(), title = "复习", startsAt = at("2026-12-16", 10), endsAt = at("2026-12-16", 11), workspaceId = workspace.id,
+            ))
+        }
+        var opened: String? = null
+        mountRecord(AppGraph(sources), LocalRecordTarget(RecordKind.EVENT, event.id),
+            onOpenResource = { opened = it }, pickedFiles = listOf(input))
+        fun pick() {
+            awaitTag("edit-record")
+            clickTag("edit-record")
+            clickTag("event-resources-add-file")
+            awaitTag("resource-browse")
+            clickTag("resource-browse")
+            awaitTag("event-pending-0-remove")
+        }
+        pick()
+        compose.onNodeWithTag("event-pending-0-remove").performScrollTo()
+        compose.waitForIdle()
+        val output = java.io.File("build/reports/workspaces/event-file-editor.png")
+        output.parentFile.mkdirs()
+        Image.makeFromBitmap(compose.onRoot().captureToImage().asSkiaBitmap()).use {
+            output.writeBytes(requireNotNull(it.encodeToData()).bytes)
+        }
+        clickTag("event-edit-cancel")
+        assertTrue(runBlocking { sources.resources.listResourcesByWorkspace(workspace.id).isEmpty() })
+        assertTrue(!directory.resolve("resources").exists())
+        repeat(2) {
+            pick()
+            clickTag("event-edit-save")
+            awaitTag("edit-record")
+            val saved = runBlocking { sources.resources.listResourcesByWorkspace(workspace.id).single() }
+            clickTag("event-resources-card-real-${saved.id}")
+            assertEquals(saved.id, opened)
+            assertEquals("原文", WorkspaceFiles(sources, directory.resolve("resources")).location(saved).toFile().readText())
+        }
+        val reopened = openDesktopDatabase(directory.resolve("test.db"))
+        try {
+            runBlocking {
+                val data = LocalDataSources(reopened).resources
+                assertEquals(setOf(opened), data.eventResources(event.id).workspaceIds)
+                assertEquals(listOf(event.title), data.linkedEventTitles(requireNotNull(opened)))
+                assertTrue(runCatching { data.deleteResource(requireNotNull(opened), 0) }.isFailure)
+            }
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
+    fun independentEventKeepsPrivateCopyUntilUnlinked() {
+        val input = directory.resolve("备忘.txt").apply { writeText("附件内容") }
+        val event = runBlocking {
+            sources.fixedEvents.createEvent(FixedEvent(
+                id = newLocalId(), title = "独立事件", startsAt = at("2026-12-16", 10), endsAt = at("2026-12-16", 11),
+            ))
+        }
+        mountRecord(AppGraph(sources), LocalRecordTarget(RecordKind.EVENT, event.id), pickedFiles = listOf(input))
+        awaitTag("edit-record")
+        clickTag("edit-record")
+        clickTag("event-resources-add-file")
+        clickTag("resource-browse")
+        clickTag("event-edit-save")
+        awaitTag("edit-record")
+        val links = runBlocking { sources.resources.eventResources(event.id) }
+        assertTrue(links.workspaceIds.isEmpty())
+        val (id, name) = links.privateFiles.entries.single()
+        awaitTag("event-resources-card-file-$id")
+        val library = WorkspaceFiles(sources, directory.resolve("resources"))
+        runBlocking { library.recoverPendingImports() }
+        val copy = library.location(id, name).toFile()
+        assertEquals("附件内容", copy.readText())
+        clickTag("edit-record")
+        clickTag("event-file-$id-remove")
+        clickTag("event-edit-save")
+        awaitTag("edit-record")
+        compose.waitUntil(5_000) { !copy.exists() }
+        assertEquals("附件内容", input.readText())
     }
 
     @Test

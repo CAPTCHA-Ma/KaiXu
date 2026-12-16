@@ -11,6 +11,8 @@ import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.domain.model.resources.Resource
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.scheduling.EditScope
+import com.kaixu.data.datasource.EventResources
+import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.FixedEventDraft
 import com.kaixu.domain.model.scheduling.FixedEventTarget
 import com.kaixu.domain.model.scheduling.FocusMode
@@ -182,6 +184,7 @@ class RecordDetailViewModel(
         )
         val upcomingDates = loadUpcomingEventDates(detail, occDate)
         return RecordDetailContent.EventContent(
+            eventResources = resourceSource?.eventResources(detail.record.id) ?: EventResources(),
             detail = detail,
             activeWorkspaces = workspaces,
             workspaceResources = resources,
@@ -403,10 +406,12 @@ class RecordDetailViewModel(
         draft: FixedEventDraft,
         scope: EditScope = EditScope.THIS_OCCURRENCE,
         confirmed: FixedEventConfirmation? = null,
+        saveResources: (suspend (FixedEvent) -> Unit)? = null,
     ): RecordActionOutcome = runAction {
         val detail = currentEventDetail() ?: return@runAction RecordActionOutcome.Failed("事件已不可用，请刷新后重试。")
         val result = fixedEventUseCases.update(
             target = detail.target,
+            saveResources = saveResources,
             draft = draft,
             scope = scope,
             confirmed = confirmed,

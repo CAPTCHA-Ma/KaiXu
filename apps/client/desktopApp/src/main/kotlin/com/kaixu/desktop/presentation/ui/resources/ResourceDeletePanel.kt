@@ -56,16 +56,18 @@ internal fun ResourceDeletePanel(
         val shape = RoundedCornerShape(11.dp)
         val directory = LocalResourceDirectory.current
         val scope = rememberCoroutineScope()
-        var tasks by remember(resource) { mutableStateOf<List<String>?>(null) }
+        var titles by remember(resource) { mutableStateOf<List<String>?>(null) }
         var error by remember(resource) { mutableStateOf<String?>(null) }
         var busy by remember(resource) { mutableStateOf(false) }
         LaunchedEffect(resource) {
             try {
-                tasks = sources.resources.linkedTaskTitles(resource.id)
+                val taskTitles = sources.resources.linkedTaskTitles(resource.id)
+                val eventTitles = sources.resources.linkedEventTitles(resource.id)
+                titles = taskTitles.map { "任务 · $it" } + eventTitles.map { "事件 · $it" }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                error = "无法核对任务引用，请刷新后重试。"
+                error = "无法核对资料引用，请刷新后重试。"
             }
         }
 
@@ -76,18 +78,18 @@ internal fun ResourceDeletePanel(
                 .padding(14.dp).testTag("resource-delete-panel"),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val references = tasks.orEmpty()
+            val references = titles.orEmpty()
             val title = when {
                 error != null -> error.orEmpty()
-                tasks == null -> "正在检查任务引用…"
-                references.isNotEmpty() -> "「${resource.name}」仍被 ${references.size} 个任务引用"
+                titles == null -> "正在检查资料引用…"
+                references.isNotEmpty() -> "「${resource.name}」仍被 ${references.size} 个事项引用"
                 else -> "删除「${resource.name}」？"
             }
             Text(title, color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             if (references.isNotEmpty()) {
                 references.forEach { Text("·  $it", color = palette.ink, fontSize = 12.sp) }
-                Text("请先编辑以上任务，取消选中这份资料并保存。", color = palette.muted, fontSize = 12.sp)
-            } else if (tasks != null && error == null) {
+                Text("请先编辑以上事项，取消选中这份资料并保存。", color = palette.muted, fontSize = 12.sp)
+            } else if (titles != null && error == null) {
                 Text(
                     if (resource.kind == ResourceKind.FILE) "将删除工作区副本，导入前的原文件不受影响。"
                     else "删除后将无法从工作区打开这份资料。",
@@ -100,7 +102,7 @@ internal fun ResourceDeletePanel(
                     onClick = onCancel, enabled = !busy, tone = DesktopPillTone.SECONDARY,
                     modifier = Modifier.testTag("resource-delete-cancel"),
                 )
-                if (tasks != null && references.isEmpty() && error == null) {
+                if (titles != null && references.isEmpty() && error == null) {
                     DesktopPillButton(
                         text = if (busy) "正在删除…" else "确认删除",
                         enabled = !busy && visible,

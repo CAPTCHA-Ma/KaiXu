@@ -64,8 +64,9 @@ class UpdateFixedEventCommandUseCase(
         scope: EditScope = EditScope.THIS_OCCURRENCE,
         confirmed: FixedEventConfirmation? = null,
         zone: LocalZone = defaultZone,
+        saveResources: (suspend (FixedEvent) -> Unit)? = null,
     ): FixedEventSaveResult = repository.writeTransaction {
-        when (target) {
+        val result = when (target) {
             is FixedEventTarget.SingleOrSeries -> {
                 val current = requireNotNull(findEventById(target.eventId)) { "事件已不可用，请刷新后重试。" }
                 if (current.seriesId != null && current.originalDate != null) {
@@ -90,6 +91,8 @@ class UpdateFixedEventCommandUseCase(
                 zone = zone,
             )
         }
+        if (result is FixedEventSaveResult.Saved) saveResources?.invoke(result.event)
+        result
     }
 
     private suspend fun FixedEventWriteScope.updateSingleOrSeries(

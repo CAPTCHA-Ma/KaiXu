@@ -764,6 +764,7 @@ internal fun RecordLinksEditor(
     available: List<Resource>,
     tagPrefix: String,
     enabled: Boolean,
+    extraAction: (@Composable () -> Unit)? = null,
     onChange: (RecordLinks) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -814,7 +815,7 @@ internal fun RecordLinksEditor(
                 )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             fun add(isLink: Boolean) {
                 val item = PreviewLinkedResource(
                     id = UUID.randomUUID().toString(), name = "", urlOrPreview = "", isLink = isLink,
@@ -823,6 +824,7 @@ internal fun RecordLinksEditor(
             }
             RecordEditButton("添加笔记", "$tagPrefix-add-note", enabled) { add(false) }
             RecordEditButton("添加链接", "$tagPrefix-add-link", enabled) { add(true) }
+            extraAction?.invoke()
         }
     }
 }
@@ -1101,13 +1103,14 @@ internal fun RecordWorkspaceLinksEditor(
     links: RecordLinks,
     tagPrefix: String,
     enabled: Boolean,
+    extraAction: (@Composable () -> Unit)? = null,
     onChange: (RecordLinks) -> Unit,
 ) {
     key(workspaceId) {
         val available by produceState(emptyList<Resource>(), viewModel) {
             value = viewModel.loadWorkspaceResources(workspaceId)
         }
-        RecordLinksEditor(links, available, tagPrefix, enabled, onChange)
+        RecordLinksEditor(links, available, tagPrefix, enabled, extraAction, onChange)
     }
 }
 

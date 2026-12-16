@@ -165,6 +165,9 @@ class ResourceDatabaseTest {
     @Test
     fun versionNineUpgradePreservesExistingResourceAndSupportsLinks() = runTest { checkUpgrade(9) }
 
+    @Test
+    fun versionTenUpgradePreservesWorkspaceResources() = runTest { checkUpgrade(10) }
+
     private suspend fun checkUpgrade(version: Int) {
         withFile { file ->
             // 使用已发布的 Room schema 创建升级前数据库。
@@ -197,7 +200,7 @@ class ResourceDatabaseTest {
                 connection.execSQL("""INSERT INTO work_sessions
                     (id,task_id,starts_at,ends_at,owner_user_id,status,is_locked,overlap_confirmed,created_at,updated_at,updated_by,local_revision,sync_state)
                     VALUES ('session','task',20,30,'$LOCAL_ACTOR_ID','PLANNED',0,0,10,11,'$LOCAL_ACTOR_ID',1,'LOCAL_ONLY')""")
-                if (version == 9) {
+                if (version >= 9) {
                     connection.execSQL("""INSERT INTO resources
                         (id,workspace_id,created_by,name,kind,text_content,created_at,updated_at,updated_by,local_revision,sync_state)
                         VALUES ('note','course','$LOCAL_ACTOR_ID','原有资料','TEXT','升级前正文',10,11,'$LOCAL_ACTOR_ID',1,'LOCAL_ONLY')""")
@@ -210,7 +213,7 @@ class ResourceDatabaseTest {
                 assertEquals("升级前任务", sources.tasks.findTaskById("task")?.title)
                 assertEquals("升级前事件", sources.fixedEvents.findEventById("event")?.title)
                 assertEquals("task", sources.workSessions.findWorkSessionById("session")?.taskId)
-                val created = if (version == 9) {
+                val created = if (version >= 9) {
                     val saved = assertNotNull(sources.resources.findResourceById("note"))
                     assertEquals("升级前正文", saved.textContent)
                     saved

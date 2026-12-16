@@ -33,6 +33,9 @@ abstract class FixedEventDao {
     @Insert
     abstract suspend fun insert(entity: FixedEventEntity)
 
+    @Query("DELETE FROM resource_event_link WHERE event_id = :id")
+    protected abstract suspend fun detachResources(id: String)
+
     @Update
     protected abstract suspend fun updateRow(entity: FixedEventEntity): Int
 
@@ -41,6 +44,7 @@ abstract class FixedEventDao {
         val old = findById(entity.id) ?: return 0
         require(entity.deletedAt == null) { "请使用 deleteById 删除记录" }
 
+        if (old.workspaceId != entity.workspaceId) detachResources(entity.id)
         return updateRow(entity.copy(createdAt = old.createdAt, updatedAt = currentTimeMillis(), localRevision = old.localRevision + 1))
     }
 
@@ -54,5 +58,10 @@ abstract class FixedEventDao {
     @Query("UPDATE fixed_events SET deleted_at = :at, updated_at = :at, local_revision = local_revision + 1 WHERE id = :id AND deleted_at IS NULL")
     protected abstract suspend fun markDeleted(id: String, at: Long): Int
 
-    open suspend fun deleteById(id: String): Int = markDeleted(id, currentTimeMillis())
+    @Transaction
+    open suspend fun deleteById(id: String): Int {
+        val count = markDeleted(id, currentTimeMillis())
+        if (count > 0) detachResources(id)
+        return count
+    }
 }

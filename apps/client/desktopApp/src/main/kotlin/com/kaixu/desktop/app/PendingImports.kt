@@ -22,7 +22,7 @@ internal class PendingImports(private val root: Path) {
         val log = System.getLogger("com.kaixu.desktop.imports")
     }
 
-    suspend fun <T> track(id: String, name: String, block: suspend () -> T): T {
+    suspend fun <T> track(id: String, name: String, deferCleanup: Boolean = false, block: suspend () -> T): T {
         val marker = root.resolve(PREFIX + id)
         check(active.add(marker))
         var finished = false
@@ -33,7 +33,7 @@ internal class PendingImports(private val root: Path) {
                     while (bytes.hasRemaining()) channel.write(bytes)
                     channel.force(true)
                     try {
-                        block().also { finished = true }
+                        block().also { finished = !deferCleanup }
                     } finally {
                         if (Files.notExists(root.resolve(id), NOFOLLOW_LINKS)) finished = true
                     }
@@ -48,7 +48,10 @@ internal class PendingImports(private val root: Path) {
         }
     }
 
-    suspend fun recover(registered: suspend (String) -> Boolean) {
+    suspend fun recover(
+        retain: suspend (String) -> Boolean = { false },
+        registered: suspend (String) -> Boolean,
+    ) {
         if (!Files.isDirectory(root, NOFOLLOW_LINKS)) return
         try {
             Files.newDirectoryStream(root, "$PREFIX*").use { entries ->
@@ -57,7 +60,7 @@ internal class PendingImports(private val root: Path) {
                     if (runCatching { UUID.fromString(id).toString() }.getOrNull() != id) continue
                     if (!Files.isRegularFile(marker, NOFOLLOW_LINKS) || !active.add(marker)) continue
                     try {
-                        recoverOne(marker, id, registered)
+                        if (!retain(id)) recoverOne(marker, id, registered)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {

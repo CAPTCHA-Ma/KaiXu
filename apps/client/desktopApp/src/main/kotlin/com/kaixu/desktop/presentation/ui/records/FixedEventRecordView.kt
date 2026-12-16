@@ -1,6 +1,8 @@
 package com.kaixu.desktop.presentation.ui.records
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -38,6 +40,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaixu.core.platform.CalendarDate
+import com.kaixu.core.session.SpaceMode
+import com.kaixu.data.datasource.EventResources
+import com.kaixu.data.datasource.local.LocalDataSources
+import com.kaixu.desktop.app.LocalResourceDirectory
+import com.kaixu.desktop.app.WorkspaceFiles
+import com.kaixu.desktop.presentation.ui.resources.ResourceImportBar
+import com.kaixu.desktop.presentation.ui.resources.documentExtensions
+import java.io.File
+import java.awt.Desktop
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import com.kaixu.desktop.presentation.components.DesktopHairlineDivider
 import com.kaixu.desktop.presentation.components.DesktopPillTone
 import com.kaixu.desktop.presentation.components.DesktopRecordGlyphKind
@@ -59,6 +73,8 @@ private data class EventEditFormState(
     val title: String,
     val description: String,
     val extras: EventExtensionState,
+    val pending: List<File> = emptyList(),
+    val privateFiles: Map<String, String> = emptyMap(),
     val time: RecordTimeInput,
     val workspaceId: String?,
     val repeatEnabled: Boolean,
@@ -85,6 +101,14 @@ private data class EventEditFormState(
     }
 }
 
+@Composable
+private fun EventFileRow(name: String, tag: String, enabled: Boolean, remove: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, modifier = Modifier.weight(1f), color = currentKaiXuPalette.ink, fontSize = 12.5.sp)
+        RecordEditButton("移除", "$tag-remove", enabled, remove)
+    }
+}
+
 private sealed interface EventScopeRequest {
     data class Save(val draft: FixedEventDraft) : EventScopeRequest
     data object Delete : EventScopeRequest
@@ -93,6 +117,7 @@ private sealed interface EventScopeRequest {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FixedEventRecordView(
+    sources: LocalDataSources,
     content: RecordDetailContent.EventContent,
     nowMillis: Long,
     busy: Boolean,
@@ -118,13 +143,20 @@ internal fun FixedEventRecordView(
     val repeatDays = detail.series?.repeatWeekdays ?: event.repeatWeekdays
     val repeatUntil = detail.series?.repeatUntil ?: event.repeatUntil
 
-    val extState = extensions.eventStateFor(
+    val directory = LocalResourceDirectory.current
+    val library = remember(sources, directory) {
+        if (sources.context.mode == SpaceMode.LOCAL) WorkspaceFiles(sources, directory) else null
+    }
+    val stored = content.eventResources
+    val preview = extensions.eventStateFor(
         eventId = event.id,
         title = event.title,
         date = occurrenceDate,
     )
 
-    val editor = remember(event.id) { RecordEditState(EventEditFormState.from(detail, extState)) }
+    val extState = preview.copy(links = preview.links.copy(workspaceIds = stored.workspaceIds))
+    fun currentDraft() = EventEditFormState.from(detail, extState).copy(privateFiles = stored.privateFiles)
+    val editor = remember(event.id) { RecordEditState(currentDraft()) }
     var form by editor.draft
     val editing = editor.editing
 
@@ -134,16 +166,29 @@ internal fun FixedEventRecordView(
 
     fun executeSave(draft: FixedEventDraft, editScope: EditScope, confirmed: FixedEventConfirmation? = null) {
         scope.launch {
-            when (val outcome = viewModel.saveFixedEvent(draft, editScope, confirmed)) {
+            val submitted = form
+            val selected = EventResources(submitted.extras.links.workspaceIds, submitted.privateFiles)
+            val outcome = try {
+                viewModel.saveFixedEvent(draft, editScope, confirmed) { saved ->
+                    val changed = selected != stored || submitted.pending.isNotEmpty()
+                    val moved = saved.id != event.id || saved.workspaceId != event.workspaceId
+                    if (library != null && (changed || moved)) {
+                        library.saveEventResources(saved.id, saved.workspaceId, selected, submitted.pending)
+                    }
+                }
+            } finally {
+                if (submitted.pending.isNotEmpty() || stored.privateFiles.isNotEmpty()) library?.recoverPendingImports()
+            }
+            when (outcome) {
                 is RecordActionOutcome.Success -> {
-                    val extras = form.extras
+                    val extras = submitted.extras
                     extensions.saveEventState(
                         outcome.savedRecordId ?: event.id,
                         RecordZone.localDateOf(draft.startsAt),
                         extras.copy(
                             location = extras.location.trim(),
                             steps = extras.steps.normalizedSteps(),
-                            links = extras.links.normalized(),
+                            links = extras.links.normalized().copy(workspaceIds = emptySet()),
                         ),
                     )
                     editor.close()
@@ -210,7 +255,11 @@ internal fun FixedEventRecordView(
         scope.launchRecordDelete(onBack, onToast, onDismiss = {
             scopePrompt = null
             confirmSingleDelete = false
-        }) { viewModel.deleteFixedEvent(editScope) }
+        }) {
+            viewModel.deleteFixedEvent(editScope).also {
+                if (it is RecordActionOutcome.Success && stored.privateFiles.isNotEmpty()) library?.recoverPendingImports()
+            }
+        }
     }
 
     val accent = if (detail.isSharedReadOnly) palette.sharedAccent else palette.fixedAccent
@@ -313,7 +362,7 @@ internal fun FixedEventRecordView(
                 actions = {
                     RecordEditActions(
                         "event", editor, detail.canEdit, busy,
-                        onEdit = { editor.begin(EventEditFormState.from(detail, extState)) },
+                        onEdit = { editor.begin(currentDraft()) },
                         onSave = ::prepareAndSaveEdit,
                         editLabel = "编辑事件",
                         editTone = DesktopPillTone.PRIMARY,
@@ -453,12 +502,65 @@ internal fun FixedEventRecordView(
                 },
             )
             if (edit) {
-                RecordWorkspaceLinksEditor(viewModel, form.workspaceId, form.extras.links, "event-resources", !busy) {
-                    form = form.copy(extras = form.extras.copy(links = it))
+                var adding by remember(event.id) { mutableStateOf(false) }
+                RecordWorkspaceLinksEditor(
+                    viewModel, form.workspaceId, form.extras.links, "event-resources", !busy,
+                    extraAction = {
+                        if (library != null) {
+                            RecordEditButton(if (adding) "收起" else "添加资料", "event-resources-add-file", !busy) {
+                                adding = !adding
+                            }
+                        }
+                    },
+                ) { form = form.copy(extras = form.extras.copy(links = it)) }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = adding,
+                    enter = fadeIn(tween(150)) + expandVertically(tween(165)),
+                    exit = fadeOut(tween(115)) + shrinkVertically(tween(130)),
+                ) {
+                    ResourceImportBar(!busy) { files -> form = form.copy(pending = (form.pending + files).distinct()) }
+                }
+                if (adding || form.pending.isNotEmpty() || form.privateFiles.isNotEmpty()) {
+                    Text(
+                        if (form.workspaceId == null) "文件仅随事件保存，不加入工作区。"
+                        else "保存后，文件将同时加入所选工作区的资料库。",
+                        color = palette.muted, fontSize = 12.sp,
+                    )
+                }
+                form.privateFiles.forEach { (id, name) ->
+                    EventFileRow(name, "event-file-$id", !busy) {
+                        form = form.copy(privateFiles = form.privateFiles - id)
+                    }
+                }
+                form.pending.forEachIndexed { index, file ->
+                    EventFileRow(file.name, "event-pending-$index", !busy) {
+                        form = form.copy(pending = form.pending - file)
+                    }
                 }
             } else {
                 RecordLinkedResourcesSection(
-                    extState.links.resolve(content.workspaceResources), accent, onOpenResource, "event-resources",
+                    extState.links.resolve(content.workspaceResources) + stored.privateFiles.map { (id, name) ->
+                        PreviewLinkedResource("file-$id", id, name, "", false)
+                    },
+                    accent,
+                    onOpenRealResource = { id ->
+                        val name = stored.privateFiles[id]
+                        if (name == null) onOpenResource(id)
+                        else if (library != null) scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    val file = library.location(id, name).toFile()
+                                    check(file.isFile)
+                                    Desktop.getDesktop().open(if (file.extension.lowercase() in documentExtensions) file else file.parentFile)
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                onToast("无法打开资料，请检查文件和默认应用。")
+                            }
+                        }
+                    },
+                    tagPrefix = "event-resources",
                 )
             }
         },

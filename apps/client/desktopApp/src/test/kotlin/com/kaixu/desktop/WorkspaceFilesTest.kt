@@ -3,6 +3,11 @@ package com.kaixu.desktop
 import androidx.room.execSQL
 import androidx.room.useWriterConnection
 import com.kaixu.core.session.SpaceContext
+import com.kaixu.app.di.AppGraph
+import com.kaixu.data.datasource.EventResources
+import com.kaixu.domain.model.scheduling.FixedEvent
+import com.kaixu.domain.model.scheduling.FixedEventTarget
+import com.kaixu.domain.model.scheduling.toDraft
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.desktop.app.DesktopAppContainer
@@ -82,6 +87,29 @@ class WorkspaceFilesTest {
         Files.copy(input.toPath(), staged)
         library.recoverPendingDeletes()
         assertFalse(Files.exists(staged))
+    }
+
+    @Test
+    fun failedEventBatchRollsBackFilesAndEdit() = runBlocking {
+        val workspace = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "活动")
+        val event = sources.fixedEvents.createEvent(
+            FixedEvent(UUID.randomUUID().toString(), "原事件", 1_800_000_000_000, 1_800_003_600_000, workspaceId = workspace.id),
+        )
+        val input = originals.resolve("已选择.txt").apply { writeText("原件") }
+        val result = runCatching {
+            AppGraph(sources).fixedEventUseCases.update(
+                FixedEventTarget.SingleOrSeries(event.id), event.toDraft().copy(title = "修改后"),
+            ) { saved ->
+                library.saveEventResources(saved.id, saved.workspaceId, EventResources(), listOf(input, originals.resolve("丢失.txt")))
+            }
+        }
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("丢失.txt"))
+        library.recoverPendingImports()
+        assertEquals(event, sources.fixedEvents.findEventById(event.id))
+        assertEquals(EventResources(), sources.resources.eventResources(event.id))
+        assertTrue(sources.resources.listResourcesByWorkspace(workspace.id).isEmpty())
+        assertTrue(copies.listFiles()!!.isEmpty())
+        assertEquals("原件", input.readText())
     }
 
     @Test

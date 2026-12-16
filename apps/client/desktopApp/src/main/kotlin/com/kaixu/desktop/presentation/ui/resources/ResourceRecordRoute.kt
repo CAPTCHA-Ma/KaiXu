@@ -774,7 +774,7 @@ private fun formatFileSize(bytes: Long): String = when {
 private fun formatVersionTime(millis: Long): String =
     VersionTimeFmt.format(Instant.ofEpochMilli(millis).atZone(ResourceZone))
 
-private val documentExtensions = setOf(
+internal val documentExtensions = setOf(
     "pdf", "docx", "pptx", "xlsx", "odt", "ods", "odp", "txt", "md", "png", "jpg", "jpeg", "webp", "gif",
 )
 

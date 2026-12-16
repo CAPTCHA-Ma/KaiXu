@@ -4,7 +4,17 @@ import com.kaixu.domain.model.resources.Resource
 import com.kaixu.domain.model.resources.ResourceFile
 import com.kaixu.domain.model.resources.ResourceKind
 
+data class EventResources(
+    val workspaceIds: Set<String> = emptySet(),
+    val privateFiles: Map<String, String> = emptyMap(),
+)
+
 interface ResourceDataSource {
+    suspend fun eventResources(eventId: String): EventResources = EventResources()
+    suspend fun replaceEventLinks(eventId: String, links: EventResources): Unit = error("当前空间不支持关联事件资料")
+    suspend fun linkedEventTitles(resourceId: String): List<String> = emptyList()
+    suspend fun hasPrivateFile(id: String): Boolean = false
+
     suspend fun deleteResource(id: String, expectedRevision: Long): Unit = error("当前空间不支持删除资料")
 
     suspend fun listResourcesByWorkspace(workspaceId: String): List<Resource>

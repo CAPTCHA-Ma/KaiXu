@@ -73,7 +73,7 @@ internal fun filesFromDrop(
 }
 
 private fun pickFiles(): List<File> {
-    val dialog = FileDialog(Frame.getFrames().firstOrNull { it.isActive }, "添加到当前工作区", FileDialog.LOAD)
+    val dialog = FileDialog(Frame.getFrames().firstOrNull { it.isActive }, "选择资料文件", FileDialog.LOAD)
     return try {
         dialog.isMultipleMode = true
         dialog.isVisible = true
