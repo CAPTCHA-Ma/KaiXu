@@ -103,3 +103,13 @@ tasks.register<JavaExec>("verifyFixedEventSync") {
     executable = desktopJavaExecutable.absolutePath
     args(providers.gradleProperty("syncTestPort").getOrElse("58111"))
 }
+
+tasks.register<JavaExec>("verifyWindowsWrites") {
+    group = "verification"
+    description = "在隔离测试服务上验证 Windows 双端账号写入、回读和删除。"
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.kaixu.desktop.WindowsWritesSmokeKt")
+    executable = desktopJavaExecutable.absolutePath
+    args(providers.gradleProperty("syncTestPort").getOrElse("58111"))
+}

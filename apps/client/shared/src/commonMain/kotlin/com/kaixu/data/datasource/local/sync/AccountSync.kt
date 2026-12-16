@@ -18,9 +18,6 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
     private val account = requireNotNull(local.context.accountId)
     private val store = SyncStore(local, db)
     private val lock = Mutex()
-    // 旧读取器的同一 revision 不代表已读过新版例外。工作区会在首次获取权限时重拉，
-    // 个人范围同样须在本次挂载完整合并一次，失败时下一轮仍从第一页重试。
-    private var personalSnapshotLoaded = false
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val revision = MutableStateFlow(0L)
     private val inFlight = MutableStateFlow(setOf<String>())
@@ -28,6 +25,9 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
     private val revoked = MutableStateFlow(0L)
     val revocations = revoked.asStateFlow()
     val changes = revision.asStateFlow()
+    private val personal = MutableStateFlow<Map<String, Int?>>(emptyMap())
+    val remainingMinutes = personal.asStateFlow()
+    private var personalLoaded = false
     val requests = wake.receiveAsFlow()
     fun request() { wake.trySend(Unit) }
 
@@ -199,7 +199,7 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
             val complete = mutableListOf<Snapshot>()
             for ((key, version) in scopes) {
                 if (version == localVersions[key] && key !in errors &&
-                    (if (key == "me") personalSnapshotLoaded else key.removePrefix("workspace:") in permissions.value)) continue
+                    (key == "me" && personalLoaded || key.removePrefix("workspace:") in permissions.value)) continue
                 try {
                     complete += remote.snapshot(account, key, version, limit)
                 } catch (error: SyncProblem) {
@@ -214,7 +214,10 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
                 }
             }
             store.merge(complete)
-            if (complete.any { it.key == "me" }) personalSnapshotLoaded = true
+            complete.firstOrNull { it.key == "me" }?.let {
+                personal.value = it.remaining
+                personalLoaded = true
+            }
             permissions.update { before ->
                 before + complete.mapNotNull { it.space }.associate { it.row.id to (it.row.status to it.actions) }
             }

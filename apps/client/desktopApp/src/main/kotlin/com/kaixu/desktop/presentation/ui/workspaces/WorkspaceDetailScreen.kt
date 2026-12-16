@@ -1497,7 +1497,7 @@ private fun WorkspaceTasksPanelBody(
                 ) {
                     WorkspaceInlineTaskComposer(
                         workspace = space,
-                        allowEstimate = !accountSpace,
+                        accountSpace = accountSpace,
                         taskUseCases = taskUseCases,
                         onCreated = onTaskCreated,
                         onDismiss = { onToggleInlineComposer() },

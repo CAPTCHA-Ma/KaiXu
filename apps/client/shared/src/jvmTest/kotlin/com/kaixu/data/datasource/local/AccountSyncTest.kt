@@ -43,35 +43,29 @@ class AccountSyncTest {
     private val id = project.string("id")
     private val key = workspaceKey(id)
 
-    @Test fun accountPlannerRejectsEstimateWritesButSavesPersonalSessions() = runBlocking {
+    @Test fun accountPlannerQueuesEstimateAndKeepsSessionsPrivate() = runBlocking {
         val graph = AppGraph(local)
         val workspace = spaces.createWorkspace(PROJECT, "课程项目")
         val task = graph.taskUseCases.createFromDraft(TaskDraft("准备答辩", workspaceId = workspace.id))
         val plans = graph.workSessionUseCases
-        val before = requireNotNull(db.taskDao().findById(task.id))
-        val pending = dao.outstanding()
-        val revision = plans.revision.value
         val start = 1_900_000_000_000L
         val draft = WorkSessionDraft(task.id, start, start + 30 * 60_000L)
         val change = TaskEstimateChange(task.id, null, 45)
-        assertFalse(plans.suggestSlots(task.id, start).canEditEstimate)
-        assertFailsWith<IllegalArgumentException> { plans.saveEstimate(change) }
-        assertFailsWith<IllegalArgumentException> { plans.create(listOf(draft), estimate = change) }
-        assertTrue(plans.listByTask(task.id).isEmpty())
-        assertEquals(revision, plans.revision.value)
-
-        // 保存普通时段时，排期页会一并提交未改变的预估快照。
-        val unchanged = change.copy(minutes = null)
-        val result = plans.create(listOf(draft), estimate = unchanged)
+        assertTrue(plans.suggestSlots(task.id, start).canEditEstimate)
+        plans.saveEstimate(change)
+        assertEquals(45, local.tasks.findTaskById(task.id)?.estimatedMinutes)
+        val result = plans.create(listOf(draft))
         val session = assertIs<WorkSessionSaveResult.Saved>(result).sessions.single()
         val edit = session.toEditDraft().copy(note = "练习演示")
-        assertFailsWith<IllegalArgumentException> { plans.update(session.id, edit, session, estimate = change) }
-        assertEquals(session, plans.findById(session.id))
-        assertIs<WorkSessionSaveResult.Saved>(plans.update(session.id, edit, session, estimate = unchanged))
+        assertIs<WorkSessionSaveResult.Saved>(plans.update(session.id, edit, session))
         reopen()
         assertEquals(edit.note, local.workSessions.findWorkSessionById(session.id)?.note)
-        assertEquals(before, db.taskDao().findById(task.id))
-        assertEquals(pending, dao.outstanding())
+        val rows = dao.outstanding()
+        assertEquals(listOf("TASK_UPDATE", "WORK_SESSION_CREATE", "WORK_SESSION_UPDATE"),
+            rows.takeLast(3).map { it.operationType })
+        assertTrue(rows.takeLast(2).all { it.scopeKey == "me" })
+        assertEquals(listOf(rows[2].operationId), rows[3].dependencies)
+        assertTrue(rows.filter { it.scopeKey != "me" }.none { "练习演示" in it.payloadJson })
     }
 
     private fun fixture(name: String) = Json.parseToJsonElement(
@@ -172,7 +166,7 @@ class AccountSyncTest {
         ops.zipWithNext().forEach { (a, b) -> assertEquals(listOf(a.operationId), b.dependencies) }
         assertEquals(c.id, ops[1].envelope()["payload"]!!.jsonObject.string("linkedCourseId"))
         assertEquals(JsonNull, ops[2].envelope()["payload"]!!.jsonObject["description"])
-        assertEquals(setOf("priority", "workspaceId", "title"), ops.last().envelope()["payload"]!!.jsonObject.keys)
+        assertEquals(setOf("priority", "workspaceId", "title", "estimatedMinutes"), ops.last().envelope()["payload"]!!.jsonObject.keys)
         reopen()
         assertEquals(ops, dao.outstanding())
         assertEquals(c.id, spaces.findWorkspaceById(p.id)?.linkedCourseId)
@@ -539,7 +533,10 @@ class AccountSyncTest {
         val start = window.nowMillis
         val session = WorkSession("mine", task.id, start, start + 3_600_000L, ownerUserId = account)
         local.workSessions.createWorkSession(session)
-        local.workSessions.createWorkSession(session.copy(id = "other", ownerUserId = other))
+        assertFailsWith<IllegalArgumentException> {
+            local.workSessions.createWorkSession(session.copy(id = "other", ownerUserId = other))
+        }
+        assertNull(local.workSessions.findWorkSessionById("other"))
         val overview = requireNotNull(graph.workspaceOverview)
         val result = overview(id, account, window)
         assertEquals(task, result.tasks.single())
@@ -549,8 +546,8 @@ class AccountSyncTest {
         assertEquals(result.tasks.single(), detail.task)
         assertEquals(listOf(session), detail.workSessions)
         assertFalse(detail.canEdit)
-        assertEquals(setOf("workspaceId", "title", "priority"),
-            dao.outstanding().single().envelope().getValue("payload").jsonObject.keys)
+        assertEquals(setOf("workspaceId", "title", "priority", "estimatedMinutes"),
+            dao.outstanding().single { it.entityType == "TASK" }.envelope().getValue("payload").jsonObject.keys)
         assertFailsWith<IllegalArgumentException> { overview(id, project.string("ownerUserId"), window) }
         remote.scopes = emptyMap()
         remote.lost = listOf(key)

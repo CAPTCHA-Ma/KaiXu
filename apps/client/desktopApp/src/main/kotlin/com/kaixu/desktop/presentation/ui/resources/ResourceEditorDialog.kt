@@ -125,7 +125,7 @@ internal fun ResourceInlineEditor(
                     kind = it
                     error = null
                 },
-                enabled = !saving,
+                enabled = !saving && (sources.sync == null || original == null),
                 compact = true,
             )
         }

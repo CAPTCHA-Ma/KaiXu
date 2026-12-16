@@ -33,6 +33,7 @@ import com.kaixu.desktop.presentation.ui.records.LocalRecordRoute
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.desktop.presentation.ui.resources.ResourceRecordRoute
+import com.kaixu.desktop.presentation.ui.resources.AccountResourcesSection
 import com.kaixu.desktop.presentation.ui.resources.WorkspaceResourcesSection
 import com.kaixu.desktop.presentation.ui.scheduling.FixedEventReminderHost
 import com.kaixu.desktop.presentation.ui.scheduling.LocalScheduleRoute
@@ -178,9 +179,11 @@ fun DesktopNavigation(
                         onOpenRecord = if (sources != null) openRecord else null,
                         onOpenScheduleForWorkspace = if (sources != null) locateWorkspaceInSchedule else null,
                         onOpenSettings = { navigator.open(DesktopDestination.Settings) },
-                        resourcesContent = sources?.takeIf { it.context.mode == SpaceMode.LOCAL }?.let { localSources ->
+                        resourcesContent = sources?.let { localSources ->
                             { space, summary, refreshSignal, openAll ->
-                                WorkspaceResourcesSection(
+                                if (localSources.sync != null) {
+                                    AccountResourcesSection(space, localSources, summary, refreshSignal, openAll)
+                                } else WorkspaceResourcesSection(
                                     workspace = space,
                                     sources = localSources,
                                     onOpenResource = { id ->

@@ -24,17 +24,18 @@ internal fun canEditTask(
     ownerUserId: String,
     workspace: Workspace?,
 ): Boolean =
-    task.createdBy == ownerUserId &&
-        (
-            task.workspaceId == null ||
-                (workspace != null && workspace.ownerUserId == ownerUserId && workspace.status == WorkspaceStatus.ACTIVE)
-            )
+    if (task.workspaceId == null) task.createdBy == ownerUserId
+    else workspace != null && workspace.id == task.workspaceId &&
+        workspace.ownerUserId == ownerUserId && workspace.status == WorkspaceStatus.ACTIVE &&
+        (task.createdBy == ownerUserId ||
+            task.createdBy == UNKNOWN_TASK_AUTHOR && "CREATE_TASK" in workspace.allowedActions.orEmpty())
+
+// Workspace snapshots omit the original author. Never infer authorship from the current account.
+internal const val UNKNOWN_TASK_AUTHOR = "00000000-0000-0000-0000-000000000000"
 
 internal suspend fun TaskWriteScope.requireEditableTask(task: Task) {
-    require(task.createdBy == ownerUserId) { "当前只能操作本人创建的本地任务" }
-    val workspaceId = task.workspaceId ?: return
-    val workspace = findWorkspaceById(workspaceId)
-    require(workspace != null && workspace.ownerUserId == ownerUserId && workspace.status == WorkspaceStatus.ACTIVE) {
+    val workspace = task.workspaceId?.let { findWorkspaceById(it) }
+    require(canEditTask(task, ownerUserId, workspace)) {
         "所属工作区已归档或不可用，任务只读"
     }
 }

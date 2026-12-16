@@ -8,16 +8,14 @@ import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.KaiXuDatabase
 import com.kaixu.data.datasource.local.entity.FixedEventEntity
 import com.kaixu.data.datasource.local.entity.SyncOutboxEntity
-import com.kaixu.data.datasource.local.entity.newLocalId
 import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.workspaces.SyncState
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.validation.scheduling.FixedEventForm
 import kotlinx.serialization.json.*
-import kotlin.time.Instant
 
 /** 只向现有账号 outbox 提交事件命令。系列、例外与工作区可以在首次联网前连续创建。 */
-internal class AccountFixedEvents(
+internal class AccountEvents(
     private val local: LocalDataSources,
     private val db: KaiXuDatabase,
     private val sync: AccountSync,
@@ -44,23 +42,11 @@ internal class AccountFixedEvents(
     ) {
         val row = requireNotNull(queue.event(id))
         writable(row)
-        val scope = row.workspaceId?.let(::workspaceKey) ?: "me"
-        val pending = queue.outstanding().filter { it.scopeKey == scope }
-        val events = pending.filter { it.entityType == "FIXED_EVENT" }
-        val dependencies = mutableSetOf<String>()
-        pending.lastOrNull { it.entityType == "WORKSPACE" }?.let { dependencies += it.operationId }
-
-        // nextSeriesId 由父序列 UPDATE 创建，不能把它误作无服务器基线的本机行。
-        fun version(entity: FixedEventEntity): Long {
-            val op = events.lastOrNull { it.entityId == entity.id || it.nextSeriesId() == entity.id }
-                ?: return requireNotNull(entity.serverVersion) { "旧版本本机事件没有服务器基线，请先核对。" }
-            check(op.status !in terminalErrors) { "存在未处理的同步冲突，请先刷新。" }
-            dependencies += op.operationId
-            return if (op.entityId != entity.id) 1L else (op.baseVersion ?: 0L) + 1L
-        }
-
         val creating = action == "CREATE"
-        val base = if (creating) null else version(row)
+        val scope = scopeOf(row.workspaceId)
+        val events = queue.outstanding().filter { it.scopeKey == scope && it.entityType == "FIXED_EVENT" }
+        // 拆分产生的新系列由父序列的 UPDATE 创建，后续离线编辑要等待该操作。
+        val splitCreator = events.lastOrNull { it.nextSeriesId() == id }
         val parent = row.seriesId?.let { requireNotNull(queue.event(it)) }
         if (parent != null) {
             writable(parent)
@@ -68,14 +54,17 @@ internal class AccountFixedEvents(
                 "例外必须保留原系列的所属工作区。"
             }
         }
+        val parentWrite = parent?.let { p -> events.lastOrNull { it.entityId == p.id || it.nextSeriesId() == p.id } }
+        val prerequisites = listOfNotNull(splitCreator, parentWrite)
+        check(prerequisites.none { it.status in terminalErrors }) { "原系列存在未处理的同步冲突，请先刷新。" }
         val payload = buildJsonObject {
             if (action == "DELETE") return@buildJsonObject
             val fields = split ?: row
             if (creating) put("workspaceId", row.workspaceId)
             put("title", fields.title)
             put("description", fields.description)
-            put("startsAt", Instant.fromEpochMilliseconds(fields.startsAt).toString())
-            put("endsAt", Instant.fromEpochMilliseconds(fields.endsAt).toString())
+            put("startsAt", timestamp(fields.startsAt))
+            put("endsAt", timestamp(fields.endsAt))
             put("reminderOffsetMinutes", fields.reminderOffsetMinutes)
             if (parent == null) {
                 put("repeatWeekdays", fields.repeatWeekdays?.split(',')?.let { days ->
@@ -85,7 +74,11 @@ internal class AccountFixedEvents(
             } else {
                 if (creating) {
                     put("seriesId", parent.id)
-                    put("seriesVersion", version(parent))
+                    put("seriesVersion", when {
+                        parentWrite == null -> requireNotNull(parent.serverVersion)
+                        parentWrite.entityId != parent.id -> 1L
+                        else -> (parentWrite.baseVersion ?: 0L) + 1L
+                    })
                     put("originalDate", requireNotNull(row.originalDate))
                     put("isOverride", true)
                 }
@@ -96,10 +89,9 @@ internal class AccountFixedEvents(
                 put("nextSeriesId", split.id)
             }
         }
-        queue.enqueue(SyncOutboxEntity(
-            newLocalId(), scope, "FIXED_EVENT", id, "FIXED_EVENT_$action", base, row.localRevision,
-            payload.toString(), JsonArray(dependencies.map(::JsonPrimitive)).toString(),
-        ))
+        db.enqueueChange("FIXED_EVENT", id, action, scope,
+            if (splitCreator != null) 1L else row.serverVersion, row.localRevision, payload,
+            prerequisites = prerequisites)
         queue.merge(row.copy(syncState = SyncState.PENDING))
         if (split != null) queue.merge(split.copy(syncState = SyncState.PENDING))
     }

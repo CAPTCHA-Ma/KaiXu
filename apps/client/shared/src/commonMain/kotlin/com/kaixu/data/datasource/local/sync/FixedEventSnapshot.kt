@@ -63,9 +63,7 @@ internal fun validateEventSeries(events: Map<String, EventProjection>) {
 internal suspend fun SyncDao.markEvent(op: SyncOutboxEntity, state: SyncState, version: Long?) {
     suspend fun mark(id: String, accepted: Long?) {
         val row = event(id) ?: return
-        val later = outstanding().any {
-            it.entityType == "FIXED_EVENT" && it.entityId == id && it.operationId != op.operationId
-        }
+        val later = id != op.entityId && outstanding().any { it.entityType == "FIXED_EVENT" && it.entityId == id }
         merge(row.copy(serverVersion = accepted ?: row.serverVersion,
             syncState = if (later && state == SyncState.SYNCED) SyncState.PENDING else state))
     }

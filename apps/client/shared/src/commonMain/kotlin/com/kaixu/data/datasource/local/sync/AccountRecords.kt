@@ -1,0 +1,114 @@
+package com.kaixu.data.datasource.local.sync
+
+import com.kaixu.data.datasource.*
+import com.kaixu.data.datasource.local.LocalDataSources
+import com.kaixu.data.datasource.local.database.KaiXuDatabase
+import com.kaixu.data.datasource.local.entity.*
+import com.kaixu.domain.model.resources.*
+import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.workspaces.WorkspaceStatus
+import kotlinx.serialization.json.*
+
+internal class AccountSessions(
+    private val local: LocalDataSources,
+    private val db: KaiXuDatabase,
+    private val sync: AccountSync,
+    private val source: WorkSessionDataSource,
+) : WorkSessionDataSource by source {
+    private suspend fun save(id: String, op: String) {
+        val row = requireNotNull(db.syncDao().session(id))
+        require(row.ownerUserId == local.actorId)
+        val payload = buildJsonObject {
+            if (op != "DELETE") {
+                if (op == "CREATE") put("taskId", requireNotNull(row.taskId))
+                put("startsAt", timestamp(row.startsAt))
+                put("endsAt", timestamp(row.endsAt))
+                put("note", row.note)
+                put("overlapConfirmed", row.overlapConfirmed)
+            }
+        }
+        db.enqueueChange("WORK_SESSION", id, op, "me", row.serverVersion, row.localRevision, payload, row.taskId)
+        db.syncDao().merge(row.copy(syncState = SyncState.PENDING))
+    }
+
+    override suspend fun createWorkSession(value: WorkSession) = createWorkSessions(listOf(value)).single()
+
+    override suspend fun createWorkSessions(values: List<WorkSession>) = local.writeTransaction {
+        source.createWorkSessions(values).also { rows -> rows.forEach { save(it.id, "CREATE") } }
+    }.also { sync.request() }
+
+    override suspend fun updateWorkSession(value: WorkSession) = local.writeTransaction {
+        val old = source.findWorkSessionById(value.id) ?: return@writeTransaction false
+        require(old.taskId == value.taskId) { "账号时段不能更换任务" }
+        require(old.status != WorkSessionStatus.CANCELLED || value.status == old.status)
+        source.updateWorkSession(value).also {
+            if (it && value.status != old.status && value.status == WorkSessionStatus.CANCELLED)
+                save(value.id, "DELETE")
+            else if (it && (old.startsAt != value.startsAt || old.endsAt != value.endsAt ||
+                    old.note != value.note || old.overlapConfirmed != value.overlapConfirmed))
+                save(value.id, "UPDATE")
+        }
+    }.also { if (it) sync.request() }
+
+    override suspend fun deleteWorkSessionById(id: String) = local.writeTransaction {
+        val old = source.findWorkSessionById(id) ?: return@writeTransaction false
+        source.deleteWorkSessionById(id).also { if (it && old.status != WorkSessionStatus.CANCELLED) save(id, "DELETE") }
+    }.also { if (it) sync.request() }
+}
+
+internal class AccountResources(
+    private val local: LocalDataSources,
+    private val db: KaiXuDatabase,
+    private val sync: AccountSync,
+    private val source: ResourceDataSource,
+) : ResourceDataSource by source {
+    override suspend fun registerFile(workspaceId: String, id: String, file: ResourceFile): Resource =
+        error("本地文件不自动上传")
+
+    private suspend fun save(row: ResourceEntity, op: String): Resource {
+        require(db.workspaceDao().findById(row.workspaceId)?.status == WorkspaceStatus.ACTIVE)
+        require(row.name.isNotBlank() && row.name.length <= 200)
+        require(when (row.kind) {
+            ResourceKind.LINK -> row.url?.let(::isResourceHttpUrl) == true && row.textContent == null
+            ResourceKind.TEXT -> !row.textContent.isNullOrBlank() && row.url == null
+            ResourceKind.FILE -> false
+        }) { "请检查资料类型、正文或链接" }
+        val payload = buildJsonObject {
+            if (op == "CREATE") {
+                put("workspaceId", row.workspaceId)
+                put("kind", row.kind.name)
+            }
+            put("name", row.name)
+            put("description", row.description)
+            row.url?.let { put("url", it) }
+            row.textContent?.let { put("textContent", it) }
+        }
+        db.enqueueChange("RESOURCE", row.id, op, workspaceKey(row.workspaceId), row.serverVersion, row.localRevision, payload)
+        db.syncDao().merge(row.copy(syncState = SyncState.PENDING))
+        return requireNotNull(source.findResourceById(row.id))
+    }
+
+    override suspend fun createResource(workspaceId: String, name: String, description: String?,
+        kind: ResourceKind, url: String?, textContent: String?) = local.writeTransaction {
+        save(ResourceEntity(workspaceId = workspaceId, createdBy = local.actorId, name = name.trim(),
+            description = description, kind = kind, url = url, textContent = textContent, localRevision = 1), "CREATE")
+    }.also { sync.request() }
+
+    override suspend fun deleteResource(id: String, expectedRevision: Long) = local.writeTransaction {
+        val old = requireNotNull(db.resourceDao().findById(id))
+        require(old.kind != ResourceKind.FILE && old.localRevision == expectedRevision)
+        require(db.workspaceDao().findById(old.workspaceId)?.status == WorkspaceStatus.ACTIVE)
+        val revision = expectedRevision + 1
+        db.enqueueChange("RESOURCE", id, "DELETE", workspaceKey(old.workspaceId), old.serverVersion,
+            revision, buildJsonObject {})
+        db.syncDao().merge(old.copy(deletedAt = currentTimeMillis(), localRevision = revision, syncState = SyncState.PENDING))
+    }.also { sync.request() }
+
+    override suspend fun updateResource(id: String, name: String, description: String?, kind: ResourceKind,
+        url: String?, textContent: String?, expectedRevision: Long) = local.writeTransaction {
+        val old = requireNotNull(db.resourceDao().findById(id))
+        require(old.kind == kind && old.localRevision == expectedRevision) { "资料已变化，请重新打开" }
+        save(old.copy(name = name.trim(), description = description, url = url, textContent = textContent,
+            updatedAt = currentTimeMillis(), updatedBy = local.actorId, localRevision = expectedRevision + 1), "UPDATE")
+    }.also { sync.request() }
+}

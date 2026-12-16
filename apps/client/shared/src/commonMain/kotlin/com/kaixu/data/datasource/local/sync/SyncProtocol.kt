@@ -4,6 +4,10 @@ package com.kaixu.data.datasource.local.sync
 
 import com.kaixu.data.datasource.local.entity.SyncOutboxEntity
 import com.kaixu.data.datasource.local.entity.TaskEntity
+import com.kaixu.data.datasource.local.entity.ResourceEntity
+import com.kaixu.data.datasource.local.entity.WorkSessionEntity
+import com.kaixu.domain.model.resources.ResourceKind
+import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.data.datasource.local.entity.WorkspaceEntity
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.tasks.TaskStatus
@@ -92,7 +96,7 @@ internal fun JsonObject.taskProjection(account: String): TaskEntity {
         id = uuid("id"), workspaceId = optional("workspaceId")?.let { uuid("workspaceId") },
         title = string("title"), description = optional("description"), status = status,
         // v0.1 不提供创建人或个人执行信息。共享任务不能冒充本人的私人任务。
-        createdBy = if (optional("workspaceId") == null) account else "00000000-0000-0000-0000-000000000000",
+        createdBy = if (optional("workspaceId") == null) account else com.kaixu.domain.usecase.tasks.UNKNOWN_TASK_AUTHOR,
         priority = when (val priority = string("priority")) {
             "MEDIUM" -> TaskPriority.NORMAL
             "LOW", "HIGH", "URGENT" -> TaskPriority.valueOf(priority)
@@ -102,19 +106,34 @@ internal fun JsonObject.taskProjection(account: String): TaskEntity {
         deadlineAt = optional("deadlineAt")?.let { Instant.parse(it).toEpochMilliseconds() },
         serverVersion = version("version"), syncState = SyncState.SYNCED,
         createdAt = Instant.parse(string("createdAt")).toEpochMilliseconds(), updatedAt = updated,
-        completedAt = updated.takeIf { status == TaskStatus.COMPLETED },
+        estimatedMinutes = this["estimatedMinutes"]?.jsonPrimitive?.intOrNull,
+        blockedNote = this["blockedNote"]?.jsonPrimitive?.contentOrNull,
+        assigneeUserId = this["assigneeUserId"]?.jsonPrimitive?.contentOrNull,
+        completedAt = if (status == TaskStatus.COMPLETED) millisOrNull("completedAt") ?: updated else null,
     )
 }
+
+private fun JsonObject.millisOrNull(field: String) =
+    this[field]?.jsonPrimitive?.contentOrNull?.let { Instant.parse(it).toEpochMilliseconds() }
+
+private fun JsonObject.millis(field: String) = requireNotNull(millisOrNull(field))
 
 internal data class Snapshot(
     val key: String, val revision: String, val space: Projection?, val tasks: List<TaskEntity>,
     val events: List<EventProjection> = emptyList(),
+    val sessions: List<WorkSessionEntity> = emptyList(),
+    val resources: List<ResourceEntity> = emptyList(),
+    val remaining: Map<String, Int?> = emptyMap(),
 )
 
 internal suspend fun SyncRemote.snapshot(account: String, key: String, revision: String, limit: Int): Snapshot {
     val seen = mutableSetOf<String>()
     val tasks = mutableMapOf<String, TaskEntity>()
     val events = mutableMapOf<String, EventProjection>()
+    val sessions = mutableListOf<WorkSessionEntity>()
+    val resources = mutableListOf<ResourceEntity>()
+    val remaining = mutableMapOf<String, Int?>()
+    val identities = mutableSetOf<Pair<String, String>>()
     var workspace: Projection? = null
     var cursor: String? = null
     do {
@@ -124,7 +143,10 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
         require(items.size <= limit)
         for (item in items) {
             val record = item.jsonObject.getValue("record").jsonObject
-            when (item.jsonObject.string("entityType")) {
+            val type = item.jsonObject.string("entityType")
+            val id = record.uuid(if (type == "TASK_USER_STATE") "taskId" else "id")
+            require(identities.add(type to id))
+            when (type) {
                 "WORKSPACE" -> {
                     require(workspace == null && workspaceKey(record.uuid("id")) == key)
                     workspace = record.workspaceProjection()
@@ -136,9 +158,37 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
                     require((task.workspaceId?.let(::workspaceKey) ?: "me") == key)
                     require(tasks.put(task.id, task) == null)
                 }
-                "FIXED_EVENT" -> {
-                    val event = record.eventProjection(account, key)
-                    require(events.put(event.row.id, event) == null)
+                "FIXED_EVENT" -> events[id] = record.eventProjection(account, key)
+                "WORK_SESSION" -> with(record) {
+                    require(key == "me")
+                    val task = optional("taskId")?.let { uuid("taskId") }
+                    val cancelled = millisOrNull("cancelledAt") != null
+                    sessions += WorkSessionEntity(id, task, millis("startsAt"), millis("endsAt"),
+                        ownerUserId = account, note = optional("note"),
+                        status = if (cancelled) WorkSessionStatus.CANCELLED else WorkSessionStatus.PLANNED,
+                        overlapConfirmed = getValue("overlapConfirmed").jsonPrimitive.boolean,
+                        detachedAt = millisOrNull("detachedAt"), detachReason = "TASK_DELETED".takeIf { task == null },
+                        createdAt = millis("createdAt"), updatedAt = millis("updatedAt"),
+                        serverVersion = version("version"), syncState = SyncState.SYNCED)
+                }
+                "RESOURCE" -> with(record) {
+                    val space = uuid("workspaceId")
+                    require(workspaceKey(space) == key)
+                    val kind = when (val raw = string("kind")) {
+                        "ATTACHMENT" -> ResourceKind.FILE
+                        "TEXT", "LINK" -> ResourceKind.valueOf(raw)
+                        else -> error("未知资料类型")
+                    }
+                    resources += ResourceEntity(id, space, createdBy = "00000000-0000-0000-0000-000000000000",
+                        name = string("name"), description = optional("description"), kind = kind,
+                        url = optional("url"), textContent = optional("textContent"),
+                        createdAt = millis("createdAt"), updatedAt = millis("updatedAt"),
+                        serverVersion = version("version"), syncState = SyncState.SYNCED)
+                }
+                "TASK_USER_STATE" -> {
+                    require(key == "me")
+                    record.version("version")
+                    remaining[id] = record.getValue("remainingMinutes").jsonPrimitive.contentOrNull?.toInt()?.also { require(it >= 0) }
                 }
                 else -> error("未知快照类型")
             }
@@ -150,5 +200,5 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
     } while (cursor != null)
     require((key == "me") == (workspace == null))
     validateEventSeries(events)
-    return Snapshot(key, revision, workspace, tasks.values.toList(), events.values.toList())
+    return Snapshot(key, revision, workspace, tasks.values.toList(), events.values.toList(), sessions, resources, remaining)
 }
