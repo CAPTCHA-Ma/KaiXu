@@ -20,7 +20,9 @@ private val headings = setOf("h1", "h2", "h3", "h4", "h5", "h6")
 private val horizontalSpace = Regex("[\\t\\n\\r ]+")
 private val indentPx = Regex("""(?i)(?:^|;)\s*(?:padding|margin)-left\s*:\s*(\d{1,4})px\s*(?:;|$)""")
 private val url = Regex("""(?i)(?:[a-z][a-z0-9+.-]{0,15}://|//(?=[^\s/]*[./@?#]))[^\s<>"，。；、）]+|(?:mailto|data|javascript):[^\s<>]+""")
-private val relativeAddress = Regex("""(?i)^(?:\.{0,2}/|www\.|[?#]\S+$|\S+@\S+|[^\s?#]+[./][^\s?#]*[?#]\S)""")
+private val webAddress = Regex("""(?i)^(?:https?:)?//""")
+private val lectureNumber = Regex("""^(?:第\h*)?#(?=\d+\h)""")
+private val titleText = Regex("""[\p{L}\p{M}\p{N}\p{Z}\t\r\n.,!…·，。：；！？、()（）【】《》'"“”‘’&+_–—-]+\??""")
 private val query = Regex("""(?i)(?:\?[^\s?=#]{1,128}=|\b(?:verifier|access_token|token|signature)\s*=)[^\s<>"，。；、）]+""")
 
 // Unpaired tokens inside expressions (List<B>, x<y && z>0) are not evidence of HTML.
@@ -47,18 +49,17 @@ private fun hasMarkup(raw: String): Boolean {
 
 private fun safeHost(address: String) = runCatching { URI(address).host }.getOrNull() ?: "链接"
 
-// Classify the entire decoded caption before visiting any child. Never emit a query suffix
-// separately, even when a source line break, <br>, non-breaking space or inline style splits it.
+// Only a readable title may render its styled children. Decide once on the entire decoded
+// caption, so a line break or an inline element cannot separate a parameter from its value.
 private fun addressCaption(anchor: Element): String? {
     val caption = anchor.wholeText().trim()
-    val compact = caption.filterNot { it.isWhitespace() || it.category == CharCategory.FORMAT }
-    if (url.containsMatchIn(compact)) {
+    if (webAddress.containsMatchIn(caption)) {
         return safeHost(caption.substringBefore('?').substringBefore('#'))
     }
-    if (query.containsMatchIn(compact) || relativeAddress.containsMatchIn(caption)) {
-        return "链接"
-    }
-    return null
+    // Allow lecture numbers and a final question mark, but no URL delimiters, assignments
+    // (including unknown parameter names), user info or escapes. Never display href.
+    val title = caption.replaceFirst(lectureNumber, "")
+    return if (titleText.matches(title) && !title.startsWith("www.", ignoreCase = true)) null else "链接"
 }
 
 // Strip after joining text nodes so a tag cannot split a visible URL or its query into separate runs.

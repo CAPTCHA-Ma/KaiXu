@@ -154,7 +154,10 @@ class SourceSidebarTest {
                 capture("wrapped", hasTestTag("candidate-original"))
                 check(openOriginal(codeNotice, "代码示例") == codeNotice)
                 capture("literal", hasTestTag("candidate-original"))
-                check(stub.canvasRequests == 1 && stub.detailRequests == 2)
+                val captions = openOriginal(prefixedNotice, "附件下载")
+                check(captions == "附件下载\n\n英文说明　链接\n样式分段　链接\n相对地址　链接\n普通标题　第 #12 讲 · 要点 & 复习?")
+                capture("prefixed", hasTestTag("candidate-original"))
+                check(stub.canvasRequests == 1 && stub.detailRequests == 3)
             }
         }
     }

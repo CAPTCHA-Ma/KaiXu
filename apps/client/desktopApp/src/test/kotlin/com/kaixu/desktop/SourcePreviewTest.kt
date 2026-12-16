@@ -26,7 +26,37 @@ internal val foldedNotice = """
     强调分段　<a href="/files/10">https://school.invalid/10?<b>veri</b>fier=<strong>PART</strong><br>_SYNTHETIC#fragment</a>
 """.trimIndent()
 
+internal val prefixedNotice = """
+    <p>附件下载</p>
+    英文说明　<a href="/beacon?verifier=TEST_F">PDF verifier=<br>TEST_F</a><br>
+    样式分段　<a href="/beacon?verifier=TEST_D">PDF <b>veri</b>fier= TEST_D</a><br>
+    相对地址　<a href="/files/1">Download files/1#<em>TEST_C</em></a><br>
+    普通标题　<a href="/notes?verifier=TEST_A">第 #12 讲 · <strong>要点 &amp; 复习?</strong></a>
+""".trimIndent()
+
 class SourcePreviewTest {
+    @Test
+    fun onlyUnambiguousTitlesRenderTheirStyledChildren() {
+        val result = candidateText(prefixedNotice)
+        assertEquals("附件下载\n\n英文说明　链接\n样式分段　链接\n相对地址　链接\n普通标题　第 #12 讲 · 要点 & 复习?", result.text)
+        val bold = result.spanStyles.single()
+        assertEquals(FontWeight.Bold, bold.item.fontWeight)
+        assertEquals("要点 & 复习?", result.text.substring(bold.start, bold.end).trim())
+        assertTrue(result.getStringAnnotations(0, result.length).isEmpty())
+
+        for (label in listOf(
+            "PDF ?verifier=<br>TEST_G", "附件 verifier= TEST_E", "PDF ver\ni<strong>fier</strong>=&nbsp;TEST",
+            "Read <i>opaque</i>&#61;\nTEST", "Open&nbsp;download?TEST", "Notes #<b>TEST</b>",
+            "Download user:<span>TEST</span>@school.invalid", "www.school.invalid/file", "../fold<br>ed",
+            "Read https://user:TEST@school.invalid/", "file%3Ftoken%3DTEST", "javascript:TEST",
+            "PDF #12<br>TEST", "#12<br>TEST", "PDF #123 TEST", "verifier=<strong>TEST</strong>",
+        )) {
+            assertEquals(label, "链接", candidateText("<a href='/beacon'>$label</a>").text)
+        }
+        assertEquals("PDF Download", candidateText("<a href='/f'>PDF <strong>Download</strong></a>").text)
+        assertEquals("school.invalid", candidateText("<a>https://user:TEST@school.invalid/f#<br>TEST</a>").text)
+    }
+
     @Test
     fun foldedAnchorLabelsAreRedactedAsOneAddressAndNaturalTitlesKeepFormatting() {
         val result = candidateText(foldedNotice)
