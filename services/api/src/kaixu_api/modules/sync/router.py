@@ -169,12 +169,16 @@ async def pull_scope_snapshot(
     revision: Annotated[Revision, Query()],
     cursor: Annotated[str | None, Query(min_length=1)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    include_recurring: Annotated[
+        bool, Query(alias="includeRecurring", description="支持周规则及例外行的客户端显式开启")
+    ] = False,
 ) -> SnapshotPageResponse:
     service = SyncService(db_session)
     return await service.pull_snapshot(
         user_id=actor.user_id,
         scope_key=scope_key,
         revision=revision,
+        include_recurring=include_recurring,
         cursor=cursor,
         limit=limit,
     )

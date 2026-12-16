@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
-from typing import Literal
+from datetime import date, datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 from kaixu_api.core.pagination import to_shanghai
@@ -48,7 +48,35 @@ class ResponseModel(BaseModel):
 # ------------------------------------------------------------------ FixedEvent
 
 
-class FixedEventCreateFields(StrictRequestModel):
+def _date_string(value: object) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise ValueError("日期必须是 YYYY-MM-DD。")
+    return value
+
+
+CalendarDay = Annotated[date, BeforeValidator(_date_string)]
+Weekday = Annotated[int, Field(ge=1, le=7, strict=True)]
+Minutes = Annotated[int, Field(ge=0, le=10080, strict=True)]
+
+
+class EventOptions(StrictRequestModel):
+    repeat_weekdays: list[Weekday] | None = Field(
+        default=None, alias="repeatWeekdays", min_length=1, max_length=7
+    )
+    repeat_until: CalendarDay | None = Field(default=None, alias="repeatUntil")
+    reminder_offset_minutes: Minutes | None = Field(default=None, alias="reminderOffsetMinutes")
+
+    @field_validator("repeat_weekdays")
+    @classmethod
+    def validate_weekdays(cls, value: list[int] | None) -> list[int] | None:
+        if value is None:
+            return None
+        if len(set(value)) != len(value):
+            raise ValueError("重复星期不能重复。")
+        return sorted(value)
+
+
+class FixedEventCreateFields(EventOptions):
     """固定事件创建载荷（REST POST 与同步命令 FIXED_EVENT_CREATE 共用）。"""
 
     title: str = Field(min_length=1, max_length=200)
@@ -56,6 +84,23 @@ class FixedEventCreateFields(StrictRequestModel):
     description: str | None = None
     starts_at: datetime = Field(alias="startsAt")
     ends_at: datetime = Field(alias="endsAt")
+    series_id: UUID | None = Field(default=None, alias="seriesId")
+    original_date: CalendarDay | None = Field(default=None, alias="originalDate")
+    is_override: bool = Field(False, alias="isOverride", strict=True)
+    series_version: Version | None = Field(default=None, alias="seriesVersion")
+    is_cancelled: bool = Field(False, alias="isCancelled", strict=True)
+
+    @model_validator(mode="after")
+    def validate_kind(self) -> FixedEventCreateFields:
+        if (self.repeat_weekdays is None) != (self.repeat_until is None):
+            raise ValueError("重复星期和结束日期必须同时提供。")
+        identity = (self.series_id, self.original_date, self.series_version)
+        if self.is_override:
+            if None in identity or self.repeat_until is not None:
+                raise ValueError("例外行须提供系列、原定日期及系列版本，且不能重复。")
+        elif any(x is not None for x in identity) or self.is_cancelled:
+            raise ValueError("只有 isOverride=true 的例外行可指定原课次或取消。")
+        return self
 
     @field_validator("title")
     @classmethod
@@ -77,11 +122,14 @@ class FixedEventCreate(FixedEventCreateFields):
     id: UUID
 
 
-class FixedEventPatchFields(StrictRequestModel):
+class FixedEventPatchFields(EventOptions):
     """固定事件编辑载荷（REST PATCH 与同步命令 FIXED_EVENT_UPDATE 共用）。"""
 
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = None
+    is_cancelled: bool = Field(False, alias="isCancelled", strict=True)
+    split_from: CalendarDay | None = Field(default=None, alias="splitFrom")
+    next_series_id: UUID | None = Field(default=None, alias="nextSeriesId")
     starts_at: datetime | None = Field(default=None, alias="startsAt")
     ends_at: datetime | None = Field(default=None, alias="endsAt")
 
@@ -108,7 +156,14 @@ class FixedEventPatchFields(StrictRequestModel):
 
     @model_validator(mode="after")
     def require_at_least_one(self) -> FixedEventPatchFields:
-        if not ({"title", "description", "starts_at", "ends_at"} & self.model_fields_set):
+        if {"split_from", "next_series_id"} & self.model_fields_set and (
+            self.split_from is None
+            or self.next_series_id is None
+            or self.starts_at is None
+            or self.ends_at is None
+        ):
+            raise ValueError("修改后续须提供 splitFrom、nextSeriesId 和新课次的起止时间。")
+        if not self.model_fields_set - {"base_version"}:
             raise ValueError("至少需要提供一个可修改的固定事件字段。")
         return self
 
@@ -125,6 +180,13 @@ class FixedEventResponse(ResponseModel):
     description: str | None
     starts_at: datetime
     ends_at: datetime
+    repeat_weekdays: list[int] | None = None
+    repeat_until: date | None = None
+    reminder_offset_minutes: int | None = None
+    series_id: UUID | None = None
+    original_date: date | None = None
+    is_override: bool = False
+    is_cancelled: bool = False
     version: int
     created_at: datetime
     updated_at: datetime
@@ -139,6 +201,13 @@ class FixedEventResponse(ResponseModel):
             description=event.description,
             starts_at=to_shanghai(event.starts_at),  # type: ignore[arg-type]
             ends_at=to_shanghai(event.ends_at),  # type: ignore[arg-type]
+            repeat_weekdays=event.repeat_weekdays,
+            repeat_until=event.repeat_until,
+            reminder_offset_minutes=event.reminder_offset_minutes,
+            series_id=event.series_id,
+            original_date=event.original_date,
+            is_override=event.is_override,
+            is_cancelled=event.is_cancelled,
             version=event.version,
             created_at=to_shanghai(event.created_at),  # type: ignore[arg-type]
             updated_at=to_shanghai(event.updated_at),  # type: ignore[arg-type]

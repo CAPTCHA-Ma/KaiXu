@@ -5,6 +5,7 @@ import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.data.datasource.local.sync.SyncResult
 import com.kaixu.desktop.sync.DesktopApi
 import com.kaixu.desktop.sync.DesktopSession
+import com.kaixu.desktop.sync.SourceRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonPrimitive
@@ -190,6 +191,13 @@ class DesktopAppContainer(
             val space = current.value as? DesktopSpace ?: return false
             return session?.account == space.context.accountId && space.context.accountId != null
         }
+
+    internal fun sourceRepository(sources: LocalDataSources?): SourceRepository? {
+        val space = current.value as? DesktopSpace ?: return null
+        if (space.sources !== sources) return null
+        val active = session?.takeIf { it.account == space.context.accountId } ?: return null
+        return active.sourceRepository { current.value === space && session === active }
+    }
 
     private fun requireOnlineSession(): Pair<DesktopSpace, DesktopSession> {
         val space = current.value as? DesktopSpace

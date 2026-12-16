@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 from sqlalchemy import and_, or_, select
@@ -32,6 +32,33 @@ class SchedulingRepository:
         await self._session.flush()
         return event
 
+    async def has_exception(
+        self, series_id: UUID, *, since: date | None = None, on: date | None = None
+    ) -> bool:
+        # 调用方已锁定父行。利用 (series_id, original_date) 索引只探测首条。
+        stmt = select(FixedEvent.id).where(
+            FixedEvent.series_id == series_id, FixedEvent.deleted_at.is_(None)
+        )
+        if since is not None:
+            stmt = stmt.where(FixedEvent.original_date >= since)
+        if on is not None:
+            stmt = stmt.where(FixedEvent.original_date == on)
+        return await self._session.scalar(stmt.limit(1)) is not None
+
+    async def exceptions(
+        self, series_ids: list[UUID], *, for_update: bool = False
+    ) -> list[FixedEvent]:
+        stmt = select(FixedEvent).where(
+            FixedEvent.series_id.in_(series_ids), FixedEvent.deleted_at.is_(None)
+        )
+        if for_update:
+            stmt = (
+                stmt.order_by(FixedEvent.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        return list(await self._session.scalars(stmt))
+
     async def list_readable_events(
         self,
         *,
@@ -41,8 +68,11 @@ class SchedulingRepository:
         window_to: datetime | None,
         after: tuple[datetime, UUID] | None,
         limit: int,
+        include_recurring: bool,
     ) -> list[FixedEvent]:
         stmt = select(FixedEvent).where(FixedEvent.deleted_at.is_(None))
+        if not include_recurring:
+            stmt = stmt.where(FixedEvent.repeat_until.is_(None), FixedEvent.series_id.is_(None))
         if workspace_id is not None:
             stmt = stmt.where(FixedEvent.workspace_id == workspace_id)
         else:
@@ -76,9 +106,13 @@ class SchedulingRepository:
         workspace_id: UUID | None,
         after_id: UUID | None,
         limit: int,
+        include_recurring: bool,
     ) -> list[FixedEvent]:
         """按 id ASC 稳定分页，供 /sync/pull 在同一 revision 下拉取范围快照。"""
         stmt = select(FixedEvent).where(FixedEvent.deleted_at.is_(None))
+        if not include_recurring:
+            # #72 读取器无法区分规则、改期和取消占位。先过滤，再分页。
+            stmt = stmt.where(FixedEvent.repeat_until.is_(None), FixedEvent.series_id.is_(None))
         if workspace_id is None:
             stmt = stmt.where(
                 FixedEvent.workspace_id.is_(None), FixedEvent.owner_user_id == user_id
@@ -108,8 +142,9 @@ class SchedulingRepository:
                     and_(FixedEvent.workspace_id.is_(None), FixedEvent.owner_user_id == user_id),
                     FixedEvent.workspace_id.in_(readable_ws_ids),
                 ),
+                FixedEvent.is_cancelled.is_(False),
                 FixedEvent.starts_at < ends_at,
-                FixedEvent.ends_at > starts_at,
+                or_(FixedEvent.repeat_until.is_not(None), FixedEvent.ends_at > starts_at),
             )
             .order_by(FixedEvent.starts_at.asc(), FixedEvent.id.asc())
         )
