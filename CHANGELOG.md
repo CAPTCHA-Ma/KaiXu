@@ -6,7 +6,7 @@
 
 **下一条编号为 V26。**
 
-- **V25 · 2026-12-16 · Windows 账号资料与附件版本**。[PR #88](https://github.com/CAPTCHA-Ma/KaiXu/pull/88) 接入共享资料、同工作区任务引用、拒删保护和附件上传、历史下载与恢复。单文件上限为 20 MiB。断网收起共享资料和附件。依赖 #83 的完整投影，首次挂载拉全范围快照以修复旧创建者缓存。沿用 Room v9。双实例账号及 Compose 操作见[Windows 验收记录](docs/04-testing/80-desktop/README.md)。
+- **V25 · 2026-12-16 · Windows 账号资料与附件版本**。[PR #88](https://github.com/CAPTCHA-Ma/KaiXu/pull/88) 接入共享资料、同工作区任务引用、拒删保护和附件上传、历史下载与恢复。单文件上限为 20 MiB。断网收起共享资料和附件。使用主线已合入的 [#83](https://github.com/CAPTCHA-Ma/KaiXu/pull/83) 完整投影，首次挂载拉全范围快照以修复旧创建者缓存。沿用 Room v9。双实例账号及 Compose 操作见[Windows 验收记录](docs/04-testing/80-desktop/README.md)。
 
 - **V24 · 2026-12-14 · Android 在线工作区只读接入**。从本机任务页登录，按当前授权读取工作区与任务，在断网、会话失效和普通详情拒绝时收起内容。沿用 Room v7，本机任务和草稿保留，在线内容不落库。调试包支持回环服务，正式包需配置 HTTPS。Android 构建、10 项单元测试、208 项共享 JVM 测试、Lint 和 API 36 模拟器对接 Windows Room 队列通过。[W11-12 验收记录](docs/04-testing/w11-12/README.md)
 
