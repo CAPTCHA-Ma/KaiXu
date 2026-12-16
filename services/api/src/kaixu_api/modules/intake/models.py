@@ -30,6 +30,7 @@ class Source(Base):
     status: Mapped[str] = mapped_column(default="CONNECTED")
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error_code: Mapped[str | None]
+    warnings: Mapped[list | None] = mapped_column(JsonType)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     job_id: Mapped[UUID | None]
     queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

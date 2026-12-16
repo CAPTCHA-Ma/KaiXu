@@ -1,0 +1,48 @@
+# K12 阶段二接口与验收索引
+
+Refs #81 · [范围](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767352303) · [五项细则](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767561659) · [合成请求响应](examples/81-local-bridge.json)
+
+## KaiXu API
+
+沿用 /api/v1、登录 Authorization Bearer 与 Problem（code/detail）。禁止传本机令牌。
+
+- POST /sources 和 PATCH /sources/{sourceId} 沿用原字段，Canvas credential 仅写，省略保留。所有来源视图增加 hasCredential 布尔和 warnings 数组（最近成功拉取的降级计数，空为 []）。允许先存 PAT 和空 scope.courseIds。GET /sources/{sourceId}/courses 一次返回合并去重的 {items:[{id,name}]}，均字符串。仅本人未撤权正式 Canvas；失权 503 SOURCE_AUTH_FAILED。选课或手填后 PATCH scope.courseIds 为 1–20 个不同正整数字符串。空选课 :retrieve 返回 409 COURSE_SELECTION_REQUIRED。沿用 jobId 与 :cancel。
+- 本机来源 POST /sources 使用 sourceType QQ 或 WECHAT，externalAccountId 取桥接 accountId，scope 为 {"groupIds":["g1"],"memberIds":["u1","u2"],"days":["7"]}，一次保存一个群，切群时 PATCH 整个 scope。days 省略默认 7。禁止传本机凭据。本机获取不调用 :retrieve。
+- POST /sources/{sourceId}:ingest 必带 Idempotency-Key（新操作用新 UUID，重试原样重发）。用户预览后显式勾选并确认，传 confirmed:true、sourceType、externalAccountId、groupId、days（整数默认 7）、records（1–200，UTF-8 JSON ≤2097152 字节）。只传勾选项的 messageId、senderId、senderName、occurredAt、用户核对的 title（1–120 UTF-16 单元，默认建议“群消息”）、attachments（仅 sourceAttachmentId/fileName/sizeBytes/contentType，最多 50 个）。禁止原文、路径、链接、文件字节或额外字段；禁止自动复制正文为标题。返回 200 {candidateIds:[...]}，按原顺序。GET /candidates 沿用 sourceId 筛选；列表与详情增加可空 groupId、senderId、senderName，originalText 仅为确认标题。
+- 每次含重放校验本人、来源、账号、已保存群/成员和天数范围。非本人 404，撤权/暂停 409 SOURCE_REVOKED/SOURCE_PAUSED，越权 403 SOURCE_SCOPE_MISMATCH，异参复用键 409 OPERATION_ID_REUSED，批量超限 413 SOURCE_LIMIT_EXCEEDED，全批原子。新键同版本复用候选。入箱提交后无法通过本机取消撤销，断网按原键重试。
+
+## Windows 本机
+
+仅 http://127.0.0.1:17881/v1/{platform}/{action}，platform 为大写 QQ 或 WECHAT。全部 POST JSON，头 X-KaiXu-Bridge-Token 读本机环境变量 KAIXU_BRIDGE_TOKEN（随机 32 字节以上，桥接与桌面共享），Host 必须为 127.0.0.1:17881，原生请求省略 Origin，若有必须与上述源完全一致。不要发送 KaiXu 登录头或记录请求正文。每次操作生成新 UUID requestId。错误非 2xx 返回 {code,detail}，未扫码另有 state:"SCAN_REQUIRED"，在已授权的 NapCat 可见窗口扫码后刷新 status，不转发二维码。
+
+| action | 输入（均另带 requestId） | 成功响应 |
+| --- | --- | --- |
+| status | 无 | {state:"READY",accountId,platform} |
+| login（仅 QQ） | 无，仅用户点击后调用 | {state:"INTERACTIVE",loginUrl:"http://127.0.0.1:6099/webui/qq_login"}；端口取用户配置 KAIXU_NAPCAT_WEBUI_PORT，未配返回 SOURCE_NOT_CONFIGURED。桌面校验回环、固定路径、无参数后打开系统浏览器。用户在 NapCat 自己的授权页查看与刷新二维码，扫码后重新调用 status。禁止自动打开、转发登录参数、轮询提取二维码或以页面已打开推断登录成功 |
+| groups | accountId | items 中有 groupId、groupName |
+| members | accountId、groupId，可选 query 字符串 | items 中有 memberId、nickname、card、role、username、remark，后四项可空 |
+| messages | accountId、groupId、memberIds（1–200 个不同字符串）、days（整数默认 7，1–90） | items 中有 messageId、senderId、senderName、occurredAt、text（仅本机）、attachments |
+| receive | 同 messages，另带 messageId、sourceAttachmentId、allowUiDownload（布尔默认 false） | {status:"VERIFIED",fileName,sizeBytes,sha256}，保存在本机配置接收目录，禁止传路径 |
+| cancel | requestId 直接使用待取消操作的 ID | {cancelled:true}，已结束为 false |
+
+groups/members/messages 另有可选 limit（默认 50，1–200）、cursor（续页原值）。统一 {items,hasMore,nextCursor}。ID 均为字符串。消息时间为上海带偏移 ISO 8601，窗口为上海当前时刻向前推 days 天至当前时刻。附件含 status（AVAILABLE、MISSING、EXPIRED 或 UNVERIFIED），入箱去掉 status。切号或切群立即 cancel、取消桌面协程并以账号/群/请求代次丢弃迟到回包。取消中操作 409 CANCELLED，既不改服务端 lastSuccessAt 也不撤权。接收失败用 409 FILE_MISSING、FILE_AMBIGUOUS、FILE_EXPIRED、FILE_INVALID、FILE_EXISTS。未配置 503 SOURCE_NOT_CONFIGURED，未登录/令牌失效 401 SOURCE_AUTH_FAILED，不可达/超时/5xx 503 SOURCE_UNAVAILABLE（无法连接时由桌面映射），授权只读能力受阻 503 SOURCE_BLOCKED。
+
+## 接口与断言对照
+
+[本机配置及快照格式](../services/api/src/kaixu_api/local_bridge/README.md) · [验证范围与未验项](../docs/04-testing/81-local-bridge.md)
+
+边界按以下规则验收。
+
+- C2 发现与抓取分别按整次操作、合并去重前对象数与解压后字节数累计。达到 500 或 4194304 即拒绝。
+- B1 缺失或错误本机令牌为 401 SOURCE_AUTH_FAILED，非法 Host/Origin 为 403 FORBIDDEN，意外携带 Authorization 为 400 UNEXPECTED_AUTHORIZATION。均不得回显请求头值和正文。
+- B2 不安全 Windows 文件名（含路径、保留名）为 409 FILE_INVALID，同名无法唯一核实为 409 FILE_AMBIGUOUS，取消或校验失败清理临时文件。
+- I1 缺少字面量 true 的 confirmed、重复 messageId 或记录格式无效为 422 VALIDATION_FAILED。合法格式但时间窗或成员越界为 403 SOURCE_SCOPE_MISMATCH。原始 UTF-8 JSON 恰 2097152 字节且 200 条可接收。首次成功同事务更新 lastSuccessAt，同键同参重放须仍符合现有范围，返回原回执且不更新成功时间。
+- 对有 memberIds 的 QQ/微信本机连接，上传 credential 或调用 :retrieve 分别返回 409 LOCAL_CREDENTIAL、LOCAL_SELECTION_REQUIRED，避免误走服务端网关。
+
+| 编号 | 接口 | 必验 |
+| --- | --- | --- |
+| C1 | sources、courses | 无密钥回显，仅 hasCredential，空选课保存可发现不可抓取，省略保留，测试来源带凭据 409 TEST_CREDENTIAL，非本人和撤权拒绝 |
+| C2 | courses、:retrieve、status | HTTPS 纯源白名单及同源分页、无 token 链接、去重；本体 401/403 失权，仅本体成功后 quizzes/announcements 403/404 降级；499/500 与 4 MiB 前一字节/等值，触达 SOURCE_LIMIT_EXCEEDED，不部分入箱 |
+| B1 | 全部本机接口 | 仅回环，随机令牌、Host、Origin、只读动作白名单，四种异常逐一断言，无发送或隐式授权 |
+| B2 | members、messages、receive、cancel | 搜索与分页、单多成员、上海 0/1/默认7/90/91 天，切群切号取消与迟到丢弃，缓存优先、唯一匹配、过期、大小/哈希、临时文件清理、原子无覆盖 |
+| I1 | :ingest、candidates | 登录与本人、暂停/撤权、账号群成员范围、明确确认、同键重放/异参、版本与发送者、200/201 和 2 MiB 等值/超一字节、失败零写入 |
