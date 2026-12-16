@@ -54,72 +54,113 @@ def map_record(course: str, kind: str, row: dict) -> SourceRecord:
     return SourceRecord(recordId=key, version=version, **payload)
 
 
-async def fetch_canvas(
-    client: httpx.AsyncClient,
-    origin: str,
-    scope: dict[str, list[str]],
-    headers: dict[str, str],
-    active: Callable[[], Awaitable[bool]],
-) -> list[SourceRecord]:
-    selected = scope.get("courseIds", [])
-    if not 1 <= len(selected) <= 20 or len(set(selected)) != len(selected):
-        raise ValueError("select 1 to 20 distinct courses")
-    courses = [canvas_id(value) for value in selected]
-    remaining = 4 * 1024 * 1024
-    count = 0
+class CanvasLimit(Exception):
+    """本次请求共用一个预算，按原始对象数与解压后字节计。"""
 
-    async def read(path: str, *, single=False, context=None) -> list[dict]:
-        nonlocal remaining, count
-        params = {"per_page": "100"} if not single else {}
-        if context:
-            params["context_codes[]"] = context
-        first = httpx.URL(origin + "/api/v1/" + path, params=params)
+
+class CanvasReader:
+    def __init__(self, client, origin, headers, active):
+        self.client = client
+        self.origin = origin
+        self.headers = headers
+        self.active = active
+        self.remaining = 4 * 1024 * 1024
+        self.count = 0
+        self.skipped = {}
+
+    async def read(self, path: str, *, single=False, filters=None, optional=None) -> list[dict]:
+        filters = filters or {}
+        params = {"per_page": "100", **filters} if not single else {}
+        first = httpx.URL(self.origin + "/api/v1/" + path, params=params)
         url = first
-        rows = []
+        rows = {}
         for _ in range(20):
             if (
                 url.scheme != "https"
                 or url.netloc != first.netloc
                 or url.userinfo
-                or url.path != first.path
+                or url.raw_path.split(b"?")[0] != first.raw_path.split(b"?")[0]
                 or url.fragment
-                or "access_token" in url.params
-                or (context and url.params.get_list("context_codes[]") != [context])
+                or any(k.lower().split("[")[0] == "access_token" for k in url.params)
+                or any(url.params.get_list(k) != [v] for k, v in filters.items())
             ):
                 raise ValueError("unsafe Canvas pagination link")
-            if not await active():
+            if not await self.active():
                 raise InterruptedError
-            async with client.stream("GET", url, headers=headers) as response:
+            async with self.client.stream(
+                "GET", url, headers=self.headers, follow_redirects=False
+            ) as response:
+                if optional in ("quizzes", "announcements") and response.status_code in (403, 404):
+                    key = optional, response.status_code
+                    self.skipped[key] = self.skipped.get(key, 0) + 1
+                    return []
                 response.raise_for_status()
                 data = bytearray()
                 async for chunk in response.aiter_bytes():
-                    remaining -= len(chunk)
-                    if remaining < 0:
-                        raise ValueError("Canvas payload too large")
+                    self.remaining -= len(chunk)
+                    if self.remaining <= 0:
+                        raise CanvasLimit
                     data.extend(chunk)
                 page = json.loads(data)
                 if single:
                     page = [page]
                 if not isinstance(page, list) or any(not isinstance(item, dict) for item in page):
                     raise ValueError("invalid Canvas page")
-                count += len(page)
-                if count > 500:
-                    raise ValueError("too many Canvas objects")
-                rows.extend(page)
+                self.count += len(page)
+                if self.count >= 500:
+                    raise CanvasLimit
+                for item in page:
+                    rows.setdefault(canvas_id(item.get("id")), item)
                 link = response.links.get("next")
                 if single or not link:
-                    return rows
+                    return list(rows.values())
                 url = url.join(link["url"])
-        raise ValueError("too many Canvas pages")
+        raise CanvasLimit
 
+
+async def discover_courses(client, origin, headers, active):
+    rows = await CanvasReader(client, origin, headers, active).read(
+        "courses", filters={"enrollment_state": "active"}
+    )
+    items = []
+    for row in rows:
+        name = row.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("missing course name")
+        items.append({"id": canvas_id(row["id"]), "name": name.strip()})
+    return items
+
+
+def selected_courses(scope):
+    selected = scope.get("courseIds", [])
+    if not 1 <= len(selected) <= 20 or len(set(selected)) != len(selected):
+        raise ValueError("select 1 to 20 distinct courses")
+    return [canvas_id(value) for value in selected]
+
+
+async def fetch_canvas(
+    client: httpx.AsyncClient,
+    origin: str,
+    scope: dict[str, list[str]],
+    headers: dict[str, str],
+    active: Callable[[], Awaitable[bool]],
+    warnings: list[dict],
+) -> list[SourceRecord]:
+    courses = selected_courses(scope)
+    reader = CanvasReader(client, origin, headers, active)
+    read = reader.read
     result = []
     for course in courses:
         path = f"courses/{course}"
         info = (await read(path, single=True))[0]
         result.append(map_record(course, "course", info))
         assignments = await read(path + "/assignments")
-        quizzes = await read(path + "/quizzes")
-        announcements = await read("announcements", context=f"course_{course}")
+        quizzes = await read(path + "/quizzes", optional="quizzes")
+        announcements = await read(
+            "announcements",
+            filters={"context_codes[]": f"course_{course}"},
+            optional="announcements",
+        )
         # Canvas 的计分测验还会出现在作业列表里。优先使用测验对象。
         quiz_ids = {canvas_id(row.get("id")) for row in quizzes}
         linked = {canvas_id(row["assignment_id"]) for row in quizzes if row.get("assignment_id")}
@@ -129,4 +170,8 @@ async def fetch_canvas(
             result.append(map_record(course, "assignment", row))
         result.extend(map_record(course, "quiz", item) for item in quizzes)
         result.extend(map_record(course, "announcement", item) for item in announcements)
+    warnings.extend(
+        {"resource": kind, "status": status, "count": count}
+        for (kind, status), count in sorted(reader.skipped.items())
+    )
     return result

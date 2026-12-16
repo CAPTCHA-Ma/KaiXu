@@ -177,8 +177,6 @@ async def test_canvas_refuses_untrusted_pagination(api_client, connected, next_u
 @pytest.mark.parametrize(
     "scope,token,code",
     [
-        ({}, True, "INVALID_SOURCE_DATA"),
-        ({"courseIds": ["../8"]}, True, "INVALID_SOURCE_DATA"),
         ({"courseIds": ["7"]}, False, "SOURCE_AUTH_FAILED"),
     ],
 )
@@ -267,3 +265,125 @@ async def test_date_only_external_record(api_client, connected):
     assert (await retrieve(api_client, h, path))["lastSuccessAt"]
     item = (await api_client.get(API + "/candidates", headers=h)).json()["items"][0]
     assert item["occurredDate"] == "2031-05-01" and item["occurredAt"] is None
+
+
+async def test_empty_selection_discovery_and_revoke(api_client, connected, register_user, api_app):
+    calls = []
+
+    def handler(request):
+        calls.append(request.url)
+        assert request.url.params["enrollment_state"] == "active"
+        assert request.headers["Authorization"] == "Bearer mock-credential"
+        if len(calls) == 1:
+            assert request.url.params["per_page"] == "100"
+            return httpx.Response(
+                200,
+                json=[{"id": 7, "name": "甲", "secret": "hidden"}],
+                headers={"link": '<?enrollment_state=active&page=2>; rel="next"'},
+            )
+        return httpx.Response(200, json=[{"id": "7", "name": "甲"}, {"id": 8, "name": "乙"}])
+
+    c = api_client
+    h, path = await connected(handler, scope={})
+    other = (await register_user("other81@example.com"))["headers"]
+    assert (await c.get(path + "/courses", headers=other)).status_code == 404
+    assert (await c.post(path + ":retrieve", headers=h)).json()[
+        "code"
+    ] == "COURSE_SELECTION_REQUIRED"
+    assert not calls
+    for ids in [["../8"], ["1", "1"], list(map(str, range(1, 22)))]:
+        assert (
+            await c.patch(path, headers=h, json={"scope": {"courseIds": ids}})
+        ).status_code == 409
+    changed = await c.patch(path, headers=h, json={"scope": {"courseIds": []}})
+    assert changed.json()["hasCredential"] is True and "mock-credential" not in changed.text
+    courses = await c.get(path + "/courses", headers=h)
+    assert courses.json() == {"items": [{"id": "7", "name": "甲"}, {"id": "8", "name": "乙"}]}
+    assert len(calls) == 2
+    assert (
+        await c.patch(path, headers=h, json={"scope": {"courseIds": list(map(str, range(1, 21)))}})
+    ).status_code == 200
+    assert not (await c.post(path + ":revoke", headers=h)).json()["hasCredential"]
+    assert (await c.get(path + "/courses", headers=h)).json()["code"] == "SOURCE_REVOKED"
+    api_app.state.settings.test_source_enabled = True
+    data = {
+        "sourceType": "CANVAS",
+        "externalAccountId": "kaixu-test:empty",
+        "displayName": "demo",
+        "credential": "synthetic",
+    }
+    reply = await c.post(API + "/sources", json=data, headers=h)
+    assert reply.status_code == 409 and reply.json()["code"] == "TEST_CREDENTIAL"
+
+
+async def test_course_scoped_warnings(api_client, connected):
+    status = 200
+
+    def handler(request):
+        if request.url.path in (COURSE, API + "/courses"):
+            return httpx.Response(status, json={"id": 7, "name": "甲"})
+        if request.url.path.endswith("/assignments"):
+            return httpx.Response(200, json=[{"id": 1, "name": "A"}] * 2)
+        return httpx.Response(403 if request.url.path.endswith("quizzes") else 404, text="private")
+
+    h, path = await connected(handler)
+    success = await retrieve(api_client, h, path)
+    assert success["lastSuccessAt"] and success["warnings"] == [
+        {"resource": "announcements", "status": 404, "count": 1},
+        {"resource": "quizzes", "status": 403, "count": 1},
+    ]
+    assert "private" not in str(success)
+    assert len((await api_client.get(API + "/candidates", headers=h)).json()["items"]) == 2
+    for status in [401, 403, 404]:
+        state = await retrieve(api_client, h, path)
+        assert state["lastSuccessAt"] == success["lastSuccessAt"]
+        code = "SOURCE_UNAVAILABLE" if status == 404 else "SOURCE_AUTH_FAILED"
+        assert state["lastErrorCode"] == code
+        assert (await api_client.get(path + "/courses", headers=h)).json()["code"] == code
+
+
+async def test_canvas_limits_and_scope(api_client, connected, api_app):
+    calls = []
+
+    def handler(request):
+        calls.append(request.url)
+        if request.url.path == COURSE:
+            return httpx.Response(200, json={"id": 7, "name": "A"})
+        return httpx.Response(200, content=data, headers=links)
+
+    h, path = await connected(handler)
+    links = {}
+    data = json.dumps([{"id": 1, "name": "A"}] * 499).encode()
+    assert (await api_client.get(path + "/courses", headers=h)).status_code == 200
+    assert (await retrieve(api_client, h, path))["lastErrorCode"] == "SOURCE_LIMIT_EXCEEDED"
+    for size in [4194303, 4194304]:
+        data = b"[]".ljust(size)
+        resp = await api_client.get(path + "/courses", headers=h)
+        if size == 4194303:
+            assert resp.json() == {"items": []}
+        else:
+            assert resp.json()["code"] == "SOURCE_LIMIT_EXCEEDED"
+            assert (await retrieve(api_client, h, path))["lastErrorCode"] == "SOURCE_LIMIT_EXCEEDED"
+    assert not (await api_client.get(API + "/candidates", headers=h)).json()["items"]
+    data = b"[]"
+    for link in ["?enrollment_state=active&access_token=blocked", "?enrollment_state=invited"]:
+        links = {"link": f'<{link}>; rel="next"'}
+        before = len(calls)
+        assert (await api_client.get(path + "/courses", headers=h)).json()[
+            "code"
+        ] == "INVALID_SOURCE_DATA"
+        assert len(calls) == before + 1
+    from kaixu_api.core.errors import AppError
+    from kaixu_api.jobs.retrieve import endpoint
+
+    for origin in [
+        "http://canvas.example",
+        ORIGIN + "/a/..",
+        ORIGIN + "//",
+        ORIGIN + "?",
+        ORIGIN + "#",
+        "https://x@canvas.example",
+    ]:
+        api_app.state.settings.canvas_base_url = origin
+        with pytest.raises(AppError):
+            endpoint(api_app.state.settings, "CANVAS", "a")

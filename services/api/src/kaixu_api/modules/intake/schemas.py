@@ -65,6 +65,9 @@ class AttachmentMetadata(Input):
 
 
 class SourceRecord(Input):
+    group_id: str | None = Field(default=None, max_length=256)
+    sender_id: str | None = Field(default=None, max_length=256)
+    sender_name: str | None = Field(default=None, max_length=256)
     record_id: str = Field(min_length=1, max_length=256)
     version: str = Field(min_length=1, max_length=128)
     original_text: Annotated[str, StringConstraints(strip_whitespace=False, max_length=32000)] = ""
