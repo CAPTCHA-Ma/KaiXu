@@ -23,7 +23,7 @@ class RoomResourceDataSource(
         access.write { dao.edit(id, name, description, kind, url, textContent, expectedRevision).toDomain() }
 }
 
-private fun ResourceEntity.toDomain() = Resource(
+internal fun ResourceEntity.toDomain() = Resource(
     id, workspaceId, createdBy, name, description, kind, url, textContent, createdAt, updatedAt, localRevision,
     file = fileName?.let { ResourceFile(it, requireNotNull(fileBytes), requireNotNull(fileSha256)) },
 )

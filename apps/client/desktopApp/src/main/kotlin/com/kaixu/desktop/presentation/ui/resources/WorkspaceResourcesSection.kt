@@ -151,6 +151,10 @@ fun WorkspaceResourcesSection(
     summary: Boolean,
     refreshSignal: Int = 0,
 ) {
+    if (sources.sync != null) {
+        AccountResourcesSection(workspace, sources, summary, refreshSignal, onOpenAll, onOpenResource)
+        return
+    }
     val palette = currentKaiXuPalette
     val model = viewModel<ResourceListViewModel>(key = "workspace-resources-${workspace.id}") {
         ResourceListViewModel(sources)

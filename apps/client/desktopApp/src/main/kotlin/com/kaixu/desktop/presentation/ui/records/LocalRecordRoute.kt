@@ -162,6 +162,7 @@ fun LocalRecordRoute(
                 else -> when (val content = state.content) {
                     is RecordDetailContent.TaskContent -> TaskRecordView(
                         content = content,
+                        accountSources = sources.takeIf { it.sync != null },
                         workSessionUseCases = activeWorkSessionUseCases,
                         nowMillis = state.nowMillis,
                         busy = state.busy,

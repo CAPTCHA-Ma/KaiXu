@@ -163,6 +163,7 @@ internal fun TaskRecordView(
     onOpenRecord: (LocalRecordTarget) -> Unit,
     onOpenWorkspace: (String) -> Unit,
     onOpenResource: (String) -> Unit = {},
+    accountSources: com.kaixu.data.datasource.local.LocalDataSources? = null,
     onToast: (String) -> Unit,
 ) {
     val palette = currentKaiXuPalette
@@ -543,7 +544,7 @@ internal fun TaskRecordView(
                     )
                 }
                 TaskExtrasEditor(form, !busy, isCompleted) { form = it }
-                RecordWorkspaceLinksEditor(viewModel, form.workspaceId, form.links, "task-resources", !busy) {
+                if (accountSources == null) RecordWorkspaceLinksEditor(viewModel, form.workspaceId, form.links, "task-resources", !busy) {
                     form = form.copy(links = it)
                 }
             } else {
@@ -602,7 +603,11 @@ internal fun TaskRecordView(
                         extensions.updateTaskState(task.id, extState) { it.toggleStage(stageId) }
                     },
                 )
-                RecordLinkedResourcesSection(
+                if (accountSources != null) {
+                    task.workspaceId?.let {
+                        com.kaixu.desktop.presentation.ui.resources.TaskResources(accountSources, it, task.id, onOpenResource)
+                    }
+                } else RecordLinkedResourcesSection(
                     extState.links.resolve(content.workspaceResources), palette.primary, onOpenResource, "task-resources",
                 )
                 if (!task.sourceExcerpt.isNullOrBlank() || !task.sourceUrl.isNullOrBlank()) {

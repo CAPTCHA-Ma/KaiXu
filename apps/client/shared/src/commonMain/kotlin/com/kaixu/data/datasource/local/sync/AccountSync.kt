@@ -25,6 +25,9 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
     private val revoked = MutableStateFlow(0L)
     val revocations = revoked.asStateFlow()
     val changes = revision.asStateFlow()
+    private val resources = MutableStateFlow<Map<String, ResourceScope>>(emptyMap())
+    val resourceScopes = resources.asStateFlow()
+    internal fun clearResourceAccess() { resources.value = emptyMap() }
     private val personal = MutableStateFlow<Map<String, Int?>>(emptyMap())
     val remainingMinutes = personal.asStateFlow()
     private var personalLoaded = false
@@ -70,6 +73,7 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
 
     private suspend fun revoke(keys: Set<String>) {
         if (keys.isEmpty()) return
+        resources.update { map -> map.filterKeys { workspaceKey(it) !in keys } }
         store.revoke(keys)
         permissions.update { map -> map.filterKeys { workspaceKey(it) !in keys } }
         revoked.update { it + 1 }
@@ -195,11 +199,13 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
         var scopes = initial
         repeat(3) { attempt ->
             val localVersions = store.revisions()
-            val errors = store.outstanding().filter { it.status in terminalErrors }.map { it.scopeKey }.toSet()
+            val failures = store.outstanding().filter { it.status in terminalErrors }
+            val errors = failures.map { it.scopeKey }.toSet()
             val complete = mutableListOf<Snapshot>()
             for ((key, version) in scopes) {
                 if (version == localVersions[key] && key !in errors &&
-                    (key == "me" && personalLoaded || key.removePrefix("workspace:") in permissions.value)) continue
+                    (key == "me" && personalLoaded ||
+                        resources.value[key.removePrefix("workspace:")]?.revision == version)) continue
                 try {
                     complete += remote.snapshot(account, key, version, limit)
                 } catch (error: SyncProblem) {
@@ -214,6 +220,15 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
                 }
             }
             store.merge(complete)
+            // 每次挂载（含旧全零创建者库）或断线重连都从空游标拉全。
+            // 仅在 Room 连同 revision 原子提交后发布同一批次的任务名、引用及当前指针。
+            val refused = failures.filter { it.operationType == "RESOURCE_DELETE" &&
+                it.lastErrorCode == "RESOURCE_IN_USE" }.mapTo(mutableSetOf()) { it.entityId }
+            val updated = complete.filter { it.space != null }.map { it.resourceScope(refused) }
+            resources.update { before ->
+                before.filter { (id, view) -> scopes[workspaceKey(id)] == view.revision } +
+                    updated.associateBy { it.workspace.id }
+            }
             complete.firstOrNull { it.key == "me" }?.let {
                 personal.value = it.remaining
                 personalLoaded = true
@@ -225,11 +240,37 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
         }
     }
 
+    /** 与后台同步共用身份核验、串行锁和撤权事务。普通拒绝不抹掉用户数据。 */
+    suspend fun <T> resourceRequest(
+        remote: SyncRemote, workspaceId: String?, action: suspend () -> T,
+    ): T = lock.withLock {
+        try {
+            if (remote.verify() != account) throw SyncProblem(401, "UNAUTHENTICATED")
+            action()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: SyncProblem) {
+            if (workspaceId != null && error.revokes(workspaceKey(workspaceId))) {
+                revoke(setOf(workspaceKey(workspaceId)))
+                request()
+            } else if (error.status == 401 || workspaceId == null) resources.value = emptyMap()
+            else if (error.status in setOf(403, 404)) resources.update { it - workspaceId }
+            throw error
+        } catch (error: Exception) {
+            resources.value = emptyMap()
+            throw error
+        }
+    }
+
+    suspend fun refreshResources(remote: SyncRemote) = resourceRequest(remote, null) {
+        download(remote, reconcile(remote), 50)
+    }
+
     suspend fun synchronize(remote: SyncRemote, limit: Int = 50): SyncResult = lock.withLock {
         require(limit in 1..200)
         val before = revoked.value
         try {
-            if (remote.verify() != account) return@withLock SyncResult.NEED_LOGIN
+            if (remote.verify() != account) throw SyncProblem(401, "UNAUTHENTICATED")
             val scopes = reconcile(remote)
             val paused = recover(remote, scopes)
             submit(remote, scopes, paused)
@@ -237,18 +278,22 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
             download(remote, reconcile(remote), limit)
             when {
                 revoked.value != before -> SyncResult.REVOKED
-                store.outstanding().isNotEmpty() -> SyncResult.REVIEW
+                store.outstanding().isNotEmpty() || resources.value.values.any { scope ->
+                    scope.records.values.any { it.deleteRejected }
+                } -> SyncResult.REVIEW
                 else -> SyncResult.COMPLETE
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: SyncProblem) {
+            resources.value = emptyMap()
             when (error.status) {
                 401 -> SyncResult.NEED_LOGIN
                 403 -> SyncResult.FORBIDDEN
                 else -> SyncResult.UNAVAILABLE
             }
         } catch (_: Exception) {
+            resources.value = emptyMap()
             SyncResult.UNAVAILABLE
         } finally {
             inFlight.value = emptySet()

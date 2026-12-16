@@ -65,8 +65,10 @@ internal fun ResourceInlineEditor(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
     framed: Boolean = true,
+    confirmed: com.kaixu.data.datasource.local.sync.ConfirmedResource? = null,
     onSaved: (Resource) -> Unit,
 ) {
+    val client = LocalResourceClient.current
     val palette = currentKaiXuPalette
     var name by remember(original?.id) { mutableStateOf(original?.name.orEmpty()) }
     var description by remember(original?.id) { mutableStateOf(original?.description.orEmpty()) }
@@ -227,7 +229,9 @@ internal fun ResourceInlineEditor(
                                     val link = url.trim().takeIf { kind == ResourceKind.LINK }
                                     val text = content.takeIf { kind == ResourceKind.TEXT }
                                     val note = description.takeIf { it.isNotBlank() }
-                                    val saved = if (original == null) {
+                                    val saved = if (client != null && workspace.serverVersion != null) {
+                                        client.save(workspace.id, confirmed, name, note, kind, link, text)
+                                    } else if (original == null) {
                                         sources.resources.createResource(workspace.id, name, note, kind, link, text)
                                     } else {
                                         sources.resources.updateResource(
@@ -243,6 +247,8 @@ internal fun ResourceInlineEditor(
                                     onSaved(saved)
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
+                                } catch (failure: com.kaixu.data.datasource.local.sync.SyncProblem) {
+                                    error = resourceError(failure)
                                 } catch (failure: IllegalArgumentException) {
                                     error = failure.message ?: "资料字段无效，请检查。"
                                 } catch (failure: IllegalStateException) {
