@@ -100,7 +100,8 @@ internal fun AccountResourceDetails(id: String, sources: LocalDataSources, back:
                 }) { Text("打开链接 ↗") }
             }
         }
-        if (row.deleteRejected) Text("资料仍在使用，请先核对任务引用。", color = MaterialTheme.colorScheme.error)
+        if (row.deleteRejected || row.hasUnresolvedLinks)
+            Text("资料仍在使用，请先核对任务引用。", color = MaterialTheme.colorScheme.error)
         for (task in row.linkedTaskIds) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("关联任务 · ${scope.taskTitles[task]}", Modifier.weight(1f), color = palette.muted, fontSize = 14.sp)

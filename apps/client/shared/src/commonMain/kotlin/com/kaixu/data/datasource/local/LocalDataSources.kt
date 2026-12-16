@@ -47,14 +47,12 @@ class LocalDataSources(
         database.useWriterConnection { it.immediateTransaction { block() } }
     }
 
-    fun invalidate() {
-        access.invalidate()
-        sync?.clearResourceAccess()
-    }
+    fun invalidate() = access.invalidate()
 
     suspend fun close() {
         invalidate()
         access.awaitIdle()
+        sync?.clearResourceAccess()
         database.close()
     }
 }

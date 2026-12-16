@@ -220,6 +220,10 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
                 }
             }
             store.merge(complete)
+            complete.firstOrNull { it.key == "me" }?.let {
+                personal.value = it.remaining
+                personalLoaded = true
+            }
             // 每次挂载（含旧全零创建者库）或断线重连都从空游标拉全。
             // 仅在 Room 连同 revision 原子提交后发布同一批次的任务名、引用及当前指针。
             val refused = failures.filter { it.operationType == "RESOURCE_DELETE" &&
@@ -228,10 +232,6 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
             resources.update { before ->
                 before.filter { (id, view) -> scopes[workspaceKey(id)] == view.revision } +
                     updated.associateBy { it.workspace.id }
-            }
-            complete.firstOrNull { it.key == "me" }?.let {
-                personal.value = it.remaining
-                personalLoaded = true
             }
             permissions.update { before ->
                 before + complete.mapNotNull { it.space }.associate { it.row.id to (it.row.status to it.actions) }
@@ -278,9 +278,8 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
             download(remote, reconcile(remote), limit)
             when {
                 revoked.value != before -> SyncResult.REVOKED
-                store.outstanding().isNotEmpty() || resources.value.values.any { scope ->
-                    scope.records.values.any { it.deleteRejected }
-                } -> SyncResult.REVIEW
+                store.outstanding().isNotEmpty() -> SyncResult.REVIEW
+                resources.value.values.any { scope -> scope.records.values.any { it.deleteRejected } } -> SyncResult.REVIEW
                 else -> SyncResult.COMPLETE
             }
         } catch (cancelled: CancellationException) {

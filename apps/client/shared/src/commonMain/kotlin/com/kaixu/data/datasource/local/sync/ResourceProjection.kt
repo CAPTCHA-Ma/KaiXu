@@ -20,6 +20,7 @@ data class ConfirmedResource(
     val currentAttachmentId: String?,
     val linkedTaskIds: Set<String>,
     val deleteRejected: Boolean = false,
+    val hasUnresolvedLinks: Boolean = false,
 )
 
 data class ResourceScope(
@@ -31,10 +32,6 @@ data class ResourceScope(
     val writable: Boolean get() = workspace.status == WorkspaceStatus.ACTIVE &&
         "UPDATE" in workspace.allowedActions.orEmpty()
 }
-
-internal data class ResourceProjection(
-    val row: ResourceEntity, val current: String?, val links: Set<String>,
-)
 
 internal fun JsonObject.linkIds(): Set<String> = array("linkedTaskIds").map {
     require(it.jsonPrimitive.isString)
@@ -68,6 +65,6 @@ internal fun Snapshot.resourceScope(rejected: Set<String>): ResourceScope {
     val titles = tasks.filter { it.workspaceId == workspace.id }.associate { it.id to it.title }
     return ResourceScope(workspace, revision, resources.associate { (row, current, links) ->
         row.id to ConfirmedResource(row.toDomain(), requireNotNull(row.serverVersion), current,
-            links.intersect(titles.keys), row.id in rejected || !titles.keys.containsAll(links))
+            links.intersect(titles.keys), row.id in rejected, !titles.keys.containsAll(links))
     }, titles)
 }

@@ -5,6 +5,7 @@ package com.kaixu.data.datasource.local.sync
 import com.kaixu.data.datasource.local.entity.SyncOutboxEntity
 import com.kaixu.data.datasource.local.entity.TaskEntity
 import com.kaixu.data.datasource.local.entity.FixedEventEntity
+import com.kaixu.data.datasource.local.entity.ResourceEntity
 import com.kaixu.data.datasource.local.entity.WorkSessionEntity
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.data.datasource.local.entity.WorkspaceEntity
@@ -119,6 +120,10 @@ private fun JsonObject.millisOrNull(field: String) =
     this[field]?.jsonPrimitive?.contentOrNull?.let { Instant.parse(it).toEpochMilliseconds() }
 
 private fun JsonObject.millis(field: String) = requireNotNull(millisOrNull(field))
+
+internal data class ResourceProjection(
+    val row: ResourceEntity, val current: String?, val links: Set<String>,
+)
 
 internal data class Snapshot(
     val key: String, val revision: String, val space: Projection?, val tasks: List<TaskEntity>,

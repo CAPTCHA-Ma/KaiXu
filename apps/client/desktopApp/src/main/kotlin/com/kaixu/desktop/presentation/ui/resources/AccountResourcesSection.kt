@@ -173,7 +173,8 @@ internal fun AccountResourcesSection(
                         (row.resource.description ?: row.resource.url ?: row.resource.textContent)?.let {
                             Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
-                        if (row.deleteRejected) Text(referenceMessage(scope, row), color = MaterialTheme.colorScheme.error)
+                        if (row.deleteRejected || row.hasUnresolvedLinks)
+                            Text(referenceMessage(scope, row), color = MaterialTheme.colorScheme.error)
                         if (!summary && active && client != null) DeleteResource(client, scope, row, actions)
                     }
                 }
@@ -195,7 +196,7 @@ internal fun DeleteResource(client: ResourceClient, scope: ResourceScope, row: C
     var refused by remember(row.resource.id) { mutableStateOf(false) }
     DesktopPillButton("删除资料", { confirm = true }, enabled = !actions.busy, tone = DesktopPillTone.DANGER)
     if (confirm || refused) {
-        val linked = refused || row.linkedTaskIds.isNotEmpty()
+        val linked = refused || row.hasUnresolvedLinks || row.linkedTaskIds.isNotEmpty()
         AlertDialog(onDismissRequest = { confirm = false; refused = false }, modifier = Modifier.testTag("delete-resource-dialog"),
             title = { Text(if (linked) "资料仍在使用" else "删除资料？") },
             text = { Text(if (linked) referenceMessage(scope, row) else "从工作区删除「${row.resource.name}」，保留任务和本机源文件。") },
