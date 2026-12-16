@@ -26,6 +26,10 @@ internal fun AccountPanel(host: DesktopAppContainer, accountSpace: Boolean) {
                 Text(if (accountSpace) "重新登录或换号" else "登录账号")
             }
         }
+        if (accountSpace) {
+            Text("任务预估、工作区事件与资料会同步给有权成员。个人时段仅本人可见。")
+            Text("本机文件、提醒、专注历史与时段锁定状态不上传。账号空间仅支持单次事件。")
+        }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Text("登录后打开独立的账号数据库。退出后，本机将保留该账号尚未同步的更改。")
     }
