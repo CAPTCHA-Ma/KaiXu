@@ -25,6 +25,9 @@ internal class DesktopApi(
     },
 ) {
     private val root = base.trimEnd('/')
+    val allowTestSource: Boolean
+        get() = System.getenv("KAIXU_TEST_SOURCE_ENABLED") == "true" &&
+            URI(root).host in setOf("127.0.0.1", "[::1]", "localhost")
     private val client by lazy {
         val uri = URI(root)
         require(uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null)
@@ -188,6 +191,9 @@ internal class DesktopSession(private val api: DesktopApi, response: JsonObject)
         refresh()
         api.send(path, json = json, bearer = tokens.access, method = method, idempotencyKey = idempotencyKey)
     }
+
+    fun sourceRepository(isCurrent: () -> Boolean) =
+        SourceRepository(api.allowTestSource, isCurrent) { path, json, method -> authed(path, json, method) }
 
     suspend fun acceptInvitation(rawToken: String): JsonObject {
         val cleaned = rawToken.trim()

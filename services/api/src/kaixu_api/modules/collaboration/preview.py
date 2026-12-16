@@ -39,7 +39,7 @@ async def preview(client, project: UUID, *, limit: int = 200) -> dict:
             params["cursor"] = page["nextCursor"]
 
     tasks = await pages("/api/v1/tasks", workspaceId=str(project))
-    events = await pages("/api/v1/events", workspaceId=str(project))
+    events = await pages("/api/v1/events", workspaceId=str(project), includeRecurring="true")
     resources = await pages(f"/api/v1/workspaces/{project}/resources")
     for resource in resources:
         if resource["kind"] == "ATTACHMENT":

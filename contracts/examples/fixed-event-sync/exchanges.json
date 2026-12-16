@@ -1,0 +1,579 @@
+[
+  {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/events",
+      "idempotencyKey": "02b44b08-6bd1-41e2-9dd8-7632f2270853",
+      "body": {
+        "id": "19bfc612-57db-45ef-866a-b360fcce2f75",
+        "title": "示例课程",
+        "startsAt": "2027-02-28T16:30:00Z",
+        "endsAt": "2027-02-28T17:30:00Z",
+        "reminderOffsetMinutes": 15,
+        "repeatWeekdays": [
+          1
+        ],
+        "repeatUntil": "2027-03-29",
+        "workspaceId": "ed70e377-4c53-446d-a91a-a07810d8e719"
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "id": "19bfc612-57db-45ef-866a-b360fcce2f75",
+        "workspaceId": "ed70e377-4c53-446d-a91a-a07810d8e719",
+        "ownerUserId": "01a27dbb-9c76-7ba9-b32b-a5e2d85478e8",
+        "title": "示例课程",
+        "description": null,
+        "startsAt": "2027-03-01T00:30:00+08:00",
+        "endsAt": "2027-03-01T01:30:00+08:00",
+        "repeatWeekdays": [
+          1
+        ],
+        "repeatUntil": "2027-03-29",
+        "reminderOffsetMinutes": 15,
+        "seriesId": null,
+        "originalDate": null,
+        "isOverride": false,
+        "isCancelled": false,
+        "version": 1,
+        "createdAt": "2026-12-16T15:22:58.477466+08:00",
+        "updatedAt": "2026-12-16T15:22:58.477466+08:00"
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/sync/push",
+      "body": {
+        "operations": [
+          {
+            "operationId": "08127c97-012d-4514-9a47-92732dcb143a",
+            "entityId": "14183fa3-c2ae-4648-be13-7a0a2a1a78dd",
+            "type": "FIXED_EVENT_CREATE",
+            "payload": {
+              "title": "示例改期",
+              "startsAt": "2027-03-09T23:30:00+08:00",
+              "endsAt": "2027-03-10T01:00:00+08:00",
+              "reminderOffsetMinutes": 0,
+              "seriesId": "19bfc612-57db-45ef-866a-b360fcce2f75",
+              "seriesVersion": 1,
+              "originalDate": "2027-03-08",
+              "isOverride": true,
+              "workspaceId": "ed70e377-4c53-446d-a91a-a07810d8e719"
+            }
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "results": [
+          {
+            "operationId": "08127c97-012d-4514-9a47-92732dcb143a",
+            "status": "APPLIED",
+            "entityId": "14183fa3-c2ae-4648-be13-7a0a2a1a78dd",
+            "entityVersion": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/sync/push",
+      "body": {
+        "operations": [
+          {
+            "operationId": "036ed0f8-eaff-4552-87d7-39fab6819d18",
+            "entityId": "298bd8f0-a722-4a49-b58e-0ba936aa165f",
+            "type": "FIXED_EVENT_CREATE",
+            "payload": {
+              "title": "示例改期",
+              "startsAt": "2027-03-15T00:30:00+08:00",
+              "endsAt": "2027-03-15T01:30:00+08:00",
+              "reminderOffsetMinutes": 0,
+              "seriesId": "19bfc612-57db-45ef-866a-b360fcce2f75",
+              "seriesVersion": 1,
+              "originalDate": "2027-03-15",
+              "isOverride": true,
+              "workspaceId": "ed70e377-4c53-446d-a91a-a07810d8e719",
+              "isCancelled": true
+            }
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "results": [
+          {
+            "operationId": "036ed0f8-eaff-4552-87d7-39fab6819d18",
+            "status": "APPLIED",
+            "entityId": "298bd8f0-a722-4a49-b58e-0ba936aa165f",
+            "entityVersion": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/sync/scopes",
+      "body": {
+        "knownScopeKeys": [
+          "workspace:ed70e377-4c53-446d-a91a-a07810d8e719"
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "scopes": [
+          {
+            "scopeKey": "me",
+            "revision": "0"
+          },
+          {
+            "scopeKey": "workspace:ed70e377-4c53-446d-a91a-a07810d8e719",
+            "revision": "4"
+          }
+        ],
+        "revokedScopeKeys": []
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/sync/push",
+      "body": {
+        "operations": [
+          {
+            "operationId": "a024eba8-cf77-4907-b6d2-5be81ef0fda5",
+            "entityId": "19bfc612-57db-45ef-866a-b360fcce2f75",
+            "type": "FIXED_EVENT_UPDATE",
+            "payload": {
+              "splitFrom": "2027-03-08",
+              "nextSeriesId": "74b835d5-25c7-4231-b111-0b8901f84a3d",
+              "startsAt": "2027-03-08T08:30:00+08:00",
+              "endsAt": "2027-03-08T09:30:00+08:00"
+            },
+            "baseVersion": 1
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "results": [
+          {
+            "operationId": "a024eba8-cf77-4907-b6d2-5be81ef0fda5",
+            "code": "SERIES_HAS_EXCEPTIONS",
+            "errors": [
+              {
+                "field": "splitFrom",
+                "message": "本次或后续已有改期或取消，请仅修改本次或先处理例外。"
+              }
+            ],
+            "status": "REJECTED"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "PATCH",
+      "path": "/api/v1/events/19bfc612-57db-45ef-866a-b360fcce2f75",
+      "idempotencyKey": "c5f9c81b-b2ca-42e0-b507-72eb047db929",
+      "body": {
+        "baseVersion": 1,
+        "splitFrom": "2027-03-08",
+        "nextSeriesId": "74b835d5-25c7-4231-b111-0b8901f84a3d",
+        "startsAt": "2027-03-08T08:30:00+08:00",
+        "endsAt": "2027-03-08T09:30:00+08:00"
+      }
+    },
+    "response": {
+      "status": 409,
+      "body": {
+        "type": "https://kaixu.example/errors/series-has-exceptions",
+        "title": "Series has exceptions",
+        "status": 409,
+        "code": "SERIES_HAS_EXCEPTIONS",
+        "detail": "本次或后续已有改期或取消，请仅修改本次或先处理例外。",
+        "instance": "/api/v1/events/19bfc612-57db-45ef-866a-b360fcce2f75",
+        "requestId": "req_05921618216e4335",
+        "errors": [
+          {
+            "field": "splitFrom",
+            "message": "本次或后续已有改期或取消，请仅修改本次或先处理例外。"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/sync/scopes",
+      "body": {
+        "knownScopeKeys": [
+          "workspace:ed70e377-4c53-446d-a91a-a07810d8e719"
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "scopes": [
+          {
+            "scopeKey": "me",
+            "revision": "0"
+          },
+          {
+            "scopeKey": "workspace:ed70e377-4c53-446d-a91a-a07810d8e719",
+            "revision": "4"
+          }
+        ],
+        "revokedScopeKeys": []
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/sync/pull",
+      "params": {
+        "scopeKey": "workspace:ed70e377-4c53-446d-a91a-a07810d8e719",
+        "revision": "4",
+        "includeRecurring": "true"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "scopeKey": "workspace:ed70e377-4c53-446d-a91a-a07810d8e719",
+        "revision": "4",
+        "complete": true,
+        "nextCursor": null,
+        "items": [
+          {
+            "entityType": "WORKSPACE",
+            "record": {
+              "id": "ed70e377-4c53-446d-a91a-a07810d8e719",
+              "ownerUserId": "01a27dbb-9c76-7ba9-b32b-a5e2d85478e8",
+              "kind": "COURSE",
+              "name": "示例课程",
+              "description": null,
+              "status": "ACTIVE",
+              "visibility": "PERSONAL",
+              "courseRelation": {
+                "state": "NONE"
+              },
+              "allowedActions": [
+                "ARCHIVE",
+                "CREATE_TASK",
+                "UPDATE"
+              ],
+              "version": 1,
+              "createdAt": "2026-12-16T15:22:57.516614+08:00",
+              "updatedAt": "2026-12-16T15:22:57.516614+08:00",
+              "archivedAt": null
+            }
+          },
+          {
+            "entityType": "FIXED_EVENT",
+            "record": {
+              "id": "14183fa3-c2ae-4648-be13-7a0a2a1a78dd",
+              "workspaceId": "ed70e377-4c53-446d-a91a-a07810d8e719",
+              "ownerUserId": "01a27dbb-9c76-7ba9-b32b-a5e2d85478e8",
+              "title": "示例改期",
+              "description": null,
+              "startsAt": "2027-03-09T23:30:00+08:00",
+              "endsAt": "2027-03-10T01:00:00+08:00",
+              "repeatWeekdays": null,
+              "repeatUntil": null,
+              "reminderOffsetMinutes": 0,
+              "seriesId": "19bfc612-57db-45ef-866a-b360fcce2f75",
+              "originalDate": "2027-03-08",
+              "isOverride": true,
+              "isCancelled": false,
+              "version": 1,
+              "createdAt": "2026-12-16T15:22:59.003285+08:00",
+              "updatedAt": "2026-12-16T15:22:59.003285+08:00"
+            }
+          },
+          {
+            "entityType": "FIXED_EVENT",
+            "record": {
+              "id": "19bfc612-57db-45ef-866a-b360fcce2f75",
+              "workspaceId": "ed70e377-4c53-446d-a91a-a07810d8e719",
+              "ownerUserId": "01a27dbb-9c76-7ba9-b32b-a5e2d85478e8",
+              "title": "示例课程",
+              "description": null,
+              "startsAt": "2027-03-01T00:30:00+08:00",
+              "endsAt": "2027-03-01T01:30:00+08:00",
+              "repeatWeekdays": [
+                1
+              ],
+              "repeatUntil": "2027-03-29",
+              "reminderOffsetMinutes": 15,
+              "seriesId": null,
+              "originalDate": null,
+              "isOverride": false,
+              "isCancelled": false,
+              "version": 1,
+              "createdAt": "2026-12-16T15:22:58.477466+08:00",
+              "updatedAt": "2026-12-16T15:22:58.477466+08:00"
+            }
+          },
+          {
+            "entityType": "FIXED_EVENT",
+            "record": {
+              "id": "298bd8f0-a722-4a49-b58e-0ba936aa165f",
+              "workspaceId": "ed70e377-4c53-446d-a91a-a07810d8e719",
+              "ownerUserId": "01a27dbb-9c76-7ba9-b32b-a5e2d85478e8",
+              "title": "示例改期",
+              "description": null,
+              "startsAt": "2027-03-15T00:30:00+08:00",
+              "endsAt": "2027-03-15T01:30:00+08:00",
+              "repeatWeekdays": null,
+              "repeatUntil": null,
+              "reminderOffsetMinutes": 0,
+              "seriesId": "19bfc612-57db-45ef-866a-b360fcce2f75",
+              "originalDate": "2027-03-15",
+              "isOverride": true,
+              "isCancelled": true,
+              "version": 1,
+              "createdAt": "2026-12-16T15:22:59.107040+08:00",
+              "updatedAt": "2026-12-16T15:22:59.107040+08:00"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/sync/pull",
+      "params": {
+        "scopeKey": "workspace:ed70e377-4c53-446d-a91a-a07810d8e719",
+        "revision": "4"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "scopeKey": "workspace:ed70e377-4c53-446d-a91a-a07810d8e719",
+        "revision": "4",
+        "complete": true,
+        "nextCursor": null,
+        "items": [
+          {
+            "entityType": "WORKSPACE",
+            "record": {
+              "id": "ed70e377-4c53-446d-a91a-a07810d8e719",
+              "ownerUserId": "01a27dbb-9c76-7ba9-b32b-a5e2d85478e8",
+              "kind": "COURSE",
+              "name": "示例课程",
+              "description": null,
+              "status": "ACTIVE",
+              "visibility": "PERSONAL",
+              "courseRelation": {
+                "state": "NONE"
+              },
+              "allowedActions": [
+                "ARCHIVE",
+                "CREATE_TASK",
+                "UPDATE"
+              ],
+              "version": 1,
+              "createdAt": "2026-12-16T15:22:57.516614+08:00",
+              "updatedAt": "2026-12-16T15:22:57.516614+08:00",
+              "archivedAt": null
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/sync/push",
+      "body": {
+        "operations": [
+          {
+            "operationId": "99c2180c-5aa8-4428-b3a1-4d0aed83d56b",
+            "entityId": "86f6a8aa-eac8-4e84-a550-91df3fdb985e",
+            "type": "FIXED_EVENT_CREATE",
+            "payload": {
+              "title": "示例课程",
+              "startsAt": "2027-02-28T16:30:00Z",
+              "endsAt": "2027-02-28T17:30:00Z",
+              "reminderOffsetMinutes": 15,
+              "repeatWeekdays": [
+                1
+              ],
+              "repeatUntil": "2027-03-29"
+            }
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "results": [
+          {
+            "operationId": "99c2180c-5aa8-4428-b3a1-4d0aed83d56b",
+            "status": "APPLIED",
+            "entityId": "86f6a8aa-eac8-4e84-a550-91df3fdb985e",
+            "entityVersion": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/sync/push",
+      "body": {
+        "operations": [
+          {
+            "operationId": "8d8fca79-434e-4e31-9c79-9abc20bd989b",
+            "entityId": "86f6a8aa-eac8-4e84-a550-91df3fdb985e",
+            "type": "FIXED_EVENT_UPDATE",
+            "payload": {
+              "splitFrom": "2027-03-08",
+              "nextSeriesId": "91debbdf-ff29-4b81-996f-ceeda6f127d4",
+              "startsAt": "2027-03-08T08:30:00+08:00",
+              "endsAt": "2027-03-08T09:30:00+08:00"
+            },
+            "baseVersion": 1
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "results": [
+          {
+            "operationId": "8d8fca79-434e-4e31-9c79-9abc20bd989b",
+            "status": "APPLIED",
+            "entityId": "86f6a8aa-eac8-4e84-a550-91df3fdb985e",
+            "entityVersion": 2
+          }
+        ]
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/sync/scopes",
+      "body": {
+        "knownScopeKeys": [
+          "me"
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "scopes": [
+          {
+            "scopeKey": "me",
+            "revision": "2"
+          },
+          {
+            "scopeKey": "workspace:ed70e377-4c53-446d-a91a-a07810d8e719",
+            "revision": "4"
+          }
+        ],
+        "revokedScopeKeys": []
+      }
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/sync/pull",
+      "params": {
+        "scopeKey": "me",
+        "revision": "2",
+        "includeRecurring": "true"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "scopeKey": "me",
+        "revision": "2",
+        "complete": true,
+        "nextCursor": null,
+        "items": [
+          {
+            "entityType": "FIXED_EVENT",
+            "record": {
+              "id": "86f6a8aa-eac8-4e84-a550-91df3fdb985e",
+              "workspaceId": null,
+              "ownerUserId": "01a27dbb-9c76-7ba9-b32b-a5e2d85478e8",
+              "title": "示例课程",
+              "description": null,
+              "startsAt": "2027-03-01T00:30:00+08:00",
+              "endsAt": "2027-03-01T01:30:00+08:00",
+              "repeatWeekdays": [
+                1
+              ],
+              "repeatUntil": "2027-03-07",
+              "reminderOffsetMinutes": 15,
+              "seriesId": null,
+              "originalDate": null,
+              "isOverride": false,
+              "isCancelled": false,
+              "version": 2,
+              "createdAt": "2026-12-16T15:22:59.785138+08:00",
+              "updatedAt": "2026-12-16T15:22:59.872880+08:00"
+            }
+          },
+          {
+            "entityType": "FIXED_EVENT",
+            "record": {
+              "id": "91debbdf-ff29-4b81-996f-ceeda6f127d4",
+              "workspaceId": null,
+              "ownerUserId": "01a27dbb-9c76-7ba9-b32b-a5e2d85478e8",
+              "title": "示例课程",
+              "description": null,
+              "startsAt": "2027-03-08T08:30:00+08:00",
+              "endsAt": "2027-03-08T09:30:00+08:00",
+              "repeatWeekdays": [
+                1
+              ],
+              "repeatUntil": "2027-03-29",
+              "reminderOffsetMinutes": 15,
+              "seriesId": null,
+              "originalDate": null,
+              "isOverride": false,
+              "isCancelled": false,
+              "version": 1,
+              "createdAt": "2026-12-16T15:22:59.886441+08:00",
+              "updatedAt": "2026-12-16T15:22:59.886452+08:00"
+            }
+          }
+        ]
+      }
+    }
+  }
+]

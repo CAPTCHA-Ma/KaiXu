@@ -52,7 +52,7 @@ REST 错误返回 `application/problem+json`。同步请求的 HTTP 200 只表�
 | --- | --- |
 | 项目协作 | `/workspaces/{id}/members`、`/invitations`、`/ownership-transfers` 承载邀请、退出、移除和所有权交接。成员或角色变更在一个事务内影响授权范围、版本及审计。邀请令牌签发与接受采用独立动作。 |
 | 任务与日程 | `PATCH /tasks/{id}`、`POST /tasks/{id}:complete`、`:reopen`、`/events` 与 `/work-sessions`。完成命令接受基准版本和本人未来时段的保留或取消策略；状态和时段同事务。阶段随任务版本比较，私有估时通过 `/tasks/{id}/my-state` 单独读取。 |
-| 资料 | `/workspaces/{id}/resources`、`/resources/{id}/links`。资料和任务须位于同一工作区；删除和脱链同事务。附件上传确认版本及下载权限由附件子资源处理。 |
+| 资料 | `/workspaces/{id}/resources`、`/resources/{id}/links`。资料和任务须位于同一工作区；存在有效引用时拒绝删除，返回 `409 RESOURCE_IN_USE` 和可读的 `linkedTaskIds`。附件上传确认版本及下载权限由附件子资源处理。 |
 | 来源和候选 | `POST /sources/{id}:retrieve` 发起异步检索；`POST /candidates/{id}:accept` 由用户确认，按候选版本和操作 ID 原子创建目标并记录结果。 |
 | 番茄钟 | `/focus-sessions` 管理会话和时间片，按客户端时间片 ID 去重。结束命令原子计算有效时长；响应仅限本人。 |
 

@@ -43,12 +43,14 @@ fun DesktopSidebar(
     modifier: Modifier = Modifier,
     onPreview: (source: String, destination: DesktopDestination?) -> Unit = { _, _ -> },
     showWorkspaces: Boolean = true,
+    showSources: Boolean = false,
 ) {
     val palette = currentKaiXuPalette
     val sections = buildList {
         add(DesktopDestination.Home)
         if (showSchedule) add(DesktopDestination.Schedule)
         if (showWorkspaces) add(DesktopDestination.Workspaces)
+        if (showSources) add(DesktopDestination.Sources)
     }
     Column(
         modifier.width(Colors.SidebarWidth).fillMaxHeight()
@@ -107,6 +109,14 @@ private fun SidebarIcon(destination: DesktopDestination.Section, foreground: Col
             drawLine(foreground, Offset(x1 * unit, y1 * unit), Offset(x2 * unit, y2 * unit), stroke.width, StrokeCap.Round)
         }
         when (destination) {
+            DesktopDestination.Sources -> {
+                line(12f, 3f, 12f, 14f)
+                line(7f, 9f, 12f, 14f)
+                line(17f, 9f, 12f, 14f)
+                line(3f, 14f, 3f, 20f)
+                line(3f, 20f, 21f, 20f)
+                line(21f, 20f, 21f, 14f)
+            }
             DesktopDestination.Home -> {
                 val house = Path().apply {
                     moveTo(3f * unit, 10f * unit)

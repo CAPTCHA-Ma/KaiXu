@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from uuid import UUID
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -66,6 +67,7 @@ class Problem(BaseModel):
     requestId: str
     scopeKey: str | None = None
     currentVersion: int | None = None
+    linkedTaskIds: list[UUID] | None = None
     errors: list[FieldError] | None = None
 
 
@@ -75,7 +77,7 @@ def problem_responses(*codes: int) -> dict[int, dict[str, Any]]:
     field_error = schema.pop("$defs")["FieldError"]
     schema["properties"]["errors"]["anyOf"][0]["items"] = field_error
     # Optional problem extensions are omitted on the wire.
-    for field in ("scopeKey", "currentVersion", "errors"):
+    for field in ("scopeKey", "currentVersion", "errors", "linkedTaskIds"):
         schema["properties"][field] = schema["properties"][field]["anyOf"][0]
     responses = {
         code: {"content": {"application/problem+json": {"schema": schema}}}

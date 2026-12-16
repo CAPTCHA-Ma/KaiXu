@@ -18,7 +18,7 @@ from kaixu_api.modules.resources.repository import ResourceRepository
 from kaixu_api.modules.resources.service import ResourceService
 from kaixu_api.modules.scheduling.repository import SchedulingRepository
 from kaixu_api.modules.scheduling.schemas import FixedEventResponse, WorkSessionResponse
-from kaixu_api.modules.sync.commands import CommandExecutor, receipt_to_model
+from kaixu_api.modules.sync.commands import CommandExecutor
 from kaixu_api.modules.sync.repository import OperationLogRepository
 from kaixu_api.modules.sync.schemas import (
     FinalErrorResult,
@@ -226,12 +226,13 @@ class SyncService:
                 detail="未找到该操作回执，请按原命令与原操作 ID 重新提交。",
             )
         await self._executor.ensure_receipt_accessible(entry, user_id)
-        return receipt_to_model(entry)
+        return await self._executor.project_receipt(entry)
 
     async def _fetch_phase_chunk(
         self,
         *,
         phase: str,
+        include_recurring: bool,
         user_id: UUID,
         ws_id: UUID | None,
         ws: Workspace | None,
@@ -261,6 +262,7 @@ class SyncService:
 
         if phase == "FIXED_EVENT":
             ev_rows = await self._sched_repo.list_events_scope_snapshot(
+                include_recurring=include_recurring,
                 user_id=user_id,
                 workspace_id=ws_id,
                 after_id=after_id,
@@ -324,6 +326,7 @@ class SyncService:
         *,
         phases: tuple[str, ...],
         start_idx: int,
+        include_recurring: bool,
         user_id: UUID,
         ws_id: UUID | None,
         ws: Workspace | None,
@@ -333,6 +336,7 @@ class SyncService:
             candidate_phase = phases[idx]
             probe_items, _, _ = await self._fetch_phase_chunk(
                 phase=candidate_phase,
+                include_recurring=include_recurring,
                 user_id=user_id,
                 ws_id=ws_id,
                 ws=ws,
@@ -351,6 +355,7 @@ class SyncService:
         revision: str,
         cursor: str | None,
         limit: int,
+        include_recurring: bool = False,
     ) -> SnapshotPageResponse:
         current_rev = await self._scopes.get(scope_key, user_id=user_id)
         ws_id = parse_workspace_scope(scope_key)
@@ -368,6 +373,7 @@ class SyncService:
             "s": scope_key,
             "r": revision,
             "l": limit,
+            "recurring": include_recurring,
         }
         phase_idx = 0
         after_id: UUID | None = None
@@ -395,6 +401,7 @@ class SyncService:
             current_phase = phases[phase_idx]
             chunk, last_id, phase_has_more = await self._fetch_phase_chunk(
                 phase=current_phase,
+                include_recurring=include_recurring,
                 user_id=user_id,
                 ws_id=ws_id,
                 ws=ws,
@@ -416,6 +423,7 @@ class SyncService:
                 found = await self._probe_next_phase(
                     phases=phases,
                     start_idx=phase_idx,
+                    include_recurring=include_recurring,
                     user_id=user_id,
                     ws_id=ws_id,
                     ws=ws,

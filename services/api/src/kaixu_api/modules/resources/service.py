@@ -26,7 +26,7 @@ from kaixu_api.modules.resources.schemas import (
 )
 from kaixu_api.modules.sync.scopes import ScopeRevisionRepository, workspace_scope_key
 from kaixu_api.modules.tasks import policy as task_policy
-from kaixu_api.modules.tasks.repository import TaskRepository
+from kaixu_api.modules.tasks.service import TaskService
 from kaixu_api.modules.workspaces import policy as ws_policy
 from kaixu_api.modules.workspaces.repository import WorkspaceRepository
 from kaixu_api.modules.workspaces.service import WorkspaceService
@@ -48,7 +48,7 @@ class ResourceService:
         self._repo = ResourceRepository(db_session)
         self._ws_repo = WorkspaceRepository(db_session)
         self._workspaces = WorkspaceService(db_session)
-        self._task_repo = TaskRepository(db_session)
+        self._tasks = TaskService(db_session)
         self._scopes = ScopeRevisionRepository(db_session)
 
     # ------------------------------------------------------------------ 投影与读取
@@ -234,14 +234,24 @@ class ResourceService:
         resource_id: UUID,
         base_version: int | None = None,
     ) -> tuple[Resource, int]:
-        """软删除资料并在同事务解除所有任务引用（保留任务本身），返回 (resource, 解除数量)。"""
+        """只允许软删除无有效任务引用的资料。"""
         resource = await self._load_for_write(
             user_id=user_id,
             resource_id=resource_id,
             base_version=base_version,
         )
         now = datetime.now(UTC)
-        unlinked_count = await self._repo.delete_all_links_for_resource(resource.id)
+        if await self._repo.has_live_links(resource.id):
+            links = await self._repo.get_linked_task_ids_map({resource.id})
+            raise AppError(
+                status_code=409,
+                code="RESOURCE_IN_USE",
+                title="Resource in use",
+                detail="资料仍被任务引用，请先解除关联。",
+                extra={"linkedTaskIds": [str(tid) for tid in links.get(resource.id, [])]},
+            )
+        # 清理旧库已软删除任务留下的失效引用。
+        await self._repo.delete_all_links_for_resource(resource.id)
         resource.deleted_at = now
         resource.version += 1
         resource.last_modified_by = user_id
@@ -255,9 +265,9 @@ class ResourceService:
             entity_type="RESOURCE",
             entity_id=resource.id,
             workspace_id=resource.workspace_id,
-            detail={"unlinkedTaskCount": unlinked_count},
+            detail={"unlinkedTaskCount": 0},
         )
-        return resource, unlinked_count
+        return resource, 0
 
     # ------------------------------------------------------------------ 任务关联
 
@@ -274,8 +284,8 @@ class ResourceService:
             resource_id=resource_id,
             base_version=None,
         )
-        task = await self._task_repo.get(task_id)
-        if task is None or task.deleted_at is not None:
+        task = await self._tasks.find_readable(user_id, task_id)
+        if task is None:
             raise task_policy.not_found()
         if task.workspace_id is None or task.workspace_id != resource.workspace_id:
             raise _validation_error(
@@ -323,6 +333,9 @@ class ResourceService:
             resource_id=resource_id,
             base_version=None,
         )
+        task = await self._tasks.find_readable(user_id, task_id)
+        if task is None or task.workspace_id != resource.workspace_id:
+            raise policy.link_not_found()
         removed = await self._repo.delete_link(resource.id, task_id)
         if not removed:
             raise policy.link_not_found()
