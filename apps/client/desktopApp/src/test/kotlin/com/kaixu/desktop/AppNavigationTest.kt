@@ -85,6 +85,14 @@ class AppNavigationTest {
     }
 
     @Test
+    fun localSpaceOffersSettingsInsteadOfOnlineSourceActions() {
+        startApp()
+        compose.onNodeWithTag("nav-sources").performClick()
+        compose.onNodeWithText("前往设置登录").assertExists().performClick()
+        compose.onNodeWithText("前往设置登录").assertDoesNotExist()
+    }
+
+    @Test
     fun hoveringChromePreviewsWithoutNavigatingAndClickCommitsThePageTitle() {
         startApp(fullNavigation = true)
         val caption = compose.onNodeWithTag("titlebar-caption")

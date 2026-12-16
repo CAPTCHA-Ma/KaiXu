@@ -16,6 +16,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SourceRepositoryTest {
+    private fun JsonObjectBuilder.include(values: JsonObject) {
+        values.forEach { (key, value) -> put(key, value) }
+    }
+
     private val id = UUID.randomUUID().toString()
     private val job = UUID.randomUUID().toString()
     private val candidateId = UUID.randomUUID().toString()
@@ -73,7 +77,7 @@ class SourceRepositoryTest {
         assertEquals(123L, old.attachments.single().bytes)
         val newId = UUID.randomUUID().toString()
         val new = buildJsonObject {
-            putAll(item())
+            include(item())
             put("candidateId", newId)
             put("candidateVersion", 5)
             put("occurredAt", "2031-05-01T09:00:00+08:00")
@@ -81,15 +85,15 @@ class SourceRepositoryTest {
         assertEquals(5L, new.version)
         assertEquals(newId, new.id)
         assertEquals(ZoneOffset.ofHours(8), new.occurredAt?.offset)
-        val date = buildJsonObject { putAll(item()); put("occurredDate", "2031-05-01") }
+        val date = buildJsonObject { include(item()); put("occurredDate", "2031-05-01") }
         assertEquals(LocalDate.of(2031, 5, 1), date.candidate(id).occurredDate)
         assertNull(date.candidate(id).occurredAt)
         assertTrue(runCatching { item().candidate(newId) }.isFailure)
         assertTrue(runCatching {
-            buildJsonObject { putAll(date); put("occurredAt", "2031-05-01T09:00:00Z") }.candidate(id)
+            buildJsonObject { include(date); put("occurredAt", "2031-05-01T09:00:00Z") }.candidate(id)
         }.isFailure)
         assertTrue(runCatching {
-            buildJsonObject { putAll(item()); put("occurredAt", "2031-05-01T09:00:00") }.candidate(id)
+            buildJsonObject { include(item()); put("occurredAt", "2031-05-01T09:00:00") }.candidate(id)
         }.isFailure)
     }
 
@@ -125,7 +129,7 @@ class SourceRepositoryTest {
             writes += requireNotNull(json)
             assertEquals(if (writes.size == 2) "PATCH" else "POST", method)
             buildJsonObject {
-                putAll(source())
+                include(source())
                 put("externalAccountId", "school/account")
                 putJsonObject("scope") { putJsonArray("courseIds") { add("7") } }
             }
