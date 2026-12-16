@@ -1,6 +1,7 @@
 """用户指定的本机只读导出和 NapCat HTTP 接口。不会启动或注入第三方程序。"""
 
 import asyncio
+import hashlib
 import json
 import re
 from datetime import datetime
@@ -30,7 +31,7 @@ def read_export(path):
         raw = stream.read(32 * 1024 * 1024 + 1)
     if len(raw) > 32 * 1024 * 1024:
         raise Failure()
-    return json.loads(raw.decode("utf-8-sig"))
+    return hashlib.sha256(raw).digest(), json.loads(raw.decode("utf-8-sig"))
 
 
 class WeChat:
@@ -39,13 +40,23 @@ class WeChat:
     def __init__(self, env, client):
         self.path = local_path(env.get("KAIXU_WECHAT_EXPORT"))
         self.data = None
+        self.snapshot = None
 
     async def account(self):
-        self.data = await asyncio.to_thread(read_export, self.path)
-        if self.data.get("loggedIn") is False:
+        digest, data = await asyncio.to_thread(read_export, self.path)
+        if data.get("loggedIn") is False:
             raise Failure("SOURCE_AUTH_FAILED", 401)
-        if self.data.get("format") != "kaixu-wechat-v1" or not self.data.get("accountId"):
+        if (
+            data.get("format") != "kaixu-wechat-v1"
+            or not isinstance(data.get("accountId"), str)
+            or not data["accountId"].strip()
+            or not isinstance(data.get("groups"), list)
+        ):
             raise Failure()
+        # 同账号也可能刷新导出或缩小授权范围。旧快照的结果不能再发布。
+        if self.snapshot is not None and digest != self.snapshot:
+            raise mismatch()
+        self.snapshot, self.data = digest, data
         return self.data["accountId"]
 
     async def groups(self):

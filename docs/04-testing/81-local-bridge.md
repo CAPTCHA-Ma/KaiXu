@@ -21,6 +21,8 @@
 | I1 | [test_local_batch.py](../../services/api/tests/test_local_batch.py) 重放合成契约，验证登录、用户及当前范围、显式确认、拒绝正文、暂停及撤权、同键及异参、候选版本与投影、200 条且 2097152 字节等值可接收，201 条或超一字节零写入 |
 | 首轮 | API 全套 109 项通过，新增桥接 7 项独立通过。Ruff、uv lock --check、git diff --check 通过。最初旧测试期待无效课程范围先排队，改为按定稿在保存或拉取前拒绝；修正发现请求的模拟响应路径后复验 |
 | 专项复验 | `uv run --locked pytest -q tests/test_local_bridge.py tests/test_intake_adapters.py tests/test_local_batch.py tests/test_intake.py` 37 项通过，包括跨分页 499/500 和 4194303/4194304、用户主动下载后摘要不符、历史分页及拒绝缺独立摘要的 QQ 文件 |
+| 合并 #88 后 | Windows 全套 116 项通过（加五项边界测试前）。[a5a2290 服务端 CI](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/49780741671) 121 项通过、1 项既有 Starlette 测试客户端弃用警告，Ruff、锁与 OpenAPI 通过 |
+| 最终补验 | 追加同账号替换微信快照后丢弃已校验临时文件、拒绝同一请求含多个 confirmed 字段。重新运行 test_local_bridge.py、test_local_batch.py，13 项通过。最终全量结果以 [PR #90](https://github.com/CAPTCHA-Ma/KaiXu/pull/90/checks) 当前提交为准 |
 
 ## 本机进程和数据库
 

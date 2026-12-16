@@ -375,6 +375,28 @@ async def test_onebot_history_pages_and_order(monkeypatch):
     assert len(rows) == 101 and pages == [None, "2"]
 
 
+async def test_replaced_export_cannot_publish(local, monkeypatch):
+    c, env, cache, output = local
+    c.headers[TOKEN] = env["KAIXU_BRIDGE_TOKEN"]
+    export(env, cache)
+    (cache / "demo.txt").write_bytes(DATA)
+    original = files.verify
+
+    async def replace(chunks, stream, item, checks):
+        digest = await original(chunks, stream, item, checks)
+        if stream is not None:
+            # 同账号撤去原群，已经核验的文件也要丢弃。
+            (cache.parent / "source.json").write_text(
+                '{"accountId":"a","format":"kaixu-wechat-v1","groups":[]}', encoding="utf8"
+            )
+        return digest
+
+    monkeypatch.setattr(files, "verify", replace)
+    r = await c.post(WX + "receive", json=body(**FILE))
+    assert r.status_code == 403 and r.json()["code"] == "SOURCE_SCOPE_MISMATCH"
+    assert not list(output.iterdir())
+
+
 def test_qq_requires_independent_sha():
     from kaixu_api.local_bridge.protocol import Failure
 

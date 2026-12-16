@@ -114,6 +114,13 @@ def too_large():
     )
 
 
+def distinct_fields(pairs):
+    values = dict(pairs)
+    if len(values) != len(pairs):
+        raise ValueError
+    return values
+
+
 async def read_batch(request: Request):
     data = bytearray()
     async for chunk in request.stream():
@@ -121,7 +128,7 @@ async def read_batch(request: Request):
             raise too_large()
         data.extend(chunk)
     try:
-        obj = json.loads(data.decode("utf-8"))
+        obj = json.loads(data.decode("utf-8"), object_pairs_hook=distinct_fields)
         if (
             isinstance(obj, dict)
             and isinstance(obj.get("records"), list)
