@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-internal fun sourceMessage(code: String?, http: Int? = null): String = when (code) {
+private fun sourceProblemMessage(code: String?): String? = when (code) {
     "SOURCE_AUTH_FAILED" -> "来源授权已失效，请重新授权并核对配置后重试。"
     "SOURCE_LIMIT_EXCEEDED" -> "超出来源上限，请缩小课程范围或减少所选消息后重试。"
     "COURSE_SELECTION_REQUIRED" -> "请先选择 1–20 门课程并保存。"
@@ -35,7 +35,11 @@ internal fun sourceMessage(code: String?, http: Int? = null): String = when (cod
     "RATE_LIMITED" -> "操作过于频繁，请稍后重试。"
     "JOB_CHANGED" -> "原任务已结束或更换，请核对最新状态。"
     "INVALID_CURSOR" -> "列表已变化，请重新刷新。"
-    else -> when (http) {
+    else -> null
+}
+
+internal fun sourceMessage(code: String?, http: Int? = null): String =
+    sourceProblemMessage(code) ?: when (http) {
         401 -> "登录已过期，请前往设置重新登录。"
         403 -> "当前账号没有操作权限，请核对授权。"
         404 -> "记录不可用，请刷新列表。"
@@ -44,7 +48,6 @@ internal fun sourceMessage(code: String?, http: Int? = null): String = when (cod
         null -> "无法完成操作，请检查连接并刷新后重试。"
         else -> "来源服务返回 HTTP $http，请刷新状态后重试。"
     }
-}
 
 internal fun Exception.safeMessage() = (this as? SyncProblem).let { sourceMessage(it?.code, it?.status) }
 
@@ -219,7 +222,9 @@ internal class SourceViewModel(
             } catch (failure: Exception) {
                 // 409 不对新任务重放取消。503 也可能已经写入来源状态。
                 val unsent = submitting && (failure is ConnectException || failure is HttpConnectTimeoutException)
-                val unknown = submitting && !unsent && failure !is SyncProblem
+                // A gateway timeout does not establish whether the upstream accepted the POST.
+                val gatewayTimeout = failure is SyncProblem && failure.status == 504 && sourceProblemMessage(failure.code) == null
+                val unknown = submitting && !unsent && (failure !is SyncProblem || gatewayTimeout)
                 var readFailure: Exception? = null
                 val latest = if (previous == null || unsent) null else try {
                     repository.status(previous.id)
@@ -234,7 +239,8 @@ internal class SourceViewModel(
                     unsent -> "未能连接服务器，获取请求未发出。请检查连接后重试。"
                     !unknown -> failure.safeMessage()
                     latest?.running == true -> null
-                    else -> "未能确认服务器是否接受获取，未自动重发。请核对状态和候选。" +
+                    else -> (if (gatewayTimeout) "网关超时（HTTP 504）。" else "") +
+                        "未能确认服务器是否接受获取，未自动重发。请核对状态和候选。" +
                         (readFailure as? SyncProblem)?.safeMessage().orEmpty()
                 }
                 val after = when {

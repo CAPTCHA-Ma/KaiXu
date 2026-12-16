@@ -16,7 +16,39 @@ internal val canvasNotice = """
     <style>@import 'leak.css'</style><script>fetch('secret')</script>
 """.trimIndent()
 
+internal const val codeNotice = "代码示例 List<String>\n条件 x<y 且 z>0\n  第二行"
+internal val foldedNotice = """
+    <p><a href="/notes?verifier=PRIVATE">第 #7 讲 · <strong>如何提交?</strong></a></p>
+    手动换行　<a href="/files/7">https://school.invalid/files/7?verifier=<br>ONLY_SYNTHETIC</a><br>
+    源码折行　<a href="/files/8">https://school.invalid/files/8?verifier=
+       WRAPPED_SYNTHETIC</a><br>
+    空白实体　<a href="/files/9">https://name:pass@school.invalid/9?token=&nbsp;ENTITY_SYNTHETIC</a><br>
+    强调分段　<a href="/files/10">https://school.invalid/10?<b>veri</b>fier=<strong>PART</strong><br>_SYNTHETIC#fragment</a>
+""".trimIndent()
+
 class SourcePreviewTest {
+    @Test
+    fun foldedAnchorLabelsAreRedactedAsOneAddressAndNaturalTitlesKeepFormatting() {
+        val result = candidateText(foldedNotice)
+        assertEquals("第 #7 讲 · 如何提交?\n\n手动换行　school.invalid\n源码折行　school.invalid\n空白实体　school.invalid\n强调分段　school.invalid", result.text)
+        assertEquals(FontWeight.Bold, result.spanStyles.single().item.fontWeight)
+        assertTrue(result.getStringAnnotations(0, result.length).isEmpty())
+        assertEquals("链接", candidateText("<a href='/url'>/file?verifier=<br>PRIVATE</a>").text)
+        assertEquals("链接", candidateText("<a href='/url'>https://broken host/?token=<br>PRIVATE</a>").text)
+        assertEquals("#7 如何使用 v2.0?", candidateText("<a href='/notes?token=PRIVATE'>#7 如何使用 v2.0?</a>").text)
+        assertEquals("school.invalid", candidateText("<a>//school.invalid/file#<br>PRIVATE</a>").text)
+    }
+
+    @Test
+    fun genericsAndComparisonsAreNotMarkup() {
+        for (plain in listOf(codeNotice, "Map<K, List<T>>\n\tval list: List<B>", "if (a<b && c>d) {\n    print(x)\n}",
+            "x<y 且 z>0", "a < b && c > d", "List<String>\n  & <T>\n", "//类型示例\nList<Object>\n  Set<Input>")) {
+            assertEquals(plain, candidateText(plain).text)
+        }
+        assertEquals("周三\n提交", candidateText("<P>周三<BR>提交</P>").text)
+        assertEquals("请阅读附件", candidateText("请阅读<strong>附件</strong>").text)
+    }
+
     @Test
     fun canvasFormattingAndVisibleUrlUseOnlyNativeText() {
         val rich = candidateText(canvasNotice)

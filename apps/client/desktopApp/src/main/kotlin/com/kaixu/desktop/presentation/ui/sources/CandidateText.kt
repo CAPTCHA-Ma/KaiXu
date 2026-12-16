@@ -11,15 +11,55 @@ import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 import org.jsoup.parser.Parser
+import org.jsoup.parser.Tag
 
-private val markup = Regex("</?[a-zA-Z][^>]*>|<!--")
+private val tagToken = Regex("""<(/?)([a-zA-Z][a-zA-Z0-9]*)(?:\s[^<>]*)?/?>""")
 private val ignored = setOf("script", "style", "template", "noscript", "iframe", "frame", "object", "embed",
     "svg", "math", "canvas", "audio", "video", "picture", "img", "form", "input", "button", "select", "textarea")
 private val headings = setOf("h1", "h2", "h3", "h4", "h5", "h6")
 private val horizontalSpace = Regex("[\\t\\n\\r ]+")
 private val indentPx = Regex("""(?i)(?:^|;)\s*(?:padding|margin)-left\s*:\s*(\d{1,4})px\s*(?:;|$)""")
-private val url = Regex("""(?i)(?:[a-z][a-z0-9+.-]{0,15}:)?//[^\s<>"，。；、）]+|(?:mailto|data|javascript):[^\s<>]+""")
+private val url = Regex("""(?i)(?:[a-z][a-z0-9+.-]{0,15}://|//(?=[^\s/]*[./@?#]))[^\s<>"，。；、）]+|(?:mailto|data|javascript):[^\s<>]+""")
+private val relativeAddress = Regex("""(?i)^(?:\.{0,2}/|www\.|[?#]\S+$|\S+@\S+|[^\s?#]+[./][^\s?#]*[?#]\S)""")
 private val query = Regex("""(?i)(?:\?[^\s?=#]{1,128}=|\b(?:verifier|access_token|token|signature)\s*=)[^\s<>"，。；、）]+""")
+
+// Unpaired tokens inside expressions (List<B>, x<y && z>0) are not evidence of HTML.
+private fun hasMarkup(raw: String): Boolean {
+    if ("<!--" in raw) return true
+    val first = raw.indexOfFirst { !it.isWhitespace() }
+    val opened = mutableSetOf<String>()
+    for (token in tagToken.findAll(raw)) {
+        val name = token.groupValues[2].lowercase()
+        if (token.groupValues[1] == "/") {
+            if (name in opened) return true
+            continue
+        }
+        if (name == "br" || name == "hr" || name == "script" || name == "style") return true
+        if (!Tag.isKnownTag(name) && name !in ignored) continue
+        // A bare type parameter can itself have an HTML name, e.g. List<Object>.
+        if (name in ignored && !token.value[1].isUpperCase()) return true
+        if ((name in ignored || name == "a") && '=' in token.value) return true
+        if (token.range.first == first) return true
+        opened.add(name)
+    }
+    return false
+}
+
+private fun safeHost(address: String) = runCatching { URI(address).host }.getOrNull() ?: "链接"
+
+// Classify the entire decoded caption before visiting any child. Never emit a query suffix
+// separately, even when a source line break, <br>, non-breaking space or inline style splits it.
+private fun addressCaption(anchor: Element): String? {
+    val caption = anchor.wholeText().trim()
+    val compact = caption.filterNot { it.isWhitespace() || it.category == CharCategory.FORMAT }
+    if (url.containsMatchIn(compact)) {
+        return safeHost(caption.substringBefore('?').substringBefore('#'))
+    }
+    if (query.containsMatchIn(compact) || relativeAddress.containsMatchIn(caption)) {
+        return "链接"
+    }
+    return null
+}
 
 // Strip after joining text nodes so a tag cannot split a visible URL or its query into separate runs.
 private fun AnnotatedString.redacted(): AnnotatedString {
@@ -35,15 +75,13 @@ private fun AnnotatedString.redacted(): AnnotatedString {
             append(input.subSequence(start, input.length))
         }
     }
-    return replace(replace(this, url) { raw ->
-        runCatching { URI(raw).host }.getOrNull() ?: "链接"
-    }, query) { "" }
+    return replace(replace(this, url, ::safeHost), query) { "" }
 }
 
 /** Parse strings only. Never resolve attributes, construct a browser, fetch resources or emit clickable annotations. */
 internal fun candidateText(raw: String?): AnnotatedString {
     if (raw.isNullOrBlank()) return AnnotatedString("暂无原文")
-    val result = if (!markup.containsMatchIn(raw)) {
+    val result = if (!hasMarkup(raw)) {
         AnnotatedString(Parser.unescapeEntities(raw, false))
     } else buildAnnotatedString {
         var breaks = 0
@@ -82,14 +120,7 @@ internal fun candidateText(raw: String?): AnnotatedString {
             fun children(at: Int = level) = node.childNodes().forEach { visit(it, at, depth + 1, preformatted || tag == "pre") }
             when (tag) {
                 "br" -> separate((breaks + 1).coerceAtMost(2))
-                "a" -> {
-                    // A relative link may itself be its caption. Use a neutral label for an
-                    // ambiguous address instead of exposing the fragment, user info or query.
-                    val label = node.text()
-                    if (!url.containsMatchIn(label) && ('?' in label || '#' in label || '@' in label)) {
-                        emit("链接", level)
-                    } else children()
-                }
+                "a" -> addressCaption(node)?.let { emit(it, level) } ?: children()
                 "strong", "b" -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { children() }
                 in headings -> {
                     separate(2)

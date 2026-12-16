@@ -1,6 +1,7 @@
 package com.kaixu.desktop
 
 import com.kaixu.desktop.presentation.viewmodel.sources.SourceViewModel
+import com.kaixu.desktop.presentation.viewmodel.sources.RetrievalPhase
 import com.kaixu.desktop.sync.*
 import java.io.IOException
 import java.net.InetAddress
@@ -17,7 +18,10 @@ import org.junit.Test
 
 /** Only synthetic data. No system API endpoint, real token, proxy fixture or persistent device ID. */
 class SourceRetrievalHttpTest {
-    private enum class Mode { CUT_REUSED, LOST_RUNNING, LOST_IDLE, BAD_JSON, AUTH, PAUSED, LIMITED }
+    private enum class Mode {
+        CUT_REUSED, LOST_RUNNING, LOST_IDLE, BAD_JSON, AUTH, PAUSED, LIMITED,
+        GATEWAY_IDLE, GATEWAY_RUNNING, GATEWAY_BUSINESS,
+    }
 
     private class Endpoint(val mode: Mode) : AutoCloseable {
         val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
@@ -80,7 +84,7 @@ class SourceRetrievalHttpTest {
                         }
                         "GET /sources/$id/status" -> {
                             val poll = statuses.incrementAndGet()
-                            if (mode != Mode.LOST_RUNNING || poll > 1) job = null
+                            if (mode !in setOf(Mode.LOST_RUNNING, Mode.GATEWAY_RUNNING) || poll > 1) job = null
                             source().toString()
                         }
                         "POST /sources/$id:retrieve" -> {
@@ -89,7 +93,7 @@ class SourceRetrievalHttpTest {
                                 dropped.incrementAndGet()
                                 return
                             }
-                            if (mode in setOf(Mode.AUTH, Mode.PAUSED, Mode.LIMITED)) {
+                            if (mode in setOf(Mode.AUTH, Mode.PAUSED, Mode.LIMITED, Mode.GATEWAY_BUSINESS)) {
                                 rejected.incrementAndGet()
                             } else {
                                 accepted.incrementAndGet()
@@ -97,6 +101,14 @@ class SourceRetrievalHttpTest {
                                 status = "202 Accepted"
                             }
                             when (mode) {
+                                Mode.GATEWAY_IDLE, Mode.GATEWAY_RUNNING, Mode.GATEWAY_BUSINESS -> {
+                                    status = "504 Gateway Timeout"
+                                    when (mode) {
+                                        Mode.GATEWAY_RUNNING -> "<html>timeout</html>"
+                                        Mode.GATEWAY_BUSINESS -> """{"code":"SOURCE_UNAVAILABLE"}"""
+                                        else -> """{"code":"HTTP_ERROR"}"""
+                                    }
+                                }
                                 Mode.AUTH -> {
                                     status = "401 Unauthorized"
                                     """{"code":"SOURCE_AUTH_FAILED"}"""
@@ -175,6 +187,36 @@ class SourceRetrievalHttpTest {
                 assertEquals(0, endpoint.accepted.get())
                 assertEquals(1, endpoint.rejected.get())
                 assertTrue(model.state.value.notice.orEmpty().contains(message))
+            }
+        }
+    }
+
+    @Test
+    fun gatewayTimeoutReconcilesWithoutAssumingRejectionOrReplaying() = runBlocking(Dispatchers.Main) {
+        for (mode in listOf(Mode.GATEWAY_IDLE, Mode.GATEWAY_RUNNING, Mode.GATEWAY_BUSINESS)) {
+            Endpoint(mode).use { endpoint ->
+                val model = endpoint.model()
+                model.act(model.ready(), SourceAction.RETRIEVE)
+                model.ready()
+                val ui = model.state.value
+                assertEquals(1, endpoint.accepted.get() + endpoint.rejected.get())
+                assertEquals(if (mode == Mode.GATEWAY_RUNNING) 2 else 1, endpoint.statuses.get())
+                assertTrue(endpoint.candidates.get() >= 2)
+                when (mode) {
+                    Mode.GATEWAY_IDLE -> {
+                        assertEquals(RetrievalPhase.UNKNOWN, ui.progress?.phase)
+                        assertTrue(ui.notice.orEmpty().contains("未自动重发"))
+                    }
+                    Mode.GATEWAY_RUNNING -> {
+                        assertEquals(RetrievalPhase.ENDED, ui.progress?.phase)
+                        assertNull(ui.notice)
+                    }
+                    Mode.GATEWAY_BUSINESS -> {
+                        assertEquals(RetrievalPhase.FAILED, ui.progress?.phase)
+                        assertTrue(ui.notice.orEmpty().contains("来源暂时无法连接"))
+                    }
+                    else -> error("unexpected mode")
+                }
             }
         }
     }

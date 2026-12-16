@@ -126,6 +126,40 @@ class SourceSidebarTest {
     }
 
     @Test
+    fun gatewayTimeoutAndWrappedOriginalsFromSavedSource() {
+        SourceFixture().use { stub ->
+            stub.savedCourses()
+            stub.accept.countDown()
+            stub.finish.countDown()
+            stub.gatewayTimeout = true
+            withHost(stub.api, "example@example.test", UUID.randomUUID().toString()) {
+                shown("课程  1、8")
+                click("获取")
+                shown("获取结果待确认")
+                shown("未自动重发")
+                shown("第八周实验安排")
+                check(stub.detailRequests == 0)
+
+                fun openOriginal(input: String, visible: String): String {
+                    stub.original = input
+                    compose.onNodeWithText("查看原文").performScrollTo().performClick()
+                    waitFor(hasTestTag("candidate-original") and hasText(visible, substring = true))
+                    val config = tag("candidate-original").fetchSemanticsNode().config
+                    check(SemanticsActions.OnClick !in config)
+                    return config[SemanticsProperties.Text].single().text
+                }
+                val links = openOriginal(foldedNotice, "手动换行")
+                check("第 #7 讲 · 如何提交?" in links && links.split("school.invalid").size == 5)
+                check(listOf("SYNTHETIC", "PRIVATE", "PART", "fragment", "pass", "verifier", "token").none { it in links })
+                capture("wrapped", hasTestTag("candidate-original"))
+                check(openOriginal(codeNotice, "代码示例") == codeNotice)
+                capture("literal", hasTestTag("candidate-original"))
+                check(stub.canvasRequests == 1 && stub.detailRequests == 2)
+            }
+        }
+    }
+
+    @Test
     fun fixedBackendAndBridge() {
         assumeTrue(System.getenv("KAIXU_DISCOVERY_LIVE") == "true")
         val base = "http://127.0.0.1:58182/api/v1"

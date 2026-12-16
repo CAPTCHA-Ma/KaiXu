@@ -38,6 +38,9 @@ internal class SourceFixture : AutoCloseable {
     val accept = CountDownLatch(1)
     val finish = CountDownLatch(1)
     @Volatile var canvasRequests = 0
+    @Volatile var gatewayTimeout = false
+    @Volatile var original = canvasNotice
+    @Volatile var detailRequests = 0
 
     fun savedCourses() {
         sources[canvas] = buildJsonObject {
@@ -205,6 +208,7 @@ internal class SourceFixture : AutoCloseable {
                 check(x.requestMethod == "POST" && data.isEmpty() && x.requestHeaders["Idempotency-Key"] == null)
                 canvasRequests++
                 check(accept.await(12, TimeUnit.SECONDS))
+                if (gatewayTimeout) return x.respond("""{"code":"HTTP_ERROR"}""", 504)
                 val running = sources.getValue(id) + mapOf("jobStatus" to JsonPrimitive("RUNNING"), "jobId" to JsonPrimitive(uuid()))
                 x.respond(JsonObject(running).toString(), 202)
             }
@@ -216,7 +220,8 @@ internal class SourceFixture : AutoCloseable {
             path.endsWith("/status") -> x.respond(sources.getValue(id).toString())
             path == "/candidates/$candidateId" -> {
                 check(canvasRequests > 0)
-                x.respond(JsonObject(canvasRow + ("originalText" to JsonPrimitive(canvasNotice))).toString())
+                detailRequests++
+                x.respond(JsonObject(canvasRow + ("originalText" to JsonPrimitive(original))).toString())
             }
             path.endsWith(":ingest") -> {
                 val key = UUID.fromString(x.requestHeaders.getFirst("Idempotency-Key")).toString()
