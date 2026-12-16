@@ -2,9 +2,23 @@
 
 2026-12-16 · Refs [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [PR #94](https://github.com/CAPTCHA-Ma/KaiXu/pull/94) · CNnx686 · K12/P1，GitHub 未设 Milestone
 
-[实盘反馈与验收条件](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7771914318) · [基线](https://github.com/CAPTCHA-Ma/KaiXu/commit/39c68e6c0424b963e9c6073f7459c9353440ba14) · [Windows 实现与测试](https://github.com/CAPTCHA-Ma/KaiXu/commit/78710d56e3dd8515e39607d5d41113497b29cac1) · [后端受理逻辑](https://github.com/CAPTCHA-Ma/KaiXu/blob/39c68e6c0424b963e9c6073f7459c9353440ba14/services/api/src/kaixu_api/modules/intake/router.py#L295-L339)
+[实盘反馈与验收条件](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7771914318) · [基线](https://github.com/CAPTCHA-Ma/KaiXu/commit/39c68e6c0424b963e9c6073f7459c9353440ba14) · [Windows 实现与测试](https://github.com/CAPTCHA-Ma/KaiXu/commit/6363cb3006462df5b81fff3e80c4c70c9e40083a) · [后端受理逻辑](https://github.com/CAPTCHA-Ma/KaiXu/blob/39c68e6c0424b963e9c6073f7459c9353440ba14/services/api/src/kaixu_api/modules/intake/router.py#L295-L339)
 
-## PR #94 独立复验后的修正
+## 英文说明与折行参数的复测
+
+在 [1cf87ea](https://github.com/CAPTCHA-Ma/KaiXu/commit/1cf87eabbcfba0754622f49798ff0f064846ad12) 上增加单测和正常侧栏断言，两项均失败。`PDF verifier=<br>TEST_F` 和 `PDF <b>veri</b>fier= TEST_D` 都会显示合成值。旧逻辑先去空白，英文前缀与参数名粘连，单词边界消失。随后按子节点渲染，末尾扫描又漏掉了等号后隔行或带空格的参数值。
+
+[本次实现与测试](https://github.com/CAPTCHA-Ma/KaiXu/commit/6363cb3006462df5b81fff3e80c4c70c9e40083a)按完整解码后的可见标题决定输出。HTTP(S) 地址及双斜杠地址只取 URI 解析出的主机。只让可辨认的自然标题保留子节点样式，包括开头的讲次编号和句末问号。含赋值、相对路径、查询、片段、用户信息或不确定字符的标题统一显示「链接」。因此含特殊分隔符的普通标题也可能简化为「链接」。不读取链接目标，不增加点击动作。普通正文的解析和获取链路没有改动。
+
+- 在下方 Windows 环境中先用 `--tests '*SourcePreviewTest.onlyUnambiguous*' --tests '*SourceSidebarTest.gatewayTimeout*'` 复现。修正后使用 `:desktopApp:test --rerun --tests '*SourcePreviewTest' --tests '*SourceRetrievalHttpTest*' --tests '*SourceSidebarTest.gatewayTimeout*'`，10 项通过。使用临时 Gradle 初始化脚本隔离偏好设置并导出测试类路径。
+- 已存课程的合成 504 只发出 1 次获取。实点「查看原文」前详情 GET 为 0，依次点开折行链接、普通代码与英文前缀样本后累计 3 次。断言整段界面文本及无点击操作，第三次截图如下。
+- 在工作区之外复制原复验程序，核对脚本和输入哈希一致。作者侧执行 `python labels.py`、`python probe.py SplitLabels`、`python probe.py PreviewUi`、`python probe.py Gateway`。两组界面各 4 次点击、4 次详情 GET，资源监听均为 0。原来失败的第 3 次点击只见「折行参数」和三行「链接」。标题保留粗体，泛型、比较式、制表符与换行逐字一致。10 个回环错误场景各 1 次 POST，通用 504 读到 IDLE 后待确认，读到 RUNNING 后跟踪到结束。明确的业务错误、401、409、429 仍有对应提示。上述复跑由作者执行，待原复验者独立确认。
+
+- 本次按下方命令复跑来源专项，Windows 30 项通过，跳过独立桥接 `fixedBackendAndBridge` 1 项，含上述定向测试。共享 JVM 257 项通过。固定 API 记录 7 次获取均为 202，5 次配置 PATCH、取消、暂停、恢复均为 200，未复现此前的保存超时。回环中立即及空闲 25 秒再取累计受理 1、2、3 次，丢回执的两种状态和损坏的 202 回执各受理 1 次。测试结束后隔离服务已关闭。
+
+![英文说明、分段参数与相对地址均隐藏，普通讲次标题和粗体保留](prefixed.png)
+
+## PR #94 首轮独立复验后的修正
 
 独立复验在 [5a947eb](https://github.com/CAPTCHA-Ma/KaiXu/commit/5a947ebcb2d80c1653de2762a65e67f3084e8d08) 发现折行链接仍显示部分查询值、普通代码丢字，另有通用 HTTP 504 被误报为已失败的情况。复用合成输入新增测试，原实现在 5 项定向测试中有 3 项失败。[本轮修正和回归](https://github.com/CAPTCHA-Ma/KaiXu/commit/78710d56e3dd8515e39607d5d41113497b29cac1) 不改传输协议、后端或重试次数。
 
@@ -15,7 +29,7 @@
 | 504，无明确业务错误码 | `HTTP_ERROR` 后读到 IDLE 时保留「获取结果待确认」，提示核对状态与候选。网关 HTML 回包后读到 RUNNING 时继续跟踪至 IDLE。两例各 1 次 POST，状态 GET 分别 1、2 次。 |
 | 504，含已知业务错误码 | `SOURCE_UNAVAILABLE` 保留来源暂时无法连接的提示，POST 和状态 GET 各 1 次。401、409、429 提示继续覆盖。以上 504 来自回环端点，未实测生产代理。 |
 
-正常入口使用临时账号，从 DesktopApp 侧栏进入已存课程 1、8。获取一次，收到合成 504 后读取状态和候选。点击「查看原文」前详情 GET 为 0，两次点击后恰为 2。测试比对 Compose 实际语义并断言原文不可点击，截图均为合成内容。
+首轮正常入口使用临时账号，从 DesktopApp 侧栏进入已存课程 1、8。获取一次，收到合成 504 后读取状态和候选。点击「查看原文」前详情 GET 为 0，两次点击后恰为 2。测试比对 Compose 实际语义并断言原文不可点击，截图均为合成内容。
 
 ![折行链接只显示主机，网关超时待核对](wrapped.png)
 
@@ -61,7 +75,7 @@ Windows、JBR 21.0.9。所有账号、凭据、候选和文件均为合成数据
 
 ## Windows 复验
 
-- 本轮先在修正前用 `:desktopApp:test --rerun --tests '*SourcePreviewTest' --tests '*SourceRetrievalHttpTest.gatewayTimeout*'` 复现三项差异。修正后运行 `:desktopApp:test --rerun --tests '*SourcePreviewTest' --tests '*SourceRetrievalHttpTest*' --tests '*SourceSidebarTest.gatewayTimeout*'`，9 项通过。后续补测代码注释、同名类型与自然标题，一并纳入下方来源专项。
+- 首轮独立复验后先在修正前用 `:desktopApp:test --rerun --tests '*SourcePreviewTest' --tests '*SourceRetrievalHttpTest.gatewayTimeout*'` 复现三项差异。修正后运行 `:desktopApp:test --rerun --tests '*SourcePreviewTest' --tests '*SourceRetrievalHttpTest*' --tests '*SourceSidebarTest.gatewayTimeout*'`，9 项通过。后续补测代码注释、同名类型与自然标题，一并纳入下方来源专项。
 - 复验后第一次固定 API 联调共 30 项，28 通过、1 跳过、1 超时。测试来源从 `unavailable` 切换回 `updated` 时，`SourceLiveTest.kt:165` 等待保存结果超时。日志中前 6 次获取均返回 202，未见本次配置 PATCH，随后状态和候选 GET 均为 200。没有捕获客户端底层异常，原因未确认，未对配置写入增加重发。
 - 相同代码、1 秒 keep-alive 和相同命令新建临时库复跑，Windows 共享 JVM 257 项通过，桌面专项 29 项通过、1 项跳过、0 失败。独立桥接 `fixedBackendAndBridge` 未启用，未连接既有服务。58181 隔离 API 实际接收 7 次 `:retrieve`，均返回 202。取消、暂停和恢复各返回 200。动态端口另测空闲 25 秒后再次获取。
 - 完整桌面与共享 JVM 的双 CI、固定提交及最新结果见 [PR #94](https://github.com/CAPTCHA-Ma/KaiXu/pull/94)。
