@@ -8,6 +8,7 @@ import androidx.sqlite.execSQL
 import com.kaixu.data.datasource.local.database.KaiXuDatabase
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
+import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.resources.ResourceKind.LINK
 import com.kaixu.domain.model.resources.ResourceKind.TEXT
 import com.kaixu.domain.model.workspaces.WorkspaceKind.COURSE
@@ -81,6 +82,7 @@ class ResourceDatabaseTest {
             assertFailsWith<IllegalStateException> { sources.resources.createResource("missing", "孤立资料", null, TEXT, textContent = "正文") }
             val resource = sources.resources.createResource(course.id, "历史资料", null, TEXT, textContent = "归档保留")
             sources.workspaces.archiveWorkspace(course.id)
+            assertFailsWith<IllegalStateException> { sources.resources.deleteResource(resource.id, resource.localRevision) }
             assertFailsWith<IllegalStateException> { sources.resources.createResource(course.id, "新资料", null, TEXT, textContent = "正文") }
             assertFailsWith<IllegalStateException> { sources.resources.updateResource(resource.id, "不应写入", null, TEXT, null, "改写", resource.localRevision) }
             assertEquals(listOf(resource), sources.resources.listResourcesByWorkspace(course.id))
@@ -114,11 +116,63 @@ class ResourceDatabaseTest {
     }
 
     @Test
-    fun versionThreeUpgradePreservesAllExistingTablesAndAllowsResources() = runTest {
+    fun sharedLinksSurviveReopenAndProtectResourcesAcrossMovesAndDeletes() = runTest {
         withFile { file ->
-            // 按已提交的 v3 Room schema 建立旧数据库，不依赖当前 v4 建表逻辑。
-            val schema = File("schemas/com.kaixu.data.datasource.local.database.KaiXuDatabase/3.json")
-            check(schema.isFile) { "缺少已发布的 v3 schema：${schema.absolutePath}" }
+            val first = Task(title = "第一项")
+            val second = Task(title = "第二项")
+            val resource = file.open { db ->
+                val local = LocalDataSources(db)
+                val ws = local.workspaces.createWorkspace(COURSE, "资料课程")
+                val project = local.workspaces.createWorkspace(PROJECT, "另一项目")
+                val note = local.resources.createResource(ws.id, "资料", null, TEXT, textContent = "正文")
+                val other = local.resources.createResource(project.id, "外部", null, LINK, url = "https://example.org")
+                for (task in listOf(first, second)) {
+                    local.tasks.createTask(task.copy(workspaceId = ws.id))
+                    local.resources.replaceTaskLinks(task.id, setOf(note.id))
+                }
+                local.resources.replaceTaskLinks(first.id, setOf(note.id))
+                assertFailsWith<IllegalArgumentException> {
+                    local.resources.replaceTaskLinks(first.id, setOf(other.id))
+                }
+                assertFailsWith<IllegalStateException> { local.resources.deleteResource(note.id, note.localRevision) }
+                note
+            }
+            file.open { db ->
+                val local = LocalDataSources(db)
+                val data = local.resources
+                assertEquals(setOf(first.title, second.title), data.linkedTaskTitles(resource.id).toSet())
+                for (task in listOf(first, second)) {
+                    assertEquals(resource, data.findResourceById(data.linkedResourceIds(task.id).single()))
+                }
+                data.replaceTaskLinks(first.id, emptySet())
+                assertEquals(listOf(second.title), data.linkedTaskTitles(resource.id))
+                assertFailsWith<IllegalStateException> { data.deleteResource(resource.id, resource.localRevision) }
+                data.replaceTaskLinks(first.id, setOf(resource.id))
+                local.tasks.updateTask(first.copy(workspaceId = null))
+                assertTrue(data.linkedResourceIds(first.id).isEmpty())
+                local.tasks.deleteTaskById(second.id)
+                assertTrue(data.linkedTaskTitles(resource.id).isEmpty())
+                assertFailsWith<IllegalStateException> { data.deleteResource(resource.id, resource.localRevision + 1) }
+                data.deleteResource(resource.id, resource.localRevision)
+            }
+            file.open { db -> assertNull(db.resourceDao().findById(resource.id)) }
+        }
+    }
+
+    @Test
+    fun versionThreeUpgradePreservesAllExistingTablesAndAllowsResources() = runTest { checkUpgrade(3) }
+
+    @Test
+    fun versionNineUpgradePreservesExistingResourceAndSupportsLinks() = runTest { checkUpgrade(9) }
+
+    @Test
+    fun versionTenUpgradePreservesWorkspaceResources() = runTest { checkUpgrade(10) }
+
+    private suspend fun checkUpgrade(version: Int) {
+        withFile { file ->
+            // 使用已发布的 Room schema 创建升级前数据库。
+            val schema = File("schemas/com.kaixu.data.datasource.local.database.KaiXuDatabase/$version.json")
+            check(schema.isFile) { "缺少已发布的 v$version schema：${schema.absolutePath}" }
             val schemaText = schema.readText()
             BundledSQLiteDriver().open(file.absolutePath).use { connection ->
                 var table = ""
@@ -127,12 +181,13 @@ class ResourceDatabaseTest {
                     if (trimmed.startsWith("\"tableName\":")) table = trimmed.substringAfter(": \"").substringBefore('"')
                     if (trimmed.startsWith("\"createSql\":")) {
                         val sql = trimmed.substringAfter(": \"").substringBeforeLast('"').replace("\${TABLE_NAME}", table)
-                        check('\\' !in sql) { "v3 fixture SQL 需要显式 JSON 解码" }
+                        check('\\' !in sql) { "v$version fixture SQL 需要显式 JSON 解码" }
                         connection.execSQL(sql)
                     }
                 }
                 connection.execSQL("CREATE TABLE room_master_table (id INTEGER PRIMARY KEY, identity_hash TEXT)")
-                connection.execSQL("INSERT INTO room_master_table VALUES (42, 'c11b8dcdd5b16c57aa4f906f7cf85aaf')")
+                val hash = schemaText.substringAfter("\"identityHash\": \"").substringBefore('"')
+                connection.execSQL("INSERT INTO room_master_table VALUES (42, '$hash')")
                 connection.execSQL("""INSERT INTO workspaces
                     (id,owner_user_id,kind,visibility,name,status,created_at,updated_at,updated_by,local_revision,sync_state)
                     VALUES ('course','$LOCAL_ACTOR_ID','COURSE','PERSONAL','升级前课程','ACTIVE',10,11,'$LOCAL_ACTOR_ID',1,'LOCAL_ONLY')""")
@@ -145,7 +200,12 @@ class ResourceDatabaseTest {
                 connection.execSQL("""INSERT INTO work_sessions
                     (id,task_id,starts_at,ends_at,owner_user_id,status,is_locked,overlap_confirmed,created_at,updated_at,updated_by,local_revision,sync_state)
                     VALUES ('session','task',20,30,'$LOCAL_ACTOR_ID','PLANNED',0,0,10,11,'$LOCAL_ACTOR_ID',1,'LOCAL_ONLY')""")
-                connection.execSQL("PRAGMA user_version = 3")
+                if (version >= 9) {
+                    connection.execSQL("""INSERT INTO resources
+                        (id,workspace_id,created_by,name,kind,text_content,created_at,updated_at,updated_by,local_revision,sync_state)
+                        VALUES ('note','course','$LOCAL_ACTOR_ID','原有资料','TEXT','升级前正文',10,11,'$LOCAL_ACTOR_ID',1,'LOCAL_ONLY')""")
+                }
+                connection.execSQL("PRAGMA user_version = $version")
             }
             file.open { database ->
                 val sources = LocalDataSources(database)
@@ -153,9 +213,29 @@ class ResourceDatabaseTest {
                 assertEquals("升级前任务", sources.tasks.findTaskById("task")?.title)
                 assertEquals("升级前事件", sources.fixedEvents.findEventById("event")?.title)
                 assertEquals("task", sources.workSessions.findWorkSessionById("session")?.taskId)
-                assertTrue(sources.resources.listResourcesByWorkspace("course").isEmpty())
-                val created = sources.resources.createResource("course", "升级后资料", null, TEXT, textContent = "新增资料，保留旧数据")
+                val created = if (version >= 9) {
+                    val saved = assertNotNull(sources.resources.findResourceById("note"))
+                    assertEquals("升级前正文", saved.textContent)
+                    saved
+                } else {
+                    assertTrue(sources.resources.listResourcesByWorkspace("course").isEmpty())
+                    sources.resources.createResource("course", "升级后资料", null, TEXT, textContent = "新增资料，保留旧数据")
+                }
                 assertNotNull(sources.resources.findResourceById(created.id))
+                val second = sources.tasks.createTask(Task(title = "第二项", workspaceId = "course"))
+                for (id in listOf("task", second.id)) sources.resources.replaceTaskLinks(id, setOf(created.id))
+            }
+            file.open { db ->
+                val data = LocalDataSources(db).resources
+                val resource = data.listResourcesByWorkspace("course").single()
+                val taskIds = db.taskDao().listByWorkspace("course").map { it.id }
+                assertEquals(2, taskIds.size)
+                for (id in taskIds) {
+                    assertEquals(setOf(resource.id), data.linkedResourceIds(id))
+                    data.replaceTaskLinks(id, emptySet())
+                }
+                data.deleteResource(resource.id, resource.localRevision)
+                assertNull(data.findResourceById(resource.id))
             }
         }
     }

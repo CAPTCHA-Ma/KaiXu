@@ -162,7 +162,7 @@ internal fun WorkSessionRecordView(
 
     val sessionExt = extensions.sessionStateFor(session.id)
     val taskExt = linkedTask?.let { extensions.taskStateFor(it) }
-    val inherited = taskExt?.links?.resolve(content.workspaceResources).orEmpty()
+    val inherited = RecordLinks(workspaceIds = content.linkedResourceIds).resolve(content.workspaceResources)
 
     val editor = remember(session.id) { RecordEditState(SessionEditFormState.from(session, sessionExt)) }
     var form by editor.draft

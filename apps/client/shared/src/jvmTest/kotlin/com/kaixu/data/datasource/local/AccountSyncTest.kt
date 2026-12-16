@@ -43,6 +43,68 @@ class AccountSyncTest {
     private val id = project.string("id")
     private val key = workspaceKey(id)
 
+    @Test fun resourceLinksProtectDeletesAndRejectedDeleteRecoversBeforeNextPull() = runBlocking {
+        val resourceId = "89cd143a-0426-41ce-8dc5-1ab31eebd733"
+        val taskId = "c3471936-83fd-4b9a-b1ce-bfaa3e060e96"
+        var linked = true
+        fun snapshot(revision: String): JsonObject {
+            val task = project.with(
+                "id" to JsonPrimitive(taskId), "workspaceId" to JsonPrimitive(id),
+                "title" to JsonPrimitive("答辩"), "priority" to JsonPrimitive("MEDIUM"),
+                "status" to JsonPrimitive("TODO"), "deadlineDate" to JsonNull, "deadlineAt" to JsonNull,
+            )
+            val resource = project.with(
+                "id" to JsonPrimitive(resourceId), "workspaceId" to JsonPrimitive(id),
+                "createdBy" to JsonPrimitive(other), "currentAttachmentId" to JsonNull,
+                "kind" to JsonPrimitive("TEXT"), "url" to JsonNull, "textContent" to JsonPrimitive("正文"),
+                "linkedTaskIds" to buildJsonArray { if (linked) add(taskId) },
+            )
+            return page(key, revision, project).with("items" to buildJsonArray {
+                addJsonObject { put("entityType", "WORKSPACE"); put("record", project) }
+                addJsonObject { put("entityType", "TASK"); put("record", task) }
+                addJsonObject { put("entityType", "RESOURCE"); put("record", resource) }
+            })
+        }
+        suspend fun refresh(version: String, expected: SyncResult = SyncResult.COMPLETE) {
+            remote.scopes = mapOf(key to version)
+            remote.pull = { _, revision, _, _ -> snapshot(revision) }
+            assertEquals(expected, sync.synchronize(remote))
+        }
+        suspend fun delete() {
+            val row = assertNotNull(local.resources.findResourceById(resourceId))
+            local.resources.deleteResource(resourceId, row.localRevision)
+        }
+
+        refresh("1")
+        assertEquals(listOf("答辩"), local.resources.linkedTaskTitles(resourceId))
+        assertFailsWith<IllegalStateException> { delete() }
+        assertTrue(dao.outstanding().isEmpty())
+        linked = false
+        refresh("2")
+        delete()
+        assertNull(local.resources.findResourceById(resourceId))
+        // 另一成员在删除提交前重新关联，随后下载中断。
+        linked = true
+        remote.reply = { listOf(failure(it.single(), "REJECTED", "RESOURCE_IN_USE")
+            .with("linkedTaskIds" to buildJsonArray { add(taskId) })) }
+        remote.pull = { _, _, _, _ -> throw IOException("interrupted") }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        reopen()
+        assertNull(local.resources.findResourceById(resourceId)) // 重新联网授权前隐藏共享资料。
+        assertNull(assertNotNull(dao.resource(resourceId)).deletedAt)
+        assertTrue(local.resources.linkedTaskTitles(resourceId).isEmpty())
+        assertTrue(local.resources.linkedResourceIds(taskId).isEmpty())
+        refresh("3", SyncResult.REVIEW)
+        assertTrue(sync.resourceScopes.value.getValue(id).records.getValue(resourceId).deleteRejected)
+        assertEquals("正文", local.resources.findResourceById(resourceId)?.textContent)
+        assertEquals(setOf(resourceId), local.resources.linkedResourceIds(taskId))
+        assertFailsWith<IllegalStateException> { delete() }
+        linked = false
+        refresh("4")
+        delete()
+        assertEquals("RESOURCE_DELETE", dao.outstanding().single().operationType)
+    }
+
     @Test fun accountPlannerQueuesEstimateAndKeepsSessionsPrivate() = runBlocking {
         val graph = AppGraph(local)
         val workspace = spaces.createWorkspace(PROJECT, "课程项目")

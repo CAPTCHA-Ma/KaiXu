@@ -114,7 +114,7 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             serverPayloadJson = extra))
         if (blocked) {
             // 旧客户端已乐观写入墓碑。即使后续拉取失败，拒删也须恢复原行。
-            queue.resource(current.entityId)?.let {
+            queue.resource(current.entityId)?.takeIf { it.localRevision == current.localRevision }?.let {
                 queue.merge(it.copy(deletedAt = null, syncState = SyncState.SYNCED))
             }
         } else mark(current, state, version)
@@ -217,7 +217,9 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                     val old = queue.resource(row.id)
                     if (old != null) {
                         require(old.workspaceId == workspaceId)
-                        if (old.syncState != SyncState.SYNCED && refused.none { it.entityId == row.id }) {
+                        if (old.syncState != SyncState.SYNCED && refused.none {
+                                it.entityId == row.id && it.localRevision == old.localRevision
+                            }) {
                             if (old.createdBy != row.createdBy) queue.merge(old.copy(createdBy = row.createdBy))
                             continue
                         }
@@ -226,6 +228,7 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                     queue.merge(row.copy(
                         localRevision = (old?.localRevision ?: 0) + if (row.serverVersion != old?.serverVersion) 1 else 0))
                 }
+                db.resourceDao().applySnapshotLinks(workspaceId, snapshot.resources.associate { it.row.id to it.links })
                 // 全量快照已取回。保留回执供追溯，之后解除引用可用新操作重试。
                 refused.forEach { queue.update(it.copy(status = "SUPERSEDED")) }
             }

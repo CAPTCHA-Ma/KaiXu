@@ -175,20 +175,24 @@ class ResourceVersionsTest {
                 assertEquals(MAX_RESOURCE_BYTES.toLong(), two.file.byteCount)
                 assertEquals(two.id, record(sa).currentAttachmentId)
 
-                aa.link(record(sa), t1.id, true)
-                aa.link(record(sa), t1.id, true)
-                bb.refresh()
-                bb.link(record(sb), t2.id, true)
-                assertEquals(setOf(t1.id, t2.id), record(sb).linkedTaskIds)
-                val denied = expectProblem(409, "RESOURCE_IN_USE") { bb.delete(record(sb)) }
-                assertEquals(record(sb).linkedTaskIds, denied.linkedTaskIds)
+                // 成员离线排队删除后，另一账号新增引用，服务端拒删并恢复本地记录。
                 val row = requireNotNull(b.resources.findResourceById(id))
                 b.resources.deleteResource(id, row.localRevision)
+                aa.link(record(sa), t1.id, true)
+                aa.link(record(sa), t1.id, true)
                 assertEquals(SyncResult.REVIEW, sb.synchronize(member, 1))
                 assertTrue(record(sb).deleteRejected)
-                assertEquals(setOf(t1.id, t2.id), record(sb).linkedTaskIds)
+                assertEquals(setOf(t1.id), record(sb).linkedTaskIds)
                 assertNotNull(b.resources.findResourceById(id))
                 assertEquals(two.id, record(sb).currentAttachmentId)
+
+                bb.link(record(sb), t2.id, true)
+                assertEquals(setOf(t1.id, t2.id), record(sb).linkedTaskIds)
+                val linked = requireNotNull(b.resources.findResourceById(id))
+                assertTrue(runCatching { b.resources.deleteResource(id, linked.localRevision) }
+                    .exceptionOrNull() is IllegalStateException)
+                val denied = expectProblem(409, "RESOURCE_IN_USE") { bb.delete(record(sb)) }
+                assertEquals(record(sb).linkedTaskIds, denied.linkedTaskIds)
                 bb.link(record(sb), t1.id, false)
                 assertEquals(setOf(t2.id), record(sb).linkedTaskIds)
                 assertEquals(2, bb.history(record(sb)).size)

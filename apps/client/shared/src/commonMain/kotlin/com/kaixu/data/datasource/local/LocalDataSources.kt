@@ -47,6 +47,18 @@ class LocalDataSources(
         database.useWriterConnection { it.immediateTransaction { block() } }
     }
 
+    /** 副本移动与引用检查共用写锁，失败时回滚软删除。 */
+    suspend fun deleteLocalFile(id: String, revision: Long, name: String, stage: () -> Unit) = writeTransaction {
+        check(context.accountId == null)
+        database.resourceDao().deleteResource(id, revision, name)
+        stage()
+    }
+
+    suspend fun isLocalFileDeleted(id: String): Boolean? = access.read {
+        check(context.accountId == null)
+        database.resourceDao().fileDeleted(id)
+    }
+
     fun invalidate() = access.invalidate()
 
     suspend fun close() {

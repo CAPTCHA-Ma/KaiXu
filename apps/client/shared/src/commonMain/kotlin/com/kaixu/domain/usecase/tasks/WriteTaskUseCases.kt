@@ -35,6 +35,7 @@ class UpdateTaskUseCase(private val repository: TaskRepository) {
         draft: TaskDraft,
         nextStatus: TaskStatus? = null,
         expectedOriginal: Task? = null,
+        saveResources: (suspend (Task) -> Unit)? = null,
     ): Task {
         TaskInput.requireId(taskId)
         if (expectedOriginal != null) {
@@ -57,6 +58,8 @@ class UpdateTaskUseCase(private val repository: TaskRepository) {
                 mergeAgainstOriginal(latest, expectedOriginal, cleanDraft, nextStatus)
             }
             check(replaceTask(proposed)) { "任务已不可用，请刷新列表后重试" }
+            // 在仓储发布修订前一并保存关联，失败时回滚任务修改。
+            saveResources?.invoke(proposed)
             proposed
         }
     }

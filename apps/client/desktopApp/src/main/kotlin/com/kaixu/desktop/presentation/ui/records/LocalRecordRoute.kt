@@ -188,6 +188,7 @@ fun LocalRecordRoute(
                         }
                     }
                     is RecordDetailContent.EventContent -> FixedEventRecordView(
+                        sources = sources,
                         content = content,
                         nowMillis = state.nowMillis,
                         busy = state.busy,

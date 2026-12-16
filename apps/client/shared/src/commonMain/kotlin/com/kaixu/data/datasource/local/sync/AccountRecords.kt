@@ -83,6 +83,22 @@ internal class AccountResources(
         source.findResourceById(id)?.let { visible(it) }
     }
 
+    override suspend fun linkedResourceIds(taskId: String): Set<String> = local.writeTransaction {
+        val scope = sync.resourceScopes.value.values.firstOrNull { taskId in it.taskTitles }
+        if (scope == null) emptySet() else source.linkedResourceIds(taskId).filterTo(mutableSetOf()) {
+            taskId in scope.records[it]?.linkedTaskIds.orEmpty()
+        }
+    }
+
+    override suspend fun linkedTaskTitles(resourceId: String): List<String> = local.writeTransaction {
+        val scope = sync.resourceScopes.value.values.firstOrNull { resourceId in it.records }
+        if (scope == null) emptyList() else scope.records.getValue(resourceId).linkedTaskIds
+            .mapNotNull(scope.taskTitles::get).sorted()
+    }
+
+    override suspend fun replaceTaskLinks(taskId: String, resourceIds: Set<String>): Unit =
+        error("账号资料关联需通过服务端更新。")
+
     private suspend fun requireWritable(id: String) {
         val space = requireNotNull(db.workspaceDao().findById(id))
         require(space.status == WorkspaceStatus.ACTIVE)
@@ -128,6 +144,9 @@ internal class AccountResources(
         val old = requireNotNull(db.resourceDao().findById(id))
         require(old.localRevision == expectedRevision)
         requireWritable(old.workspaceId)
+        val confirmed = sync.resourceScopes.value[old.workspaceId]?.records?.get(id)
+        check(confirmed?.hasUnresolvedLinks != true && confirmed?.linkedTaskIds.isNullOrEmpty() &&
+            db.resourceDao().linkedTaskTitles(id).isEmpty()) { "仍有任务引用此资料，请先解除关联。" }
         val revision = expectedRevision + 1
         db.enqueueChange("RESOURCE", id, "DELETE", workspaceKey(old.workspaceId), old.serverVersion,
             revision, buildJsonObject {})

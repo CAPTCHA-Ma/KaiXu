@@ -17,6 +17,9 @@ abstract class TaskDao {
     @Insert
     abstract suspend fun insert(task: TaskEntity)
 
+    @Query("DELETE FROM resource_task_link WHERE task_id = :id")
+    protected abstract suspend fun detachResources(id: String)
+
     @Update
     protected abstract suspend fun updateRow(task: TaskEntity): Int
 
@@ -24,6 +27,7 @@ abstract class TaskDao {
     open suspend fun update(task: TaskEntity): Int {
         val old = findById(task.id) ?: return 0
         require(task.deletedAt == null) { "请使用 deleteById 删除任务" }
+        if (old.workspaceId != task.workspaceId) detachResources(task.id)
         return updateRow(task.copy(createdAt = old.createdAt, updatedAt = currentTimeMillis(), localRevision = old.localRevision + 1))
     }
 
@@ -54,6 +58,7 @@ abstract class TaskDao {
         val at = currentTimeMillis()
         interruptFocusSessions(id, at)
         detachSessions(id, at)
+        detachResources(id)
         return markDeleted(id, at)
     }
 }

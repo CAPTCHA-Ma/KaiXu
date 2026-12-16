@@ -29,7 +29,7 @@ internal data class PreviewLinkedResource(
     val isLink: Boolean,
 )
 
-// 临时关联只存工作区资料的 ID，预览笔记和链接随事项保存在内存中，不改动资料原件。
+// 编辑草稿。任务保存时将新笔记和链接登记为真实工作区资料。
 internal data class RecordLinks(
     val custom: List<PreviewLinkedResource> = emptyList(),
     val workspaceIds: Set<String> = emptySet(),
@@ -75,7 +75,6 @@ internal data class TaskExtensionState(
     val stages: List<PreviewTaskStage>,
     val personalRemainingMinutes: Int,
     val assignee: PreviewCollaborator,
-    val links: RecordLinks,
 ) {
     fun toggleStage(stageId: String): TaskExtensionState {
         val updated = stages.map { stage ->
@@ -90,25 +89,14 @@ internal data class TaskExtensionState(
         return copy(stages = updated, personalRemainingMinutes = updated.remainingMinutes())
     }
 
-    // 临时建议只更新预览数据。重复采纳不会新增同一阶段或资料。
+    // 临时建议只更新预览数据。重复采纳不会新增同一阶段。
     fun adoptSuggestions(taskId: String, chosen: Set<String>): TaskExtensionState {
         val stageId = "$taskId-stg-ai"
-        val resourceId = "ai-res-$taskId"
         val nextStages = if ("ai-stage" in chosen && stages.none { it.id == stageId }) {
             stages + PreviewTaskStage(stageId, "边界联调与同行评审", 25, TaskStatus.TODO)
         } else stages
-        val nextLinks = if ("ai-resource" in chosen && links.custom.none { it.id == resourceId }) {
-            val resource = PreviewLinkedResource(
-                id = resourceId,
-                name = "模块接口契约与走查清单",
-                urlOrPreview = "AI 检索匹配的同工作区接口契约核对规范与评审检查项。",
-                isLink = false,
-            )
-            links.copy(custom = links.custom + resource)
-        } else links
         return copy(
             stages = nextStages,
-            links = nextLinks,
             personalRemainingMinutes = if ("ai-estimate" in chosen) nextStages.remainingMinutes() else personalRemainingMinutes,
         )
     }
@@ -130,7 +118,7 @@ internal data class SessionExtensionState(
 )
 
 /**
- * 临时预览数据。阶段、负责人、剩余估时、地点、步骤、资料关联尚无持久化接口。
+ * 临时预览数据。阶段、负责人、剩余估时、地点、步骤尚无持久化接口。
  * 仅在本次运行中跨路由保留，正式接入时用领域数据替换示例和内存状态。
  */
 internal class RecordExtensionStore private constructor(private val revision: Long) {
@@ -191,16 +179,6 @@ internal class RecordExtensionStore private constructor(private val revision: Lo
                 ),
                 personalRemainingMinutes = defaultRemaining,
                 assignee = initialAssignee,
-                links = RecordLinks(
-                    custom = listOf(
-                        PreviewLinkedResource(
-                            id = "demo-res-spec-${task.id}",
-                            name = "${task.title} · 参考笔记",
-                            urlOrPreview = "核对任务要求和交付时间。",
-                            isLink = false,
-                        ),
-                    ),
-                ),
             )
         }
     }
@@ -215,11 +193,6 @@ internal class RecordExtensionStore private constructor(private val revision: Lo
             id = "ai-stage",
             category = "阶段细化",
             title = "补充「边界联调与同行评审」检查阶段（25 分钟）",
-        ),
-        PreviewAiSuggestion(
-            id = "ai-resource",
-            category = "资料推荐",
-            title = "关联《模块接口契约与走查清单》参考资料",
         ),
         PreviewAiSuggestion(
             id = "ai-estimate",

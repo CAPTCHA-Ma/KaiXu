@@ -206,6 +206,8 @@ fun ResourceRecordRoute(
     }
 
     val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    var deleting by remember(id, refresh, editing) { mutableStateOf(false) }
     val resource = state.resource
     val workspace = state.workspace
     val archived = workspace?.status == WorkspaceStatus.ARCHIVED
@@ -361,9 +363,19 @@ fun ResourceRecordRoute(
                             )
                             if (resource != null && workspace != null && !archived) {
                                 DesktopPillButton(
+                                    text = "删除",
+                                    tone = DesktopPillTone.GHOST,
+                                    enabled = !state.loading && !deleting,
+                                    onClick = {
+                                        deleting = true
+                                        scope.launch { scroll.animateScrollTo(0) }
+                                    },
+                                    modifier = Modifier.testTag("resource-delete"),
+                                )
+                                DesktopPillButton(
                                     text = "编辑资料",
                                     tone = DesktopPillTone.SECONDARY,
-                                    enabled = !state.loading,
+                                    enabled = !state.loading && !deleting,
                                     onClick = { editing = true },
                                     modifier = Modifier.testTag("resource-edit"),
                                     leading = {
@@ -433,6 +445,13 @@ fun ResourceRecordRoute(
                             )
                         }
                         resource != null && workspace != null -> {
+                            ResourceDeletePanel(
+                                visible = deleting && !archived,
+                                resource = resource,
+                                sources = sources,
+                                onCancel = { deleting = false },
+                                onDeleted = onBack,
+                            )
                             AnimatedContent(
                                 targetState = editing,
                                 transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(110))) },
@@ -757,7 +776,7 @@ private fun formatFileSize(bytes: Long): String = when {
 private fun formatVersionTime(millis: Long): String =
     VersionTimeFmt.format(Instant.ofEpochMilli(millis).atZone(ResourceZone))
 
-private val documentExtensions = setOf(
+internal val documentExtensions = setOf(
     "pdf", "docx", "pptx", "xlsx", "odt", "ods", "odp", "txt", "md", "png", "jpg", "jpeg", "webp", "gif",
 )
 

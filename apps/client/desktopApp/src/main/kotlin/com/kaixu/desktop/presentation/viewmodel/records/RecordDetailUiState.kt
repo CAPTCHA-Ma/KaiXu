@@ -1,6 +1,7 @@
 package com.kaixu.desktop.presentation.viewmodel.records
 
 import com.kaixu.desktop.presentation.ui.records.RecordKind
+import com.kaixu.data.datasource.EventResources
 import com.kaixu.domain.model.resources.Resource
 import com.kaixu.domain.model.scheduling.FixedEventDetail
 import com.kaixu.domain.model.scheduling.FocusSession
@@ -32,10 +33,12 @@ sealed interface RecordDetailContent {
         val sessions: TaskWorkSessionsSnapshot,
         val activeWorkspaces: List<Workspace>,
         val workspaceResources: List<Resource> = emptyList(),
+        val linkedResourceIds: Set<String> = emptySet(),
     ) : RecordDetailContent
 
     data class EventContent(
         val detail: FixedEventDetail,
+        val eventResources: EventResources = EventResources(),
         val activeWorkspaces: List<Workspace>,
         val workspaceResources: List<Resource> = emptyList(),
         val sameDayNeighbors: List<SameDayScheduleNeighbor> = emptyList(),
@@ -46,6 +49,7 @@ sealed interface RecordDetailContent {
         val detail: WorkSessionDetail,
         val workspaceResources: List<Resource> = emptyList(),
         val sameDayNeighbors: List<SameDayScheduleNeighbor> = emptyList(),
+        val linkedResourceIds: Set<String> = emptySet(),
     ) : RecordDetailContent {
         val openFocusSession: FocusSession?
             get() = detail.focusSessions.lastOrNull {
