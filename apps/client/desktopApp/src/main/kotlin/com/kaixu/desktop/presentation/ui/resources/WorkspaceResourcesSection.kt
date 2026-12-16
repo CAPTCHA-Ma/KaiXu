@@ -20,6 +20,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -176,6 +179,7 @@ fun WorkspaceResourcesSection(
         }
     }
     val listScroll = rememberScrollState()
+    var deleting by remember(workspace.id, state.query, state.filter, summary) { mutableStateOf<Resource?>(null) }
 
     Column(
         modifier = Modifier
@@ -319,10 +323,23 @@ fun WorkspaceResourcesSection(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 shown.forEach { resource ->
-                    ResourceListItemCard(
-                        resource = resource,
-                        onClick = { onOpenResource(resource.id) },
-                    )
+                    key(resource.id) {
+                        ResourceListItemCard(
+                            resource = resource,
+                            onClick = { onOpenResource(resource.id) },
+                            onDelete = if (!summary && active) ({ deleting = resource }) else null,
+                        )
+                        ResourceDeletePanel(
+                            visible = active && deleting == resource,
+                            resource = resource,
+                            sources = sources,
+                            onCancel = { deleting = null },
+                            onDeleted = {
+                                deleting = null
+                                model.refresh(workspace.id)
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -333,6 +350,7 @@ fun WorkspaceResourcesSection(
 private fun ResourceListItemCard(
     resource: Resource,
     onClick: () -> Unit,
+    onDelete: (() -> Unit)?,
 ) {
     val palette = currentKaiXuPalette
     val (accent, iconKind) = remember(resource, palette) { resourceAccentAndIcon(resource, palette) }
@@ -391,6 +409,15 @@ private fun ResourceListItemCard(
             color = palette.subtle,
             maxLines = 1,
         )
+        if (onDelete != null) {
+            DesktopPillButton(
+                text = "删除",
+                onClick = onDelete,
+                tone = DesktopPillTone.GHOST,
+                padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                modifier = Modifier.testTag("resource-delete-${resource.id}"),
+            )
+        }
         WorkspaceVectorIcon(
             kind = WorkspaceIconKind.ARROW_UP_RIGHT,
             color = palette.subtle,

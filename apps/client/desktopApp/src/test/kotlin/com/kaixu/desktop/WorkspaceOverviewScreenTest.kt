@@ -1838,6 +1838,20 @@ class WorkspaceOverviewScreenTest {
         clickTag("resource-back")
         awaitTagText("resource-${saved.id}", "复验资料已更新")
         compose.onNodeWithTag("resource-search").assertTextContains("复验")
+        val linked = runBlocking {
+            val task = sources.tasks.createTask(Task(title = "需先解除的任务", workspaceId = course.id))
+            sources.resources.replaceTaskLinks(task.id, setOf(saved.id))
+            task
+        }
+        clickTag("resource-delete-${saved.id}", scroll = true)
+        awaitTag("resource-delete-cancel")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("需先解除的任务", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("resource-delete-confirm").assertDoesNotExist()
+        screenshot("resource-delete-linked")
+        clickTag("resource-delete-cancel")
+        runBlocking { sources.resources.replaceTaskLinks(linked.id, emptySet()) }
         compose.onNodeWithText("其他工作区资料").assertDoesNotExist()
 
         // 从右栏二级视图返回概览态，摘要最多展示最近 3 条
@@ -1861,6 +1875,12 @@ class WorkspaceOverviewScreenTest {
         } finally {
             reopened.close()
         }
+        clickTag("resource-delete")
+        awaitTag("resource-delete-confirm")
+        screenshot("resource-delete-confirm")
+        clickTag("resource-delete-confirm")
+        awaitTagText("resource-count", "资料 · 3")
+        assertEquals(null, runBlocking { sources.resources.findResourceById(saved.id) })
     }
 }
 

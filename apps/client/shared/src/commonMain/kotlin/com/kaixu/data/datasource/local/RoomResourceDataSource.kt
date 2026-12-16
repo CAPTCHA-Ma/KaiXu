@@ -15,6 +15,14 @@ class RoomResourceDataSource(
         access.read { dao.listByWorkspace(workspaceId).map { it.toDomain() } }
     override suspend fun findResourceById(id: String): Resource? =
         access.read { dao.findById(id)?.toDomain() }
+    override suspend fun linkedResourceIds(taskId: String): Set<String> =
+        access.read { dao.linkedResourceIds(taskId).toSet() }
+    override suspend fun linkedTaskTitles(resourceId: String): List<String> =
+        access.read { dao.linkedTaskTitles(resourceId) }
+    override suspend fun replaceTaskLinks(taskId: String, resourceIds: Set<String>) =
+        access.write { dao.replaceTaskLinks(taskId, resourceIds) }
+    override suspend fun deleteResource(id: String, expectedRevision: Long) =
+        access.write { dao.deleteResource(id, expectedRevision) }
     override suspend fun registerFile(workspaceId: String, id: String, file: ResourceFile): Resource =
         access.write { dao.registerFile(workspaceId, id, file).toDomain() }
     override suspend fun createResource(workspaceId: String, name: String, description: String?, kind: ResourceKind, url: String?, textContent: String?): Resource =

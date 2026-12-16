@@ -1,5 +1,6 @@
 package com.kaixu.data.datasource.local.dao
 
+import com.kaixu.data.datasource.local.entity.ResourceTaskLink
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
@@ -75,6 +76,48 @@ abstract class ResourceDao {
         val saved = edited.copy(updatedAt = currentTimeMillis(), updatedBy = LOCAL_ACTOR_ID, localRevision = old.localRevision + 1)
         check(updateRow(saved) == 1) { "资料已不可用，请返回列表刷新。" }
         return saved
+    }
+
+    @Query("SELECT resource_id FROM resource_task_link WHERE task_id = :taskId")
+    abstract suspend fun linkedResourceIds(taskId: String): List<String>
+
+    @Query("""SELECT t.title FROM tasks t JOIN resource_task_link l ON l.task_id = t.id
+        WHERE l.resource_id = :resourceId ORDER BY t.title, t.id""")
+    abstract suspend fun linkedTaskTitles(resourceId: String): List<String>
+
+    @Query("SELECT workspace_id FROM tasks WHERE id = :taskId AND deleted_at IS NULL")
+    protected abstract suspend fun taskWorkspace(taskId: String): String?
+
+    @Query("DELETE FROM resource_task_link WHERE task_id = :taskId")
+    protected abstract suspend fun clearLinks(taskId: String)
+
+    @Insert
+    protected abstract suspend fun insertLinks(links: List<ResourceTaskLink>)
+
+    @Transaction
+    open suspend fun replaceTaskLinks(taskId: String, resourceIds: Set<String>) {
+        val workspaceId = requireNotNull(taskWorkspace(taskId)) { "请先将任务加入工作区。" }
+        requireWritableWorkspace(workspaceId)
+        val links = resourceIds.map { id ->
+            require(findById(id)?.workspaceId == workspaceId) { "只能关联当前工作区内仍可用的资料。" }
+            ResourceTaskLink(taskId, id)
+        }
+        clearLinks(taskId)
+        if (links.isNotEmpty()) insertLinks(links)
+    }
+
+    @Query("SELECT deleted_at IS NOT NULL FROM resources WHERE id = :id AND kind = 'FILE'")
+    abstract suspend fun fileDeleted(id: String): Boolean?
+
+    @Transaction
+    open suspend fun deleteResource(id: String, expectedRevision: Long, stagedFileName: String? = null) {
+        val row = checkNotNull(findById(id)) { "资料已不可用，请刷新列表。" }
+        requireWritableWorkspace(row.workspaceId)
+        check(row.fileName == stagedFileName) { "请先核对资料副本。" }
+        check(row.localRevision == expectedRevision) { "资料已被修改，请刷新后重试。" }
+        check(linkedTaskTitles(id).isEmpty()) { "仍有任务引用此资料，请先解除关联。" }
+        val now = currentTimeMillis()
+        check(updateRow(row.copy(deletedAt = now, updatedAt = now, localRevision = expectedRevision + 1)) == 1)
     }
 
     private suspend fun requireWritableWorkspace(id: String) {

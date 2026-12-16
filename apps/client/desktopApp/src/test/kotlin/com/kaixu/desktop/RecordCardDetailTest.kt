@@ -57,6 +57,7 @@ import com.kaixu.domain.model.scheduling.WorkSessionDraft
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.tasks.FutureSessionPolicy
 import com.kaixu.domain.model.tasks.Task
+import com.kaixu.domain.model.tasks.toDraft
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.workspaces.WorkspaceKind
@@ -194,6 +195,7 @@ class RecordCardDetailTest {
             workSessionUseCases = graph.workSessionUseCases,
             focusUseCases = graph.focusUseCases,
             workspaceSource = sources.workspaces,
+            resourceSource = sources.resources,
             zone = zone,
             clock = { now },
         )
@@ -202,6 +204,17 @@ class RecordCardDetailTest {
             val loaded = awaitContent(vm) as RecordDetailContent.TaskContent
             assertEquals("高保真原型", loaded.detail.task.title)
             assertEquals(TaskStatus.TODO, loaded.detail.task.status)
+
+            // 保存过程中资料失效时，标题和本次新增的笔记也应回滚。
+            val before = sources.resources.listResourcesByWorkspace(workspace.id)
+            val failed = vm.saveTaskDraft(
+                task.toDraft().copy(title = "不应保存"),
+                selectedIds = setOf(newLocalId()),
+                additions = listOf(RecordDetailViewModel.NewResource("笔记", "未提交", false)),
+            )
+            assertTrue(failed is RecordActionOutcome.Failed)
+            assertEquals(task.title, sources.tasks.findTaskById(task.id)?.title)
+            assertEquals(before, sources.resources.listResourcesByWorkspace(workspace.id))
 
             val toggled = vm.toggleTaskTodoInProgress()
             assertTrue(toggled is RecordActionOutcome.Success)
@@ -343,6 +356,40 @@ class RecordCardDetailTest {
     }
 
     @Test
+    fun existingWorkspaceResourceCanBeOpenedAndUnlinkedWithoutDeletingIt() {
+        val (task, note) = runBlocking {
+            val ws = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "参考资料")
+            val task = sources.tasks.createTask(Task(title = "复习", workspaceId = ws.id))
+            val note = sources.resources.createResource(
+                ws.id, "复习提纲", null, com.kaixu.domain.model.resources.ResourceKind.TEXT, textContent = "重点",
+            )
+            task to note
+        }
+        var opened: String? = null
+        mountRecord(AppGraph(sources), LocalRecordTarget(RecordKind.TASK, task.id), onOpenResource = { opened = it })
+        awaitTag("edit-record")
+        val select = "task-resources-workspace-${note.id}"
+        val card = "task-resources-card-real-${note.id}"
+        clickTag("edit-record")
+        awaitTag(select)
+        clickTag(select)
+        clickTag("task-edit-save")
+        awaitTag(card)
+        clickTag(card)
+        assertEquals(note.id, opened)
+        clickTag("edit-record")
+        awaitTag(select)
+        clickTag(select)
+        clickTag("task-edit-save")
+        awaitTag("edit-record")
+        compose.onNodeWithTag(card).assertDoesNotExist()
+        runBlocking {
+            assertEquals(emptySet<String>(), sources.resources.linkedResourceIds(task.id))
+            assertEquals(note, sources.resources.findResourceById(note.id))
+        }
+    }
+
+    @Test
     fun taskCardUiShowsThreePanelsWithoutNoiseAndSupportsDrillDownScheduling() {
         val graph = AppGraph(sources)
         val (workspaceId, task) = runBlocking {
@@ -393,7 +440,7 @@ class RecordCardDetailTest {
         compose.onNodeWithTag("task-stage-name-0").performTextReplacement("核对交付清单")
         compose.onNodeWithTag("task-edit-remaining").performTextReplacement("45")
         clickTag("task-resources-add-note")
-        compose.onNodeWithTag("task-resources-name-1").performTextReplacement("任务参考笔记")
+        compose.onNodeWithTag("task-resources-name-0").performTextReplacement("任务参考笔记")
         clickTag("task-edit-save")
         awaitTag("task-assignee-metric")
         compose.onNodeWithText("陈楠").assertExists()

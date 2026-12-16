@@ -9,6 +9,7 @@ import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.domain.model.resources.Resource
+import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.scheduling.EditScope
 import com.kaixu.domain.model.scheduling.FixedEventDraft
 import com.kaixu.domain.model.scheduling.FixedEventTarget
@@ -155,6 +156,7 @@ class RecordDetailViewModel(
         return RecordDetailContent.TaskContent(
             detail = detail,
             sessions = sessions,
+            linkedResourceIds = resourceSource?.linkedResourceIds(detail.task.id).orEmpty(),
             activeWorkspaces = workspaces,
             workspaceResources = resources,
         )
@@ -201,6 +203,7 @@ class RecordDetailViewModel(
             excludeSessionId = detail.session.id,
         )
         return RecordDetailContent.SessionContent(
+            linkedResourceIds = detail.task?.let { resourceSource?.linkedResourceIds(it.id) }.orEmpty(),
             detail = detail,
             workspaceResources = resources,
             sameDayNeighbors = neighbors,
@@ -301,9 +304,16 @@ class RecordDetailViewModel(
         RecordActionOutcome.Success(if (next == TaskStatus.IN_PROGRESS) "已切换为进行中" else "已切换为待办")
     }
 
+    val supportsTaskLinks get() = resourceSource != null
+
+    data class NewResource(val name: String, val content: String, val isLink: Boolean)
+
     suspend fun saveTaskDraft(
         draft: TaskDraft,
         nextStatus: TaskStatus? = null,
+        originalIds: Set<String> = emptySet(),
+        selectedIds: Set<String> = originalIds,
+        additions: List<NewResource> = emptyList(),
     ): RecordActionOutcome = runAction {
         val task = currentTask() ?: return@runAction RecordActionOutcome.Failed("任务已不可用，请刷新后重试。")
         taskUseCases.updateFromDraft(
@@ -311,6 +321,26 @@ class RecordDetailViewModel(
             draft = draft,
             nextStatus = nextStatus ?: task.status,
             expectedOriginal = task,
+            saveResources = save@{ saved ->
+                // 移动任务时由 TaskDao 清理旧关联，未编辑的引用不覆盖其他窗口的更改。
+                if (selectedIds == originalIds && additions.isEmpty()) return@save
+                if (saved.workspaceId == null && selectedIds.isEmpty() && additions.isEmpty()) return@save
+                val workspaceId = requireNotNull(saved.workspaceId) { "请先选择工作区。" }
+                val source = checkNotNull(resourceSource) { "当前空间不支持关联资料。" }
+                val expected = if (workspaceId == task.workspaceId) originalIds else emptySet()
+                check(source.linkedResourceIds(saved.id) == expected) { "关联已变化，请取消编辑并刷新。" }
+                val ids = selectedIds.toMutableSet()
+                for (item in additions) {
+                    val created = source.createResource(
+                        workspaceId, item.name, null,
+                        if (item.isLink) ResourceKind.LINK else ResourceKind.TEXT,
+                        url = item.content.takeIf { item.isLink },
+                        textContent = item.content.ifBlank { item.name }.takeUnless { item.isLink },
+                    )
+                    ids.add(created.id)
+                }
+                source.replaceTaskLinks(saved.id, ids)
+            },
         )
         RecordActionOutcome.Success("已保存任务修改")
     }

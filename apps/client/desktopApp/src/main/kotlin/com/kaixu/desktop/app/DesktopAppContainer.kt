@@ -413,7 +413,10 @@ class DesktopAppContainer(
             database.useReaderConnection { }
             val sources = LocalDataSources(database, context)
             if (context.mode == SpaceMode.LOCAL) {
-                WorkspaceFiles(sources, localResourceDirectory).recoverPendingImports()
+                WorkspaceFiles(sources, localResourceDirectory).apply {
+                    recoverPendingImports()
+                    recoverPendingDeletes()
+                }
             }
             return DesktopSpace(sources)
         } catch (error: Throwable) {

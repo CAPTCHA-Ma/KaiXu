@@ -51,6 +51,40 @@ class WorkspaceFilesTest {
     }
 
     @Test
+    fun deleteProtectsReferencesRollsBackOnMoveFailureAndRecoversInterruptedDeletes() = runBlocking {
+        val id = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "共享资料").id
+        val input = originals.resolve("资料.txt").apply { writeText("原文件") }
+        library.importFile(id, input)
+        val record = sources.resources.listResourcesByWorkspace(id).single()
+        val copy = library.location(record)
+        val staged = copies.resolve(".kaixu-delete-${record.id}").toPath()
+        val task = sources.tasks.createTask(com.kaixu.domain.model.tasks.Task(title = "阅读", workspaceId = id))
+        sources.resources.replaceTaskLinks(task.id, setOf(record.id))
+        assertTrue(runCatching { library.delete(record) }.exceptionOrNull() is IllegalStateException)
+        assertEquals(setOf(record.id), sources.resources.linkedResourceIds(task.id))
+        assertEquals("原文件", Files.readString(copy))
+        sources.resources.replaceTaskLinks(task.id, emptySet())
+
+        Files.createDirectory(staged)
+        assertTrue(runCatching { library.delete(record) }.exceptionOrNull() is java.io.IOException)
+        assertEquals(record, sources.resources.findResourceById(record.id))
+        assertEquals("原文件", Files.readString(copy))
+        Files.delete(staged)
+
+        Files.move(copy, staged)
+        library.recoverPendingDeletes()
+        assertEquals("原文件", Files.readString(copy))
+        library.delete(record)
+        assertFalse(Files.exists(copy))
+        assertFalse(Files.exists(staged))
+        assertNull(sources.resources.findResourceById(record.id))
+        assertEquals("原文件", input.readText())
+        Files.copy(input.toPath(), staged)
+        library.recoverPendingDeletes()
+        assertFalse(Files.exists(staged))
+    }
+
+    @Test
     fun importsCopiesAndPreservesIdentityWhenRenamedAndReopened() = runBlocking {
         val id = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "期末展示").id
         val input = originals.resolve("第 3 讲.pdf").apply { writeBytes(ByteArray(350_000) { it.toByte() }) }

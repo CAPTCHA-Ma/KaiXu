@@ -108,9 +108,10 @@ private data class TaskEditFormState(
     val assignee: PreviewCollaborator,
     val stages: List<PreviewTaskStage>,
     val links: RecordLinks,
+    val originalIds: Set<String>,
 ) {
     companion object {
-        fun from(task: Task, today: String, extras: TaskExtensionState): TaskEditFormState {
+        fun from(task: Task, today: String, extras: TaskExtensionState, ids: Set<String>): TaskEditFormState {
             val (mode, date, clock) = when (val dl = task.deadline) {
                 TaskDeadline.None -> Triple(TaskDeadlineMode.NONE, today, "23:00")
                 is TaskDeadline.DateOnly -> Triple(TaskDeadlineMode.DATE, dl.date, "23:00")
@@ -134,7 +135,8 @@ private data class TaskEditFormState(
                 remaining = extras.personalRemainingMinutes.toString(),
                 assignee = extras.assignee,
                 stages = extras.stages,
-                links = extras.links,
+                links = RecordLinks(workspaceIds = ids),
+                originalIds = ids,
             )
         }
     }
@@ -176,7 +178,8 @@ internal fun TaskRecordView(
 
     val focusedMins = (sessions.totalFocusDuration.totalMillis / 60_000L).toInt()
     val extState = extensions.taskStateFor(task, focusedMinutes = focusedMins)
-    val editor = remember(task.id) { RecordEditState(TaskEditFormState.from(task, today, extState)) }
+    fun currentDraft() = TaskEditFormState.from(task, today, extState, content.linkedResourceIds)
+    val editor = remember(task.id) { RecordEditState(currentDraft()) }
     var form by editor.draft
     val editing = editor.editing
 
@@ -261,14 +264,18 @@ internal fun TaskRecordView(
             blockedNote = form.blockedNote,
         )
         scope.launch {
-            when (val outcome = viewModel.saveTaskDraft(draft, nextStatus = form.status)) {
+            val links = form.links.normalized()
+            val outcome = viewModel.saveTaskDraft(
+                draft, form.status, form.originalIds, links.workspaceIds,
+                links.custom.map { RecordDetailViewModel.NewResource(it.name, it.urlOrPreview, it.isLink) },
+            )
+            when (outcome) {
                 is RecordActionOutcome.Success -> {
                     extensions.updateTaskState(task.id, extState) {
                         it.copy(
                             stages = form.stages.map { stage -> stage.copy(name = stage.name.trim()) },
                             personalRemainingMinutes = remaining,
                             assignee = form.assignee,
-                            links = form.links.normalized(),
                         )
                     }
                     editor.close()
@@ -393,7 +400,7 @@ internal fun TaskRecordView(
                     if (detail.canEdit) {
                         RecordEditActions(
                             "task", editor, detail.canEdit, busy,
-                            onEdit = { editor.begin(TaskEditFormState.from(task, today, extState)) },
+                            onEdit = { editor.begin(currentDraft()) },
                             onSave = ::saveEdit,
                         ) {
                             if (isCompleted) {
@@ -543,8 +550,13 @@ internal fun TaskRecordView(
                     )
                 }
                 TaskExtrasEditor(form, !busy, isCompleted) { form = it }
-                RecordWorkspaceLinksEditor(viewModel, form.workspaceId, form.links, "task-resources", !busy) {
-                    form = form.copy(links = it)
+                if (form.originalIds.isNotEmpty() && task.workspaceId != form.workspaceId) {
+                    Text("保存后将解除原工作区的资料关联，资料仍会保留。", color = palette.muted, fontSize = 12.sp)
+                }
+                if (viewModel.supportsTaskLinks && form.workspaceId != null) {
+                    RecordWorkspaceLinksEditor(viewModel, form.workspaceId, form.links, "task-resources", !busy) {
+                        form = form.copy(links = it)
+                    }
                 }
             } else {
                 RecordEditorialMetricsGrid(
@@ -603,7 +615,8 @@ internal fun TaskRecordView(
                     },
                 )
                 RecordLinkedResourcesSection(
-                    extState.links.resolve(content.workspaceResources), palette.primary, onOpenResource, "task-resources",
+                    RecordLinks(workspaceIds = content.linkedResourceIds).resolve(content.workspaceResources),
+                    palette.primary, onOpenResource, "task-resources",
                 )
                 if (!task.sourceExcerpt.isNullOrBlank() || !task.sourceUrl.isNullOrBlank()) {
                     TaskSource(task.sourceExcerpt, task.sourceUrl)
@@ -1041,7 +1054,8 @@ private fun TaskInlineAttributesEditor(
                     workspaces = activeWorkspaces,
                     selectedWorkspaceId = form.workspaceId,
                     onSelect = { id ->
-                        onFormChange(form.copy(workspaceId = id, links = form.links.forWorkspace(id != form.workspaceId)))
+                        val links = if (id == null) RecordLinks() else form.links.forWorkspace(id != form.workspaceId)
+                        onFormChange(form.copy(workspaceId = id, links = links))
                     },
                     enabled = !busy,
                 )

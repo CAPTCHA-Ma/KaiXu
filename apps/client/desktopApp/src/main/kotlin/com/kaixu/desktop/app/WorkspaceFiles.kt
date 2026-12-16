@@ -8,6 +8,7 @@ import com.kaixu.domain.model.resources.Resource
 import com.kaixu.domain.model.resources.ResourceFile
 import com.kaixu.domain.model.resources.ResourceKind
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -52,6 +53,72 @@ internal class WorkspaceFiles(private val sources: LocalDataSources, directory: 
 
     suspend fun recoverPendingImports() = withContext(Dispatchers.IO) {
         PendingImports(root).recover { id -> sources.resources.findResourceById(id) != null }
+    }
+
+    // 暂存文件名只含资料 UUID。提交前中断则还原，提交后中断则清理，不扫描或删除用户原件。
+    private val deletePrefix = ".kaixu-delete-"
+
+    suspend fun delete(resource: Resource) = withContext(Dispatchers.IO + NonCancellable) {
+        if (resource.kind != ResourceKind.FILE) {
+            sources.resources.deleteResource(resource.id, resource.localRevision)
+            return@withContext
+        }
+        val path = location(resource)
+        val staged = root.resolve(deletePrefix + resource.id)
+        var moved = false
+        try {
+            sources.deleteLocalFile(resource.id, resource.localRevision, path.fileName.toString()) {
+                check(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "找不到资料副本，请重新导入后重试。" }
+                Files.move(path, staged)
+                moved = true
+            }
+        } finally {
+            if (moved) reconcileDeletion(resource.id, staged)
+        }
+    }
+
+    private suspend fun reconcileDeletion(id: String, staged: Path) {
+        try {
+            sources.writeTransaction {
+                val directory = folder(id)
+                if (!Files.isRegularFile(staged, NOFOLLOW_LINKS)) return@writeTransaction
+                when (sources.isLocalFileDeleted(id)) {
+                    true -> {
+                        Files.delete(staged)
+                        // 用户可能在副本旁另存了其他文件，绝不递归清理。
+                        if (Files.isDirectory(directory, NOFOLLOW_LINKS) &&
+                            Files.newDirectoryStream(directory).use { !it.iterator().hasNext() }
+                        ) Files.deleteIfExists(directory)
+                    }
+                    false -> {
+                        val original = checkNotNull(sources.resources.findResourceById(id))
+                        Files.createDirectories(directory)
+                        Files.move(staged, location(original))
+                    }
+                    null -> Unit
+                }
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            System.getLogger("com.kaixu.desktop.files").log(
+                System.Logger.Level.WARNING, "资料副本暂时无法处理，将在下次打开时重试。",
+            )
+        }
+    }
+
+    suspend fun recoverPendingDeletes() = withContext(Dispatchers.IO) {
+        if (!Files.isDirectory(root, NOFOLLOW_LINKS)) return@withContext
+        try {
+            Files.newDirectoryStream(root, "$deletePrefix*").use { entries ->
+                for (path in entries) {
+                    val id = path.fileName.toString().removePrefix(deletePrefix)
+                    if (runCatching { UUID.fromString(id).toString() }.getOrNull() == id) reconcileDeletion(id, path)
+                }
+            }
+        } catch (_: IOException) {
+            System.getLogger("com.kaixu.desktop.files").log(System.Logger.Level.WARNING, "暂时无法扫描待清理的资料。")
+        }
     }
 
     suspend fun importFile(workspaceId: String, source: File): ImportResult = withContext(Dispatchers.IO) {
