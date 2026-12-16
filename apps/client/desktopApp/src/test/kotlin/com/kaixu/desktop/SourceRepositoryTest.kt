@@ -104,6 +104,7 @@ class SourceRepositoryTest {
             assertEquals("GET", method)
             requests += path
             when {
+                "cursor=" in path -> buildJsonObject { putJsonArray("items") {}; put("hasMore", false) }
                 path.startsWith("/sources") -> page(source())
                 path.startsWith("/candidates?") -> page(item())
                 else -> item()
@@ -172,9 +173,11 @@ class SourceRepositoryTest {
             }
         }
         val model = SourceViewModel(repo)
-        model.act(SourceAction.CANCEL)
+        val rendered = requireNotNull(model.state.value.selected)
+        model.act(rendered, SourceAction.CANCEL)
         val current = requireNotNull(model.state.value.selected)
         assertEquals(next, current.jobId)
+        model.act(rendered, SourceAction.CANCEL)
         assertEquals(listOf("cancel", "status"), operations)
         assertNotNull(model.state.value.notice)
         assertTrue(runCatching { repo.act(current.copy(jobId = null), SourceAction.CANCEL) }.isFailure)

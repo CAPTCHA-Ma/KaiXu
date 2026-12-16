@@ -3,6 +3,7 @@ package com.kaixu.desktop
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.kaixu.desktop.app.DesktopApp
@@ -32,9 +33,15 @@ class SourceLiveTest {
         }
     }
 
+    private fun tap(node: SemanticsNodeInteraction) {
+        val action = node.assertIsEnabled().fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        compose.runOnUiThread { action() }
+        compose.waitForIdle()
+    }
+
     private fun click(label: String) {
         waitText(label)
-        compose.onAllNodesWithText(label).onFirst().performClick()
+        tap(compose.onAllNodesWithText(label).onFirst())
     }
 
     private fun capture(name: String) {
@@ -84,8 +91,11 @@ class SourceLiveTest {
             val b = login(second)
             fun open(online: Boolean = true) {
                 compose.waitUntil(60_000) { compose.onAllNodesWithTag("nav-sources").fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithTag("nav-sources").performClick()
+                tap(compose.onNodeWithTag("nav-sources"))
                 waitText(if (online) "连接来源" else "前往设置登录")
+                if (online) compose.waitUntil(60_000) {
+                    compose.onAllNodes(hasText("＋  连接来源") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                }
             }
             fun latest() = runBlocking(Dispatchers.Main) { b.sources(null).items.single() }
             fun rows() = runBlocking(Dispatchers.Main) { b.candidates(b.sources(null).items.single().id, null).items }

@@ -159,15 +159,15 @@ private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source,
                         ?.let { Note(it, true) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (source.running) {
-                            DesktopPillButton("取消获取", { model.act(SourceAction.CANCEL) },
+                            DesktopPillButton("取消获取", { model.act(source, SourceAction.CANCEL) },
                                 tone = DesktopPillTone.DANGER, enabled = canAct && enabled && source.jobId != null)
                         } else {
                             DesktopPillButton(if (source.lastErrorCode == null) "获取" else "重试",
-                                { model.act(SourceAction.RETRIEVE) }, tone = DesktopPillTone.PRIMARY,
+                                { model.act(source, SourceAction.RETRIEVE) }, tone = DesktopPillTone.PRIMARY,
                                 enabled = canAct && enabled && source.canRetrieve)
                         }
                         DesktopPillButton(if (source.paused) "恢复" else "暂停", {
-                            model.act(if (source.paused) SourceAction.RESUME else SourceAction.PAUSE)
+                            model.act(source, if (source.paused) SourceAction.RESUME else SourceAction.PAUSE)
                         }, enabled = canAct && enabled)
                         DesktopPillButton("刷新状态", model::refresh, tone = DesktopPillTone.GHOST, enabled = canAct)
                     }

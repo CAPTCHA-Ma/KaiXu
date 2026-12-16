@@ -87,8 +87,13 @@ class AppNavigationTest {
     @Test
     fun localSpaceOffersSettingsInsteadOfOnlineSourceActions() {
         startApp()
-        compose.onNodeWithTag("nav-sources").performClick()
-        compose.onNodeWithText("前往设置登录").assertExists().performClick()
+        fun tap(node: SemanticsNodeInteraction) {
+            val click = node.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+            compose.runOnUiThread { click() }
+            compose.waitForIdle()
+        }
+        tap(compose.onNodeWithTag("nav-sources"))
+        tap(compose.onNodeWithText("前往设置登录"))
         compose.onNodeWithText("前往设置登录").assertDoesNotExist()
     }
 

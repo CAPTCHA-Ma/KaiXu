@@ -112,9 +112,9 @@ internal class SourceViewModel(private val repository: SourceRepository) : ViewM
         change(previous) { repository.save(config, previous) }
     }
 
-    fun act(action: SourceAction) {
-        val source = ui.selected ?: return
-        if (ui.editing) return
+    fun act(source: Source, action: SourceAction) {
+        // 点击与轮询回包可能同帧发生。只能操作用户看到的任务，不能取新任务的 ID 代替。
+        if (ui.editing || source != ui.selected) return
         change(source) { repository.act(source, action) }
     }
 
