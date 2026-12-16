@@ -165,6 +165,12 @@ _ERROR_HTTP_STATUS: dict[str, tuple[int, str, str]] = {
         "同一操作 ID / 幂等键不能用于不同内容的命令。",
     ),
     "INVALID_STATE": (409, "Invalid state", "目标当前状态不支持该操作。"),
+    "OCCURRENCE_CONFLICT": (409, "Occurrence conflict", "原定课次已有例外，请刷新后再编辑。"),
+    "SERIES_HAS_EXCEPTIONS": (
+        409,
+        "Series has exceptions",
+        "本次或后续已有改期或取消，请仅修改本次或先处理例外。",
+    ),
     "TIME_ORDER_INVALID": (
         422,
         "Time order invalid",
@@ -215,7 +221,24 @@ def normalize_payload_model(op_type: SyncOperationType, model: BaseModel) -> dic
         return model.model_dump(by_alias=True, mode="json", exclude_unset=True)
     if op_type in _EMPTY_PAYLOAD_OP_TYPES:
         return {}
-    return model.model_dump(by_alias=True, mode="json")
+    data = model.model_dump(by_alias=True, mode="json")
+    if op_type == "FIXED_EVENT_CREATE":
+        # 旧回执哈希包含 workspaceId / description 的 null，但没有新增字段。
+        for key in (
+            "repeatWeekdays",
+            "repeatUntil",
+            "reminderOffsetMinutes",
+            "seriesId",
+            "originalDate",
+            "seriesVersion",
+        ):
+            if data[key] is None:
+                data.pop(key)
+        if not data["isOverride"]:
+            data.pop("isOverride")
+        if not data["isCancelled"]:
+            data.pop("isCancelled")
+    return data
 
 
 def parse_sync_payload(
@@ -648,6 +671,9 @@ class CommandExecutor:
     ) -> str | None:
         if op_type == "TASK_CREATE":
             return "ENTITY_ID_CONFLICT" if await self._task_repo.get(entity_id) else None
+        if isinstance(payload, FixedEventPatchFields) and payload.next_series_id is not None:
+            if await self._sched_repo.get_event(payload.next_series_id):
+                return "ENTITY_ID_CONFLICT"
         if op_type == "FIXED_EVENT_CREATE":
             return "ENTITY_ID_CONFLICT" if await self._sched_repo.get_event(entity_id) else None
         if op_type == "WORK_SESSION_CREATE":

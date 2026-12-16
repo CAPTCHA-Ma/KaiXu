@@ -6,18 +6,22 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
     text,
 )
@@ -37,6 +41,15 @@ class FixedEvent(Base):
         CheckConstraint("length(trim(title)) > 0", name="title_not_blank"),
         CheckConstraint("ends_at > starts_at", name="time_order_valid"),
         CheckConstraint("version >= 1", name="version_positive"),
+        CheckConstraint("reminder_offset_minutes BETWEEN 0 AND 10080", name="reminder_range"),
+        CheckConstraint("(repeat_weekdays IS NULL) = (repeat_until IS NULL)", name="rule_pair"),
+        CheckConstraint(
+            "(NOT is_override AND series_id IS NULL AND original_date IS NULL AND NOT is_cancelled)"
+            " OR (is_override AND series_id IS NOT NULL AND series_id <> id "
+            "AND original_date IS NOT NULL AND repeat_until IS NULL)",
+            name="exception_identity",
+        ),
+        UniqueConstraint("series_id", "original_date", name="uq_fixed_event_occurrence"),
         Index(
             "ix_fixed_event_owner_time",
             "owner_user_id",
@@ -70,6 +83,13 @@ class FixedEvent(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reminder_offset_minutes: Mapped[int | None] = mapped_column(Integer)
+    repeat_weekdays: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True))
+    repeat_until: Mapped[date | None] = mapped_column(Date)
+    series_id: Mapped[UUID | None] = mapped_column(ForeignKey("fixed_event.id"))
+    original_date: Mapped[date | None] = mapped_column(Date)
+    is_override: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    is_cancelled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
     last_modified_by: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True),

@@ -2,6 +2,7 @@
 
 | 日期 | 关联事项 | 工具与用途 | 核验记录 |
 | --- | --- | --- | --- |
+| 2026-12-16 | [#79](https://github.com/CAPTCHA-Ma/KaiXu/issues/79) · [固定事件同步后端](https://github.com/CAPTCHA-Ma/KaiXu/pulls?q=is%3Apr+head%3Afeat%2F79-fixed-event-sync) | Codex，周规则、提醒、例外与版本校验，Alembic 0010、脱敏样例和回归 | [AI 使用报告](79-fixed-event-sync.md) · [验证记录](../04-testing/79-fixed-event-sync.md)。待非作者审核和客户端联调。 |
 | 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [PR #87](https://github.com/CAPTCHA-Ma/KaiXu/pull/87) Windows 来源管理 | Codex，接入来源状态控制和候选预览，验证固定后端与账号隔离 | [AI 使用报告](81-desktop-source-management.md) · [验证记录](../04-testing/81-desktop/README.md)。三项真实来源受授权或接口限制，待非作者评审。 |
 | 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [PR #84](https://github.com/CAPTCHA-Ma/KaiXu/pull/84) | Codex，候选契约、受控测试适配器、任务控制和来源映射 | [AI 使用报告](81-intake-adapters.md) · [逐源核验](../04-testing/81-intake-adapters.md)。模拟器与临时库回归通过，真实授权、桌面联调及人工评审待完成。 |
 | 2026-12-14 | [#11](https://github.com/CAPTCHA-Ma/KaiXu/issues/11) · [PR #57](https://github.com/CAPTCHA-Ma/KaiXu/pull/57) · [Android 只读增量](https://github.com/CAPTCHA-Ma/KaiXu/commit/828b0dc7859672461021eedf73bd49a54239077d) | Codex，四个 GET、账号及权限隔离、Android 测试与 Windows Room 跨端回环，合入 master 后解决日志冲突并复验 | [AI 使用报告](11-android-workspace-read.md) · [W11-12 模拟器与复验步骤](../04-testing/w11-12/README.md)。待人工审核和物理设备验证。 |
