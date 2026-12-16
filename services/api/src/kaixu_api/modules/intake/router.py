@@ -9,15 +9,17 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
-from kaixu_api.core.errors import problem_responses
+from kaixu_api.core.errors import AppError, problem_responses
 from kaixu_api.core.ids import generate_uuid7
 from kaixu_api.core.online import Actor, Database, OperationKey, conflict, finish, reserve
 from kaixu_api.core.pagination import decode_cursor, encode_cursor, invalid_cursor, to_shanghai
 from kaixu_api.core.rate_limit import get_rate_limiter
-from kaixu_api.jobs.retrieve import endpoint, retrieve, save_secret
+from kaixu_api.jobs.retrieve import ERROR_MESSAGES, endpoint, retrieve, save_secret
+from kaixu_api.jobs.simulator import is_simulated
 from kaixu_api.modules.intake.models import Candidate, Credential, Source
 from kaixu_api.modules.intake.schemas import (
     Acceptance,
+    CancelRetrieval,
     CandidateStatus,
     CandidateType,
     Decisions,
@@ -41,13 +43,22 @@ router = APIRouter(tags=["Intake"], responses=problem_responses(400, 401, 403, 4
 
 
 def source_view(row: Source):
+    error = row.last_error_code
     return {
         "id": row.id,
+        "sourceId": row.id,
+        "isTest": is_simulated(row.external_account_id),
         "sourceType": row.source_type,
         "externalAccountId": row.external_account_id,
         "displayName": row.display_name,
         "scope": row.scope,
         "status": row.status,
+        "jobStatus": "RUNNING" if row.job_id else "FAILED" if error else "IDLE",
+        "updatedAt": to_shanghai(row.updated_at),
+        "retryable": bool(error)
+        and error != "SOURCE_BLOCKED"
+        and row.status in ("CONNECTED", "ERROR"),
+        "lastErrorMessage": ERROR_MESSAGES.get(error) if error else None,
         "lastSuccessAt": to_shanghai(row.last_success_at),
         "lastErrorCode": row.last_error_code,
         "jobId": row.job_id,
@@ -56,15 +67,35 @@ def source_view(row: Source):
 
 
 @router.get("/sources", operation_id="listSources", summary="本人来源列表")
-async def sources(actor: Actor, db: Database):
-    rows = await db.scalars(
-        select(Source).where(Source.user_id == actor.user_id).order_by(Source.id)
-    )
-    return {"items": [source_view(item) for item in rows]}
+async def sources(
+    actor: Actor,
+    db: Database,
+    cursor: str | None = Query(None, min_length=1),
+    limit: int = Query(50, ge=1, le=200),
+):
+    stmt = select(Source).where(Source.user_id == actor.user_id)
+    binding = {"user": str(actor.user_id), "list": "sources"}
+    if cursor:
+        position = decode_cursor(cursor, expected=binding)
+        try:
+            stmt = stmt.where(Source.id > UUID(str(position["id"])))
+        except (KeyError, ValueError) as exc:
+            raise invalid_cursor() from exc
+    rows = list(await db.scalars(stmt.order_by(Source.id).limit(limit + 1)))
+    more = len(rows) > limit
+    return {
+        "items": [source_view(item) for item in rows[:limit]],
+        "hasMore": more,
+        "nextCursor": encode_cursor({**binding, "id": str(rows[limit - 1].id)}) if more else None,
+    }
 
 
 @router.post("/sources", operation_id="createSource", status_code=201, summary="连接外部来源")
 async def create_source(req: SourceCreate, request: Request, actor: Actor, db: Database):
+    if is_simulated(req.external_account_id):
+        endpoint(request.app.state.settings, req.source_type, req.external_account_id)
+        if req.credential is not None:
+            raise conflict("TEST_CREDENTIAL", "测试来源无需凭据。")
     source = Source(
         id=generate_uuid7(), user_id=actor.user_id, **req.model_dump(exclude={"credential"})
     )
@@ -98,6 +129,8 @@ async def patch_source(
     sourceId: UUID, req: SourcePatch, request: Request, actor: Actor, db: Database
 ):
     row = await editable_source(db, actor, sourceId)
+    if is_simulated(row.external_account_id) and req.credential is not None:
+        raise conflict("TEST_CREDENTIAL", "测试来源无需凭据。")
     if req.display_name is not None:
         row.display_name = req.display_name
     if req.scope is not None:
@@ -137,6 +170,22 @@ async def resume(sourceId: UUID, actor: Actor, db: Database):
 
 
 @router.post(
+    "/sources/{sourceId}:cancel", operation_id="cancelRetrieval", summary="取消指定的当前检索"
+)
+async def cancel(sourceId: UUID, req: CancelRetrieval, actor: Actor, db: Database):
+    row = await editable_source(db, actor, sourceId)
+    if row.job_id != req.job_id:
+        raise conflict("JOB_CHANGED", "检索已结束或任务已变化，请刷新状态。")
+    row.job_id = None
+    row.queued_at = None
+    try:
+        await db.commit()
+    except StaleDataError as exc:
+        raise conflict("JOB_CHANGED", "检索已结束或任务已变化，请刷新状态。") from exc
+    return {**source_view(row), "cancelledJobId": req.job_id}
+
+
+@router.post(
     "/sources/{sourceId}:revoke", operation_id="revokeSource", summary="撤销来源并删除凭据"
 )
 async def revoke(sourceId: UUID, actor: Actor, db: Database):
@@ -157,10 +206,17 @@ async def queue_retrieval(
         raise conflict("SOURCE_PAUSED", "请先恢复来源。")
     await get_rate_limiter(request).check("source-retrieve", f"{actor.user_id}:{sourceId}", 5, 60)
     state = request.app.state
-    endpoint(state.settings, row.source_type)
     now = datetime.now(UTC)
     if row.job_id and row.queued_at and now - to_shanghai(row.queued_at) < timedelta(minutes=5):
         return source_view(row)
+    try:
+        endpoint(state.settings, row.source_type, row.external_account_id)
+    except AppError as exc:
+        row.status = "ERROR"
+        row.job_id = row.queued_at = None
+        row.last_error_code = exc.code
+        await db.commit()
+        raise
     row.job_id = generate_uuid7()
     row.queued_at = now
     row.status = "CONNECTED"
