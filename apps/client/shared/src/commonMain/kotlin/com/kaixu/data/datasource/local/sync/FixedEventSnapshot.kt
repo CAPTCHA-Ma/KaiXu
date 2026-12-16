@@ -71,19 +71,37 @@ internal suspend fun SyncDao.markEvent(op: SyncOutboxEntity, state: SyncState, v
     op.nextSeriesId()?.let { mark(it, version?.let { 1L }) }
 }
 
-internal suspend fun SyncDao.mergeEvents(workspaceId: String?, events: List<EventProjection>) {
+internal suspend fun SyncDao.mergeEvents(
+    workspaceId: String?, events: List<EventProjection>, ops: List<SyncOutboxEntity>,
+): Boolean {
+    // 另一端先取消课次时，本端可能已经离线拆分，或为同一天创建了不同 ID 的例外。
+    // 只在完整权威快照到齐后撤回被拒绝的投影。草稿和错误码仍留在 outbox，不重发依赖链。
+    val rejected = mutableSetOf<String>()
+    val restore = mutableSetOf<String>()
+    for (op in ops) {
+        if (op.entityType != "FIXED_EVENT") continue
+        val conflict = op.status in terminalErrors &&
+            (op.lastErrorCode in setOf("SERIES_HAS_EXCEPTIONS", "OCCURRENCE_CONFLICT") ||
+                op.status == "CONFLICT" && (op.nextSeriesId() != null || event(op.entityId)?.isOverride == true))
+        if (!conflict && op.dependencies.none { it in rejected }) continue
+        rejected += op.operationId
+        restore += op.entityId
+        op.nextSeriesId()?.let { restore += it }
+        update(op.copy(status = "SUPERSEDED"))
+    }
     val ids = events.mapTo(mutableSetOf()) { it.row.id }
     for (old in scopedEvents(workspaceId)) {
-        if (old.syncState == SyncState.SYNCED && old.id !in ids) removeEvent(old.id)
+        if ((old.syncState == SyncState.SYNCED || old.id in restore) && old.id !in ids) removeEvent(old.id)
     }
     for ((row, hasReminder) in events) {
         val old = event(row.id)
         if (old != null) {
             require(old.workspaceId == workspaceId && old.createdBy == row.createdBy)
-            if (old.syncState != SyncState.SYNCED) continue
-            require(requireNotNull(row.serverVersion) >= requireNotNull(old.serverVersion))
+            if (old.syncState != SyncState.SYNCED && old.id !in restore) continue
+            require(requireNotNull(row.serverVersion) >= (old.serverVersion ?: 0L))
         }
         merge(row.copy(localRevision = old?.localRevision ?: 0,
             reminderOffsetMinutes = if (hasReminder) row.reminderOffsetMinutes else old?.reminderOffsetMinutes))
     }
+    return rejected.isNotEmpty()
 }

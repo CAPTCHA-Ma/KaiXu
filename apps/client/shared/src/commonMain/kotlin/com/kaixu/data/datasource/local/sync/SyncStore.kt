@@ -145,6 +145,7 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
     }
 
     suspend fun merge(snapshots: List<Snapshot>) = local.writeTransaction {
+        var eventConflict = false
         val pending = queue.outstanding().groupBy { it.scopeKey }
         // 所有页已齐。先写课程再写项目，缺失外键或任一行失败时连同 revision 一并回滚。
         for (snapshot in snapshots.sortedBy { it.space?.row?.kind == WorkspaceKind.PROJECT }) {
@@ -196,7 +197,7 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                         blockedNote = task.blockedNote))
                 }
             }
-            queue.mergeEvents(workspaceId, snapshot.events)
+            if (queue.mergeEvents(workspaceId, snapshot.events, ops)) eventConflict = true
             if (workspaceId != null) {
                 val ids = snapshot.resources.mapTo(mutableSetOf()) { it.id }
                 db.resourceDao().listByWorkspace(workspaceId).filter {
@@ -234,5 +235,6 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                     old.status else row.status,
             ))
         }
+        eventConflict
     }
 }

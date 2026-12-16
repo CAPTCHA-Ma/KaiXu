@@ -4,6 +4,7 @@ import com.kaixu.app.di.AppGraph
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
+import com.kaixu.desktop.presentation.ui.records.recordTimeInput
 import com.kaixu.desktop.presentation.viewmodel.scheduling.FixedEventReminders
 import com.kaixu.domain.model.scheduling.CalendarQuery
 import com.kaixu.domain.model.scheduling.CalendarViewMode
@@ -126,6 +127,32 @@ class FixedEventRemindersTest {
             repeat(2) { reminders.poll() }
             assertNull(reminders.current)
         }
+    }
+
+    @Test
+    fun movedOvernightClassRetainsEndDateAndNotifiesOnceAtMidnightBoundary() = inRoom { sources ->
+        val events = AppGraph(sources).fixedEventUseCases
+        val start = eventTime("2027-03-01T00:30")
+        val draft = FixedEventDraft("示例课程", start, start + 3_600_000, reminderOffsetMinutes = 15,
+            repeatWeekdays = setOf(1), repeatUntil = "2027-03-29")
+        val id = (events.create(draft, zone = zone) as FixedEventSaveResult.Saved).event.id
+        val target = FixedEventTarget.Occurrence(id, "2027-03-08")
+        val late = eventTime("2027-03-09T23:30")
+        val end = eventTime("2027-03-10T01:00")
+        val move = FixedEventDraft("示例改期", late, end, reminderOffsetMinutes = 0)
+        assertTrue(events.update(target, move, zone = zone) is FixedEventSaveResult.Saved)
+        val form = requireNotNull(events.getDetail(target, zone)).initialDraft.recordTimeInput()
+        assertEquals(late to end, form.parse())
+        val clock = EventTestClock(late - 1)
+        val reminders = FixedEventReminders(events, clock)
+        assertEquals(1L, reminders.poll())
+        clock.time = late
+        reminders.poll()
+        assertEquals("2027-03-08", reminders.current?.originalDate)
+        reminders.dismiss(requireNotNull(reminders.current))
+        clock.time = eventTime("2027-03-10T00:00")
+        reminders.poll()
+        assertNull(reminders.current)
     }
 
     @Test

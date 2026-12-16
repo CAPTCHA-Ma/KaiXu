@@ -158,6 +158,20 @@ fun main(args: Array<String>) = runBlocking {
         reminders.poll()
         check(reminders.current?.seriesId == next.id)
         println("PASS controlled old/new reminder times, deduplication and atomic split beyond earlier exceptions")
+
+        // A 未刷新时提交“本次及以后”，B 的单次取消已先抵达服务器。
+        val race = FixedEventTarget.Occurrence(personal.id, "2027-01-18")
+        val invalid = (ae.update(race, draft("离线后续", "2027-01-18T15:00", null),
+            EditScope.THIS_AND_FUTURE, zone = zone) as FixedEventSaveResult.Saved).event
+        check(be.delete(race, zone = zone))
+        sync(b, second)
+        check(a.sync!!.synchronize(first, 1) == SyncResult.EVENT_CONFLICT)
+        sync(a, first)
+        for (use in listOf(ae, be)) {
+            check(use.getDetail(race, zone) == null)
+            check(use.findById(invalid.id) == null && use.findById(personal.id)?.repeatUntil == "2027-01-20")
+        }
+        println("PASS stale split rejected by server, speculative series removed, peer cancellation retained")
     } finally {
         a.close()
         b.close()

@@ -55,6 +55,10 @@ import kotlinx.coroutines.launch
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 
+internal fun FixedEventDraft.recordTimeInput() = RecordTimeInput(startsAt, endsAt).copy(
+    endDays = CalendarDate.daysBetween(RecordZone.localDateOf(startsAt), RecordZone.localDateOf(endsAt)),
+)
+
 private data class EventEditFormState(
     val title: String,
     val description: String,
@@ -74,7 +78,7 @@ private data class EventEditFormState(
                 title = draft.title,
                 description = draft.description.orEmpty(),
                 extras = extras,
-                time = RecordTimeInput(draft.startsAt, draft.endsAt),
+                time = draft.recordTimeInput(),
                 workspaceId = draft.workspaceId,
                 repeatEnabled = days.isNotEmpty(),
                 repeatDays = days,
