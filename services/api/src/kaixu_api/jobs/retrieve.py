@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import os
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -14,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from kaixu_api.core.config import Settings
 from kaixu_api.core.errors import AppError, service_unavailable
+from kaixu_api.jobs.canvas import fetch_canvas
+from kaixu_api.jobs.qq import group_records
 from kaixu_api.jobs.simulator import is_simulated, simulate
 from kaixu_api.modules.intake.models import Credential, Source
 from kaixu_api.modules.intake.schemas import SourceRecord
@@ -59,6 +62,12 @@ def endpoint(settings: Settings, source_type: str, account: str) -> str:
             return "TEST"
         raise unavailable("SOURCE_NOT_CONFIGURED")
     url = settings.source_endpoints.get(source_type, "")
+    native = {"CANVAS": settings.canvas_base_url, "QQ": settings.qq_event_endpoint}.get(source_type)
+    if native:
+        if url:
+            # 不能让同一凭据在两种不同的授权目标间静默切换。
+            raise unavailable("SOURCE_NOT_CONFIGURED")
+        url = native.rstrip("/") if source_type == "CANVAS" else native
     if not url and source_type in ("WECHAT", "QQ"):
         raise unavailable("SOURCE_BLOCKED")
     try:
@@ -67,10 +76,17 @@ def endpoint(settings: Settings, source_type: str, account: str) -> str:
         raise unavailable("SOURCE_NOT_CONFIGURED") from exc
     if parsed.scheme != "https" or not parsed.host or parsed.userinfo or parsed.fragment:
         raise unavailable("SOURCE_NOT_CONFIGURED")
+    if native and source_type == "CANVAS" and parsed.raw_path != b"/":
+        raise unavailable("SOURCE_NOT_CONFIGURED")
     return url
 
 
-async def fetch_records(settings: Settings, source: Source, credential: Credential | None):
+async def fetch_records(
+    settings: Settings,
+    source: Source,
+    credential: Credential | None,
+    active: Callable[[], Awaitable[bool]],
+):
     url = endpoint(settings, source.source_type, source.external_account_id)
     if is_simulated(source.external_account_id):
         return await simulate(source.scope)
@@ -78,16 +94,31 @@ async def fetch_records(settings: Settings, source: Source, credential: Credenti
     if credential:
         token = cipher(settings).decrypt(credential.nonce, credential.ciphertext, source.id.bytes)
         headers["Authorization"] = "Bearer " + token.decode()
+    canvas = source.source_type == "CANVAS" and settings.canvas_base_url
+    qq = source.source_type == "QQ" and settings.qq_event_endpoint
+    if (canvas or qq) and not credential:
+        raise PermissionError
+    if qq and not source.scope.get("groupIds"):
+        raise ValueError("select a group")
     payload = {"externalAccountId": source.external_account_id, "scope": source.scope}
     async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
-        async with client.stream("POST", url, headers=headers, json=payload) as response:
-            response.raise_for_status()
-            data = bytearray()
-            async for chunk in response.aiter_bytes():
-                if len(data) + len(chunk) > 4194304:
-                    raise ValueError("feed too large")
-                data.extend(chunk)
-    records = TypeAdapter(list[SourceRecord]).validate_json(data)
+        if canvas:
+            records = await fetch_canvas(client, url, source.scope, headers, active)
+        else:
+            if not await active():
+                raise InterruptedError
+            async with client.stream("POST", url, headers=headers, json=payload) as response:
+                response.raise_for_status()
+                data = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(data) + len(chunk) > 4194304:
+                        raise ValueError("feed too large")
+                    data.extend(chunk)
+            records = (
+                group_records(data, source.scope)
+                if qq
+                else TypeAdapter(list[SourceRecord]).validate_json(data)
+            )
     if len(records) > 500 or len({record.record_id for record in records}) != len(records):
         raise ValueError("invalid record count or repeated ID")
     return records
@@ -99,6 +130,11 @@ async def retrieve(
     query = select(Source).where(
         Source.id == source_id, Source.job_id == job_id, Source.status == "CONNECTED"
     )
+
+    async def active() -> bool:
+        async with factory() as session:
+            return await session.scalar(query.with_only_columns(Source.id)) is not None
+
     error = "RETRIEVAL_FAILED"
     try:
         async with factory() as db:
@@ -108,7 +144,7 @@ async def retrieve(
             credential = await db.get(Credential, source_id)
             await db.commit()
             async with asyncio.timeout(120):
-                records = await fetch_records(settings, source, credential)
+                records = await fetch_records(settings, source, credential, active)
         # 检索期间发生暂停、撤权或配置变化时丢弃迟到的结果。
         async with factory.begin() as db:
             source = await db.scalar(query.with_for_update())
@@ -127,7 +163,7 @@ async def retrieve(
             source.job_id = None
             source.queued_at = None
         return
-    except (ValidationError, ValueError):
+    except (ValidationError, ValueError, KeyError, TypeError, AttributeError):
         error = "INVALID_SOURCE_DATA"
     except AppError as exc:
         error = exc.code if exc.code in ERROR_MESSAGES else "SOURCE_NOT_CONFIGURED"
