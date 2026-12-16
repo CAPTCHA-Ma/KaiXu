@@ -1,5 +1,6 @@
 """只读 Canvas REST 适配器。逐页检查授权范围与任务状态，全部成功后再入箱。"""
 
+import asyncio
 import hashlib
 import json
 import re
@@ -8,6 +9,8 @@ from collections.abc import Awaitable, Callable
 import httpx
 
 from kaixu_api.modules.intake.schemas import SourceRecord
+
+CANVAS_CONCURRENCY = 4
 
 
 def canvas_id(value: object) -> str:
@@ -67,6 +70,27 @@ class CanvasReader:
         self.remaining = 4 * 1024 * 1024
         self.count = 0
         self.skipped = {}
+        self.failure: Exception | None = None
+
+    def abort(self, error):
+        # 流关闭可能挂起，先阻止其他课程继续扣费或发起请求，保留首个根因。
+        if self.failure is None:
+            self.failure = error
+        raise error
+
+    async def check_active(self):
+        # active() 查询期间另一个课程可能已触达上限或发现任务失效。
+        if self.failure or not await self.active() or self.failure:
+            self.abort(InterruptedError())
+
+    def charge(self, *, size=0, count=0):
+        # 同一事件循环，检查与扣减之间没有 await。原始对象在去重前计费。
+        if self.failure:
+            raise InterruptedError
+        if self.remaining <= size or self.count + count >= 500:
+            self.abort(CanvasLimit())
+        self.remaining -= size
+        self.count += count
 
     async def read(self, path: str, *, single=False, filters=None, optional=None) -> list[dict]:
         filters = filters or {}
@@ -85,8 +109,7 @@ class CanvasReader:
                 or any(url.params.get_list(k) != [v] for k, v in filters.items())
             ):
                 raise ValueError("unsafe Canvas pagination link")
-            if not await self.active():
-                raise InterruptedError
+            await self.check_active()
             async with self.client.stream(
                 "GET", url, headers=self.headers, follow_redirects=False
             ) as response:
@@ -97,18 +120,14 @@ class CanvasReader:
                 response.raise_for_status()
                 data = bytearray()
                 async for chunk in response.aiter_bytes():
-                    self.remaining -= len(chunk)
-                    if self.remaining <= 0:
-                        raise CanvasLimit
+                    self.charge(size=len(chunk))
                     data.extend(chunk)
                 page = json.loads(data)
                 if single:
                     page = [page]
                 if not isinstance(page, list) or any(not isinstance(item, dict) for item in page):
                     raise ValueError("invalid Canvas page")
-                self.count += len(page)
-                if self.count >= 500:
-                    raise CanvasLimit
+                self.charge(count=len(page))
                 for item in page:
                     rows.setdefault(canvas_id(item.get("id")), item)
                 link = response.links.get("next")
@@ -148,12 +167,14 @@ async def fetch_canvas(
 ) -> list[SourceRecord]:
     courses = selected_courses(scope)
     reader = CanvasReader(client, origin, headers, active)
-    read = reader.read
-    result = []
-    for course in courses:
+    pending_courses = iter(courses)
+    by_course = {}
+
+    async def fetch_course(course):
+        read = reader.read
         path = f"courses/{course}"
         info = (await read(path, single=True))[0]
-        result.append(map_record(course, "course", info))
+        result = [map_record(course, "course", info)]
         assignments = await read(path + "/assignments")
         quizzes = await read(path + "/quizzes", optional="quizzes")
         announcements = await read(
@@ -170,8 +191,34 @@ async def fetch_canvas(
             result.append(map_record(course, "assignment", row))
         result.extend(map_record(course, "quiz", item) for item in quizzes)
         result.extend(map_record(course, "announcement", item) for item in announcements)
+        return result
+
+    async def worker():
+        try:
+            for course in pending_courses:
+                by_course[course] = await fetch_course(course)
+        except Exception as error:
+            reader.abort(error)
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            workers = [
+                group.create_task(worker()) for _ in range(min(CANVAS_CONCURRENCY, len(courses)))
+            ]
+            # 即使全部请求卡在上游，也要及时发现取消并关闭所有在途流。
+            pending = workers
+            while pending:
+                _, pending = await asyncio.wait(pending, timeout=0.5)
+                if pending:
+                    await reader.check_active()
+    except ExceptionGroup as errors:
+        # 任务组已等待所有流关闭，保留外层原有的精确错误映射。
+        raise reader.failure or errors.exceptions[0] from None
+    for task in workers:
+        task.result()
+    await reader.check_active()
     warnings.extend(
         {"resource": kind, "status": status, "count": count}
         for (kind, status), count in sorted(reader.skipped.items())
     )
-    return result
+    return [item for course in courses for item in by_course[course]]
