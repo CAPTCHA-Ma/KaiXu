@@ -79,8 +79,11 @@ class ResourceRepository:
         stmt = (
             select(ResourceTaskLink.resource_id, ResourceTaskLink.task_id)
             .join(Task, Task.id == ResourceTaskLink.task_id)
+            .join(Resource, Resource.id == ResourceTaskLink.resource_id)
             .where(
                 ResourceTaskLink.resource_id.in_(resource_ids),
+                # 资料与任务共享工作区读权限。隔离旧库中可能存在的越界引用。
+                Task.workspace_id == Resource.workspace_id,
                 Task.deleted_at.is_(None),
             )
             .order_by(ResourceTaskLink.task_id.asc())
@@ -90,6 +93,15 @@ class ResourceRepository:
         for resource_id, task_id in result.all():
             grouped[resource_id].append(task_id)
         return dict(grouped)
+
+    async def has_live_links(self, resource_id: UUID) -> bool:
+        # 即使异常引用指向不可见任务也要阻止删除，但不能返回该任务 ID。
+        linked = (
+            select(ResourceTaskLink.task_id)
+            .join(Task, Task.id == ResourceTaskLink.task_id)
+            .where(ResourceTaskLink.resource_id == resource_id, Task.deleted_at.is_(None))
+        )
+        return bool(await self._session.scalar(select(linked.exists())))
 
     async def get_link(self, resource_id: UUID, task_id: UUID) -> ResourceTaskLink | None:
         stmt = select(ResourceTaskLink).where(

@@ -13,7 +13,7 @@ from kaixu_api.core.audit import AuditLog
 BASE = "/api/v1"
 
 
-async def test_resource_crud_validation_links_and_delete_unlinks_tasks(
+async def test_resource_crud_validation_and_protected_delete(
     api_app: FastAPI,
     api_client: httpx.AsyncClient,
     register_user,
@@ -179,7 +179,7 @@ async def test_resource_crud_validation_links_and_delete_unlinks_tasks(
     assert (
         await api_client.delete(f"{BASE}/resources/{link_res_id}/links/{t1}", headers=headers)
     ).status_code == 204
-    # 重新关联回 t1，验证软删资料同事务解除 2 条引用并保留任务
+    # 重新关联回 t1，验证删除被拒并保留 2 条引用
     assert (
         await api_client.post(
             f"{BASE}/resources/{link_res_id}/links",
@@ -188,6 +188,16 @@ async def test_resource_crud_validation_links_and_delete_unlinks_tasks(
         )
     ).status_code == 201
 
+    url = f"{BASE}/resources/{link_res_id}"
+    blocked_key = {**headers, "Idempotency-Key": str(uuid4())}
+    for _ in range(2):
+        blocked = await api_client.delete(url, headers=blocked_key, params={"baseVersion": 2})
+        assert blocked.status_code == 409 and blocked.json()["code"] == "RESOURCE_IN_USE"
+        assert blocked.json()["linkedTaskIds"] == sorted([t1, t2])
+        assert (await api_client.get(url, headers=headers)).json() == detail
+
+    for tid in (t1, t2):
+        assert (await api_client.delete(f"{url}/links/{tid}", headers=headers)).status_code == 204
     del_idem = str(uuid4())
     deleted = await api_client.delete(
         f"{BASE}/resources/{link_res_id}",
@@ -195,7 +205,7 @@ async def test_resource_crud_validation_links_and_delete_unlinks_tasks(
         headers={**headers, "Idempotency-Key": del_idem},
     )
     assert deleted.status_code == 200, deleted.text
-    assert deleted.json() == {"resourceId": link_res_id, "unlinkedTaskCount": 2}
+    assert deleted.json() == {"resourceId": link_res_id, "unlinkedTaskCount": 0}
     # 幂等重放删除返回同样受影响任务数
     del_replay = await api_client.delete(
         f"{BASE}/resources/{link_res_id}",
@@ -333,6 +343,60 @@ async def test_shared_project_resources_sync_and_revocation(
     assert [item["entityType"] for item in pulled] == ["WORKSPACE", "TASK", "RESOURCE"]
     assert pulled[2]["record"]["linkedTaskIds"] == [tid]
 
+    record = pulled[2]["record"]
+    assert record["createdBy"] == member["user"]["id"]
+    assert "currentAttachmentId" in record and record["currentAttachmentId"] is None
+    listing = await api_client.get(f"{BASE}/workspaces/{pid}/resources", headers=owner["headers"])
+    assert listing.json()["items"] == [record]
+    url = f"{BASE}/resources/{rid}"
+    edit = {"baseVersion": 1, "name": "更新后的共享资料"}
+    edit_headers = {**owner["headers"], "Idempotency-Key": str(uuid4())}
+    updated = await api_client.patch(url, headers=edit_headers, json=edit)
+    assert updated.json()["createdBy"] == member["user"]["id"]
+    assert (await api_client.get(url, headers=member["headers"])).json() == updated.json()
+
+    rejected_id = str(uuid4())
+    delete_op = {
+        "operationId": rejected_id,
+        "type": "RESOURCE_DELETE",
+        "entityId": rid,
+        "baseVersion": 2,
+        "payload": {},
+    }
+    push = await api_client.post(
+        f"{BASE}/sync/push", headers=member["headers"], json={"operations": [delete_op]}
+    )
+    expected = {
+        "operationId": rejected_id,
+        "status": "REJECTED",
+        "code": "RESOURCE_IN_USE",
+        "linkedTaskIds": [tid],
+    }
+    assert push.json()["results"] == [expected]
+    receipt_path = f"{BASE}/sync/operations/{rejected_id}"
+    assert (await api_client.get(receipt_path, headers=member["headers"])).json() == expected
+
+    # A personal workspace does not become readable by joining another shared project.
+    personal = str(uuid4())
+    private = str(uuid4())
+    assert (
+        await api_client.post(
+            f"{BASE}/workspaces",
+            headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
+            json={"id": personal, "kind": "PROJECT", "name": "私人草稿"},
+        )
+    ).status_code == 201
+    private_list = f"{BASE}/workspaces/{personal}/resources"
+    assert (
+        await api_client.post(
+            private_list,
+            headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
+            json={"id": private, "kind": "TEXT", "name": "笔记", "textContent": "个人记录"},
+        )
+    ).status_code == 201
+    for path in (private_list, f"{BASE}/resources/{private}"):
+        assert (await api_client.get(path, headers=member["headers"])).status_code == 404
+
     members = (
         await api_client.get(f"{BASE}/workspaces/{pid}/members", headers=owner["headers"])
     ).json()["items"]
@@ -345,10 +409,22 @@ async def test_shared_project_resources_sync_and_revocation(
             headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
         )
     ).status_code == 204
-    for path in (f"{BASE}/workspaces/{pid}/resources", f"{BASE}/resources/{rid}"):
+    for path in (f"{BASE}/workspaces/{pid}/resources", url, receipt_path):
         revoked = await api_client.get(path, headers=member["headers"])
         assert (revoked.status_code, revoked.json()["code"], revoked.json()["scopeKey"]) == (
             403,
             "MEMBERSHIP_REVOKED",
             ws_scope,
         )
+    revoked = await api_client.patch(
+        url,
+        headers={**member["headers"], "Idempotency-Key": str(uuid4())},
+        json={"baseVersion": 2, "name": "不应生效"},
+    )
+    assert (revoked.status_code, revoked.json()["code"]) == (403, "MEMBERSHIP_REVOKED")
+    replay = await api_client.post(
+        f"{BASE}/sync/push", headers=member["headers"], json={"operations": [delete_op]}
+    )
+    result = replay.json()["results"][0]
+    assert result["code"] == "MEMBERSHIP_REVOKED" and "linkedTaskIds" not in result
+    assert (await api_client.get(url, headers=owner["headers"])).json() == updated.json()

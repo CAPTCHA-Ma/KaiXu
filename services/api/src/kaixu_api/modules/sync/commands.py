@@ -164,6 +164,7 @@ _ERROR_HTTP_STATUS: dict[str, tuple[int, str, str]] = {
         "Operation id reused",
         "同一操作 ID / 幂等键不能用于不同内容的命令。",
     ),
+    "RESOURCE_IN_USE": (409, "Resource in use", "资料仍被任务引用，请先解除关联。"),
     "INVALID_STATE": (409, "Invalid state", "目标当前状态不支持该操作。"),
     "TIME_ORDER_INVALID": (
         422,
@@ -267,6 +268,7 @@ def receipt_to_model(entry: OperationLog) -> FinalOperationResult:
         code=str(data.get("code") or entry.error_code or "REJECTED"),
         scope_key=data.get("scopeKey"),
         current_version=data.get("currentVersion"),
+        linked_task_ids=data.get("linkedTaskIds"),
         errors=errors,
     )
 
@@ -279,7 +281,7 @@ def receipt_error_to_app_error(entry: OperationLog) -> AppError:
         (409 if entry.status == "CONFLICT" else 400, code, "操作未通过服务端校验。"),
     )
     extra: dict[str, Any] = {}
-    for key in ("scopeKey", "currentVersion", "errors"):
+    for key in ("scopeKey", "currentVersion", "errors", "linkedTaskIds"):
         if key in data and data[key] is not None:
             extra[key] = data[key]
     return AppError(
@@ -360,6 +362,17 @@ class CommandExecutor:
                     detail="当前角色无法确认该管理操作。",
                 )
 
+    async def _visible_references(self, entry: OperationLog) -> list[str]:
+        resource = await self._res_service.get(entry.user_id, entry.entity_id)
+        allowed = {str(tid) for tid in resource.linked_task_ids}
+        return [tid for tid in entry.result["linkedTaskIds"] if tid in allowed]
+
+    async def project_receipt(self, entry: OperationLog) -> FinalOperationResult:
+        result = receipt_to_model(entry)
+        if isinstance(result, FinalErrorResult) and result.linked_task_ids is not None:
+            result.linked_task_ids = [UUID(tid) for tid in await self._visible_references(entry)]
+        return result
+
     async def _check_replay(self, entry: OperationLog, user_id: UUID, payload_hash: bytes) -> None:
         await self.ensure_receipt_accessible(entry, user_id)
         if entry.payload_hash != payload_hash:
@@ -398,7 +411,7 @@ class CommandExecutor:
         existing = await self._op_repo.get(user_id, operation_id)
         if existing is not None:
             await self._check_replay(existing, user_id, payload_hash)
-            return receipt_to_model(existing)
+            return await self.project_receipt(existing)
 
         # 2. 载荷校验失败：落终态 REJECTED 回执
         if validation_items is not None:
@@ -414,7 +427,7 @@ class CommandExecutor:
                 code="VALIDATION_FAILED",
                 extra={"errors": validation_items},
             )
-            return receipt_to_model(entry)
+            return await self.project_receipt(entry)
 
         # 3. 执行新命令
         assert parsed_model is not None
@@ -428,7 +441,7 @@ class CommandExecutor:
             payload_model=parsed_model,
             payload_hash=payload_hash,
         )
-        return receipt_to_model(entry)
+        return await self.project_receipt(entry)
 
     async def execute_for_rest(
         self,
@@ -472,7 +485,10 @@ class CommandExecutor:
         self, entry: OperationLog, user_id: UUID
     ) -> RestCommandResult:
         if entry.status != "APPLIED":
-            raise receipt_error_to_app_error(entry)
+            error = receipt_error_to_app_error(entry)
+            if "linkedTaskIds" in error.extra:
+                error.extra["linkedTaskIds"] = await self._visible_references(entry)
+            raise error
         if entry.operation_type in ("TASK_DELETE", "FIXED_EVENT_DELETE", "WORK_SESSION_DELETE"):
             return None
 
@@ -509,7 +525,19 @@ class CommandExecutor:
                     unlinked_task_count=int(data.get("unlinkedTaskCount", 0)),
                 )
             current_res = await self._res_service.get(user_id, entry.entity_id)
-            return ResourceResponse.model_validate(record) if record is not None else current_res
+            if record is None:
+                return current_res
+            # 旧回执没有 created_by。只从已授权的资料补录，并过滤已不可见的引用。
+            allowed = {str(tid) for tid in current_res.linked_task_ids}
+            links = [tid for tid in record["linked_task_ids"] if tid in allowed]
+            return ResourceResponse.model_validate(
+                {
+                    **record,
+                    "created_by": current_res.created_by,
+                    "linked_task_ids": links,
+                    "linked_task_count": len(links),
+                }
+            )
         current_sess = await self._sched_service.get_session(user_id, entry.entity_id)
         return WorkSessionResponse.model_validate(record) if record is not None else current_sess
 
@@ -846,7 +874,7 @@ class CommandExecutor:
             "status": status,
             "code": code,
         }
-        for key in ("scopeKey", "currentVersion", "errors"):
+        for key in ("scopeKey", "currentVersion", "errors", "linkedTaskIds"):
             if key in extra and extra[key] is not None:
                 result_doc[key] = extra[key]
 

@@ -243,7 +243,7 @@
 | POST | `/workspaces/{workspaceId}/resources` | 新建链接/文本/附件元数据 |
 | GET | `/resources/{resourceId}` | 资料详情 |
 | PATCH | `/resources/{resourceId}` | 编辑；版本 |
-| DELETE | `/resources/{resourceId}` | 删除；显示关联任务影响 |
+| DELETE | `/resources/{resourceId}` | 有有效引用时返回 409 RESOURCE_IN_USE 和可读的 linkedTaskIds |
 | POST | `/resources/{resourceId}/links` | 关联任务（同工作区） |
 | DELETE | `/resources/{resourceId}/links/{taskId}` | 解除引用 |
 | POST | `/resources/{resourceId}/attachments:presign` | 申请上传 URL |
