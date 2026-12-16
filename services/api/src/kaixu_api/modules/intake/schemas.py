@@ -1,7 +1,16 @@
-from typing import Literal
+from datetime import date
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StringConstraints,
+    model_validator,
+)
 from pydantic.alias_generators import to_camel
 
 from kaixu_api.modules.scheduling.schemas import FixedEventCreateFields
@@ -37,19 +46,35 @@ class SourcePatch(Input):
         return self
 
 
+class CancelRetrieval(Input):
+    job_id: UUID
+
+
 class Paste(Input):
     text: str = Field(min_length=1, max_length=32000)
     title: str | None = Field(default=None, min_length=1, max_length=200)
 
 
+class AttachmentMetadata(Input):
+    source_attachment_id: str | None = Field(default=None, min_length=1, max_length=256)
+    file_name: str = Field(min_length=1, max_length=255)
+    content_type: str | None = Field(default=None, min_length=1, max_length=128)
+    size_bytes: int | None = Field(default=None, ge=0, le=2**63 - 1, strict=True)
+
+
 class SourceRecord(Input):
     record_id: str = Field(min_length=1, max_length=256)
     version: str = Field(min_length=1, max_length=128)
-    original_text: str = Field(default="", max_length=32000)
+    original_text: Annotated[str, StringConstraints(strip_whitespace=False, max_length=32000)] = ""
+    occurred_at: AwareDatetime | None = None
+    occurred_date: date | None = None
+    attachments: list[AttachmentMetadata] = Field(default_factory=list, max_length=50)
     fields: FixedEventCreateFields | TaskCreateFields
 
     @model_validator(mode="after")
     def forbid_destination(self):
+        if self.occurred_at is not None and self.occurred_date is not None:
+            raise ValueError("发生时间与仅日期不可同时指定。")
         if self.fields.workspace_id is not None:
             raise ValueError("目标工作区由用户选择。")
         return self

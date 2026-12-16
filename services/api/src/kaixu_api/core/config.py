@@ -44,6 +44,7 @@ class Settings(BaseSettings):
 
     build_version: str = "development"
     source_endpoints: dict[str, str] = Field(default_factory=dict)
+    test_source_enabled: bool = False
     credential_master_key: str | None = None
 
 
