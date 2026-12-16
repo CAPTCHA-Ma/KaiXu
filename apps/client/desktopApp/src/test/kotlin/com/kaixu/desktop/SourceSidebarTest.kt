@@ -1,0 +1,289 @@
+package com.kaixu.desktop
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.kaixu.desktop.app.DesktopApp
+import com.kaixu.desktop.app.DesktopAppContainer
+import com.kaixu.desktop.app.DesktopSpace
+import com.kaixu.desktop.sync.*
+import kotlinx.serialization.json.*
+import org.junit.Assume.assumeTrue
+import java.io.File
+import java.nio.file.Files
+import java.util.UUID
+import kotlinx.coroutines.*
+import org.jetbrains.skia.Image
+import org.junit.Rule
+import org.junit.Test
+
+class SourceSidebarTest {
+    @get:Rule val compose = createComposeRule()
+
+    private fun waitFor(matcher: SemanticsMatcher) {
+        compose.waitUntil(30_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun shown(text: String) = waitFor(hasText(text, substring = true))
+
+    private fun tap(matcher: SemanticsMatcher) {
+        waitFor(matcher and isEnabled())
+        val node = compose.onAllNodes(matcher and isEnabled()).onFirst()
+        val action = node.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        compose.runOnUiThread { action() }
+        compose.waitForIdle()
+    }
+
+    private fun click(text: String) = tap(hasText(text))
+    private fun tag(name: String) = compose.onNodeWithTag(name)
+    private fun input(name: String, value: String) {
+        waitFor(hasTestTag(name))
+        tag(name).performTextReplacement(value)
+        compose.waitForIdle()
+    }
+
+    private fun capture(name: String, anchor: SemanticsMatcher) {
+        val dir = System.getenv("KAIXU_DISCOVERY_EVIDENCE")?.let { File(it) } ?: return
+        dir.mkdirs()
+        compose.onAllNodes(anchor).onFirst().performScrollTo()
+        compose.waitForIdle()
+        Image.makeFromBitmap(compose.onRoot().captureToImage().asSkiaBitmap()).use { image ->
+            dir.resolve("$name.png").writeBytes(requireNotNull(image.encodeToData()).bytes)
+        }
+    }
+
+    private fun withHost(api: DesktopApi, email: String, password: String, actions: (DesktopAppContainer) -> Unit) {
+        val root = Files.createTempDirectory("source-ui").toFile()
+        val host = DesktopAppContainer(root, api)
+        val owner = TestHostOwner()
+        val mounted = mutableStateOf(true)
+        try {
+            compose.setContent {
+                CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                    if (mounted.value) DesktopApp(container = host)
+                }
+            }
+            runBlocking(Dispatchers.Main) {
+                withTimeout(60_000) {
+                    while (host.state.value !is DesktopSpace) delay(50)
+                    host.login(email, password)
+                    while (!host.hasOnlineSession) {
+                        check(host.accountStatus.value.error == null)
+                        delay(50)
+                    }
+                }
+            }
+            tap(hasTestTag("nav-sources"))
+            actions(host)
+        } finally {
+            compose.runOnIdle { mounted.value = false }
+            compose.waitForIdle()
+            compose.runOnUiThread {
+                owner.lifecycle.currentState = Lifecycle.State.DESTROYED
+                owner.viewModelStore.clear()
+            }
+            runBlocking { host.shutdown() }
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fixedBackendAndBridge() {
+        assumeTrue(System.getenv("KAIXU_DISCOVERY_LIVE") == "true")
+        val base = "http://127.0.0.1:58182/api/v1"
+        check(System.getenv("KAIXU_API_URL") == base)
+        val api = DesktopApi(base, syntheticSources = true) { UUID.randomUUID().toString() }
+        val email = "test-${UUID.randomUUID()}@example.test"
+        val password = UUID.randomUUID().toString()
+        runBlocking {
+            DesktopSession(api, api.send("/auth/register", buildJsonObject {
+                put("email", email)
+                put("password", password)
+                put("deviceId", UUID.randomUUID().toString())
+                put("displayName", "联调用户")
+            })).logout()
+        }
+        withHost(api, email, password) { host ->
+            click("＋  连接来源")
+            input("source-name", "课程发现")
+            input("source-account", "school")
+            input("canvas-pat", UUID.randomUUID().toString())
+            click("连接并保存令牌")
+            shown("个人访问令牌已配置")
+            input("canvas-pat", UUID.randomUUID().toString())
+            click("更新令牌")
+            click("获取我的课程列表")
+            tap(hasTestTag("course-101"))
+            click("保存配置")
+            shown("课程  101")
+            click("获取")
+            shown("已跳过测验")
+            shown("已跳过公告")
+            shown("示例课程")
+            for (platform in listOf("QQ", "微信")) {
+                click("＋  连接来源")
+                click(platform)
+                input("source-name", "联调 $platform")
+                click("刷新本机状态")
+                click("课程讨论  ·  g1")
+                tap(hasTestTag("member-u1"))
+                click("保存群与成员范围")
+                shown("范围已保存")
+                click("预览消息与文件")
+                shown("仅本机 $platform")
+                click("接收文件")
+                shown("校验通过")
+                repeat(2) { attempt ->
+                    tap(hasTestTag("message-m1"))
+                    click("同步所选（1）")
+                    click("确认同步")
+                    shown("已知重复 $attempt 条")
+                }
+                click("返回候选")
+                shown("发送者  示例甲")
+                runBlocking(Dispatchers.Main) {
+                    val repo = checkNotNull(host.sourceRepository((host.state.value as DesktopSpace).sources))
+                    val source = repo.sources(null).items.single { it.config.name == "联调 $platform" }
+                    check(!source.hasOtherScope && source.lastSuccessAt != null && source.hasCredential == false)
+                    val item = repo.detail(repo.candidates(source.id, null).items.single())
+                    check(item.text == "群消息" && item.senderId == "u1" && item.groupId == "g1")
+                    check(item.attachments.single().bytes == 9L)
+                }
+            }
+            compose.runOnIdle { host.logout() }
+        }
+    }
+
+    @Test
+    fun sidebarThroughDiscoveryFilesConfirmationDedupAndSignOut() {
+        SourceFixture().use { stub ->
+            withHost(stub.api, "example@example.test", UUID.randomUUID().toString()) { host ->
+                click("＋  连接来源")
+                input("source-name", "课程发现")
+                input("source-account", "school")
+                val semantics = tag("canvas-pat").fetchSemanticsNode().config
+                check(SemanticsProperties.Password in semantics)
+                check(SemanticsActions.CopyText !in semantics && SemanticsActions.CutText !in semantics)
+                input("canvas-pat", stub.syntheticInput())
+                click("连接并保存令牌")
+                shown("个人访问令牌已配置")
+                check(tag("canvas-pat").fetchSemanticsNode().config[SemanticsProperties.EditableText].isEmpty())
+                check(stub.writes == 1)
+                stub.courseError = true
+                click("获取我的课程列表")
+                shown("来源授权已失效")
+                stub.courseError = false
+                stub.empty = true
+                click("获取我的课程列表")
+                shown("暂无可选课程")
+                stub.empty = false
+                click("获取我的课程列表")
+                tap(hasTestTag("course-1"))
+                click("下一页")
+                tap(hasTestTag("course-8"))
+                shown("已选 2 / 20")
+                capture("courses", hasText("保存配置"))
+                click("保存配置")
+                shown("课程  1、8")
+                check(stub.writes == 1)
+                click("＋  连接来源")
+                click("QQ")
+                input("source-name", "班级群")
+                click("刷新本机状态")
+                shown("SCAN_REQUIRED")
+                check(stub.loginCount == 0)
+                capture("scan", hasText("打开扫码授权页"))
+                stub.userReady = true
+                click("刷新本机状态")
+                click("课程讨论  ·  g1")
+                tap(hasTestTag("member-u1"))
+                click("更多成员")
+                tap(hasTestTag("member-u2"))
+                input("member-days", "91")
+                shown("请输入 1–90")
+                compose.onNodeWithText("保存群与成员范围").assertIsNotEnabled()
+                input("member-days", "7")
+                input("member-query", "答疑")
+                click("搜索")
+                waitFor(hasTestTag("member-u1"))
+                tag("member-u2").assertDoesNotExist()
+                capture("members", hasText("保存群与成员范围"))
+                click("保存群与成员范围")
+                shown("范围已保存")
+                stub.empty = true
+                click("预览消息与文件")
+                shown("此范围内暂无消息")
+                stub.empty = false
+                click("预览消息与文件")
+                shown("<b>仅本机</b> m1")
+                for (id in listOf("stray", "old", "new")) tag("message-$id").assertDoesNotExist()
+                stub.fileError = "FILE_EXISTS"
+                click("接收文件")
+                shown("已有同名文件")
+                stub.fileError = null
+                click("接收文件")
+                shown("校验通过")
+                tap(hasTestTag("message-m1"))
+                capture("files", hasText("同步所选（1）"))
+                click("同步所选（1）")
+                shown("确认同步以下 1 条")
+                check(stub.synced == 0)
+                stub.failOnce = true
+                click("确认同步")
+                shown("来源暂时无法连接")
+                click("同步所选（1）")
+                click("确认同步")
+                shown("已知重复 0 条")
+                check(stub.synced == 1)
+                tap(hasTestTag("message-m1"))
+                click("同步所选（1）")
+                click("确认同步")
+                shown("已知重复 1 条")
+                check(stub.synced == 2)
+                click("返回候选")
+                shown("发送者  示例甲")
+                capture("candidate", hasText("群消息"))
+                click("群成员与文件")
+                click("刷新本机状态")
+                click("课程讨论  ·  g1")
+                waitFor(hasTestTag("member-u1"))
+                tag("member-u1").assertIsOn()
+                stub.slow = true
+                click("预览消息与文件")
+                compose.waitUntil(15_000) { stub.delayed.count == 0L }
+                click("实验小组  ·  g2")
+                compose.waitUntil(15_000) { stub.cancelled.count == 0L }
+                stub.release.countDown()
+                tag("message-m1").assertDoesNotExist()
+                click("返回候选")
+                click("＋  连接来源")
+                click("微信")
+                input("source-name", "作业群")
+                click("刷新本机状态")
+                shown("已授权的微信导出已就绪")
+                click("课程讨论  ·  g1")
+                tap(hasTestTag("member-u1"))
+                click("保存群与成员范围")
+                shown("范围已保存")
+                click("预览消息与文件")
+                waitFor(hasTestTag("wechat-auto"))
+                tag("wechat-auto").assertIsOff()
+                tap(hasTestTag("wechat-auto"))
+                click("接收文件")
+                shown("校验通过")
+                check(stub.lastAuto)
+                capture("wechat", hasText("同步所选（0）"))
+                compose.runOnIdle { host.logout() }
+                tap(hasTestTag("nav-sources"))
+                shown("前往设置登录")
+                tag("message-m1").assertDoesNotExist()
+            }
+        }
+    }
+}

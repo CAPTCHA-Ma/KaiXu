@@ -13,6 +13,13 @@ import kotlinx.coroutines.launch
 
 internal fun sourceMessage(code: String?, http: Int? = null): String = when (code) {
     "SOURCE_AUTH_FAILED" -> "来源授权已失效，请重新授权并核对配置后重试。"
+    "SOURCE_LIMIT_EXCEEDED" -> "超出来源上限，请缩小课程范围或减少所选消息后重试。"
+    "COURSE_SELECTION_REQUIRED" -> "请先选择 1–20 门课程并保存。"
+    "SOURCE_SCOPE_MISMATCH" -> "群、成员或时间范围已变化，请重新保存后再试。"
+    "OPERATION_ID_REUSED" -> "本次操作与已提交的内容不一致，请重新预览并确认。"
+    "TEST_CREDENTIAL" -> "模拟来源不能保存令牌。"
+    "LOCAL_SELECTION_REQUIRED" -> "请先在本机预览并勾选需要同步的记录。"
+    "LOCAL_CREDENTIAL" -> "本机来源只能在本机桥接中授权。"
     "SOURCE_UNAVAILABLE" -> "来源暂时无法连接，请稍后重试。"
     "SOURCE_NOT_CONFIGURED" -> "尚未配置来源接口，请联系管理员开通后重试。"
     "SOURCE_BLOCKED" -> "来源功能受限，需管理员确认群消息接口及授权后才能使用。"
@@ -33,7 +40,7 @@ internal fun sourceMessage(code: String?, http: Int? = null): String = when (cod
     }
 }
 
-private fun Exception.safeMessage() = (this as? SyncProblem).let { sourceMessage(it?.code, it?.status) }
+internal fun Exception.safeMessage() = (this as? SyncProblem).let { sourceMessage(it?.code, it?.status) }
 
 internal data class SourceState(
     val sources: Page<Source> = Page(emptyList()),
@@ -44,6 +51,7 @@ internal data class SourceState(
     val editing: Boolean = false,
     val creating: Boolean = false,
     val notice: String? = null,
+    val courses: List<Course>? = null,
     val candidates: Page<Candidate> = Page(emptyList()),
     val detail: Candidate? = null,
     val previewLoading: Boolean = false,
@@ -61,11 +69,26 @@ internal class SourceViewModel(private val repository: SourceRepository) : ViewM
     private var listJob: Job? = null
     private var statusJob: Job? = null
     private var previewJob: Job? = null
+    val secureSources get() = repository.secureSources
+    val chat = LocalSourceModel(viewModelScope, repository, { ui.candidates.items.map { it.id }.toSet() }) { origin, result ->
+        if (ui.selected?.id == origin.id) {
+            ui = ui.copy(notice = result)
+            preview()
+            statusJob?.cancel()
+            statusJob = viewModelScope.launch {
+                try {
+                    publish(repository.status(origin.id))
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { ui = ui.copy(notice = "$result 请刷新来源状态。") }
+            }
+        }
+    }
 
     init { list() }
 
     fun list(more: Boolean = false) {
         if (ui.busy || ui.editing) return
+        if (!more) chat.close()
         val cursor = if (more) ui.sources.next ?: return else null
         listJob?.cancel()
         ui = ui.copy(listing = true, listError = null)
@@ -88,6 +111,7 @@ internal class SourceViewModel(private val repository: SourceRepository) : ViewM
 
     fun select(source: Source?) {
         if (ui.busy || ui.editing) return
+        chat.close()
         statusJob?.cancel()
         previewJob?.cancel()
         ui = SourceState(sources = ui.sources, selected = source, listing = ui.listing, listError = ui.listError)
@@ -99,17 +123,44 @@ internal class SourceViewModel(private val repository: SourceRepository) : ViewM
 
     fun edit(create: Boolean) {
         if (ui.busy || ui.listing) return
-        ui = ui.copy(editing = true, creating = create, notice = null)
+        chat.close()
+        ui = ui.copy(editing = true, creating = create, notice = null, courses = null)
     }
 
     fun closeEditor() {
-        if (!ui.busy) ui = ui.copy(editing = false, creating = false, notice = null)
+        if (ui.busy) return
+        chat.close()
+        ui = ui.copy(editing = false, creating = false, notice = null, courses = null)
     }
 
     fun save(config: SourceConfig) {
         if (!ui.editing) return
         val previous = if (ui.creating) null else ui.selected ?: return
-        change(previous) { repository.save(config, previous) }
+        if (config.local && (config != chat.state.value.config(config.name) || chat.state.value.busy)) return
+        change(previous, keepEditor = config.local) { repository.save(config, previous) }
+    }
+
+    fun updateCredential(config: SourceConfig, value: String) {
+        if (!ui.editing || ui.busy) return
+        val previous = if (ui.creating) null else ui.selected ?: return
+        ui = ui.copy(courses = null)
+        change(previous, keepEditor = true) { repository.save(previous?.config ?: config, previous, value) }
+    }
+
+    fun courses() {
+        val source = ui.selected ?: return
+        if (!ui.editing || ui.creating || ui.busy || source.running) return
+        ui = ui.copy(busy = true, notice = null, courses = null)
+        statusJob?.cancel()
+        statusJob = viewModelScope.launch {
+            try {
+                val result = repository.courses(source)
+                ui = ui.copy(busy = false, courses = result)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                ui = ui.copy(busy = false, notice = error.safeMessage())
+            }
+        }
     }
 
     fun act(source: Source, action: SourceAction) {
@@ -123,7 +174,7 @@ internal class SourceViewModel(private val repository: SourceRepository) : ViewM
         change(source) { repository.status(source.id) }
     }
 
-    private fun change(previous: Source?, operation: suspend () -> Source) {
+    private fun change(previous: Source?, keepEditor: Boolean = false, operation: suspend () -> Source) {
         if (ui.busy || ui.listing) return
         statusJob?.cancel()
         ui = ui.copy(busy = true, notice = null)
@@ -147,7 +198,13 @@ internal class SourceViewModel(private val repository: SourceRepository) : ViewM
                 watch(ui.selected)
                 return@launch
             }
-            ui = ui.copy(busy = false, editing = false, creating = false)
+            if (keepEditor && result.config.local) chat.saved(result)
+            ui = ui.copy(busy = false, editing = keepEditor, creating = false, courses = null,
+                notice = when {
+                    !keepEditor -> null
+                    result.config.local -> "范围已保存。"
+                    else -> "令牌已提交。请获取课程并保存范围。"
+                })
             publish(result)
             if (!result.running) preview()
             watch(result)

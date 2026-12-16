@@ -38,13 +38,14 @@ internal fun SourceRoute(repository: SourceRepository?, onLogin: () -> Unit) {
     }
     val model = viewModel<SourceViewModel> { SourceViewModel(repository) }
     val ui by model.state.collectAsStateWithLifecycle()
+    DisposableEffect(model) { onDispose { model.chat.close() } }
     Row(Modifier.fillMaxSize().testTag("source-management")) {
         Directory(ui, model)
         Box(Modifier.fillMaxHeight().width(1.dp).background(DesktopSurfaceTokens.HairlineDivider))
         Box(Modifier.weight(1f).fillMaxHeight().padding(22.dp)) {
             val selected = ui.selected
             when {
-                ui.editing -> SourceEditor(ui, model, repository.allowTest)
+                ui.editing -> key(if (ui.creating) null else selected?.id) { SourceEditor(ui, model, repository.allowTest) }
                 selected != null -> key(selected.id) {
                     SourcePanel(ui, model, selected, repository.enabled(selected))
                 }
@@ -88,6 +89,7 @@ private val Source.label: String get() = when {
 private fun Directory(ui: SourceState, model: SourceViewModel) {
     val colors = currentKaiXuPalette
     val enabled = !ui.busy && !ui.editing && !ui.listing
+    val switchable = !ui.busy && !ui.listing && (!ui.editing || ui.selected?.config?.local == true && !ui.creating)
     Column(Modifier.width(242.dp).fillMaxHeight().padding(16.dp, 22.dp), Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Heading("来源管理", Modifier.weight(1f))
@@ -103,7 +105,7 @@ private fun Directory(ui: SourceState, model: SourceViewModel) {
                     Modifier.fillMaxWidth().background(
                         if (selected) colors.primarySoft else androidx.compose.ui.graphics.Color.Transparent,
                         RoundedCornerShape(10.dp),
-                    ).clickable(enabled = enabled) { model.select(source) }.padding(12.dp),
+                    ).clickable(enabled = switchable) { model.closeEditor(); model.select(source) }.padding(12.dp),
                     Arrangement.spacedBy(6.dp),
                 ) {
                     Text(source.config.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
@@ -136,8 +138,9 @@ private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source,
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Heading(config.name, Modifier.weight(1f))
                 if (source.isTest) DemoLabel()
-                DesktopPillButton("修改配置", { model.edit(false) },
-                    enabled = canAct && enabled && !source.hasOtherScope && config.type != SourceType.TIMETABLE)
+                DesktopPillButton(if (config.local) "群成员与文件" else "修改配置", { model.edit(false) },
+                    enabled = canAct && enabled && !source.hasOtherScope && config.type != SourceType.TIMETABLE &&
+                        !(config.local && (source.running || source.paused)))
             }
         }
         item {
@@ -148,6 +151,12 @@ private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source,
                     Note("账号  ${config.account}")
                     Note("$rangeLabel  ${config.range.joinToString("、").ifEmpty { "未指定" }}")
                     Note("上次成功  ${source.lastSuccessAt?.display() ?: "暂无记录"}")
+                    source.warnings.forEach { Note(it) }
+                    if (config.local) Note("已选 ${config.memberIds.size} 位成员 · 近 ${config.days} 天 · 仅本机预览")
+                    if (!source.isTest && config.type == SourceType.CANVAS) {
+                        if (source.hasCredential == false) Note("请在修改配置中保存个人访问令牌。")
+                        if (config.range.isEmpty()) Note("请获取课程列表或手填课程 ID，保存后即可获取。")
+                    }
                     when {
                         source.revoked -> Note("来源授权已撤销，历史候选仍可查看。")
                         !enabled -> Note("测试来源未启用，仅可查看历史记录。")
@@ -161,7 +170,7 @@ private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source,
                         if (source.running) {
                             DesktopPillButton("取消获取", { model.act(source, SourceAction.CANCEL) },
                                 tone = DesktopPillTone.DANGER, enabled = canAct && enabled && source.jobId != null)
-                        } else {
+                        } else if (!config.local) {
                             DesktopPillButton(if (source.lastErrorCode == null) "获取" else "重试",
                                 { model.act(source, SourceAction.RETRIEVE) }, tone = DesktopPillTone.PRIMARY,
                                 enabled = canAct && enabled && source.canRetrieve)
@@ -208,9 +217,10 @@ private fun CandidateRow(item: Candidate, detail: Candidate?, onRead: () -> Unit
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(row.title, Modifier.weight(1f), color = colors.ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             if (row.isTest) DemoLabel()
-            DesktopPillButton("查看原文", onRead, tone = DesktopPillTone.SOFT)
+            DesktopPillButton(if (row.senderId == null) "查看原文" else "查看详情", onRead, tone = DesktopPillTone.SOFT)
         }
         Note("${candidateLabels[row.type] ?: "候选"}  ·  ${candidateLabels[row.status] ?: "待核对"}  ·  来源版本 ${row.sourceVersion ?: "未知"}  ·  候选版本 ${row.version}")
+        row.senderId?.let { Note("发送者  ${row.senderName.orEmpty()} · $it · 群 ${row.groupId.orEmpty()}") }
         Note(when {
             row.occurredAt != null -> "发生时刻  ${row.occurredAt.display()}"
             row.occurredDate != null -> "发生日期  ${row.occurredDate}（仅日期）"

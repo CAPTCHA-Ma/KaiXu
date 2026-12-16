@@ -95,6 +95,10 @@ class DesktopAppContainer(
     sessionEvents: Flow<String?> = emptyFlow(),
     private val root: File = defaultDesktopDatabaseFile().parentFile.parentFile,
 ) : ViewModel() {
+    private var api: DesktopApi? = null
+    internal constructor(root: File, api: DesktopApi) : this(root = root) {
+        this.api = api
+    }
     private data class Request(val userId: String?, val generation: Long)
     internal val localResourceDirectory = root.resolve("local/resources")
     private val requests = Channel<Request>(Channel.CONFLATED)
@@ -111,7 +115,7 @@ class DesktopAppContainer(
         account.value = account.value.copy(signingIn = true, error = null)
         space.scope.launch {
             try {
-                val confirmed = DesktopApi().login(email, password)
+                val confirmed = (api ?: DesktopApi()).login(email, password)
                 publishIfCurrent(space) {
                     val previous = session
                     session = confirmed
