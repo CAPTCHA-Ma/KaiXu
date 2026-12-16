@@ -57,6 +57,7 @@ async def verify(folder: Path) -> None:
                     ),
                     f"-PsyncTestPort={port}",
                     ":desktopApp:verifyWorkspaceSync",
+                    ":desktopApp:verifyWindowsWrites",
                 ],
                 cwd=client,
                 check=True,

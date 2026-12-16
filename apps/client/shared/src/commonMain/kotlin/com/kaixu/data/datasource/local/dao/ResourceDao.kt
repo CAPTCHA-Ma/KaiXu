@@ -109,6 +109,21 @@ abstract class ResourceDao {
         if (links.isNotEmpty()) insertLinks(links)
     }
 
+    @Query("""DELETE FROM resource_task_link WHERE resource_id IN
+        (SELECT id FROM resources WHERE workspace_id = :workspaceId)""")
+    protected abstract suspend fun clearWorkspaceLinks(workspaceId: String)
+
+    /** 仅在账号完整快照合并时调用。只接收同一范围内可见且未删除的任务。 */
+    @Transaction
+    open suspend fun applySnapshotLinks(workspaceId: String, links: Map<String, Set<String>>) {
+        clearWorkspaceLinks(workspaceId)
+        val rows = links.flatMap { (resourceId, tasks) ->
+            if (tasks.isEmpty() || findById(resourceId)?.workspaceId != workspaceId) emptyList()
+            else tasks.filter { taskWorkspace(it) == workspaceId }.map { ResourceTaskLink(it, resourceId) }
+        }
+        if (rows.isNotEmpty()) insertLinks(rows)
+    }
+
     @Query("SELECT * FROM resource_event_link WHERE event_id = :eventId")
     abstract suspend fun eventLinks(eventId: String): List<ResourceEventLink>
 

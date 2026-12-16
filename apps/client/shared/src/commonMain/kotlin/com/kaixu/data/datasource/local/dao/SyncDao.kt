@@ -50,4 +50,26 @@ interface SyncDao {
 
     @Query("DELETE FROM workspaces WHERE id = :id")
     suspend fun removeWorkspace(id: String)
+
+    @Upsert suspend fun merge(row: FixedEventEntity)
+    @Upsert suspend fun merge(row: WorkSessionEntity)
+    @Upsert suspend fun merge(row: ResourceEntity)
+
+    @Query("SELECT * FROM fixed_events WHERE id = :id")
+    suspend fun event(id: String): FixedEventEntity?
+
+    @Query("SELECT * FROM fixed_events WHERE workspace_id IS :workspaceId")
+    suspend fun scopedEvents(workspaceId: String?): List<FixedEventEntity>
+
+    @Query("SELECT * FROM work_sessions WHERE id = :id")
+    suspend fun session(id: String): WorkSessionEntity?
+
+    @Query("SELECT * FROM resources WHERE id = :id")
+    suspend fun resource(id: String): ResourceEntity?
+
+    @Query("DELETE FROM fixed_events WHERE id = :id")
+    suspend fun removeEvent(id: String)
+
+    @Query("DELETE FROM resources WHERE id = :id")
+    suspend fun removeResource(id: String)
 }

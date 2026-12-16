@@ -2,6 +2,12 @@ package com.kaixu.data.datasource.local
 
 import androidx.room.execSQL
 import com.kaixu.app.di.AppGraph
+import com.kaixu.core.platform.LocalZone
+import com.kaixu.data.datasource.local.entity.SyncScopeStateEntity
+import com.kaixu.domain.model.scheduling.EditScope
+import com.kaixu.domain.model.scheduling.FixedEventDraft
+import com.kaixu.domain.model.scheduling.FixedEventTarget
+import com.kaixu.domain.usecase.scheduling.FixedEventSaveResult
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionDraft
 import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
@@ -37,35 +43,85 @@ class AccountSyncTest {
     private val id = project.string("id")
     private val key = workspaceKey(id)
 
-    @Test fun accountPlannerRejectsEstimateWritesButSavesPersonalSessions() = runBlocking {
+    @Test fun resourceLinksProtectDeletesAndRejectedDeleteRecoversBeforeNextPull() = runBlocking {
+        val resourceId = "89cd143a-0426-41ce-8dc5-1ab31eebd733"
+        val taskId = "c3471936-83fd-4b9a-b1ce-bfaa3e060e96"
+        var linked = true
+        fun snapshot(revision: String): JsonObject {
+            val task = project.with(
+                "id" to JsonPrimitive(taskId), "workspaceId" to JsonPrimitive(id),
+                "title" to JsonPrimitive("答辩"), "priority" to JsonPrimitive("MEDIUM"),
+                "status" to JsonPrimitive("TODO"), "deadlineDate" to JsonNull, "deadlineAt" to JsonNull,
+            )
+            val resource = project.with(
+                "id" to JsonPrimitive(resourceId), "workspaceId" to JsonPrimitive(id),
+                "kind" to JsonPrimitive("TEXT"), "url" to JsonNull, "textContent" to JsonPrimitive("正文"),
+                "linkedTaskIds" to buildJsonArray { if (linked) add(taskId) },
+            )
+            return page(key, revision, project).with("items" to buildJsonArray {
+                addJsonObject { put("entityType", "WORKSPACE"); put("record", project) }
+                addJsonObject { put("entityType", "TASK"); put("record", task) }
+                addJsonObject { put("entityType", "RESOURCE"); put("record", resource) }
+            })
+        }
+        suspend fun refresh(version: String) {
+            remote.scopes = mapOf(key to version)
+            remote.pull = { _, revision, _, _ -> snapshot(revision) }
+            assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        }
+        suspend fun delete() {
+            val row = assertNotNull(local.resources.findResourceById(resourceId))
+            local.resources.deleteResource(resourceId, row.localRevision)
+        }
+
+        refresh("1")
+        assertEquals(listOf("答辩"), local.resources.linkedTaskTitles(resourceId))
+        assertFailsWith<IllegalStateException> { delete() }
+        assertTrue(dao.outstanding().isEmpty())
+        linked = false
+        refresh("2")
+        delete()
+        assertNull(local.resources.findResourceById(resourceId))
+        // 另一成员在删除提交前重新关联，随后下载中断。
+        linked = true
+        remote.reply = { listOf(failure(it.single(), "REJECTED", "RESOURCE_IN_USE")
+            .with("linkedTaskIds" to buildJsonArray { add(taskId) })) }
+        remote.pull = { _, _, _, _ -> throw IOException("interrupted") }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        reopen()
+        assertEquals("正文", local.resources.findResourceById(resourceId)?.textContent)
+        refresh("3")
+        assertEquals(setOf(resourceId), local.resources.linkedResourceIds(taskId))
+        assertFailsWith<IllegalStateException> { delete() }
+        linked = false
+        refresh("4")
+        delete()
+        assertEquals("RESOURCE_DELETE", dao.outstanding().single().operationType)
+    }
+
+    @Test fun accountPlannerQueuesEstimateAndKeepsSessionsPrivate() = runBlocking {
         val graph = AppGraph(local)
         val workspace = spaces.createWorkspace(PROJECT, "课程项目")
         val task = graph.taskUseCases.createFromDraft(TaskDraft("准备答辩", workspaceId = workspace.id))
         val plans = graph.workSessionUseCases
-        val before = requireNotNull(db.taskDao().findById(task.id))
-        val pending = dao.outstanding()
-        val revision = plans.revision.value
         val start = 1_900_000_000_000L
         val draft = WorkSessionDraft(task.id, start, start + 30 * 60_000L)
         val change = TaskEstimateChange(task.id, null, 45)
-        assertFalse(plans.suggestSlots(task.id, start).canEditEstimate)
-        assertFailsWith<IllegalArgumentException> { plans.saveEstimate(change) }
-        assertFailsWith<IllegalArgumentException> { plans.create(listOf(draft), estimate = change) }
-        assertTrue(plans.listByTask(task.id).isEmpty())
-        assertEquals(revision, plans.revision.value)
-
-        // 保存普通时段时，排期页会一并提交未改变的预估快照。
-        val unchanged = change.copy(minutes = null)
-        val result = plans.create(listOf(draft), estimate = unchanged)
+        assertTrue(plans.suggestSlots(task.id, start).canEditEstimate)
+        plans.saveEstimate(change)
+        assertEquals(45, local.tasks.findTaskById(task.id)?.estimatedMinutes)
+        val result = plans.create(listOf(draft))
         val session = assertIs<WorkSessionSaveResult.Saved>(result).sessions.single()
         val edit = session.toEditDraft().copy(note = "练习演示")
-        assertFailsWith<IllegalArgumentException> { plans.update(session.id, edit, session, estimate = change) }
-        assertEquals(session, plans.findById(session.id))
-        assertIs<WorkSessionSaveResult.Saved>(plans.update(session.id, edit, session, estimate = unchanged))
+        assertIs<WorkSessionSaveResult.Saved>(plans.update(session.id, edit, session))
         reopen()
         assertEquals(edit.note, local.workSessions.findWorkSessionById(session.id)?.note)
-        assertEquals(before, db.taskDao().findById(task.id))
-        assertEquals(pending, dao.outstanding())
+        val rows = dao.outstanding()
+        assertEquals(listOf("TASK_UPDATE", "WORK_SESSION_CREATE", "WORK_SESSION_UPDATE"),
+            rows.takeLast(3).map { it.operationType })
+        assertTrue(rows.takeLast(2).all { it.scopeKey == "me" })
+        assertEquals(listOf(rows[2].operationId), rows[3].dependencies)
+        assertTrue(rows.filter { it.scopeKey != "me" }.none { "练习演示" in it.payloadJson })
     }
 
     private fun fixture(name: String) = Json.parseToJsonElement(
@@ -166,7 +222,7 @@ class AccountSyncTest {
         ops.zipWithNext().forEach { (a, b) -> assertEquals(listOf(a.operationId), b.dependencies) }
         assertEquals(c.id, ops[1].envelope()["payload"]!!.jsonObject.string("linkedCourseId"))
         assertEquals(JsonNull, ops[2].envelope()["payload"]!!.jsonObject["description"])
-        assertEquals(setOf("priority", "workspaceId", "title"), ops.last().envelope()["payload"]!!.jsonObject.keys)
+        assertEquals(setOf("priority", "workspaceId", "title", "estimatedMinutes"), ops.last().envelope()["payload"]!!.jsonObject.keys)
         reopen()
         assertEquals(ops, dao.outstanding())
         assertEquals(c.id, spaces.findWorkspaceById(p.id)?.linkedCourseId)
@@ -357,6 +413,69 @@ class AccountSyncTest {
         assertTrue(dao.outstanding().isEmpty())
     }
 
+    @Test fun offlineEventCancellationUsesOneExplicitOverrideAndAtomicSplitRollsBackOnQueueFailure() = runBlocking {
+        val zone = LocalZone.of("Asia/Shanghai")
+        val start = zone.atLocalDateTimeMillis("2027-01-04", 9 * 3_600_000L)
+        val course = spaces.createWorkspace(COURSE, "示例课程")
+        val events = AppGraph(local).fixedEventUseCases
+        val draft = FixedEventDraft("研讨", start, start + 3_600_000L, workspaceId = course.id,
+            repeatWeekdays = setOf(1), repeatUntil = "2027-02-01", reminderOffsetMinutes = 15)
+        val series = assertIs<FixedEventSaveResult.Saved>(events.create(draft, zone = zone)).event
+        val target = FixedEventTarget.Occurrence(series.id, "2027-01-11")
+        assertFailsWith<IllegalArgumentException> {
+            events.update(target, draft.copy(workspaceId = null), zone = zone)
+        }
+        assertTrue(events.delete(target, zone = zone))
+        val pending = dao.outstanding()
+        assertEquals(3, pending.size)
+        val cancel = pending.last()
+        assertEquals("FIXED_EVENT_CREATE", cancel.operationType)
+        assertContains(cancel.dependencies, pending[1].operationId)
+        val fields = Json.parseToJsonElement(cancel.payloadJson).jsonObject
+        assertEquals(course.id, fields.string("workspaceId"))
+        assertEquals(series.id, fields.string("seriesId"))
+        assertEquals("2027-01-11", fields.string("originalDate"))
+        assertEquals(1L, fields.version("seriesVersion"))
+        assertEquals(JsonPrimitive(true), fields["isCancelled"])
+        assertEquals(JsonPrimitive(true), fields["isOverride"])
+        val before = dao.scopedEvents(course.id)
+        db.useWriterConnection { it.execSQL(
+            "CREATE TRIGGER fail_event BEFORE INSERT ON sync_outbox BEGIN SELECT RAISE(ABORT,'test'); END"
+        ) }
+        val split = zone.atLocalDateTimeMillis("2027-01-18", 10 * 3_600_000L)
+        assertFailsWith<androidx.sqlite.SQLiteException> {
+            events.update(FixedEventTarget.Occurrence(series.id, "2027-01-18"),
+                draft.copy(startsAt = split, endsAt = split + 3_600_000L), EditScope.THIS_AND_FUTURE, zone = zone)
+        }
+        assertEquals(before, dao.scopedEvents(course.id))
+        assertEquals(pending, dao.outstanding())
+        reopen()
+        assertNull(AppGraph(local).fixedEventUseCases.getDetail(target, zone))
+    }
+
+    @Test fun reopenReloadsUnchangedPersonalRevisionUntilCompleteThenSkipsRepeatDownload() = runBlocking {
+        val starts = mutableListOf<String?>()
+        remote.scopes = mapOf("me" to "17")
+        remote.pull = { key, revision, _, cursor ->
+            starts += cursor
+            if (starts.size == 2) throw IOException("interrupted first refresh")
+            buildJsonObject {
+                put("scopeKey", key)
+                put("revision", revision)
+                put("items", JsonArray(emptyList()))
+                put("complete", cursor != null)
+                put("nextCursor", if (cursor == null) JsonPrimitive("p2") else JsonNull)
+            }
+        }
+        // 原库只有旧读取器完成的范围版本，即使服务端版本未变也不能沿用。
+        dao.advance(SyncScopeStateEntity("me", "17"))
+        reopen()
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        assertEquals(listOf(null, "p2", null, "p2"), starts)
+    }
+
     @Test fun fixedPagesKeepCursorAndRollbackIncompleteOrChangedSnapshot() = runBlocking {
         val pages = fixture("pages").jsonArray.map { it.jsonObject }
         val k = pages.first().string("scopeKey")
@@ -470,7 +589,10 @@ class AccountSyncTest {
         val start = window.nowMillis
         val session = WorkSession("mine", task.id, start, start + 3_600_000L, ownerUserId = account)
         local.workSessions.createWorkSession(session)
-        local.workSessions.createWorkSession(session.copy(id = "other", ownerUserId = other))
+        assertFailsWith<IllegalArgumentException> {
+            local.workSessions.createWorkSession(session.copy(id = "other", ownerUserId = other))
+        }
+        assertNull(local.workSessions.findWorkSessionById("other"))
         val overview = requireNotNull(graph.workspaceOverview)
         val result = overview(id, account, window)
         assertEquals(task, result.tasks.single())
@@ -480,8 +602,8 @@ class AccountSyncTest {
         assertEquals(result.tasks.single(), detail.task)
         assertEquals(listOf(session), detail.workSessions)
         assertFalse(detail.canEdit)
-        assertEquals(setOf("workspaceId", "title", "priority"),
-            dao.outstanding().single().envelope().getValue("payload").jsonObject.keys)
+        assertEquals(setOf("workspaceId", "title", "priority", "estimatedMinutes"),
+            dao.outstanding().single { it.entityType == "TASK" }.envelope().getValue("payload").jsonObject.keys)
         assertFailsWith<IllegalArgumentException> { overview(id, project.string("ownerUserId"), window) }
         remote.scopes = emptyMap()
         remote.lost = listOf(key)

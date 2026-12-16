@@ -11,7 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 
-enum class SyncResult { COMPLETE, NEED_LOGIN, UNAVAILABLE, FORBIDDEN, REVIEW, REVOKED }
+enum class SyncResult { COMPLETE, NEED_LOGIN, UNAVAILABLE, FORBIDDEN, REVIEW, EVENT_CONFLICT, REVOKED }
 
 /** 一次挂载一个串行调度器。失败、退出、进程中止均不依赖内存来判定命令是否已发送。 */
 class AccountSync internal constructor(private val local: LocalDataSources, db: KaiXuDatabase) {
@@ -25,6 +25,9 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
     private val revoked = MutableStateFlow(0L)
     val revocations = revoked.asStateFlow()
     val changes = revision.asStateFlow()
+    private val personal = MutableStateFlow<Map<String, Int?>>(emptyMap())
+    val remainingMinutes = personal.asStateFlow()
+    private var personalLoaded = false
     val requests = wake.receiveAsFlow()
     fun request() { wake.trySend(Unit) }
 
@@ -188,7 +191,7 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
         flush()
     }
 
-    private suspend fun download(remote: SyncRemote, initial: Map<String, String>, limit: Int) {
+    private suspend fun download(remote: SyncRemote, initial: Map<String, String>, limit: Int): Boolean {
         var scopes = initial
         repeat(3) { attempt ->
             val localVersions = store.revisions()
@@ -196,7 +199,7 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
             val complete = mutableListOf<Snapshot>()
             for ((key, version) in scopes) {
                 if (version == localVersions[key] && key !in errors &&
-                    (key == "me" || key.removePrefix("workspace:") in permissions.value)) continue
+                    (key == "me" && personalLoaded || key.removePrefix("workspace:") in permissions.value)) continue
                 try {
                     complete += remote.snapshot(account, key, version, limit)
                 } catch (error: SyncProblem) {
@@ -210,12 +213,17 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
                     }
                 }
             }
-            store.merge(complete)
+            val eventConflict = store.merge(complete)
+            complete.firstOrNull { it.key == "me" }?.let {
+                personal.value = it.remaining
+                personalLoaded = true
+            }
             permissions.update { before ->
                 before + complete.mapNotNull { it.space }.associate { it.row.id to (it.row.status to it.actions) }
             }
-            return
+            return eventConflict
         }
+        error("快照发生变化，请重新同步")
     }
 
     suspend fun synchronize(remote: SyncRemote, limit: Int = 50): SyncResult = lock.withLock {
@@ -227,9 +235,10 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
             val paused = recover(remote, scopes)
             submit(remote, scopes, paused)
             // 重新对账获得新建范围及写入后的 revision；批内拒绝本身绝不清库。
-            download(remote, reconcile(remote), limit)
+            val eventConflict = download(remote, reconcile(remote), limit)
             when {
                 revoked.value != before -> SyncResult.REVOKED
+                eventConflict -> SyncResult.EVENT_CONFLICT
                 store.outstanding().isNotEmpty() -> SyncResult.REVIEW
                 else -> SyncResult.COMPLETE
             }

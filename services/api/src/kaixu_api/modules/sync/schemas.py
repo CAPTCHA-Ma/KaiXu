@@ -163,6 +163,7 @@ class OperationErrorFields(ResponseModel):
 
 
 class FinalErrorResult(OperationErrorFields):
+    linked_task_ids: list[UUID] | None = None
     status: Literal["CONFLICT", "REJECTED"]
 
 

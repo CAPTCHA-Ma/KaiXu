@@ -582,7 +582,7 @@ private enum class QuickDeadlineMode { NONE, DATE_ONLY, EXACT_TIME }
 @Composable
 internal fun WorkspaceInlineTaskComposer(
     workspace: Workspace,
-    allowEstimate: Boolean,
+    accountSpace: Boolean,
     taskUseCases: TaskUseCases,
     onCreated: (Task) -> Unit,
     onDismiss: () -> Unit,
@@ -725,42 +725,40 @@ internal fun WorkspaceInlineTaskComposer(
             }
         }
 
-        if (allowEstimate) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FlowRow(
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FormCaption("预计时长")
-                    listOf(
-                        null to "不设",
-                        30 to "30m",
-                        60 to "1h",
-                        120 to "2h",
-                        180 to "3h",
-                    ).forEach { (mins, label) ->
-                        WorkspaceFilterChipPill(
-                            label = label,
-                            selected = minutes == mins?.toString().orEmpty(),
-                            enabled = !saving,
-                            onClick = { minutes = mins?.toString().orEmpty() },
-                        )
-                    }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                itemVerticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FormCaption("预计时长")
+                listOf(
+                    null to "不设",
+                    30 to "30m",
+                    60 to "1h",
+                    120 to "2h",
+                    180 to "3h",
+                ).forEach { (mins, label) ->
+                    WorkspaceFilterChipPill(
+                        label = label,
+                        selected = minutes == mins?.toString().orEmpty(),
+                        enabled = !saving,
+                        onClick = { minutes = mins?.toString().orEmpty() },
+                    )
                 }
-                WorkspaceFormField(
-                    label = "预计用时（分钟）",
-                    value = minutes,
-                    onValueChange = {
-                        minutes = it
-                        error = null
-                    },
-                    placeholder = "选填",
-                    singleLine = true,
-                    enabled = !saving,
-                    testTag = "task-minutes",
-                )
             }
+            WorkspaceFormField(
+                label = "预计用时（分钟）",
+                value = minutes,
+                onValueChange = {
+                    minutes = it
+                    error = null
+                },
+                placeholder = "选填",
+                singleLine = true,
+                enabled = !saving,
+                testTag = "task-minutes",
+            )
         }
 
         WorkspaceFormField(
@@ -829,8 +827,12 @@ internal fun WorkspaceInlineTaskComposer(
                                         parsedDate != null -> TaskDeadline.DateOnly(parsedDate.toString())
                                         else -> TaskDeadline.None
                                     },
-                                    estimatedMinutes = minutes.trim().takeIf { allowEstimate && it.isNotEmpty() }?.let {
-                                        requireNotNull(it.toIntOrNull()?.takeIf { value -> value >= 0 }) { "预计时长请填写非负整数" }
+                                    estimatedMinutes = minutes.trim().takeIf { it.isNotEmpty() }?.let {
+                                        requireNotNull(it.toIntOrNull()?.takeIf { value ->
+                                            if (accountSpace) value in 1..100000 else value >= 0
+                                        }) {
+                                            if (accountSpace) "账号任务预估为 1–100000 分钟" else "预计时长请填写非负整数"
+                                        }
                                     },
                                 ),
                             )

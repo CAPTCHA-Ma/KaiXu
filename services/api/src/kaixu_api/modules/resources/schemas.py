@@ -148,6 +148,7 @@ class ResourceLinkFields(StrictRequestModel):
 
 class ResourceResponse(ResponseModel):
     id: UUID
+    created_by: UUID
     workspace_id: UUID
     name: str
     description: str | None
@@ -170,6 +171,7 @@ class ResourceResponse(ResponseModel):
     ) -> ResourceResponse:
         return cls(
             id=resource.id,
+            created_by=resource.created_by,
             workspace_id=resource.workspace_id,
             name=resource.name,
             description=resource.description,

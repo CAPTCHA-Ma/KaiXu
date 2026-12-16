@@ -150,6 +150,7 @@ class UpdateFixedEventCommandUseCase(
         require(series.seriesId == null && repeatWeekdays != null && repeatUntil != null) {
             "目标记录不是有效的重复事件序列。"
         }
+        require(!account || draft.workspaceId == series.workspaceId) { "账号课次须保留原系列的所属工作区。" }
         val seriesFirstDate = zone.localDateOf(series.startsAt)
         check(
             CalendarDate.compareDates(originalDate, seriesFirstDate) >= 0 &&
@@ -231,7 +232,7 @@ class UpdateFixedEventCommandUseCase(
                     "本次开始日期的星期不在重复规则中，请调整开始日期或重复星期。"
                 }
                 require(overrides.none { it.seriesId == series.id && it.originalDate.orEmpty() >= originalDate }) {
-                    "本次或后续存在已修改或取消的课次，暂不支持批量修改；可改为仅修改本次。"
+                    "本次或后续已有改期或取消，未保存修改。请选择仅本次或先处理例外课次。"
                 }
                 requireActiveTargetWorkspace(normalized.workspaceId)
                 val ranges = Recurrence.proposedRanges(normalized, zone)
@@ -251,12 +252,8 @@ class UpdateFixedEventCommandUseCase(
                 }
 
                 val dayBefore = CalendarDate.plusDays(originalDate, -1L)
-                if (CalendarDate.compareDates(dayBefore, seriesFirstDate) < 0) {
-                    check(removeEventById(series.id)) { "序列已不可用，请刷新后重试。" }
-                } else {
-                    check(truncateSeriesUntil(series.id, dayBefore)) { "序列已不可用，请刷新后重试。" }
-                }
-                val nextSeries = insertEvent(
+                val nextSeries = splitSeries(
+                    series, originalDate, dayBefore.takeIf { it >= seriesFirstDate },
                     FixedEvent(
                         id = newSchedulingId(),
                         title = normalized.title,
@@ -341,15 +338,17 @@ class DeleteFixedEventCommandUseCase(
                     FixedEvent(
                         id = newSchedulingId(),
                         title = series.title,
+                        workspaceId = series.workspaceId,
                         startsAt = start,
                         endsAt = start + duration,
                         createdBy = ownerUserId,
                         seriesId = series.id,
                         originalDate = originalDate,
                         isOverride = true,
+                        isCancelled = account,
                     ),
                 )
-                removeEventById(tombstone.id)
+                tombstone.isCancelled || removeEventById(tombstone.id)
             }
             EditScope.THIS_AND_FUTURE -> {
                 removeEditableOverrides(overrides.filter {

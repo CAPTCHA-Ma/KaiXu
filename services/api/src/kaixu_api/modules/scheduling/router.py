@@ -58,9 +58,13 @@ async def list_fixed_events(
     workspace_id: Annotated[UUID | None, Query(alias="workspaceId")] = None,
     cursor: Annotated[str | None, Query(min_length=1)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    include_recurring: Annotated[
+        bool, Query(alias="includeRecurring", description="包含规则与例外原始记录，不展开课次")
+    ] = False,
 ) -> FixedEventListResponse:
     service = SchedulingService(db_session)
     return await service.list_events(
+        include_recurring=include_recurring,
         user_id=actor.user_id,
         workspace_id=workspace_id,
         window_from=window_from,
@@ -85,11 +89,7 @@ async def create_fixed_event(
     idempotency_key: IdempotencyKeyHeader,
 ) -> FixedEventResponse:
     fields = FixedEventCreateFields.model_construct(
-        title=req.title,
-        workspace_id=req.workspace_id,
-        description=req.description,
-        starts_at=req.starts_at,
-        ends_at=req.ends_at,
+        **req.model_dump(exclude={"id"}),
     )
     executor = CommandExecutor(db_session)
     result = await executor.execute_for_rest(
@@ -138,10 +138,7 @@ async def update_fixed_event(
 ) -> FixedEventResponse:
     patch_fields = FixedEventPatchFields.model_construct(
         _fields_set=req.model_fields_set - {"base_version"},
-        title=req.title,
-        description=req.description,
-        starts_at=req.starts_at,
-        ends_at=req.ends_at,
+        **req.model_dump(exclude={"base_version"}, exclude_unset=True),
     )
     executor = CommandExecutor(db_session)
     result = await executor.execute_for_rest(

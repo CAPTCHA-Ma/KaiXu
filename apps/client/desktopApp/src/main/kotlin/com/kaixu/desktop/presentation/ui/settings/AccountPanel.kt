@@ -26,6 +26,10 @@ internal fun AccountPanel(host: DesktopAppContainer, accountSpace: Boolean) {
                 Text(if (accountSpace) "重新登录或换号" else "登录账号")
             }
         }
+        if (accountSpace) {
+            Text("任务预估、工作区事件与资料会同步给有权成员。个人时段仅本人可见。")
+            Text("固定事件的重复规则、单次改期和取消、提醒提前量会同步。提醒在应用运行时显示。本机文件、专注历史与时段锁定状态不上传。")
+        }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Text("登录后打开独立的账号数据库。退出后，本机将保留该账号尚未同步的更改。")
     }
@@ -65,6 +69,7 @@ internal fun SyncControls(host: DesktopAppContainer) {
         SyncResult.NEED_LOGIN -> "请在设置中重新登录，已保留本地更改"
         SyncResult.UNAVAILABLE -> "连接中断，已保留本地更改"
         SyncResult.FORBIDDEN -> "权限不足，已保留本地更改"
+        SyncResult.EVENT_CONFLICT -> "另一端已调整课次，本次修改未保存。请按最新课表重新编辑。"
         SyncResult.REVIEW -> "有待处理的更改"
         SyncResult.REVOKED -> "已移除失去访问权限的工作区"
         else -> null

@@ -8,6 +8,9 @@ import kotlinx.serialization.json.*
 
 internal val terminalErrors = setOf("CONFLICT", "REJECTED")
 
+private val SyncOutboxEntity.deleteBlockedByReferences: Boolean
+    get() = operationType == "RESOURCE_DELETE" && status == "REJECTED" && lastErrorCode == "RESOURCE_IN_USE"
+
 /** 所有写入绑定原挂载。这里的事务仅执行本地操作，网络在 AccountSync 中调度。 */
 internal class SyncStore(private val local: LocalDataSources, private val db: KaiXuDatabase) {
     private val queue = db.syncDao()
@@ -30,6 +33,14 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
         for (key in keys) {
             require(key != "me")
             val id = key.validKey().removePrefix("workspace:")
+            // The private scope survives project revocation. Never submit orphaned commands
+            // referring to tasks that are no longer visible, including pending creates.
+            val removed = queue.scopedTasks(id).mapTo(mutableSetOf()) { it.id }
+            val orphaned = db.workSessionDao().list().filter { it.taskId in removed }.mapTo(mutableSetOf()) { it.id }
+            queue.outstanding().filter { it.entityType == "WORK_SESSION" && it.entityId in orphaned }.forEach {
+                queue.update(it.copy(status = "SUPERSEDED", lastErrorCode = "MEMBERSHIP_REVOKED"))
+                queue.session(it.entityId)?.let { row -> queue.merge(row.copy(syncState = SyncState.LOCAL_ONLY)) }
+            }
             queue.forgetCommands(key)
             queue.forgetRevision(key)
             queue.removeResources(id)
@@ -99,9 +110,15 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             "REJECTED", "SKIPPED", "RETRYABLE" -> SyncState.FAILED
             else -> error("未知操作结果")
         }
-        queue.update(current.copy(status = status, lastErrorCode = code, updatedAt = currentTimeMillis(),
-            serverPayloadJson = extra))
-        mark(current, state, version)
+        val completed = current.copy(status = status, lastErrorCode = code, updatedAt = currentTimeMillis(),
+            serverPayloadJson = extra)
+        queue.update(completed)
+        if (completed.deleteBlockedByReferences) {
+            // 删除只在本机暂时隐藏。即使后续下载中断，也要立即恢复服务端拒删的资料。
+            queue.resource(current.entityId)?.takeIf { it.localRevision == current.localRevision }?.let {
+                queue.merge(it.copy(deletedAt = null, syncState = SyncState.SYNCED))
+            }
+        } else mark(current, state, version)
     }
 
     private suspend fun mark(op: SyncOutboxEntity, state: SyncState, version: Long? = null) {
@@ -114,14 +131,30 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                 else -> row.syncState
             }
             queue.merge(row.copy(serverVersion = version ?: row.serverVersion, syncState = status))
-        } else {
-            val row = queue.task(op.entityId) ?: return
-            queue.merge(row.copy(serverVersion = version ?: row.serverVersion,
-                syncState = if (row.localRevision == op.localRevision) state else SyncState.LOCAL_ONLY))
+            return
+        }
+        // A newer queued operation must remain pending even if an older receipt arrives.
+        val latest = queue.outstanding().none {
+            it.entityType == op.entityType && it.entityId == op.entityId && it.operationId != op.operationId
+        }
+        val next = if (latest || state != SyncState.SYNCED) state else SyncState.PENDING
+        when (op.entityType) {
+            "TASK" -> queue.task(op.entityId)?.let {
+                queue.merge(it.copy(serverVersion = version ?: it.serverVersion, syncState = next))
+            }
+            "FIXED_EVENT" -> queue.markEvent(op, next, version)
+            "WORK_SESSION" -> queue.session(op.entityId)?.let {
+                queue.merge(it.copy(serverVersion = version ?: it.serverVersion, syncState = next))
+            }
+            "RESOURCE" -> queue.resource(op.entityId)?.let {
+                queue.merge(it.copy(serverVersion = version ?: it.serverVersion, syncState = next))
+            }
+            else -> error("未知命令类型")
         }
     }
 
     suspend fun merge(snapshots: List<Snapshot>) = local.writeTransaction {
+        var eventConflict = false
         val pending = queue.outstanding().groupBy { it.scopeKey }
         // 所有页已齐。先写课程再写项目，缺失外键或任一行失败时连同 revision 一并回滚。
         for (snapshot in snapshots.sortedBy { it.space?.row?.kind == WorkspaceKind.PROJECT }) {
@@ -168,10 +201,55 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                     require((old.serverVersion ?: 0) <= requireNotNull(task.serverVersion))
                     queue.merge(old.copy(title = task.title, description = task.description, status = task.status,
                         priority = task.priority, deadlineDate = task.deadlineDate, deadlineAt = task.deadlineAt,
-                        completedAt = task.completedAt, updatedAt = task.updatedAt, serverVersion = task.serverVersion))
+                        completedAt = task.completedAt, updatedAt = task.updatedAt, serverVersion = task.serverVersion,
+                        estimatedMinutes = task.estimatedMinutes, assigneeUserId = task.assigneeUserId,
+                        blockedNote = task.blockedNote))
                 }
+            }
+            if (queue.mergeEvents(workspaceId, snapshot.events, ops)) eventConflict = true
+            if (workspaceId != null) {
+                val refused = ops.filter { it.deleteBlockedByReferences }
+                val ids = snapshot.resources.mapTo(mutableSetOf()) { it.id }
+                db.resourceDao().listByWorkspace(workspaceId).filter {
+                    it.syncState == SyncState.SYNCED && it.id !in ids
+                }.forEach { queue.removeResource(it.id) }
+                for (row in snapshot.resources) {
+                    val old = queue.resource(row.id)
+                    if (old != null) {
+                        require(old.workspaceId == workspaceId)
+                        if (old.syncState != SyncState.SYNCED && refused.none {
+                                it.entityId == row.id && it.localRevision == old.localRevision
+                            }) continue
+                        require(row.serverVersion!! >= old.serverVersion!!)
+                    }
+                    queue.merge(row.copy(createdBy = old?.createdBy ?: row.createdBy,
+                        localRevision = (old?.localRevision ?: 0) + if (row.serverVersion != old?.serverVersion) 1 else 0))
+                }
+                db.resourceDao().applySnapshotLinks(workspaceId, snapshot.resourceTasks)
+                // 已取回权威状态，解除引用后可以提交新的删除操作。
+                refused.forEach { queue.update(it.copy(status = "SUPERSEDED")) }
             }
             queue.advance(SyncScopeStateEntity(snapshot.key, snapshot.revision))
         }
+        // me may arrive before the project that owns a referenced task.
+        for (row in snapshots.flatMap { it.sessions }) {
+            val old = queue.session(row.id)
+            if (old != null) {
+                require(old.ownerUserId == local.actorId)
+                if (old.syncState != SyncState.SYNCED) continue
+                require(row.serverVersion!! >= old.serverVersion!!)
+            }
+            val missing = row.taskId != null && db.taskDao().findById(row.taskId) == null
+            val detached = if (missing) row.copy(taskId = null, detachedAt = row.updatedAt,
+                detachReason = "TASK_UNAVAILABLE") else row
+            queue.merge(detached.copy(
+                localRevision = old?.localRevision ?: 0, isLocked = old?.isLocked ?: false,
+                focusTargetSeconds = old?.focusTargetSeconds, deletedAt = old?.deletedAt,
+                stageId = old?.stageId?.takeIf { detached.taskId != null },
+                status = if (old?.status == WorkSessionStatus.COMPLETED && row.status == WorkSessionStatus.PLANNED)
+                    old.status else row.status,
+            ))
+        }
+        eventConflict
     }
 }

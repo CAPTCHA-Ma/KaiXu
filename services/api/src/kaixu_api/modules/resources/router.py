@@ -64,7 +64,7 @@ async def list_workspace_resources(
     responses=problem_responses(409),
     response_model=ResourceResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="新建工作区链接或文本资料（幂等）",
+    summary="新建工作区链接、文本或附件资料（幂等）",
 )
 async def create_resource(
     workspaceId: UUID,  # noqa: N803
@@ -153,7 +153,7 @@ async def update_resource(
     responses=problem_responses(409),
     response_model=ResourceDeleteResponse,
     status_code=status.HTTP_200_OK,
-    summary="软删除资料并同事务解除所有任务引用（保留任务，返回受影响任务数）",
+    summary="软删除无引用资料，存在任务引用时返回 RESOURCE_IN_USE",
 )
 async def delete_resource(
     resourceId: UUID,  # noqa: N803

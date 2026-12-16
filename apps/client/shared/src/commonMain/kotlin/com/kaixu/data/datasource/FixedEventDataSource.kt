@@ -18,3 +18,8 @@ interface FixedEventDataSource {
     /** 截断重复序列的结束日期；until 为空表示不再重复。 */
     suspend fun truncateSeriesUntil(id: String, until: String?): Boolean
 }
+
+/** 需要在服务端作为一次写入的重复事件操作。 */
+internal interface AccountSeriesWriter {
+    suspend fun splitSeries(series: FixedEvent, from: String, until: String, next: FixedEvent): FixedEvent
+}

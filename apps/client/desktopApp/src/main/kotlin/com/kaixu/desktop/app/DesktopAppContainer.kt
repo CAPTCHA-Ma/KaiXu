@@ -5,6 +5,7 @@ import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.data.datasource.local.sync.SyncResult
 import com.kaixu.desktop.sync.DesktopApi
 import com.kaixu.desktop.sync.DesktopSession
+import com.kaixu.desktop.sync.SourceRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonPrimitive
@@ -159,6 +160,7 @@ class DesktopAppContainer(
                 val result = sync.synchronize(remote)
                 // 即使撤权后另一范围读取失败，也要移除仓储内的旧任务快照。
                 try {
+                    space.graph.fixedEventUseCases.refresh()
                     space.graph.taskUseCases.refresh()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -189,6 +191,13 @@ class DesktopAppContainer(
             val space = current.value as? DesktopSpace ?: return false
             return session?.account == space.context.accountId && space.context.accountId != null
         }
+
+    internal fun sourceRepository(sources: LocalDataSources?): SourceRepository? {
+        val space = current.value as? DesktopSpace ?: return null
+        if (space.sources !== sources) return null
+        val active = session?.takeIf { it.account == space.context.accountId } ?: return null
+        return active.sourceRepository { current.value === space && session === active }
+    }
 
     private fun requireOnlineSession(): Pair<DesktopSpace, DesktopSession> {
         val space = current.value as? DesktopSpace
@@ -226,6 +235,7 @@ class DesktopAppContainer(
         val sync = space.sources.sync ?: return
         publishIfCurrent(space) { account.value = account.value.copy(syncing = true) }
         val result = sync.synchronize(active)
+        runCatching { space.graph.fixedEventUseCases.refresh() }
         runCatching { space.graph.taskUseCases.refresh() }
         publishIfCurrent(space) {
             account.value = account.value.copy(syncing = false, result = result)

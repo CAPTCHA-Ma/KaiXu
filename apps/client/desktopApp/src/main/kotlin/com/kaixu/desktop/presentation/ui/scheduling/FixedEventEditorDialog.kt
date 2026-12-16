@@ -54,7 +54,7 @@ internal fun parseEventEditTime(text: String, originalMillis: Long): Long {
 }
 
 private val weekdayLabels = listOf(1 to "一", 2 to "二", 3 to "三", 4 to "四", 5 to "五", 6 to "六", 7 to "日")
-private val reminderOptions = listOf<Int?>(null, 5, 15, 30, 60)
+private val reminderOptions = listOf<Int?>(null, 0, 5, 10, 15, 30, 60)
 
 /** 工作区与分屏日历共用所选课次的领域快照；写入时再核实权限、范围及冲突。 */
 @Composable
@@ -352,18 +352,23 @@ private fun WorkspacePicker(
 
 @Composable
 private fun ReminderPicker(selected: Int?, onSelected: (Int?) -> Unit) {
+    fun label(minutes: Int?) = when (minutes) {
+        null -> "不设置"
+        0 -> "准时"
+        else -> "提前 $minutes 分钟"
+    }
     var expanded by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
         OutlinedButton(
             onClick = { expanded = true },
             modifier = Modifier.fillMaxWidth().testTag("event-editor-reminder"),
         ) {
-            Text(if (selected == null) "站内提醒：不设置" else "站内提醒：提前 $selected 分钟")
+            Text("站内提醒：${label(selected)}")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             for (option in reminderOptions) {
                 DropdownMenuItem(
-                    text = { Text(if (option == null) "不设置" else "提前 $option 分钟") },
+                    text = { Text(label(option)) },
                     onClick = { onSelected(option); expanded = false },
                 )
             }

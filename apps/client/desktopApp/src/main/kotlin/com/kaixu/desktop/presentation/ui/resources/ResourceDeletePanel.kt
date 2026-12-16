@@ -46,6 +46,7 @@ internal fun ResourceDeletePanel(
     sources: LocalDataSources,
     onCancel: () -> Unit,
     onDeleted: () -> Unit,
+    refreshKey: Long = 0,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -59,7 +60,9 @@ internal fun ResourceDeletePanel(
         var titles by remember(resource) { mutableStateOf<List<String>?>(null) }
         var error by remember(resource) { mutableStateOf<String?>(null) }
         var busy by remember(resource) { mutableStateOf(false) }
-        LaunchedEffect(resource) {
+        LaunchedEffect(resource, refreshKey) {
+            titles = null
+            error = null
             try {
                 val taskTitles = sources.resources.linkedTaskTitles(resource.id)
                 val eventTitles = sources.resources.linkedEventTitles(resource.id)
@@ -88,10 +91,15 @@ internal fun ResourceDeletePanel(
             Text(title, color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             if (references.isNotEmpty()) {
                 references.forEach { Text("·  $it", color = palette.ink, fontSize = 12.sp) }
-                Text("请先编辑以上事项，取消选中这份资料并保存。", color = palette.muted, fontSize = 12.sp)
+                Text(
+                    if (sources.sync == null) "请先编辑以上事项，取消选中这份资料并保存。"
+                    else "请先解除任务引用，完成同步后再删除。",
+                    color = palette.muted, fontSize = 12.sp,
+                )
             } else if (titles != null && error == null) {
                 Text(
-                    if (resource.kind == ResourceKind.FILE) "将删除工作区副本，导入前的原文件不受影响。"
+                    if (sources.sync != null) "同步时将再次检查引用。仍有任务使用时，资料会保留在工作区。"
+                    else if (resource.kind == ResourceKind.FILE) "将删除工作区副本，导入前的原文件不受影响。"
                     else "删除后将无法从工作区打开这份资料。",
                     color = palette.muted, fontSize = 12.sp,
                 )
@@ -113,7 +121,8 @@ internal fun ResourceDeletePanel(
                             // 与工作区打开资料时一致，导航回调在桌面主线程执行。
                             scope.launch(Dispatchers.Main.immediate) {
                                 try {
-                                    WorkspaceFiles(sources, directory).delete(resource)
+                                    if (sources.sync == null) WorkspaceFiles(sources, directory).delete(resource)
+                                    else sources.resources.deleteResource(resource.id, resource.localRevision)
                                     onDeleted()
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled

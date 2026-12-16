@@ -7,6 +7,7 @@ import com.kaixu.domain.model.scheduling.FixedEventDraft
 
 object FixedEventForm {
     const val TITLE_MAX_LENGTH = 120
+    const val MAX_REMINDER_MINUTES = 7 * 24 * 60
 
     fun requireId(id: String) {
         require(id.isNotBlank()) { "固定事件 ID 不能为空" }
@@ -45,6 +46,7 @@ object FixedEventForm {
             CalendarDate.compareDates(draft.repeatUntil, zone.localDateOf(draft.startsAt)) < 0 ->
             "重复结束日期不能早于首次事件日期"
         draft.reminderOffsetMinutes != null && draft.reminderOffsetMinutes < 0 -> "提醒提前量不能为负数"
+        draft.reminderOffsetMinutes != null && draft.reminderOffsetMinutes > MAX_REMINDER_MINUTES -> "提醒最多提前 7 天"
         else -> null
     }
 

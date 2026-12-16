@@ -1335,7 +1335,7 @@ private fun EventScheduleFields(
     }
     EditorFieldBlock("站内提醒") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val choices = listOf(null, 5, 10, 15, 30, 60)
+            val choices = listOf(null, 0, 5, 10, 15, 30, 60)
             for (minutes in (choices + draft.reminderMinutes).distinct()) {
                 if (!editable && minutes != draft.reminderMinutes) continue
                 val label = when (minutes) {

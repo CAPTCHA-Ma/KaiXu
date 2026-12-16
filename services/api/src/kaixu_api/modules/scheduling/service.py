@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,7 +20,7 @@ from kaixu_api.core.pagination import (
     invalid_cursor,
     to_shanghai,
 )
-from kaixu_api.modules.scheduling import policy
+from kaixu_api.modules.scheduling import policy, recurrence
 from kaixu_api.modules.scheduling.models import FixedEvent, WorkSession
 from kaixu_api.modules.scheduling.repository import SchedulingRepository
 from kaixu_api.modules.scheduling.schemas import (
@@ -89,6 +89,7 @@ class SchedulingService:
         window_to: datetime | None,
         cursor: str | None,
         limit: int,
+        include_recurring: bool = False,
     ) -> FixedEventListResponse:
         if workspace_id is not None:
             ws, _ = await self._workspaces.find_readable(user_id, workspace_id)
@@ -103,6 +104,7 @@ class SchedulingService:
             "u": str(user_id),
             "f": {
                 "workspaceId": str(workspace_id) if workspace_id else None,
+                "includeRecurring": include_recurring,
                 "from": as_utc(window_from).isoformat() if window_from else None,
                 "to": as_utc(window_to).isoformat() if window_to else None,
             },
@@ -116,6 +118,7 @@ class SchedulingService:
                 raise invalid_cursor() from exc
 
         rows = await self._repo.list_readable_events(
+            include_recurring=include_recurring,
             user_id=user_id,
             workspace_id=workspace_id,
             window_from=as_utc(window_from) if window_from else None,
@@ -167,6 +170,27 @@ class SchedulingService:
             policy.ensure_event_version(event, base_version)
         return event
 
+    async def _ensure_no_exceptions(self, series_id: UUID, since: date | None) -> None:
+        # 调用方已锁定系列。创建例外也先锁同一行，避免检查与拆分之间插入例外。
+        if await self._repo.has_exception(series_id, since=since):
+            message = "本次或后续已有改期或取消，请仅修改本次或先处理例外。"
+            raise AppError(
+                status_code=409,
+                code="SERIES_HAS_EXCEPTIONS",
+                title="Series has exceptions",
+                detail=message,
+                extra={"errors": [{"field": "splitFrom", "message": message}]},
+            )
+
+    async def _ensure_free_id(self, event_id: UUID) -> None:
+        if await self._repo.get_event(event_id) is not None:
+            raise AppError(
+                status_code=409,
+                code="ENTITY_ID_CONFLICT",
+                title="Entity id conflict",
+                detail="该实体 ID 已被其他操作使用，请生成新的 ID。",
+            )
+
     async def create_event(
         self,
         *,
@@ -175,14 +199,26 @@ class SchedulingService:
         fields: FixedEventCreateFields,
     ) -> FixedEvent:
         policy.ensure_time_order(fields.starts_at, fields.ends_at)
-        if await self._repo.get_event(event_id) is not None:
-            raise AppError(
-                status_code=409,
-                code="ENTITY_ID_CONFLICT",
-                title="Entity id conflict",
-                detail="该实体 ID 已被其他操作使用，请生成新的 ID。",
+        recurrence.validate_rule(fields.starts_at, fields.repeat_weekdays, fields.repeat_until)
+        start, end = as_utc(fields.starts_at), as_utc(fields.ends_at)
+        if fields.series_id is not None:
+            assert fields.original_date is not None and fields.series_version is not None
+            series = await self._load_event_for_write(
+                user_id=user_id, event_id=fields.series_id, base_version=fields.series_version
             )
-        if fields.workspace_id is not None:
+            if series.workspace_id != fields.workspace_id:
+                raise recurrence.invalid("workspaceId", "账号课次例外必须与原系列在同一范围。")
+            recurrence.ensure_occurrence(series, fields.original_date)
+            if await self._repo.has_exception(series.id, on=fields.original_date):
+                raise AppError(
+                    status_code=409,
+                    code="OCCURRENCE_CONFLICT",
+                    title="Occurrence conflict",
+                    detail="原定课次已有例外，请刷新后再编辑。",
+                )
+            if fields.is_cancelled:
+                start, end = recurrence.period(series, fields.original_date)
+        elif fields.workspace_id is not None:
             await self._workspaces.ensure_write_access(
                 user_id,
                 fields.workspace_id,
@@ -190,6 +226,7 @@ class SchedulingService:
                 for_update=True,
             )
 
+        await self._ensure_free_id(event_id)
         now = datetime.now(UTC)
         event = FixedEvent(
             id=event_id,
@@ -197,8 +234,15 @@ class SchedulingService:
             owner_user_id=user_id,
             title=fields.title,
             description=fields.description,
-            starts_at=as_utc(fields.starts_at),
-            ends_at=as_utc(fields.ends_at),
+            starts_at=start,
+            ends_at=end,
+            repeat_weekdays=fields.repeat_weekdays,
+            repeat_until=fields.repeat_until,
+            series_id=fields.series_id,
+            original_date=fields.original_date,
+            is_override=fields.is_override,
+            is_cancelled=fields.is_cancelled,
+            reminder_offset_minutes=fields.reminder_offset_minutes,
             version=1,
             last_modified_by=user_id,
             created_at=now,
@@ -232,14 +276,63 @@ class SchedulingService:
         )
         policy.ensure_time_order(next_start, next_end)
 
+        if "is_cancelled" in provided and not event.is_override and fields.is_cancelled:
+            raise recurrence.invalid("isCancelled", "只有例外课次可以取消。")
+        if event.is_override and (fields.repeat_weekdays or fields.repeat_until):
+            raise recurrence.invalid("repeatWeekdays", "例外课次不能设置重复规则。")
+
+        weekdays = (
+            fields.repeat_weekdays if "repeat_weekdays" in provided else event.repeat_weekdays
+        )
+        until = fields.repeat_until if "repeat_until" in provided else event.repeat_until
+        if event.repeat_until is not None:
+            await self._ensure_no_exceptions(event.id, fields.split_from)
+        recurrence.validate_rule(next_start, weekdays, until)
+
+        target = event
+        if fields.split_from is not None:
+            assert fields.next_series_id is not None
+            recurrence.ensure_occurrence(event, fields.split_from)
+            start_day = recurrence.local_day(next_start)
+            if (
+                fields.split_from <= recurrence.local_day(event.starts_at)
+                or start_day < fields.split_from
+                or not weekdays
+                or start_day.isoweekday() not in weekdays
+            ):
+                raise recurrence.invalid(
+                    "splitFrom", "首课请编辑整个系列，后续起点须符合新规则且不能提前。"
+                )
+            previous_end = fields.split_from - timedelta(days=1)
+            recurrence.validate_rule(event.starts_at, event.repeat_weekdays, previous_end)
+            await self._ensure_free_id(fields.next_series_id)
+            target = FixedEvent(
+                id=fields.next_series_id,
+                owner_user_id=event.owner_user_id,
+                workspace_id=event.workspace_id,
+                title=event.title,
+                description=event.description,
+                reminder_offset_minutes=event.reminder_offset_minutes,
+                last_modified_by=user_id,
+                version=1,
+            )
+            event.repeat_until = previous_end
+            self._db.add(target)
+
         if "title" in provided and fields.title is not None:
-            event.title = fields.title
+            target.title = fields.title
         if "description" in provided:
-            event.description = fields.description
-        if "starts_at" in provided and fields.starts_at is not None:
-            event.starts_at = next_start
-        if "ends_at" in provided and fields.ends_at is not None:
-            event.ends_at = next_end
+            target.description = fields.description
+        if "reminder_offset_minutes" in provided:
+            target.reminder_offset_minutes = fields.reminder_offset_minutes
+        if "is_cancelled" in provided:
+            target.is_cancelled = fields.is_cancelled
+        # 取消已改期课次保留最后一次有效区间。只有显式恢复才可重新改期。
+        if not target.is_cancelled:
+            target.starts_at = next_start
+            target.ends_at = next_end
+        target.repeat_weekdays = weekdays
+        target.repeat_until = until
 
         event.version += 1
         event.last_modified_by = user_id
@@ -258,8 +351,20 @@ class SchedulingService:
         event = await self._load_event_for_write(
             user_id=user_id, event_id=event_id, base_version=base_version
         )
+        if base_version is None and (event.repeat_until is not None or event.is_override):
+            raise recurrence.invalid("baseVersion", "删除系列或取消例外时需要版本。")
         now = datetime.now(UTC)
-        event.deleted_at = now
+        if event.is_override:
+            # 删除改期行必须留下取消占位，否则下一次展开会重新显示原课次。
+            event.is_cancelled = True
+        else:
+            event.deleted_at = now
+            if event.repeat_until is not None:
+                for child in await self._repo.exceptions([event.id], for_update=True):
+                    child.deleted_at = now
+                    child.version += 1
+                    child.last_modified_by = user_id
+                    child.updated_at = now
         event.version += 1
         event.last_modified_by = user_id
         event.updated_at = now
@@ -483,14 +588,23 @@ class SchedulingService:
             starts_at=start_utc,
             ends_at=end_utc,
         )
+        series_ids = [ev.id for ev in events if ev.repeat_until is not None]
+        excluded: dict[UUID, set[date]] = {}
+        if series_ids:
+            for row in await self._repo.exceptions(series_ids):
+                assert row.series_id is not None and row.original_date is not None
+                excluded.setdefault(row.series_id, set()).add(row.original_date)
         for ev in events:
+            period = recurrence.first_overlap(ev, excluded.get(ev.id, set()), start_utc, end_utc)
+            if period is None:
+                continue
             conflicts.append(
                 ConflictItemResponse(
                     kind="FIXED_EVENT_OVERLAP",
                     entity_id=ev.id,
                     title=ev.title,
-                    starts_at=to_shanghai(ev.starts_at),  # type: ignore[arg-type]
-                    ends_at=to_shanghai(ev.ends_at),  # type: ignore[arg-type]
+                    starts_at=to_shanghai(period[0]),  # type: ignore[arg-type]
+                    ends_at=to_shanghai(period[1]),  # type: ignore[arg-type]
                 )
             )
 
@@ -520,8 +634,7 @@ class SchedulingService:
                         task_title=task.title,
                         deadline_date=task.deadline_date.isoformat(),
                         message=(
-                            "安排时段晚于任务截止日期（Asia/Shanghai 当日结束），"
-                            "确认后可保留。"
+                            "安排时段晚于任务截止日期（Asia/Shanghai 当日结束），确认后可保留。"
                         ),
                     )
 
