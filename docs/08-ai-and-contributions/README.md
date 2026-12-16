@@ -2,6 +2,7 @@
 
 | 日期 | 关联事项 | 工具与用途 | 核验记录 |
 | --- | --- | --- | --- |
+| 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [本批 PR](https://github.com/CAPTCHA-Ma/KaiXu/pulls?q=is%3Apr+head%3Afeat%2F81-canvas-pool-wechat-share) | Codex，Canvas 有界并发、Uvicorn 复验、微信本机分享与合成测试 | [AI 使用报告](81-canvas-share.md) · [验证记录](../04-testing/81-canvas-share.md)。待非作者人工核验，微信真实直读受阻。 |
 | 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [PR #91](https://github.com/CAPTCHA-Ma/KaiXu/pull/91) Windows 阶段二 | Codex，Canvas 选课、只读桥接、确认同步、合成回环与固定后端测试 | [AI 使用报告](81-desktop-discovery.md) · [验证记录](../04-testing/81-real-sources/README.md)。真实来源阻塞，待授权与非作者评审。 |
 | 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [PR #90](https://github.com/CAPTCHA-Ma/KaiXu/pull/90) | Codex，Canvas 课程、Windows 回环只读桥接、显式批量入箱与 0012 迁移 | [AI 使用报告](81-local-bridge.md) · [验证记录](../04-testing/81-local-bridge.md)。合成数据、回环和迁移已核验，三源真实授权及非作者复核待完成。 |
 | 2026-12-16 | [#79](https://github.com/CAPTCHA-Ma/KaiXu/issues/79) · [PR #86](https://github.com/CAPTCHA-Ma/KaiXu/pull/86) | Codex，Windows 固定事件、例外课次与站内提醒，两次同步含 #85、#87、#83 的主线并复跑双目录联调 | [AI 使用报告](79-windows-fixed-events.md) · [验证记录](../04-testing/windows-fixed-event-sync.md)。待非作者审核与原生窗口复核。 |
