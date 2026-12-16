@@ -19,12 +19,18 @@ import kotlinx.serialization.json.*
 /** 只允许 HTTPS 或本机回环开发服务。禁跟随重定向，不记录请求、Problem 或凭据。 */
 internal class DesktopApi(
     base: String = System.getenv("KAIXU_API_URL") ?: "http://127.0.0.1:8000/api/v1",
+    bridge: LocalBridge? = null,
+    private val syntheticSources: Boolean = false,
     private val deviceId: () -> String = {
         val settings = java.util.prefs.Preferences.userRoot().node("com/kaixu/desktop")
         settings.get("deviceId", null) ?: UUID.randomUUID().toString().also { settings.put("deviceId", it) }
     },
 ) {
     private val root = base.trimEnd('/')
+    internal val localBridge by lazy { bridge ?: LoopbackBridge.configured() }
+    internal val secureSources get() = URI(root).let {
+        it.scheme == "https" || syntheticSources && it.host == "127.0.0.1" && it.scheme == "http"
+    }
     val allowTestSource: Boolean
         get() = System.getenv("KAIXU_TEST_SOURCE_ENABLED") == "true" &&
             URI(root).host in setOf("127.0.0.1", "[::1]", "localhost")
@@ -187,13 +193,15 @@ internal class DesktopSession(private val api: DesktopApi, response: JsonObject)
     ): JsonObject = try {
         api.send(path, json = json, bearer = tokens.access, method = method, idempotencyKey = idempotencyKey)
     } catch (error: SyncProblem) {
-        if (error.status != 401) throw error
+        if (error.status != 401 || error.code == "SOURCE_AUTH_FAILED") throw error
         refresh()
         api.send(path, json = json, bearer = tokens.access, method = method, idempotencyKey = idempotencyKey)
     }
 
     fun sourceRepository(isCurrent: () -> Boolean) =
-        SourceRepository(api.allowTestSource, isCurrent) { path, json, method -> authed(path, json, method) }
+        SourceRepository(api.allowTestSource, isCurrent, api.secureSources, api.localBridge,
+            ingest = { path, json, key -> authed(path, json, "POST", key) }
+        ) { path, json, method -> authed(path, json, method) }
 
     suspend fun acceptInvitation(rawToken: String): JsonObject {
         val cleaned = rawToken.trim()

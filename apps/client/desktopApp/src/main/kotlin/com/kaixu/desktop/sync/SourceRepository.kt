@@ -11,6 +11,7 @@ import kotlinx.serialization.json.*
 
 internal const val DEMO_ACCOUNT = "kaixu-test:demo"
 internal val demoScenarios = listOf("ok", "updated", "slow", "unauthorized", "unavailable")
+internal val courseId = Regex("[1-9][0-9]{0,19}")
 
 internal enum class SourceType(val label: String, val scopeKey: String) {
     CANVAS("Canvas", "courseIds"), WECHAT("微信", "groupIds"), QQ("QQ", "groupIds"),
@@ -22,15 +23,24 @@ internal data class SourceConfig(
     val account: String,
     val name: String,
     val range: List<String>,
+    val memberIds: List<String> = emptyList(),
+    val days: Int = 7,
 ) {
+    val local get() = type == SourceType.QQ || type == SourceType.WECHAT
     val demo get() = account.startsWith("kaixu-test:")
     val scopeKey get() = if (demo) "scenario" else type.scopeKey
 
-    fun valid(allowTest: Boolean): Boolean {
+    fun valid(allowTest: Boolean, discovering: Boolean = false): Boolean {
         if (name.isBlank() || name.length > 120 || account.isBlank() || account.length > 256) return false
         if (demo) return allowTest && account == DEMO_ACCOUNT && type == SourceType.CANVAS &&
             range.singleOrNull() in demoScenarios
-        return type != SourceType.TIMETABLE && range.isNotEmpty() && range.all { it.isNotBlank() }
+        if (type == SourceType.CANVAS) return (discovering && range.isEmpty()) ||
+            (range.size in 1..20 && range.distinct() == range && range.all(courseId::matches))
+        if (!local || range.isEmpty() || range.any(String::isBlank)) return false
+        // Legacy gateway identifiers are opaque. Only bridge scopes carry memberIds and days.
+        if (memberIds.isEmpty()) return true
+        return safeIdentifier(account) && range.size == 1 && safeIdentifier(range.single()) && days in 1..90 &&
+            memberIds.size <= 200 && memberIds.all(::safeIdentifier) && memberIds.distinct() == memberIds
     }
 }
 
@@ -45,11 +55,14 @@ internal data class Source(
     val lastErrorCode: String?,
     val retryable: Boolean,
     val hasOtherScope: Boolean,
+    val hasCredential: Boolean?,
+    val warnings: List<String>,
 ) {
     val running get() = jobStatus == "RUNNING"
     val paused get() = status == "PAUSED"
     val revoked get() = status == "REVOKED"
     val canRetrieve get() = !running && status in setOf("CONNECTED", "ERROR") &&
+        (config.type != SourceType.CANVAS || isTest || (config.valid(false) && hasCredential != false)) &&
         (lastErrorCode == null || retryable)
 }
 
@@ -71,6 +84,9 @@ internal data class Candidate(
     val occurredDate: LocalDate?,
     val text: String?,
     val attachments: List<Attachment>,
+    val senderId: String?,
+    val senderName: String?,
+    val groupId: String?,
 )
 
 internal data class Page<T>(val items: List<T>, val next: String? = null)
@@ -79,7 +95,7 @@ internal enum class SourceAction(val path: String) {
 }
 
 /** 只接收展示所需字段。忽略服务端错误正文、凭据、下载地址及任意扩展字段。 */
-private fun JsonObject.value(name: String) = (get(name) as? JsonPrimitive)?.contentOrNull
+internal fun JsonObject.value(name: String) = (get(name) as? JsonPrimitive)?.contentOrNull
 private fun JsonObject.uuid(name: String, alias: String? = null): String =
     UUID.fromString(requireNotNull(value(name) ?: alias?.let { value(it) })).toString()
 
@@ -88,11 +104,13 @@ private fun JsonObject.source(): Source {
     val account = requireNotNull(value("externalAccountId"))
     val config = SourceConfig(type, account, requireNotNull(value("displayName")), emptyList())
     val scope = get("scope")?.jsonObject.orEmpty()
-    val range = scope[config.scopeKey]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+    fun values(key: String) = scope[key]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+    val range = values(config.scopeKey)
     val jobId = value("jobId")?.let { uuid("jobId") }
     val error = value("lastErrorCode")
     return Source(
-        id = uuid("sourceId", "id"), config = config.copy(range = range),
+        id = uuid("sourceId", "id"), config = config.copy(range = range,
+            memberIds = values("memberIds"), days = values("days").singleOrNull()?.toIntOrNull() ?: 7),
         isTest = value("isTest") == "true" || config.demo, status = requireNotNull(value("status")),
         jobStatus = value("jobStatus") ?: when {
             jobId != null -> "RUNNING"
@@ -101,7 +119,20 @@ private fun JsonObject.source(): Source {
         },
         jobId = jobId, lastSuccessAt = value("lastSuccessAt")?.let(OffsetDateTime::parse),
         lastErrorCode = error, retryable = value("retryable")?.toBooleanStrictOrNull() ?: (error != "SOURCE_BLOCKED"),
-        hasOtherScope = scope.keys.any { it != config.scopeKey },
+        hasOtherScope = scope.keys.any { it != config.scopeKey && !(config.local && it in setOf("memberIds", "days")) } ||
+            ("days" in scope && values("days").singleOrNull()?.toIntOrNull() !in 1..90),
+        hasCredential = value("hasCredential")?.toBooleanStrictOrNull(),
+        warnings = (get("warnings") as? JsonArray).orEmpty().mapNotNull {
+            val item = it as? JsonObject ?: return@mapNotNull null
+            val label = when (item.value("resource")) {
+                "quizzes" -> "测验"
+                "announcements" -> "公告"
+                else -> return@mapNotNull null
+            }
+            val status = item.value("status")?.toIntOrNull()?.takeIf { it == 403 || it == 404 } ?: return@mapNotNull null
+            val count = item.value("count")?.toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+            "已跳过$label（$status）× $count"
+        },
     )
 }
 
@@ -117,6 +148,7 @@ internal fun JsonObject.candidate(sourceId: String): Candidate {
         title = requireNotNull(value("title")), isTest = value("isTest") == "true",
         type = requireNotNull(value("type")), status = requireNotNull(value("status")),
         occurredAt = at, occurredDate = date, text = value("originalText"),
+        senderId = value("senderId"), senderName = value("senderName"), groupId = value("groupId"),
         attachments = get("attachments")?.jsonArray.orEmpty().map { item ->
             with(item.jsonObject) {
                 Attachment(requireNotNull(value("fileName")), value("contentType"),
@@ -129,6 +161,9 @@ internal fun JsonObject.candidate(sourceId: String): Candidate {
 internal class SourceRepository(
     val allowTest: Boolean,
     private val isCurrent: () -> Boolean,
+    val secureSources: Boolean = false,
+    private val bridge: LocalBridge? = null,
+    private val ingest: (suspend (String, JsonObject, String) -> JsonObject)? = null,
     private val send: suspend (String, JsonObject?, String) -> JsonObject,
 ) {
     // 挂载身份和协程都要核对，覆盖同一账号重新登录以及不响应取消的迟到回包。
@@ -137,13 +172,20 @@ internal class SourceRepository(
         if (!isCurrent()) throw CancellationException()
     }
 
-    private suspend fun request(path: String, body: JsonObject? = null, method: String = "GET"): JsonObject {
+    internal suspend fun <T> guarded(block: suspend () -> T): T {
         ensureCurrent()
         return try {
-            send(path, body, method)
+            block()
         } finally {
             ensureCurrent()
         }
+    }
+
+    private suspend fun request(path: String, body: JsonObject? = null, method: String = "GET") =
+        guarded { send(path, body, method) }
+
+    suspend fun <T> local(block: suspend LocalBridge.() -> T): T = guarded {
+        (bridge ?: throw com.kaixu.data.datasource.local.sync.SyncProblem(503, "SOURCE_NOT_CONFIGURED")).block()
     }
 
     private suspend fun <T> page(path: String, cursor: String?, parse: (JsonObject) -> T): Page<T> {
@@ -162,8 +204,32 @@ internal class SourceRepository(
     fun enabled(source: Source) = !source.revoked && (!source.isTest ||
         allowTest && source.config.type == SourceType.CANVAS && source.config.account == DEMO_ACCOUNT)
 
-    suspend fun save(config: SourceConfig, previous: Source?): Source {
-        require(config.valid(allowTest))
+    suspend fun courses(source: Source): List<Course> {
+        require(secureSources && !source.isTest && !source.revoked && source.config.type == SourceType.CANVAS)
+        return page("/sources/${source.id}/courses", null) {
+            Course(requireNotNull(it.value("id")).also { id -> require(courseId.matches(id)) },
+                requireNotNull(it.value("name")))
+        }.items.distinctBy { it.id }
+    }
+
+    suspend fun syncSelected(source: Source, filter: MessageFilter, rows: List<LocalMessage>,
+                             titles: Map<String, String>, key: UUID): List<String> {
+        require(secureSources && enabled(source) && !source.isTest && !source.paused && !source.running)
+        val batch = selectedBatch(source, filter, rows, titles)
+        return guarded {
+            val result = requireNotNull(ingest)("/sources/${source.id}:ingest", batch, key.toString())
+            result.getValue("candidateIds").jsonArray.map { UUID.fromString(it.jsonPrimitive.content).toString() }
+                .also { require(it.size == rows.size) }
+        }
+    }
+
+    suspend fun save(config: SourceConfig, previous: Source?, credential: String? = null): Source {
+        if (config.local && config.memberIds.isNotEmpty()) require(secureSources)
+        if (credential != null) {
+            require(secureSources && config.type == SourceType.CANVAS && !config.demo && previous?.isTest != true)
+            require(credential.isNotBlank() && credential.none(Char::isWhitespace))
+        }
+        require(config.valid(allowTest, discovering = credential != null))
         if (previous != null) {
             require(enabled(previous) && !previous.hasOtherScope)
             require(previous.config.type == config.type && previous.config.account == config.account)
@@ -173,19 +239,33 @@ internal class SourceRepository(
                 put("sourceType", config.type.name)
                 put("externalAccountId", config.account)
             }
-            put("displayName", config.name)
-            putJsonObject("scope") { put(config.scopeKey, JsonArray(config.range.map(::JsonPrimitive))) }
+            if (credential != null) put("credential", credential)
+            if (credential == null || previous == null) {
+                put("displayName", config.name)
+                putJsonObject("scope") {
+                    put(config.scopeKey, JsonArray(config.range.map(::JsonPrimitive)))
+                    if (config.local && config.memberIds.isNotEmpty()) {
+                        put("memberIds", JsonArray(config.memberIds.map(::JsonPrimitive)))
+                        put("days", JsonArray(listOf(JsonPrimitive(config.days.toString()))))
+                    }
+                }
+            }
         }
         val result = if (previous == null) request("/sources", body, "POST")
             else request("/sources/${previous.id}", body, "PATCH")
-        return result.source().also { require(previous == null || it.id == previous.id) }
+        return result.source().also {
+            require(previous == null || it.id == previous.id)
+            if (credential != null || config.memberIds.isNotEmpty()) {
+                require(it.config.type == config.type && it.config.account == config.account)
+            }
+        }
     }
 
     suspend fun act(source: Source, action: SourceAction): Source {
         require(enabled(source))
         when (action) {
             SourceAction.CANCEL -> require(source.running)
-            SourceAction.RETRIEVE -> require(source.canRetrieve)
+            SourceAction.RETRIEVE -> require(source.canRetrieve && !source.config.local)
             SourceAction.RESUME -> require(source.paused)
             SourceAction.PAUSE -> require(!source.paused)
         }
