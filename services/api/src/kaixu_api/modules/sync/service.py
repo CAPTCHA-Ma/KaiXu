@@ -18,7 +18,7 @@ from kaixu_api.modules.resources.repository import ResourceRepository
 from kaixu_api.modules.resources.service import ResourceService
 from kaixu_api.modules.scheduling.repository import SchedulingRepository
 from kaixu_api.modules.scheduling.schemas import FixedEventResponse, WorkSessionResponse
-from kaixu_api.modules.sync.commands import CommandExecutor, receipt_to_model
+from kaixu_api.modules.sync.commands import CommandExecutor
 from kaixu_api.modules.sync.repository import OperationLogRepository
 from kaixu_api.modules.sync.schemas import (
     FinalErrorResult,
@@ -226,7 +226,7 @@ class SyncService:
                 detail="未找到该操作回执，请按原命令与原操作 ID 重新提交。",
             )
         await self._executor.ensure_receipt_accessible(entry, user_id)
-        return receipt_to_model(entry)
+        return await self._executor.project_receipt(entry)
 
     async def _fetch_phase_chunk(
         self,

@@ -21,6 +21,7 @@ from kaixu_api.core.pagination import (
     invalid_cursor,
     to_shanghai,
 )
+from kaixu_api.modules.resources.repository import ResourceRepository
 from kaixu_api.modules.sync.scopes import (
     ME_SCOPE,
     ScopeRevisionRepository,
@@ -391,12 +392,13 @@ class TaskService:
         task_id: UUID,
         base_version: int | None = None,
     ) -> Task:
-        """软删除任务，并在同一事务中将所有关联工作时段脱链保留。"""
+        """软删除任务并解除其资料和工作时段关联，保留资料、其他任务引用和时段。"""
         task, _ = await self._load_for_write(
             user_id=user_id, task_id=task_id, base_version=base_version
         )
         now = datetime.now(UTC)
         affected_owners = await self._repo.detach_all_sessions_for_task(task.id, now=now)
+        await ResourceRepository(self._db).delete_links_for_task(task.id)
         task.deleted_at = now
         task.version += 1
         task.last_modified_by = user_id
