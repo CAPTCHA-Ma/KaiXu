@@ -9,6 +9,7 @@ sealed class DesktopDestination(val title: String) {
     data object Home : Section(HOME, "首页")
     data object Schedule : Section(SCHEDULE, "日程")
     data object Workspaces : Section(WORKSPACES, "工作区")
+    data object Sources : Section(SOURCES, "来源管理")
     data object Settings : DesktopDestination("设置") {
         override val route = SETTINGS
     }
@@ -30,6 +31,7 @@ sealed class DesktopDestination(val title: String) {
         const val HOME = "home"
         const val SETTINGS = "settings"
         const val WORKSPACES = "workspaces"
+        const val SOURCES = "sources"
         const val SCHEDULE = "schedule"
         const val RECORD = "record/{kind}/{id}?date={date}"
         const val RESOURCE = "resource/{id}"

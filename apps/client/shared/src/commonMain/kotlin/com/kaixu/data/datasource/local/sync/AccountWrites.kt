@@ -4,6 +4,7 @@ import com.kaixu.data.datasource.TaskDataSource
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.KaiXuDatabase
+import com.kaixu.data.datasource.local.entity.TaskEntity
 import com.kaixu.data.datasource.local.entity.SyncOutboxEntity
 import com.kaixu.data.datasource.local.entity.WorkspaceEntity
 import com.kaixu.data.datasource.local.entity.newLocalId
@@ -199,58 +200,102 @@ internal class AccountWorkspaces(
     }
 }
 
-/** 首轮只同步直属工作区的 TODO 创建。估时、来源、私人安排和执行状态不进信封。 */
+/** 调用方在同一 Room 事务内写入正文、版本和命令。未确认的前序决定预测基线。 */
+internal suspend fun KaiXuDatabase.enqueueChange(
+    type: String, id: String, operation: String, scope: String, version: Long?,
+    revision: Long, fields: JsonObject, task: String? = null,
+) {
+    val queue = syncDao()
+    val pending = queue.outstanding()
+    val chain = pending.filter { it.entityType == type && it.entityId == id }
+    check(chain.none { it.status in terminalErrors }) { "该记录存在同步冲突，请先核对服务器版本" }
+    val previous = chain.lastOrNull()
+    val base = if (operation == "CREATE") null else previous?.let { (it.baseVersion ?: 0L) + 1 }
+        ?: requireNotNull(version) { "旧版本本机记录没有服务器基线，请先核对后再编辑" }
+    val parent = pending.lastOrNull { it.entityType == "WORKSPACE" && it.scopeKey == scope }
+    val related = pending.lastOrNull { it.entityType == "TASK" && it.entityId == task }
+    val dependencies = listOfNotNull(previous, parent, related).map { it.operationId }.distinct()
+    queue.enqueue(SyncOutboxEntity(
+        newLocalId(), scope, type, id, "${type}_$operation", base, revision, fields.toString(),
+        JsonArray(dependencies.map(::JsonPrimitive)).toString(),
+    ))
+}
+
+internal fun scopeOf(id: String?) = id?.let(::workspaceKey) ?: "me"
+
+@OptIn(kotlin.time.ExperimentalTime::class)
+internal fun timestamp(ms: Long) = Instant.fromEpochMilliseconds(ms).toString()
+
+private fun TaskEntity.payload(old: TaskEntity? = null) = buildJsonObject {
+    if (old == null) workspaceId?.let { put("workspaceId", it) }
+    if (old?.title != title) put("title", title)
+    if (old?.description != description) put("description", description)
+    if (old?.priority != priority) put("priority", if (priority == TaskPriority.NORMAL) "MEDIUM" else priority.name)
+    if (old?.deadlineDate != deadlineDate) put("deadlineDate", deadlineDate)
+    if (old?.deadlineAt != deadlineAt) put("deadlineAt", deadlineAt?.let(::timestamp))
+    if (old?.estimatedMinutes != estimatedMinutes) put("estimatedMinutes", estimatedMinutes)
+    if (old?.assigneeUserId != assigneeUserId) put("assigneeUserId", assigneeUserId)
+    if (old?.blockedNote != blockedNote) put("blockedNote", blockedNote)
+    if (old != null && old.status != status && status != TaskStatus.COMPLETED &&
+        (old.status != TaskStatus.COMPLETED || status != TaskStatus.TODO)) put("status", status.name)
+}
+
 internal class AccountTasks(
     private val local: LocalDataSources,
     private val db: KaiXuDatabase,
     private val sync: AccountSync,
     private val source: TaskDataSource,
 ) : TaskDataSource by source {
-    // 账号协议不传递预估，不能沿用底层 Room 数据源的编辑能力。
-    override val supportsEstimateUpdates = false
+    override val supportsEstimateUpdates = true
 
-    // v0.1 没有任务更新或删除命令。本人的后续本地编辑不能被拉取覆盖或被旧回执确认。
-    private suspend fun writable(id: String?): Boolean = id == null || db.workspaceDao().findById(id)?.let {
-        it.ownerUserId == local.actorId && it.status == WorkspaceStatus.ACTIVE
-    } == true
+    private suspend fun writable(id: String?) {
+        if (id == null) return
+        val space = requireNotNull(db.workspaceDao().findById(id))
+        require(sync.allowed(space.toDomain(), "CREATE_TASK")) { "当前工作区只读" }
+    }
+
+    private suspend fun TaskEntity.send(action: String, fields: JsonObject = buildJsonObject {}) =
+        db.enqueueChange("TASK", id, action, scopeOf(workspaceId), serverVersion, localRevision, fields)
+
+    override suspend fun createTask(title: String) = createTask(Task(title = title))
+
+    override suspend fun createTask(value: Task): Task = local.writeTransaction {
+        writable(value.workspaceId)
+        require(value.status == TaskStatus.TODO)
+        require(value.estimatedMinutes == null || value.estimatedMinutes in 1..100000)
+        val row = value.copy(createdBy = local.actorId).toEntity()
+            .copy(localRevision = 1, syncState = SyncState.PENDING)
+        db.taskDao().insert(row)
+        row.send("CREATE", row.payload())
+        row.toDomain()
+    }.also { sync.request() }
 
     override suspend fun updateTask(value: Task): Boolean = local.writeTransaction {
         val before = db.taskDao().findById(value.id) ?: return@writeTransaction false
-        require(before.createdBy == local.actorId && value.createdBy == before.createdBy)
-        require(writable(before.workspaceId) && writable(value.workspaceId))
-        require(before.workspaceId == value.workspaceId) { "账号任务暂不支持跨工作区移动" }
-        db.taskDao().update(value.toEntity(before).copy(syncState = SyncState.LOCAL_ONLY)) == 1
-    }
+        require(before.createdBy == value.createdBy && before.workspaceId == value.workspaceId)
+        writable(before.workspaceId)
+        require(value.estimatedMinutes == null || value.estimatedMinutes in 1..100000)
+        val next = value.toEntity(before)
+        val fields = next.payload(before)
+        val complete = before.status != value.status && value.status == TaskStatus.COMPLETED
+        val reopen = before.status != value.status && before.status == TaskStatus.COMPLETED
+        val changed = complete || reopen || fields.isNotEmpty()
+        check(db.taskDao().update(next.copy(syncState = if (changed) SyncState.PENDING else before.syncState)) == 1)
+        val row = requireNotNull(db.taskDao().findById(value.id))
+        if (reopen) row.send("REOPEN")
+        if (fields.isNotEmpty()) row.send("UPDATE", fields)
+        // 本人时段的显式取消由 WORK_SESSION_DELETE 提交，不影响其他成员。
+        if (complete) row.send("COMPLETE", buildJsonObject { put("sessionPolicy", "KEEP_FUTURE") })
+        true
+    }.also { if (it) sync.request() }
 
     override suspend fun deleteTaskById(id: String): Boolean = local.writeTransaction {
         val before = db.taskDao().findById(id) ?: return@writeTransaction false
-        require(before.createdBy == local.actorId && writable(before.workspaceId))
-        source.deleteTaskById(id)
-    }
-
-    @OptIn(kotlin.time.ExperimentalTime::class)
-    override suspend fun createTask(value: Task): Task {
-        val id = value.workspaceId ?: return source.createTask(value.copy(createdBy = local.actorId))
-        return local.writeTransaction {
-            val space = requireNotNull(db.workspaceDao().findById(id))
-            require(space.status == WorkspaceStatus.ACTIVE && sync.allowed(space.toDomain(), "CREATE_TASK"))
-            require(value.status == TaskStatus.TODO)
-            val task = value.copy(createdBy = local.actorId).toEntity().copy(localRevision = 1, syncState = SyncState.PENDING)
-            db.taskDao().insert(task)
-            val parent = db.syncDao().outstanding().lastOrNull { it.entityType == "WORKSPACE" && it.entityId == id }
-            val payload = buildJsonObject {
-                put("title", task.title)
-                put("workspaceId", id)
-                task.description?.let { put("description", it) }
-                put("priority", if (task.priority == TaskPriority.NORMAL) "MEDIUM" else task.priority.name)
-                task.deadlineDate?.let { put("deadlineDate", it) }
-                task.deadlineAt?.let { put("deadlineAt", Instant.fromEpochMilliseconds(it).toString()) }
-            }
-            db.syncDao().enqueue(SyncOutboxEntity(
-                newLocalId(), workspaceKey(id), "TASK", task.id, "TASK_CREATE", null, task.localRevision,
-                payload.toString(), buildJsonArray { parent?.let { add(it.operationId) } }.toString(),
-            ))
-            task.toDomain()
-        }.also { sync.request() }
-    }
+        writable(before.workspaceId)
+        check(source.deleteTaskById(id))
+        val row = requireNotNull(db.syncDao().task(id)).copy(syncState = SyncState.PENDING)
+        db.syncDao().merge(row)
+        row.send("DELETE")
+        true
+    }.also { if (it) sync.request() }
 }

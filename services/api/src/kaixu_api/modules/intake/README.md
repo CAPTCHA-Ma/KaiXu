@@ -1,1 +1,45 @@
-此目录为后续modules/intake内容预留，尚未实现。职责参见上级 README。
+# #81 来源检索与 K06 对接草案
+
+本轮归属 K12/P1，GitHub Milestone 和日期未设。以 [产品定稿](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7762354249) 为准。[K06 讨论](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7762301019) 中的发送者、群名与撤回标记仍待确认。仅实现服务端输出，用户在 K06 确认时再选择目标工作区。
+
+## 联调
+
+仅在隔离开发或测试环境设置 `KAIXU_TEST_SOURCE_ENABLED=true`，重启 API。生产环境始终禁用。以下请求需登录，前缀为 `/api/v1`。用 `POST /sources` 创建来源，示例如下。
+
+```json
+{
+  "sourceType": "CANVAS",
+  "externalAccountId": "kaixu-test:demo",
+  "displayName": "课程联调（模拟）",
+  "scope": {"scenario": ["ok"]}
+}
+```
+
+- 仅 `kaixu-test:` 前缀账号走模拟器，拒绝传入凭据。来源和候选均返回 `isTest: true`，界面应显著标注。正式连接枚举保持 CANVAS、WECHAT、QQ、TIMETABLE。
+- 使用响应的 `sourceId`（与旧 `id` 相同）定位连接。改显示名不改变 ID。`PATCH /sources/{sourceId}` 传 `{"scope":{"scenario":["updated"]}}` 可切换情景。ok 返回固定 v1，updated 返回同记录 v2，slow 等待 5 秒方便取消，unauthorized 模拟失权，unavailable 模拟超时。测试情景均不访问网络。
+- `POST /sources/{sourceId}:retrieve` 首次和重试使用同一入口，202 只代表已排队。5 分钟内重复触发同一活动任务返回相同 jobId，每连接每分钟最多请求 5 次。轮询 `GET /sources/{sourceId}/status`。连接 status 为 CONNECTED / ERROR / PAUSED / REVOKED。jobStatus 为 RUNNING（已排队或正在执行）、IDLE（无任务）、FAILED（最近一次失败）。另有 jobId（可空）、updatedAt、lastSuccessAt（首次成功前为空）、lastErrorCode、lastErrorMessage、retryable。
+- `POST /sources/{sourceId}:cancel` 必带 `{"jobId":"当前任务 UUID"}`。成功返回 cancelledJobId，连接可继续使用。任务已结束或已更换返回 409 JOB_CHANGED，需刷新。取消、暂停、改配置和撤权会清空活动任务标识，丢弃旧任务的成功与失败结果。已经发出的 HTTPS 请求无法撤回。取消保留凭据、历史候选与上次成功时间。
+- 同路径 POST `:pause` 终止本次并阻止新检索，`:resume` 恢复连接后需主动发起检索，`:revoke` 永久撤权并删除凭据。当前无定时轮询。
+- 未配置 SOURCE_NOT_CONFIGURED、群消息渠道未获授权 SOURCE_BLOCKED 在受理前返回 503，并写来源状态。401/403 对应 SOURCE_AUTH_FAILED，网络、超时和 5xx 对应 SOURCE_UNAVAILABLE，数据错误 INVALID_SOURCE_DATA，其他失败 RETRIEVAL_FAILED。失败不更新 lastSuccessAt。按提示修正配置或授权后重试，阻塞项需先开通接口。不得展示上游错误正文。
+
+## 预览与入箱
+
+`GET /sources` 按来源 ID 升序，`GET /candidates?sourceId={sourceId}` 按候选 ID 降序（UUIDv7，同一毫秒仍按 ID 排序）。两者使用 limit（默认 50，1–200）和 cursor，返回 items、hasMore、nextCursor。翻页沿用原筛选条件。候选无需单独预览接口。用 `GET /candidates/{candidateId}` 读取详情。以下为模拟详情节选，省略运行时生成的 ID、摘要和入箱时间。
+
+```json
+{
+  "sourceType":"CANVAS", "isTest":true, "sourceRecordId":"a1", "sourceVersion":"1",
+  "candidateVersion":1, "status":"PENDING", "type":"NEW",
+  "occurredAt":"2031-05-01T09:00:00+08:00", "occurredDate":null,
+  "originalText":"【测试】提交实验报告，请阅读附件。",
+  "attachments":[{"sourceAttachmentId":"demo-file","fileName":"实验.pdf","contentType":"application/pdf","sizeBytes":123}],
+  "fields":{"title":"【测试】提交实验报告","deadlineAt":"2031-05-03T18:00:00+08:00"},
+  "fieldChanges":[]
+}
+```
+
+- 列表和详情均含 candidateId（兼容 id）、candidateVersion（兼容 version）、sourceId、sourceRecordKey、sourceType、sourceRecordId、sourceVersion、title、type、status、isTest、attachments 及时间。详情另含 originalText、fields、fieldChanges。原文只作不可信文本展示，不执行 HTML 或加载内嵌资源。
+- occurredAt 是带偏移的发生时刻，occurredDate 是仅日期，最多一项非空。两者均空时由人工核实，禁止用入箱时间 receivedAt 或截止时间替代。附件仅带元数据，来源附件 ID、类型和大小可空。无下载 URL，无自动下载或资料入库。
+- sourceRecordKey 是按用户 ID、来源类型、外部账号 ID、原始记录 ID 计算的 SHA-256，不依赖显示名、内容、版本或抓取时间。账号须稳定区分平台实例。按键和 sourceVersion 去重，同版本重抓沿用原候选，新版本保留同一键和独立候选 ID。手工粘贴无来源标识，键为空。已接受事项沿用现有逐字段审阅流程。
+- HTTPS 通用适配器沿用服务端 `KAIXU_SOURCE_ENDPOINTS` 配置。POST 发送 externalAccountId 和 scope，接收最多 500 条、4 MiB 的 JSON 数组。每条包含 recordId、version、originalText、occurredAt 或 occurredDate、attachments 与 fields（任务或固定事件创建字段，不预填 workspaceId）。适配器须按已授权账号与范围过滤并保证单批 ID 唯一。来源凭据仅在服务端加密保存。严禁向客户端返回凭据。
+- 数据库沿用 `intake_candidate` 原唯一约束和 fields JSON。在内部键 `_kaixu_intake` 保存有版本标识的元数据，服务端输出时剥离，字段比较只考虑正式事项字段。上游禁传保留键。旧行缺少元数据时返回空时间和空附件列表，无需 0012 迁移。

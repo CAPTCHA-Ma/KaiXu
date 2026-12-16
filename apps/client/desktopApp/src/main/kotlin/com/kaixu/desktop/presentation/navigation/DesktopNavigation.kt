@@ -22,6 +22,7 @@ import com.kaixu.app.di.AppGraph
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.core.session.SpaceMode
 import com.kaixu.desktop.presentation.ui.settings.SettingsScreen
+import com.kaixu.desktop.presentation.ui.sources.SourceRoute
 import com.kaixu.desktop.presentation.ui.home.HomeScreen
 import com.kaixu.desktop.presentation.ui.home.HomeRoute
 import com.kaixu.desktop.presentation.viewmodel.home.HomeViewModel
@@ -33,6 +34,7 @@ import com.kaixu.desktop.presentation.ui.records.LocalRecordRoute
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.desktop.presentation.ui.resources.ResourceRecordRoute
+import com.kaixu.desktop.presentation.ui.resources.AccountResourcesSection
 import com.kaixu.desktop.presentation.ui.resources.WorkspaceResourcesSection
 import com.kaixu.desktop.presentation.ui.scheduling.LocalScheduleRoute
 import com.kaixu.data.datasource.local.LocalDataSources
@@ -111,6 +113,7 @@ fun DesktopNavigation(
                 activeSection = activeSection,
                 showSchedule = sources != null,
                 showWorkspaces = workspaces != null,
+                showSources = sources != null,
                 onNavigate = navigator::open,
                 onPreview = onPreview,
             )
@@ -135,6 +138,10 @@ fun DesktopNavigation(
                     HomeRoute(home, onOpenRecord = openRecord,
                         onOpenSchedule = { navigator.open(DesktopDestination.Schedule) })
                 }
+            }
+            composable(DesktopDestination.SOURCES) {
+                val repository = remember(accountHost, sources) { accountHost?.sourceRepository(sources) }
+                SourceRoute(repository) { navigator.open(DesktopDestination.Settings) }
             }
             composable(DesktopDestination.SETTINGS) {
                 // 纯说明页没有业务状态，不需要空壳 ViewModel。
@@ -177,9 +184,11 @@ fun DesktopNavigation(
                         onOpenRecord = if (sources != null) openRecord else null,
                         onOpenScheduleForWorkspace = if (sources != null) locateWorkspaceInSchedule else null,
                         onOpenSettings = { navigator.open(DesktopDestination.Settings) },
-                        resourcesContent = sources?.takeIf { it.context.mode == SpaceMode.LOCAL }?.let { localSources ->
+                        resourcesContent = sources?.let { localSources ->
                             { space, summary, refreshSignal, openAll ->
-                                WorkspaceResourcesSection(
+                                if (localSources.sync != null) {
+                                    AccountResourcesSection(space, localSources, summary, refreshSignal, openAll)
+                                } else WorkspaceResourcesSection(
                                     workspace = space,
                                     sources = localSources,
                                     onOpenResource = { id ->
