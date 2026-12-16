@@ -1,0 +1,190 @@
+{
+  "canvasPatch": {
+    "request": {
+      "scope": {
+        "courseIds": [
+          "101"
+        ]
+      }
+    },
+    "response": {
+      "hasCredential": true,
+      "warnings": [
+        {
+          "resource": "quizzes",
+          "status": 403,
+          "count": 1
+        }
+      ]
+    }
+  },
+  "courses": {
+    "items": [
+      {
+        "id": "101",
+        "name": "示例课程"
+      }
+    ]
+  },
+  "create": {
+    "sourceType": "QQ",
+    "externalAccountId": "10001",
+    "displayName": "示例账号",
+    "scope": {
+      "groupIds": [
+        "20001"
+      ],
+      "memberIds": [
+        "30001"
+      ],
+      "days": [
+        "7"
+      ]
+    }
+  },
+  "status": {
+    "request": {
+      "requestId": "00000000-0000-4000-8000-000000000001"
+    },
+    "response": {
+      "state": "READY",
+      "accountId": "10001",
+      "platform": "QQ"
+    }
+  },
+  "groups": {
+    "request": {
+      "requestId": "00000000-0000-4000-8000-000000000001",
+      "accountId": "10001"
+    },
+    "response": {
+      "items": [
+        {
+          "groupId": "20001",
+          "groupName": "示例群"
+        }
+      ],
+      "hasMore": false,
+      "nextCursor": null
+    }
+  },
+  "members": {
+    "request": {
+      "requestId": "00000000-0000-4000-8000-000000000001",
+      "accountId": "10001",
+      "groupId": "20001",
+      "query": "示例"
+    },
+    "response": {
+      "items": [
+        {
+          "memberId": "30001",
+          "nickname": "示例成员",
+          "card": "示例名片",
+          "role": "member",
+          "username": null,
+          "remark": null
+        }
+      ],
+      "hasMore": false,
+      "nextCursor": null
+    }
+  },
+  "messages": {
+    "request": {
+      "requestId": "00000000-0000-4000-8000-000000000001",
+      "accountId": "10001",
+      "groupId": "20001",
+      "memberIds": [
+        "30001"
+      ],
+      "days": 7
+    },
+    "response": {
+      "items": [
+        {
+          "messageId": "m1",
+          "senderId": "30001",
+          "senderName": "示例成员",
+          "occurredAt": "2026-12-16T08:00:00+08:00",
+          "text": "合成消息，仅留本机",
+          "attachments": [
+            {
+              "sourceAttachmentId": "f1",
+              "fileName": "练习.pdf",
+              "sizeBytes": 123,
+              "contentType": null,
+              "status": "AVAILABLE"
+            }
+          ]
+        }
+      ],
+      "hasMore": false,
+      "nextCursor": null
+    }
+  },
+  "receive": {
+    "request": {
+      "requestId": "00000000-0000-4000-8000-000000000001",
+      "accountId": "10001",
+      "groupId": "20001",
+      "memberIds": [
+        "30001"
+      ],
+      "days": 7,
+      "messageId": "m1",
+      "sourceAttachmentId": "f1",
+      "allowUiDownload": false
+    },
+    "response": {
+      "status": "VERIFIED",
+      "fileName": "练习.pdf",
+      "sizeBytes": 123,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "cancel": {
+    "request": {
+      "requestId": "00000000-0000-4000-8000-000000000001"
+    },
+    "response": {
+      "cancelled": true
+    }
+  },
+  "ingest": {
+    "request": {
+      "sourceType": "QQ",
+      "externalAccountId": "10001",
+      "groupId": "20001",
+      "days": 7,
+      "confirmed": true,
+      "records": [
+        {
+          "messageId": "m1",
+          "senderId": "30001",
+          "senderName": "示例成员",
+          "occurredAt": "2026-12-16T08:00:00+08:00",
+          "title": "群消息",
+          "attachments": [
+            {
+              "sourceAttachmentId": "f1",
+              "fileName": "练习.pdf",
+              "sizeBytes": 123,
+              "contentType": null
+            }
+          ]
+        }
+      ]
+    },
+    "response": {
+      "candidateIds": [
+        "00000000-0000-4000-8000-000000000002"
+      ]
+    }
+  },
+  "error": {
+    "code": "SOURCE_AUTH_FAILED",
+    "state": "SCAN_REQUIRED",
+    "detail": "请在本机授权窗口完成扫码后重试。"
+  }
+}
