@@ -25,7 +25,31 @@ uv run --locked python -m kaixu_api.local_bridge
 - 本机按群和成员选择，使用 [OneBot v11](https://github.com/botuniverse/onebot-11/blob/master/api/public.md) 的登录、状态、群、成员及 NapCat 的 get_group_msg_history 与 [get_group_file_url](https://github.com/NapNeko/NapCatQQ/blob/main/packages/napcat-onebot/action/example/FileActionsExamples.ts)。群历史接口按群返回，桥接仅在本机内存按指定发送者及上海时窗筛选。每次最多 100 页，每页请求 100 条。无法继续分页时报告受阻。卡片和引用不加载外链。
 - 可指定 KAIXU_QQ_CACHE。无匹配缓存时，只有已提供可信 SHA-256、大小和文件 ID 的消息才允许下载。KAIXU_QQ_FILE_HOSTS 由本机用户按实际授权配置为逗号分隔的精确主机名，默认不允许任何主机。仅接受 HTTPS 默认端口，单独连接不携带 OneBot 凭据，不跟随重定向。若当前版本不提供摘要，显示 UNVERIFIED 并拒绝接收。不能把下载后自行计算的摘要当作独立校验依据。
 
-## 微信授权导出
+## 微信 · 用户主动分享
+
+适用于能在微信界面复制或另存、且有权保存的内容。支持 Windows 手动粘贴和资源管理器「发送到」传入单个文件，无需编辑 JSON。工具不会自动读取剪贴板、连接微信、访问客户端数据目录、调用发送接口或启动网络监听。没有获授权的实时直读入口时，无法自动枚举全部群或成员，也无法判断微信登录状态。
+
+1. 在当前用户专用的本机固定磁盘上准备三个互相独立、非仓库、非同步的目录，分别存放私密快照、手动另存的附件和接收结果。不要指定微信自身的目录。导入器和桥接共用下面的环境配置。首次指定一个**不存在**的 JSON 文件。每个账号单独一个文件。仅桥接需要桥接令牌。
+
+```powershell
+$root = Join-Path $env:LOCALAPPDATA 'KaiXu\PrivateShare'
+foreach ($name in 'snapshot','shared','received') {
+    New-Item -ItemType Directory -Force -Path (Join-Path $root $name) | Out-Null
+}
+$env:KAIXU_WECHAT_EXPORT = Join-Path $root 'snapshot\selection.json'
+$env:KAIXU_WECHAT_CACHE = Join-Path $root 'shared'
+$env:KAIXU_RECEIVE_DIR = Join-Path $root 'received'
+uv run --locked python -m kaixu_api.local_bridge.wechat_share
+```
+
+2. 在安装了 Tk 的 Windows Python 环境打开上面的窗口。填账号标识、群标识和群名即可登记一个群，加成员标识、昵称及备注可登记成员。界面不提供内部标识时，使用固定且互不重复的本机别名，不能用同名昵称猜测身份。别名会用于桥接筛选及确认入箱。
+3. 选择有权分享的一条消息，手动复制到正文框，填写发送者和可核实的消息时间（无偏移时按上海时间）。卡片或引用可粘贴可见摘要。点击确认后才写入。可继续登记其他群、成员和消息。相同群内相同消息标识会更新该发送者的整条消息，包括附件。留空标识时按发送者、时间、正文和附件生成稳定标识，完全相同的两条消息会合并，需要区分或后续更正时请自行指定不同的固定标识。
+4. 附件可从微信手动另存到 `shared` 目录顶层并在窗口选择。也可在资源管理器 `shell:sendto` 中自行建立指向虚拟环境 `pythonw.exe`、参数为 `-m kaixu_api.local_bridge.wechat_share` 的快捷方式，前提是资源管理器已继承上述路径变量。选中文件后用「发送到」打开本机窗口，路径仅预填，仍须逐条确认。每条最多一个文件，须另有可信的字节数和 SHA-256（或 MD5），导入时核对一次，桥接接收时再次核对。缺少可信信息时请移除附件，仅分享文字。该工具不会把自行计算的摘要当作独立证据。
+5. 按上方说明启动独立桥接，回到桌面「来源管理」刷新微信状态并重新选择群、成员和时窗。重复导入不必重启桥接。原文只留在本机，明确勾选和确认后才按已有入箱契约同步标题和元数据。快照为明文，限本人访问，不纳入版本控制或日志。停止使用后按授权范围清理自建快照与文件。
+
+导入器只刷新自身创建的同账号快照，大小上限为 32 MiB，拒绝覆盖其他导出。写入失败保留旧版本。遇到并发写入请稍后重试。若进程异常退出，确认没有导入窗口运行后再处理快照旁的残留空锁目录（后缀 `.json.lock`）和临时文件。
+
+## 微信 · 已有授权导出
 
 KAIXU_WECHAT_EXPORT 指向由用户授权并核对的 UTF-8 JSON 快照，最大 32 MiB。仅表示快照可读，不能证明实时微信已登录。导出可用 loggedIn:false 显式表示登录已失效。下面仅为数据形状示例，时刻需在所选时间窗内。
 
