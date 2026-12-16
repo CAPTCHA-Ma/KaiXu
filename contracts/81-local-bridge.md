@@ -29,6 +29,13 @@ groups/members/messages 另有可选 limit（默认 50，1–200）、cursor（�
 
 ## 接口与断言对照（计划，非实测）
 
+边界按以下规则验收。
+
+- C2 发现与抓取分别按整次操作、合并去重前对象数与解压后字节数累计。达到 500 或 4194304 即拒绝。
+- B1 缺失或错误本机令牌为 401 SOURCE_AUTH_FAILED，非法 Host/Origin 为 403 FORBIDDEN，意外携带 Authorization 为 400 UNEXPECTED_AUTHORIZATION。均不得回显请求头值和正文。
+- B2 不安全 Windows 文件名（含路径、保留名）为 409 FILE_INVALID，同名无法唯一核实为 409 FILE_AMBIGUOUS，取消或校验失败清理临时文件。
+- I1 缺少字面量 true 的 confirmed、重复 messageId 或记录格式无效为 422 VALIDATION_FAILED。合法格式但时间窗或成员越界为 403 SOURCE_SCOPE_MISMATCH。原始 UTF-8 JSON 恰 2097152 字节且 200 条可接收。首次成功同事务更新 lastSuccessAt，同键同参重放须仍符合现有范围，返回原回执且不更新成功时间。
+
 | 编号 | 接口 | 必验 |
 | --- | --- | --- |
 | C1 | sources、courses | 无密钥回显，仅 hasCredential，空选课保存可发现不可抓取，省略保留，测试来源带凭据 409 TEST_CREDENTIAL，非本人和撤权拒绝 |
