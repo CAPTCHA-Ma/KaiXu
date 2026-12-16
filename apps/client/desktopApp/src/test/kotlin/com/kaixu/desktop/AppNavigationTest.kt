@@ -85,6 +85,19 @@ class AppNavigationTest {
     }
 
     @Test
+    fun localSpaceOffersSettingsInsteadOfOnlineSourceActions() {
+        startApp()
+        fun tap(node: SemanticsNodeInteraction) {
+            val click = node.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+            compose.runOnUiThread { click() }
+            compose.waitForIdle()
+        }
+        tap(compose.onNodeWithTag("nav-sources"))
+        tap(compose.onNodeWithText("前往设置登录"))
+        compose.onNodeWithText("前往设置登录").assertDoesNotExist()
+    }
+
+    @Test
     fun hoveringChromePreviewsWithoutNavigatingAndClickCommitsThePageTitle() {
         startApp(fullNavigation = true)
         val caption = compose.onNodeWithTag("titlebar-caption")
@@ -428,7 +441,7 @@ class AppNavigationTest {
     }
 }
 
-private class TestHostOwner : LifecycleOwner, ViewModelStoreOwner {
+internal class TestHostOwner : LifecycleOwner, ViewModelStoreOwner {
     override val lifecycle = LifecycleRegistry.createUnsafe(this).apply {
         currentState = Lifecycle.State.RESUMED
     }

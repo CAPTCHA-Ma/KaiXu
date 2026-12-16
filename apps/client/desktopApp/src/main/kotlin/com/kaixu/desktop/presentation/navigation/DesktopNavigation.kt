@@ -22,6 +22,7 @@ import com.kaixu.app.di.AppGraph
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.core.session.SpaceMode
 import com.kaixu.desktop.presentation.ui.settings.SettingsScreen
+import com.kaixu.desktop.presentation.ui.sources.SourceRoute
 import com.kaixu.desktop.presentation.ui.home.HomeScreen
 import com.kaixu.desktop.presentation.ui.home.HomeRoute
 import com.kaixu.desktop.presentation.viewmodel.home.HomeViewModel
@@ -112,6 +113,7 @@ fun DesktopNavigation(
                 activeSection = activeSection,
                 showSchedule = sources != null,
                 showWorkspaces = workspaces != null,
+                showSources = sources != null,
                 onNavigate = navigator::open,
                 onPreview = onPreview,
             )
@@ -136,6 +138,10 @@ fun DesktopNavigation(
                     HomeRoute(home, onOpenRecord = openRecord,
                         onOpenSchedule = { navigator.open(DesktopDestination.Schedule) })
                 }
+            }
+            composable(DesktopDestination.SOURCES) {
+                val repository = remember(accountHost, sources) { accountHost?.sourceRepository(sources) }
+                SourceRoute(repository) { navigator.open(DesktopDestination.Settings) }
             }
             composable(DesktopDestination.SETTINGS) {
                 // 纯说明页没有业务状态，不需要空壳 ViewModel。
