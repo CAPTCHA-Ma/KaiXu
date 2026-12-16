@@ -94,6 +94,75 @@ class SourceSidebarTest {
     }
 
     @Test
+    fun savedCanvasRetrievalAndNativeCandidatePreview() {
+        SourceFixture().use { stub ->
+            stub.savedCourses()
+            withHost(stub.api, "example@example.test", UUID.randomUUID().toString()) {
+                shown("课程  1、8")
+                click("获取")
+                shown("等待服务器接受")
+                compose.onNodeWithText("等待接受…").assertIsNotEnabled()
+                stub.accept.countDown()
+                shown("获取中…")
+                compose.onNodeWithText("获取中…").assertIsNotEnabled()
+                waitFor(hasText("获取中  ·  已用时", substring = true) and !hasText("不足", substring = true))
+                capture("retrieving", hasText("取消获取"))
+                stub.finish.countDown()
+                shown("获取已结束  ·  已用时")
+                click("获取")
+                shown("获取已结束  ·  已用时")
+                shown("08:30:02")
+                check(stub.canvasRequests == 2)
+                shown("第八周实验安排")
+                compose.onNodeWithText("查看原文").performScrollTo().performClick()
+                waitFor(hasTestTag("candidate-original"))
+                val body = tag("candidate-original").fetchSemanticsNode().config[SemanticsProperties.Text].single()
+                check("实验课 & 答疑" in body.text && "阅读说明文档" in body.text && "school.invalid" in body.text)
+                check("PRIVATE" !in body.text && "<" !in body.text && "verifier" !in body.text)
+                check(body.spanStyles.isNotEmpty())
+                capture("original", hasTestTag("candidate-original"))
+            }
+        }
+    }
+
+    @Test
+    fun gatewayTimeoutAndWrappedOriginalsFromSavedSource() {
+        SourceFixture().use { stub ->
+            stub.savedCourses()
+            stub.accept.countDown()
+            stub.finish.countDown()
+            stub.gatewayTimeout = true
+            withHost(stub.api, "example@example.test", UUID.randomUUID().toString()) {
+                shown("课程  1、8")
+                click("获取")
+                shown("获取结果待确认")
+                shown("未自动重发")
+                shown("第八周实验安排")
+                check(stub.detailRequests == 0)
+
+                fun openOriginal(input: String, visible: String): String {
+                    stub.original = input
+                    compose.onNodeWithText("查看原文").performScrollTo().performClick()
+                    waitFor(hasTestTag("candidate-original") and hasText(visible, substring = true))
+                    val config = tag("candidate-original").fetchSemanticsNode().config
+                    check(SemanticsActions.OnClick !in config)
+                    return config[SemanticsProperties.Text].single().text
+                }
+                val links = openOriginal(foldedNotice, "手动换行")
+                check("第 #7 讲 · 如何提交?" in links && links.split("school.invalid").size == 5)
+                check(listOf("SYNTHETIC", "PRIVATE", "PART", "fragment", "pass", "verifier", "token").none { it in links })
+                capture("wrapped", hasTestTag("candidate-original"))
+                check(openOriginal(codeNotice, "代码示例") == codeNotice)
+                capture("literal", hasTestTag("candidate-original"))
+                val captions = openOriginal(prefixedNotice, "附件下载")
+                check(captions == "附件下载\n\n英文说明　链接\n样式分段　链接\n相对地址　链接\n普通标题　第 #12 讲 · 要点 & 复习?")
+                capture("prefixed", hasTestTag("candidate-original"))
+                check(stub.canvasRequests == 1 && stub.detailRequests == 3)
+            }
+        }
+    }
+
+    @Test
     fun fixedBackendAndBridge() {
         assumeTrue(System.getenv("KAIXU_DISCOVERY_LIVE") == "true")
         val base = "http://127.0.0.1:58182/api/v1"

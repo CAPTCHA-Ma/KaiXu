@@ -34,11 +34,13 @@ internal class DesktopApi(
     val allowTestSource: Boolean
         get() = System.getenv("KAIXU_TEST_SOURCE_ENABLED") == "true" &&
             URI(root).host in setOf("127.0.0.1", "[::1]", "localhost")
-    private val client by lazy {
+    private val client by lazy { newClient() }
+
+    private fun newClient(): HttpClient {
         val uri = URI(root)
         require(uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null)
         require(uri.scheme == "https" || uri.scheme == "http" && uri.host in setOf("127.0.0.1", "[::1]", "localhost"))
-        HttpClient.newBuilder()
+        return HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .followRedirects(HttpClient.Redirect.NEVER)
             // 回环 Uvicorn 不接受 h2c 升级。首个 POST 升级会让服务端收到空的 JSON 正文。
@@ -69,7 +71,11 @@ internal class DesktopApi(
             } else {
                 request.method(resolvedMethod, HttpRequest.BodyPublishers.noBody())
             }
-            val response = client.send(request.build(), HttpResponse.BodyHandlers.ofString(Charsets.UTF_8))
+            val handler = HttpResponse.BodyHandlers.ofString(Charsets.UTF_8)
+            // :retrieve 没有幂等回执。只让这次提交使用新连接，避免复用空闲连接，也不在 EOF 后重发。
+            val response = if (resolvedMethod == "POST" && path.startsWith("/sources/") && path.endsWith(":retrieve")) {
+                newClient().use { it.send(request.build(), handler) }
+            } else client.send(request.build(), handler)
             val status = response.statusCode()
             if (status !in 200..299) {
                 val problem = runCatching { Json.parseToJsonElement(response.body()).jsonObject }.getOrNull()

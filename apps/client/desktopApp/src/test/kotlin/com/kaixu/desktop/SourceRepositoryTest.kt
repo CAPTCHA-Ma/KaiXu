@@ -2,14 +2,18 @@ package com.kaixu.desktop
 
 import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.desktop.presentation.viewmodel.sources.SourceViewModel
+import com.kaixu.desktop.presentation.viewmodel.sources.RetrievalPhase
 import com.kaixu.desktop.presentation.viewmodel.sources.sourceMessage
 import com.kaixu.desktop.sync.*
+import java.net.ConnectException
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -206,6 +210,157 @@ class SourceRepositoryTest {
         yield()
         assertEquals(other, model.state.value.candidates.items.single().sourceId)
         assertTrue(runCatching { repo.status(other) }.exceptionOrNull() is CancellationException)
+    }
+
+    @Test
+    fun clockStartsOnClickSurvivesPollAndStopsAtFailureAndCancellation() = runBlocking(Dispatchers.Main) {
+        val clock = TestTimeSource()
+        val submit = CompletableDeferred<JsonObject>()
+        val failure = CompletableDeferred<JsonObject>()
+        var posts = 0
+        val repo = SourceRepository(true, { true }) { path, _, _ ->
+            when {
+                path.startsWith("/sources?") -> page(source())
+                path.startsWith("/candidates?") -> page()
+                path.endsWith(":retrieve") -> { posts++; submit.await() }
+                path.endsWith(":cancel") -> buildJsonObject { include(source()); put("cancelledJobId", job) }
+                path.endsWith("/status") -> failure.await()
+                else -> error("unexpected")
+            }
+        }
+        val model = SourceViewModel(repo, clock)
+        fun progress() = checkNotNull(model.state.value.progress)
+        fun act(action: SourceAction) = model.act(checkNotNull(model.state.value.selected), action)
+        act(SourceAction.RETRIEVE)
+        act(SourceAction.RETRIEVE)
+        assertEquals(1, posts)
+        assertEquals(RetrievalPhase.SUBMITTING, progress().phase)
+        clock += 4.seconds
+        assertEquals(4L, progress().seconds)
+        submit.complete(source(job))
+        yield()
+        assertEquals(RetrievalPhase.RUNNING, progress().phase)
+        clock += 25.seconds
+        assertEquals(29L, progress().seconds)
+        failure.complete(buildJsonObject {
+            include(source(status = "ERROR"))
+            put("lastErrorCode", "SOURCE_AUTH_FAILED")
+            put("jobStatus", "FAILED")
+            put("retryable", true)
+        })
+        withTimeout(5_000) { while (progress().active) delay(10) }
+        clock += 3.seconds
+        assertEquals(RetrievalPhase.FAILED, progress().phase)
+        assertEquals(29L, progress().seconds)
+        assertTrue(checkNotNull(model.state.value.selected).canRetrieve)
+        act(SourceAction.RETRIEVE)
+        assertEquals(2, posts)
+        assertEquals(0L, progress().seconds)
+        clock += 2.seconds
+        act(SourceAction.CANCEL)
+        clock += 7.seconds
+        assertEquals(RetrievalPhase.CANCELLED, progress().phase)
+        assertEquals(2L, progress().seconds)
+        model.select(null)
+        assertNull(model.state.value.progress)
+    }
+
+    @Test
+    fun rejectedOrUnsentSubmissionsAndUnreadableAcknowledgementsRemainDistinct() = runBlocking(Dispatchers.Main) {
+        val errors = listOf(
+            SyncProblem(401, "SOURCE_AUTH_FAILED") to "重新授权",
+            SyncProblem(409, "SOURCE_PAUSED") to "已暂停",
+            SyncProblem(429, "RATE_LIMITED") to "频繁",
+            ConnectException() to "未发出",
+            null to "未自动重发",
+        )
+        for ((error, hint) in errors) {
+            var posts = 0
+            var reads = 0
+            val repo = SourceRepository(true, { true }) { path, _, _ ->
+                when {
+                    path.startsWith("/sources?") -> page(source())
+                    path.startsWith("/candidates?") -> page()
+                    path.endsWith(":retrieve") -> {
+                        posts++
+                        if (error != null) throw error
+                        source(job).let { JsonObject(it - "jobId") }
+                    }
+                    path.endsWith("/status") -> { reads++; throw SyncProblem(403, "FORBIDDEN") }
+                    else -> error("unexpected")
+                }
+            }
+            val model = SourceViewModel(repo)
+            model.act(checkNotNull(model.state.value.selected), SourceAction.RETRIEVE)
+            assertTrue(model.state.value.notice.orEmpty().contains(hint))
+            assertEquals(1, posts)
+            assertEquals(if (error is ConnectException) 0 else 1, reads)
+            assertFalse(model.state.value.busy)
+            assertFalse(checkNotNull(model.state.value.progress).active)
+        }
+    }
+
+    @Test
+    fun terminalStatusEnablesNewRequestWhileLastPreviewIsStillInFlight() = runBlocking(Dispatchers.Main) {
+        var posts = 0
+        var reads = 0
+        val stale = CompletableDeferred<Continuation<JsonObject>>()
+        val repo = SourceRepository(true, { true }) { path, _, _ ->
+            when {
+                path.startsWith("/sources?") -> page(source())
+                path.startsWith("/candidates?") -> if (++reads == 2) suspendCoroutine { stale.complete(it) } else page(item())
+                path.endsWith(":retrieve") -> { posts++; source(job) }
+                path.endsWith("/status") -> source()
+                path.endsWith(":cancel") -> buildJsonObject { include(source()); put("cancelledJobId", job) }
+                else -> error("unexpected")
+            }
+        }
+        val model = SourceViewModel(repo)
+        fun act(action: SourceAction) = model.act(checkNotNull(model.state.value.selected), action)
+        act(SourceAction.RETRIEVE)
+        val previousPreview = withTimeout(5_000) { stale.await() }
+        assertTrue(model.state.value.previewLoading)
+        act(SourceAction.RETRIEVE)
+        assertEquals(2, posts)
+        assertTrue(checkNotNull(model.state.value.selected).running)
+        act(SourceAction.CANCEL)
+        previousPreview.resume(page())
+        yield()
+        assertEquals(candidateId, model.state.value.candidates.items.single().id)
+        assertEquals(RetrievalPhase.CANCELLED, model.state.value.progress?.phase)
+    }
+
+    @Test
+    fun lateStatusCannotCrossSelectionCancellationOrAccountChange() = runBlocking(Dispatchers.Main) {
+        for (transition in listOf("switch", "cancel", "logout")) {
+            val other = UUID.randomUUID().toString()
+            var current = true
+            val poll = CompletableDeferred<Continuation<JsonObject>>()
+            val repo = SourceRepository(true, { current }) { path, _, _ ->
+                when {
+                    path.startsWith("/sources?") -> page(source(), source(key = other))
+                    path.startsWith("/candidates?") -> page()
+                    path.endsWith(":retrieve") -> source(job)
+                    path.endsWith(":cancel") -> buildJsonObject { include(source()); put("cancelledJobId", job) }
+                    path.endsWith("/status") -> suspendCoroutine { poll.complete(it) }
+                    else -> error("unexpected")
+                }
+            }
+            val model = SourceViewModel(repo)
+            model.act(checkNotNull(model.state.value.selected), SourceAction.RETRIEVE)
+            val late = withTimeout(5_000) { poll.await() }
+            when (transition) {
+                "switch" -> model.select(model.state.value.sources.items.last())
+                "cancel" -> model.act(checkNotNull(model.state.value.selected), SourceAction.CANCEL)
+                "logout" -> current = false
+            }
+            val snapshot = model.state.value
+            late.resume(source(status = "ERROR"))
+            yield()
+            assertEquals(snapshot, model.state.value)
+            if (transition == "switch") assertNull(snapshot.progress)
+            model.select(null)
+        }
     }
 
     @Test
