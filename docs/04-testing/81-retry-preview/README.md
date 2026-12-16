@@ -2,7 +2,24 @@
 
 2026-12-16 · Refs [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [PR #94](https://github.com/CAPTCHA-Ma/KaiXu/pull/94) · CNnx686 · K12/P1，GitHub 未设 Milestone
 
-[实盘反馈与验收条件](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7771914318) · [基线](https://github.com/CAPTCHA-Ma/KaiXu/commit/39c68e6c0424b963e9c6073f7459c9353440ba14) · [Windows 实现与测试](https://github.com/CAPTCHA-Ma/KaiXu/commit/74d7ad2cba620dd7a8c7c62406d018cd4ee7e348) · [后端受理逻辑](https://github.com/CAPTCHA-Ma/KaiXu/blob/39c68e6c0424b963e9c6073f7459c9353440ba14/services/api/src/kaixu_api/modules/intake/router.py#L295-L339)
+[实盘反馈与验收条件](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7771914318) · [基线](https://github.com/CAPTCHA-Ma/KaiXu/commit/39c68e6c0424b963e9c6073f7459c9353440ba14) · [Windows 实现与测试](https://github.com/CAPTCHA-Ma/KaiXu/commit/78710d56e3dd8515e39607d5d41113497b29cac1) · [后端受理逻辑](https://github.com/CAPTCHA-Ma/KaiXu/blob/39c68e6c0424b963e9c6073f7459c9353440ba14/services/api/src/kaixu_api/modules/intake/router.py#L295-L339)
+
+## PR #94 独立复验后的修正
+
+独立复验在 [5a947eb](https://github.com/CAPTCHA-Ma/KaiXu/commit/5a947ebcb2d80c1653de2762a65e67f3084e8d08) 发现折行链接仍显示部分查询值、普通代码丢字，另有通用 HTTP 504 被误报为已失败的情况。复用合成输入新增测试，原实现在 5 项定向测试中有 3 项失败。[本轮修正和回归](https://github.com/CAPTCHA-Ma/KaiXu/commit/78710d56e3dd8515e39607d5d41113497b29cac1) 不改传输协议、后端或重试次数。
+
+| 场景 | Windows 回归 |
+| --- | --- |
+| 锚文本内有换行 | 在渲染子节点前读取整段已解码标题。分别插入 `<br>`、源码折行、空白实体和强调标签，4 个地址只显示 `school.invalid`。非法地址显示「链接」。正常标题保留编号、问号和粗体。原文不提供跳转动作，解析器不加载网络资源。 |
+| 泛型与比较式 | 已知标签的结构用于识别 HTML。单独出现在表达式里的尖括号不再触发解析。核对完整三行原文、嵌套泛型、缩进、空行及比较符。混合歧义文本仍依赖启发式识别，接口没有格式字段。 |
+| 504，无明确业务错误码 | `HTTP_ERROR` 后读到 IDLE 时保留「获取结果待确认」，提示核对状态与候选。网关 HTML 回包后读到 RUNNING 时继续跟踪至 IDLE。两例各 1 次 POST，状态 GET 分别 1、2 次。 |
+| 504，含已知业务错误码 | `SOURCE_UNAVAILABLE` 保留来源暂时无法连接的提示，POST 和状态 GET 各 1 次。401、409、429 提示继续覆盖。以上 504 来自回环端点，未实测生产代理。 |
+
+正常入口使用临时账号，从 DesktopApp 侧栏进入已存课程 1、8。获取一次，收到合成 504 后读取状态和候选。点击「查看原文」前详情 GET 为 0，两次点击后恰为 2。测试比对 Compose 实际语义并断言原文不可点击，截图均为合成内容。
+
+![折行链接只显示主机，网关超时待核对](wrapped.png)
+
+![普通代码保留尖括号、换行和缩进](literal.png)
 
 ## 能复现的故障与证据边界
 
@@ -20,7 +37,7 @@ Windows、JBR 21.0.9。所有账号、凭据、候选和文件均为合成数据
 
 仅 `POST /sources/{id}:retrieve` 使用一次性 HTTP 客户端，保留原来的地址限制、超时与禁止重定向设置。其余请求沿用共享连接池。拒绝建连或建连超时提示未发出。EOF、读取超时、回执不完整时读状态，RUNNING 则继续跟踪，终态提示核对并刷新候选。不会根据 GET 推断需要补发。服务端没有该操作的幂等回执，先按每分钟 5 次限流，仅未满 5 分钟的活动任务会复用 jobId。终态重发可能另建任务。
 
-[回环测试](https://github.com/CAPTCHA-Ma/KaiXu/blob/74d7ad2cba620dd7a8c7c62406d018cd4ee7e348/apps/client/desktopApp/src/test/kotlin/com/kaixu/desktop/SourceRetrievalHttpTest.kt) 使用动态本机端口，连接读超时 500 毫秒。每轮状态由合成 HTTP 端点返回。
+[回环测试](https://github.com/CAPTCHA-Ma/KaiXu/blob/78710d56e3dd8515e39607d5d41113497b29cac1/apps/client/desktopApp/src/test/kotlin/com/kaixu/desktop/SourceRetrievalHttpTest.kt) 使用动态本机端口，连接读超时 500 毫秒。每轮状态由合成 HTTP 端点返回。
 
 | 场景 | 受理数 | 状态 GET | 结果 |
 | --- | ---: | ---: | --- |
@@ -30,11 +47,11 @@ Windows、JBR 21.0.9。所有账号、凭据、候选和文件均为合成数据
 | 已受理，202 JSON 损坏 | 1 | 1 | 未自动重发，提示核对。 |
 | 来源认证失败、暂停、限流 | 0 | 各 1 | 401、409、429 各只提交一次，保留授权、暂停和频率提示。 |
 
-[时钟与切换测试](https://github.com/CAPTCHA-Ma/KaiXu/blob/74d7ad2cba620dd7a8c7c62406d018cd4ee7e348/apps/client/desktopApp/src/test/kotlin/com/kaixu/desktop/SourceRepositoryTest.kt) 使用 Kotlin TestTimeSource。提交等待 4 秒，再推进 25 秒，失败停在 29 秒。重试归零，取消停在 2 秒，切源清空。运行中的来源重新进入时标注本次查看已用时。接口不提供起始时刻和百分比。
+[时钟与切换测试](https://github.com/CAPTCHA-Ma/KaiXu/blob/78710d56e3dd8515e39607d5d41113497b29cac1/apps/client/desktopApp/src/test/kotlin/com/kaixu/desktop/SourceRepositoryTest.kt) 使用 Kotlin TestTimeSource。提交等待 4 秒，再推进 25 秒，失败停在 29 秒。重试归零，取消停在 2 秒，切源清空。运行中的来源重新进入时标注本次查看已用时。接口不提供起始时刻和百分比。
 
 ## 侧栏与截图
 
-[侧栏测试](https://github.com/CAPTCHA-Ma/KaiXu/blob/74d7ad2cba620dd7a8c7c62406d018cd4ee7e348/apps/client/desktopApp/src/test/kotlin/com/kaixu/desktop/SourceSidebarTest.kt) 通过 DesktopApp 登录隔离账号，进入来源管理，确认已保存课程 1、8，重复获取后点击「第八周实验安排」的「查看原文」。检查 Compose 语义文本和样式，页面含说明文档与脱敏域名，不含原始标签、verifier 或样例密值。
+[侧栏测试](https://github.com/CAPTCHA-Ma/KaiXu/blob/78710d56e3dd8515e39607d5d41113497b29cac1/apps/client/desktopApp/src/test/kotlin/com/kaixu/desktop/SourceSidebarTest.kt) 通过 DesktopApp 登录隔离账号，进入来源管理，确认已保存课程 1、8，重复获取后点击「第八周实验安排」的「查看原文」。检查 Compose 语义文本和样式，页面含说明文档与脱敏域名，不含原始标签、verifier 或样例密值。
 
 ![获取进行中与本机耗时](retrieving.png)
 
@@ -44,8 +61,10 @@ Windows、JBR 21.0.9。所有账号、凭据、候选和文件均为合成数据
 
 ## Windows 复验
 
-- 第一轮来源专项启用固定 API，25 项中 24 项通过。阶段二 `fixedBackendAndBridge` 需要 17881 端口，当时已被占用，未连接该服务或读取既有配置。脚本生成的 58181 隔离 API 实际接收 7 次 `:retrieve`，均返回 202。取消、暂停和恢复各返回 200。模拟场景不启用 Redis。
-- 增补预格式文本和 HTTP 401、409、429 回归后的复验数量、完整桌面与共享 JVM 数量以及最终 CI 见 [PR #94](https://github.com/CAPTCHA-Ma/KaiXu/pull/94)。
+- 本轮先在修正前用 `:desktopApp:test --rerun --tests '*SourcePreviewTest' --tests '*SourceRetrievalHttpTest.gatewayTimeout*'` 复现三项差异。修正后运行 `:desktopApp:test --rerun --tests '*SourcePreviewTest' --tests '*SourceRetrievalHttpTest*' --tests '*SourceSidebarTest.gatewayTimeout*'`，9 项通过。后续补测代码注释、同名类型与自然标题，一并纳入下方来源专项。
+- 复验后第一次固定 API 联调共 30 项，28 通过、1 跳过、1 超时。测试来源从 `unavailable` 切换回 `updated` 时，`SourceLiveTest.kt:165` 等待保存结果超时。日志中前 6 次获取均返回 202，未见本次配置 PATCH，随后状态和候选 GET 均为 200。没有捕获客户端底层异常，原因未确认，未对配置写入增加重发。
+- 相同代码、1 秒 keep-alive 和相同命令新建临时库复跑，Windows 共享 JVM 257 项通过，桌面专项 29 项通过、1 项跳过、0 失败。独立桥接 `fixedBackendAndBridge` 未启用，未连接既有服务。58181 隔离 API 实际接收 7 次 `:retrieve`，均返回 202。取消、暂停和恢复各返回 200。动态端口另测空闲 25 秒后再次获取。
+- 完整桌面与共享 JVM 的双 CI、固定提交及最新结果见 [PR #94](https://github.com/CAPTCHA-Ma/KaiXu/pull/94)。
 
 从仓库根目录执行，设置 JAVA_HOME 指向 JDK 21、JBR_HOME 指向 JBR 21。首次解析依赖时去掉 `--offline`。仅使用空闲的 58181 端口，服务与客户端在两个 PowerShell 窗口中运行。
 
@@ -69,7 +88,7 @@ $env:KAIXU_SOURCE_EVIDENCE = Join-Path $env:TEMP ([guid]::NewGuid())
 $env:KAIXU_DISCOVERY_EVIDENCE = Join-Path $env:TEMP ([guid]::NewGuid())
 $env:KAIXU_TEST_IDLE_MS = '25000'
 Set-Location apps/client
-.\gradlew.bat --offline --console=plain --max-workers=2 "-PdesktopOnly=true" "-PjbrHome=$env:JBR_HOME" :desktopApp:test --rerun --tests '*Source*Test' --tests '*AppNavigationTest.localSpace*'
+.\gradlew.bat --offline --console=plain --max-workers=2 "-PdesktopOnly=true" "-PjbrHome=$env:JBR_HOME" :desktopApp:test --rerun --tests '*Source*Test' --tests '*AppNavigationTest.localSpace*' :shared:jvmTest --rerun
 ```
 
 全量回归在未启用上述 API 和联调开关的新终端中执行。
