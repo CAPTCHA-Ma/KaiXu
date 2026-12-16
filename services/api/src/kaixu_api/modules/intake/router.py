@@ -178,7 +178,10 @@ async def cancel(sourceId: UUID, req: CancelRetrieval, actor: Actor, db: Databas
         raise conflict("JOB_CHANGED", "检索已结束或任务已变化，请刷新状态。")
     row.job_id = None
     row.queued_at = None
-    await db.commit()
+    try:
+        await db.commit()
+    except StaleDataError as exc:
+        raise conflict("JOB_CHANGED", "检索已结束或任务已变化，请刷新状态。") from exc
     return {**source_view(row), "cancelledJobId": req.job_id}
 
 

@@ -1,3 +1,4 @@
+import re
 from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
@@ -9,12 +10,13 @@ from pydantic import (
     Field,
     SecretStr,
     StringConstraints,
+    field_validator,
     model_validator,
 )
 from pydantic.alias_generators import to_camel
 
 from kaixu_api.modules.scheduling.schemas import FixedEventCreateFields
-from kaixu_api.modules.tasks.schemas import TaskCreateFields
+from kaixu_api.modules.tasks.schemas import DATE_PATTERN, TIMESTAMP_PATTERN, TaskCreateFields
 from kaixu_api.modules.workspaces.schemas import Version
 
 SourceType = Literal["CANVAS", "WECHAT", "QQ", "TIMETABLE"]
@@ -70,6 +72,14 @@ class SourceRecord(Input):
     occurred_date: date | None = None
     attachments: list[AttachmentMetadata] = Field(default_factory=list, max_length=50)
     fields: FixedEventCreateFields | TaskCreateFields
+
+    @field_validator("occurred_at", "occurred_date", mode="before")
+    @classmethod
+    def validate_time(cls, value, info):
+        pattern = TIMESTAMP_PATTERN if info.field_name == "occurred_at" else DATE_PATTERN
+        if value is not None and (not isinstance(value, str) or not re.fullmatch(pattern, value)):
+            raise ValueError("请提供带时区的发生时刻或 YYYY-MM-DD 日期。")
+        return value
 
     @model_validator(mode="after")
     def forbid_destination(self):

@@ -241,6 +241,8 @@ def test_old_data_and_metadata_validation():
         {"fields": {"title": "t", "workspaceId": str(uuid4())}},
         {"fields": legacy},
         {"occurredAt": "2031-05-01T08:00:00"},
+        {"occurredAt": 0},
+        {"occurredDate": "2031-05-01T00:00:00Z"},
         {"occurredDate": "2031-05-01", "occurredAt": "2031-05-01T08:00:00Z"},
     ):
         with pytest.raises(ValidationError):

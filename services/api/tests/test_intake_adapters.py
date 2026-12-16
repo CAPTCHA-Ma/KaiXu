@@ -128,7 +128,8 @@ async def test_canvas_mapping_and_review(api_client, connected):
     url = candidates + "/" + old["id"]
     row = (await c.get(url, headers=h)).json()
     assert row["originalText"] == " <b>课程要求</b> "
-    assert row["fields"]["deadlineAt"] and "workspaceId" not in row["fields"]
+    assert row["fields"]["deadlineAt"] == "2031-05-02T08:00:00+08:00"
+    assert "workspaceId" not in row["fields"]
     accepted = await c.post(
         url + ":accept",
         json={

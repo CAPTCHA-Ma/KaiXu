@@ -135,6 +135,15 @@ async def ingest(
         fields = record.fields.model_dump(
             mode="json", by_alias=True, exclude_unset=True, exclude={"workspace_id"}
         )
+        if source_id:
+            for attr, key in (
+                ("starts_at", "startsAt"),
+                ("ends_at", "endsAt"),
+                ("deadline_at", "deadlineAt"),
+            ):
+                value = to_shanghai(getattr(record.fields, attr, None))
+                if value is not None:
+                    fields[key] = value.isoformat()
         # 仅保留在服务端 JSON 中，不能参与目标事项的字段比较或写入。
         occurred = to_shanghai(record.occurred_at)
         metadata = {
