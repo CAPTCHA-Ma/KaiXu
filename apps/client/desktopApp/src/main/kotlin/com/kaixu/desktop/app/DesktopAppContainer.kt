@@ -186,6 +186,15 @@ class DesktopAppContainer(
 
     fun synchronize() { (current.value as? DesktopSpace)?.sources?.sync?.request() }
 
+    internal fun resourceClient(sources: LocalDataSources): com.kaixu.desktop.sync.ResourceClient? {
+        val space = current.value as? DesktopSpace ?: return null
+        val active = session ?: return null
+        if (space.sources !== sources || active.account != sources.context.accountId) return null
+        return com.kaixu.desktop.sync.ResourceClient(sources, active) {
+            current.value === space && session === active
+        }
+    }
+
     val hasOnlineSession: Boolean
         get() {
             val space = current.value as? DesktopSpace ?: return false
