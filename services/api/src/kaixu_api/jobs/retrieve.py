@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from kaixu_api.core.config import Settings
 from kaixu_api.core.errors import AppError, service_unavailable
-from kaixu_api.jobs.canvas import CanvasLimit, discover_courses, fetch_canvas
+from kaixu_api.jobs.canvas import CANVAS_CONCURRENCY, CanvasLimit, discover_courses, fetch_canvas
 from kaixu_api.jobs.qq import group_records
 from kaixu_api.jobs.simulator import is_simulated, simulate
 from kaixu_api.modules.intake.models import Credential, Source
@@ -145,7 +145,15 @@ async def fetch_records(
     if qq and not source.scope.get("groupIds"):
         raise ValueError("select a group")
     payload = {"externalAccountId": source.external_account_id, "scope": source.scope}
-    async with httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False) as client:
+    # 仅在同一次获取中共享池，避免跨来源、账号共享 Cookie 或授权上下文。
+    limits = httpx.Limits(
+        max_connections=CANVAS_CONCURRENCY,
+        max_keepalive_connections=CANVAS_CONCURRENCY,
+        keepalive_expiry=30,
+    )
+    async with httpx.AsyncClient(
+        timeout=15, follow_redirects=False, trust_env=False, limits=limits
+    ) as client:
         if canvas:
             records = await fetch_canvas(client, url, source.scope, headers, active, warnings)
         else:
