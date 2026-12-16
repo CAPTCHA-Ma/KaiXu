@@ -3,23 +3,26 @@
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Header, Request, Response
 from pydantic import Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select, update
 
 from kaixu_api.core.errors import AppError, problem_responses
 from kaixu_api.core.online import Actor, Database, OperationKey, conflict, finish, missing, reserve
 from kaixu_api.core.pagination import as_utc, to_shanghai
 from kaixu_api.core.rate_limit import get_rate_limiter
+from kaixu_api.modules.identity.models import AppUser
 from kaixu_api.modules.resources.models import Attachment, Resource
-from kaixu_api.modules.resources.schemas import StrictRequestModel
+from kaixu_api.modules.resources.schemas import ResponseModel, StrictRequestModel
 from kaixu_api.modules.resources.service import ResourceService
 from kaixu_api.modules.sync.scopes import ScopeRevisionRepository, workspace_scope_key
 
 router = APIRouter(tags=["Attachments"], responses=problem_responses(400, 401, 403, 404, 409, 503))
+MAX_FILE_BYTES = 20 * 1024 * 1024
 types = {
     ".txt": "text/plain",
     ".pdf": "application/pdf",
@@ -48,16 +51,55 @@ class Completion(Digest):
     attachment_id: UUID = Field(alias="attachmentId")
 
 
-def view(row: Attachment):
-    return {
-        "attachmentId": row.id,
-        "versionNo": row.version_no,
-        "fileName": row.file_name,
-        "sizeBytes": row.size_bytes,
-        "contentType": row.content_type,
-        "sha256": row.sha256,
-        "completedAt": to_shanghai(row.completed_at),
-    }
+class PresignedUpload(ResponseModel):
+    upload_url: str
+    method: str
+    expires_at: datetime
+    attachment_id: UUID
+    version_no: int
+    next_version_no: int
+
+
+class AttachmentView(ResponseModel):
+    attachment_id: UUID
+    version_no: int
+    file_name: str
+    size_bytes: int
+    content_type: str
+    sha256: str
+    uploaded_by_user_id: UUID
+    uploaded_by_display_name: str
+    created_at: datetime
+    completed_at: datetime
+    is_current: bool
+
+
+class AttachmentHistory(ResponseModel):
+    current_attachment_id: UUID | None
+    items: list[AttachmentView]
+
+
+def view(row: Attachment, display_name: str, current_id: UUID | None) -> AttachmentView:
+    # 版本在确认成功时创建。旧附件已有 completed_at 和 created_by。
+    created_at = to_shanghai(row.completed_at)
+    return AttachmentView(
+        attachment_id=row.id,
+        version_no=row.version_no,
+        file_name=row.file_name,
+        size_bytes=row.size_bytes,
+        content_type=row.content_type,
+        sha256=row.sha256,
+        uploaded_by_user_id=row.created_by,
+        uploaded_by_display_name=display_name,
+        created_at=created_at,
+        completed_at=created_at,
+        is_current=row.id == current_id,
+    )
+
+
+async def version_view(db, row: Attachment, resource: Resource) -> AttachmentView:
+    name = await db.scalar(select(AppUser.display_name).where(AppUser.id == row.created_by))
+    return view(row, name, resource.current_attachment_id)
 
 
 async def writable(db, user, rid):
@@ -98,10 +140,25 @@ async def publish(db, resource: Resource, row: Attachment, user):
     await ScopeRevisionRepository(db).bump(workspace_scope_key(resource.workspace_id), user_id=user)
 
 
-@router.post("/resources/{resourceId}/attachments:presign", summary="申请附件上传地址")
-async def presign(resourceId: UUID, req: Upload, actor: Actor, db: Database, request: Request):
+@router.post(
+    "/resources/{resourceId}/attachments:presign",
+    summary="申请附件上传地址，同一幂等键续签同一版本",
+    responses=problem_responses(413, 429),
+)
+async def presign(
+    resourceId: UUID,
+    req: Upload,
+    actor: Actor,
+    db: Database,
+    request: Request,
+    key: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
+) -> PresignedUpload:
     await get_rate_limiter(request).check("attachment", str(actor.user_id), 20, 60)
-    if req.size_bytes > 20 * 1024 * 1024:
+    await writable(db, actor.user_id, resourceId)
+    receipt = None
+    if key is not None:
+        receipt = await reserve(db, actor.user_id, key, "presign", [resourceId, req])
+    if req.size_bytes > MAX_FILE_BYTES:
         raise AppError(
             status_code=413,
             code="FILE_TOO_LARGE",
@@ -117,31 +174,47 @@ async def presign(resourceId: UUID, req: Upload, actor: Actor, db: Database, req
             title="Invalid file",
             detail="不支持该文件名或类型。",
         )
-    await writable(db, actor.user_id, resourceId)
     now = datetime.now(UTC)
-    await db.execute(
-        delete(Attachment).where(
-            Attachment.resource_id == resourceId,
-            Attachment.completed_at.is_(None),
-            Attachment.expires_at <= now,
+    expiry = now + timedelta(minutes=5)
+    if receipt and receipt.result:
+        row = await db.get(Attachment, UUID(receipt.result["attachmentId"]))
+        if row is None or row.resource_id != resourceId or row.created_by != actor.user_id:
+            raise missing()
+        if row.completed_at is None:
+            row.expires_at = expiry
+    else:
+        # 保留已分配的编号和回执，释放过期未确认的临时文件内容。
+        await db.execute(
+            update(Attachment)
+            .where(
+                Attachment.resource_id == resourceId,
+                Attachment.completed_at.is_(None),
+                Attachment.expires_at <= now,
+                Attachment.data.is_not(None),
+            )
+            .values(data=None)
         )
+        row = Attachment(
+            resource_id=resourceId,
+            created_by=actor.user_id,
+            version_no=await next_number(db, resourceId),
+            expires_at=expiry,
+            **req.model_dump(),
+        )
+        db.add(row)
+        await db.flush()
+        if receipt:
+            receipt.result = {"attachmentId": str(row.id)}
+    result = PresignedUpload(
+        upload_url=link(request, actor.user_id, row, "PUT", expiry),
+        method="PUT",
+        expires_at=to_shanghai(expiry),
+        attachment_id=row.id,
+        version_no=row.version_no,
+        next_version_no=row.version_no,
     )
-    row = Attachment(
-        resource_id=resourceId,
-        created_by=actor.user_id,
-        version_no=await next_number(db, resourceId),
-        expires_at=now + timedelta(minutes=5),
-        **req.model_dump(),
-    )
-    db.add(row)
     await db.commit()
-    return {
-        "uploadUrl": link(request, actor.user_id, row, "PUT", row.expires_at),
-        "method": "PUT",
-        "expiresAt": to_shanghai(row.expires_at),
-        "attachmentId": row.id,
-        "nextVersionNo": row.version_no,
-    }
+    return result
 
 
 def verify(request, user, identifier, ticket):
@@ -157,8 +230,17 @@ async def upload_bytes(
     row = await db.get(Attachment, attachmentId)
     if not row or row.created_by != actor.user_id:
         raise missing()
+    # 不在慢上传期间锁住工作区。流结束后再持锁复核，防止上传中途撤权。
+    await ResourceService(db).get(actor.user_id, row.resource_id)
     data = bytearray()
     async for chunk in request.stream():
+        if len(data) + len(chunk) > MAX_FILE_BYTES:
+            raise AppError(
+                status_code=413,
+                code="FILE_TOO_LARGE",
+                title="File too large",
+                detail="文件不能超过 20 MiB。",
+            )
         if len(data) + len(chunk) > row.size_bytes:
             raise conflict("SIZE_MISMATCH", "文件长度不匹配。")
         data.extend(chunk)
@@ -166,7 +248,10 @@ async def upload_bytes(
         raise conflict("CHECKSUM_MISMATCH", "文件校验失败。")
     await writable(db, actor.user_id, row.resource_id)
     await db.refresh(row, with_for_update=True)
-    if row.completed_at or as_utc(row.expires_at) <= datetime.now(UTC):
+    if row.completed_at:
+        # 同一摘要和长度的重试无需覆盖已确认历史。
+        return Response(status_code=204)
+    if as_utc(row.expires_at) <= datetime.now(UTC):
         raise conflict("UPLOAD_CLOSED", "上传已结束或过期。")
     row.data = bytes(data)
     await db.commit()
@@ -174,7 +259,9 @@ async def upload_bytes(
 
 
 @router.post("/resources/{resourceId}/attachments/{versionNo}:complete", summary="确认附件版本")
-async def complete(resourceId: UUID, versionNo: int, req: Completion, actor: Actor, db: Database):
+async def complete(
+    resourceId: UUID, versionNo: int, req: Completion, actor: Actor, db: Database
+) -> AttachmentView:
     resource = await writable(db, actor.user_id, resourceId)
     row = await db.get(Attachment, req.attachment_id)
     if (
@@ -199,32 +286,48 @@ async def complete(resourceId: UUID, versionNo: int, req: Completion, actor: Act
         if current and current.version_no > versionNo:
             raise conflict("VERSION_CONFLICT", "已有更新的版本。")
         await publish(db, resource, row, actor.user_id)
-        await db.commit()
-    return view(row)
+    result = await version_view(db, row, resource)
+    await db.commit()
+    return result
 
 
 @router.get("/resources/{resourceId}/attachments", summary="已完成的附件历史")
-async def history(resourceId: UUID, actor: Actor, db: Database):
-    resource = await ResourceService(db).get(actor.user_id, resourceId)
-    rows = await db.scalars(
-        select(Attachment)
-        .where(Attachment.resource_id == resourceId, Attachment.completed_at.is_not(None))
-        .order_by(Attachment.version_no.desc())
+async def history(resourceId: UUID, actor: Actor, db: Database) -> AttachmentHistory:
+    await ResourceService(db).get(actor.user_id, resourceId)
+    # 同一条查询读取当前指针和版本，避免并发发布造成历史与当前标记错位。
+    rows = (
+        await db.execute(
+            select(Attachment, AppUser.display_name, Resource.current_attachment_id)
+            .join(AppUser, AppUser.id == Attachment.created_by)
+            .join(Resource, Resource.id == Attachment.resource_id)
+            .where(
+                Attachment.resource_id == resourceId,
+                Attachment.completed_at.is_not(None),
+                Resource.deleted_at.is_(None),
+            )
+            .order_by(Attachment.version_no.desc())
+        )
+    ).all()
+    return AttachmentHistory(
+        current_attachment_id=rows[0][2] if rows else None,
+        items=[view(row, name, current) for row, name, current in rows],
     )
-    return {
-        "currentAttachmentId": resource.current_attachment_id,
-        "items": [view(row) for row in rows],
-    }
 
 
 @router.post(
     "/resources/{resourceId}/attachments/{versionNo}:restore", summary="复制旧附件为当前版本"
 )
-async def restore(resourceId: UUID, versionNo: int, actor: Actor, db: Database, key: OperationKey):
+async def restore(
+    resourceId: UUID, versionNo: int, actor: Actor, db: Database, key: OperationKey
+) -> AttachmentView:
     resource = await writable(db, actor.user_id, resourceId)
     receipt = await reserve(db, actor.user_id, key, "restore", [resourceId, versionNo])
     if receipt.result:
-        return receipt.result
+        # 兼容旧回执，重放时按最新指针计算 isCurrent。
+        restored = await db.get(Attachment, UUID(receipt.result["attachmentId"]))
+        if not restored or restored.resource_id != resourceId or not restored.completed_at:
+            raise missing()
+        return await version_view(db, restored, resource)
     old = await db.scalar(
         select(Attachment).where(
             Attachment.resource_id == resourceId,
@@ -235,6 +338,12 @@ async def restore(resourceId: UUID, versionNo: int, actor: Actor, db: Database, 
     if old is None:
         raise missing()
     await db.refresh(old, ["data"])
+    if (
+        old.data is None
+        or len(old.data) != old.size_bytes
+        or sha256(old.data).hexdigest() != old.sha256
+    ):
+        raise conflict("CHECKSUM_MISMATCH", "历史附件内容校验失败。")
     row = Attachment(
         resource_id=resourceId,
         created_by=actor.user_id,
@@ -249,7 +358,9 @@ async def restore(resourceId: UUID, versionNo: int, actor: Actor, db: Database, 
     db.add(row)
     await db.flush()
     await publish(db, resource, row, actor.user_id)
-    return await finish(db, receipt, view(row))
+    result = await version_view(db, row, resource)
+    await finish(db, receipt, {"attachmentId": row.id})
+    return result
 
 
 async def readable(db, user, identifier):

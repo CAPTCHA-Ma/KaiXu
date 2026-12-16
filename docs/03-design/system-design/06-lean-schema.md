@@ -376,7 +376,7 @@
 - PK `id`；FK `workspace_id`、`created_by`、`last_modified_by`。
 - `kind='LINK' ⇒ url IS NOT NULL`；`kind='TEXT' ⇒ text_content IS NOT NULL`；URL 只允许 http/https。
 - IDX `(workspace_id, updated_at DESC) WHERE deleted_at IS NULL`、`name` trigram。
-- 删除资料前展示关联任务数量；删除资料移除链接但不删除任务。
+- 删除资料前展示可读任务引用。有有效引用时拒绝删除，先显式解除关联（[#82](https://github.com/CAPTCHA-Ma/KaiXu/issues/82)）。
 
 ### 3.11 `resource_task_link` 任务—资料引用
 
@@ -773,7 +773,7 @@
 
 - PK `(task_id, resource_id)`；IDX `(resource_id)`。
 - 应用层保证任务与资料同工作区；服务端再次校验。
-- 删除资料时移除引用但保留任务。
+- 资料存在有效任务引用时拒绝删除。解除引用保留资料与任务。
 
 ### 4.8 `candidate_cache` 候选缓存
 
