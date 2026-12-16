@@ -31,6 +31,7 @@ data class WorkSessionSuggestions(
     private val zone: LocalZone,
     val sameTaskSlots: List<WorkSessionSlot> = emptyList(),
     val canEditEstimate: Boolean = false,
+    val sharedProjectName: String? = null,
 ) {
     val deadlineMillis = task.deadline.cutoff(zone)
     val pageEndMillis = zone.startOfDayMillis(CalendarDate.plusDays(fromDate, 7))
@@ -135,6 +136,7 @@ class SuggestWorkSessionSlotsUseCase(
             others.map { WorkSessionSlot(it.startsAt, it.endsAt) }).sortedBy { it.startsAt }
         val related = others.filter { it.taskId == taskId }.map { WorkSessionSlot(it.startsAt, it.endsAt) }
         return WorkSessionSuggestions(task, date, minutes, busy, nowMillis, saved, zone, related,
+            sharedProjectName = workspace?.takeIf { it.visibility == "SHARED" }?.name,
             canEditEstimate = repository.supportsEstimateUpdates && canEditTask(task, repository.ownerUserId, workspace))
     }
 }

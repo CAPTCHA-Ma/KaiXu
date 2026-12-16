@@ -435,6 +435,63 @@ class SchedulingService:
 
     # ------------------------------------------------------------ WorkSession 写命令（仅本人）
 
+    async def _check_planning_access(
+        self, user_id: UUID, task_id: UUID, *, allow_archived: bool, allow_completed: bool
+    ) -> None:
+        # 与任务完成、成员退出保持相同锁序。私人安排只需读取任务的权限。
+        probe = await self._task_repo.get(task_id)
+        if probe is None or probe.deleted_at is not None:
+            raise task_policy.not_found()
+        workspace_id = probe.workspace_id
+        workspace = role = None
+        if workspace_id is not None:
+            workspace, role = await self._workspaces.find_readable(
+                user_id, workspace_id, for_update=True
+            )
+            if workspace is None:
+                if await self._ws_repo.has_revoked_membership(workspace_id, user_id):
+                    raise ws_policy.membership_revoked(workspace_scope_key(workspace_id))
+                raise task_policy.not_found()
+            if workspace.status == "ARCHIVED" and not allow_archived:
+                raise AppError(
+                    status_code=409,
+                    code="WORKSPACE_ARCHIVED",
+                    title="Workspace archived",
+                    detail="归档项目仅允许调整或取消本人已有的安排。",
+                )
+        task = await self._task_repo.get(task_id, for_update=True)
+        if (
+            task is None
+            or task.workspace_id != workspace_id
+            or not task_policy.can_read(task, user_id, workspace=workspace, member_role=role)
+        ):
+            raise task_policy.not_found()
+        if task.status == "COMPLETED" and not allow_completed:
+            raise task_policy.invalid_state("任务已完成，不能新增或调整安排。")
+
+    async def _session_for_change(
+        self, user_id: UUID, session_id: UUID, *, action: str | None
+    ) -> WorkSession:
+        probe = await self._repo.get_session(session_id)
+        if probe is None or probe.owner_user_id != user_id or probe.deleted_at is not None:
+            raise policy.session_not_found()
+        task_id = probe.task_id
+        if action != "REMOVE":
+            if task_id is None:
+                raise task_policy.invalid_state("时段已与任务脱链，只能查看或删除。")
+            await self._check_planning_access(
+                user_id,
+                task_id,
+                allow_archived=action != "COMPLETE",
+                allow_completed=action in ("COMPLETE", "CANCEL"),
+            )
+        row = await self._repo.get_session(session_id, for_update=True)
+        if row is None or row.owner_user_id != user_id or row.deleted_at is not None:
+            raise policy.session_not_found()
+        if row.task_id != task_id:
+            raise task_policy.invalid_state("任务关联已变化，请重新核对时段。")
+        return row
+
     async def create_session(
         self,
         *,
@@ -451,24 +508,13 @@ class SchedulingService:
                 detail="该实体 ID 已被其他操作使用，请生成新的 ID。",
             )
 
-        task = await self._task_repo.get(fields.task_id)
-        if task is None or task.deleted_at is not None:
-            raise task_policy.not_found()
-        if task.workspace_id is None:
-            if task.created_by != user_id:
-                raise task_policy.not_found()
-        else:
-            await self._workspaces.ensure_write_access(
-                user_id,
-                task.workspace_id,
-                ws_policy.ACTION_UPDATE,
-                for_update=False,
-            )
-
+        await self._check_planning_access(
+            user_id, fields.task_id, allow_archived=False, allow_completed=False
+        )
         now = datetime.now(UTC)
         ws_session = WorkSession(
             id=session_id,
-            task_id=task.id,
+            task_id=fields.task_id,
             owner_user_id=user_id,
             starts_at=as_utc(fields.starts_at),
             ends_at=as_utc(fields.ends_at),
@@ -492,12 +538,7 @@ class SchedulingService:
         base_version: int,
         fields: WorkSessionPatchFields,
     ) -> WorkSession:
-        # 归档工作区下的本人已有时段仍允许改期/备注/取消（Table 17A），只校验 owner 与版本
-        ws_session = await self._repo.get_session(session_id, for_update=True)
-        if ws_session is None or ws_session.owner_user_id != user_id:
-            raise policy.session_not_found()
-        if ws_session.deleted_at is not None:
-            raise policy.session_not_found()
+        ws_session = await self._session_for_change(user_id, session_id, action=fields.action)
         policy.ensure_session_version(ws_session, base_version)
         if fields.action == "REMOVE":
             # 保留墓碑让离线设备清理同一条记录，不删除其历史专注片段。
@@ -549,11 +590,7 @@ class SchedulingService:
         session_id: UUID,
         base_version: int | None = None,
     ) -> WorkSession:
-        ws_session = await self._repo.get_session(session_id, for_update=True)
-        if ws_session is None or ws_session.owner_user_id != user_id:
-            raise policy.session_not_found()
-        if ws_session.deleted_at is not None:
-            raise policy.session_not_found()
+        ws_session = await self._session_for_change(user_id, session_id, action="CANCEL")
         if ws_session.cancelled_at is not None or ws_session.completed_at is not None:
             raise task_policy.invalid_state("该工作时段已结束。")
         if base_version is not None:

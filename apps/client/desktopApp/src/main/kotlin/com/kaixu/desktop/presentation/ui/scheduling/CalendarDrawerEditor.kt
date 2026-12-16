@@ -87,7 +87,7 @@ internal class CalendarDrawerEditor(
     }
 
     fun planTask(task: CalendarTaskCardModel) {
-        if (task.canEdit && !task.isCompleted) leave {
+        if (task.canPlan && !task.isCompleted) leave {
             planning = CalendarPlanRequest(task.id, task.workspaceId)
         }
     }

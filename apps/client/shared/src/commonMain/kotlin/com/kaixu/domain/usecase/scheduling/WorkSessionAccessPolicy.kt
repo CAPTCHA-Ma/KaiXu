@@ -11,7 +11,7 @@ import com.kaixu.domain.repository.FocusWriteScope
 import com.kaixu.domain.repository.WorkSessionRepository
 import com.kaixu.domain.repository.WorkSessionWriteScope
 
-/** 任务对本人是否可见可访问（独立任务须本人创建或指派本人；归属工作区须本人拥有）。 */
+/** 私人安排只要求任务可访问，与共享任务的编辑权分开判断。 */
 internal fun isAccessibleTaskForOwner(
     task: Task,
     ownerUserId: String,
@@ -21,7 +21,7 @@ internal fun isAccessibleTaskForOwner(
     return if (workspaceId == null) {
         task.createdBy == ownerUserId || task.assigneeUserId == ownerUserId
     } else {
-        workspace != null && workspace.id == workspaceId && workspace.ownerUserId == ownerUserId
+        workspace != null && workspace.id == workspaceId && workspace.allowsPersonalSchedule(ownerUserId)
     }
 }
 
@@ -32,11 +32,8 @@ internal fun isPlannableTask(
     workspace: Workspace?,
 ): Boolean {
     if (task == null || task.status == TaskStatus.COMPLETED) return false
-    if (!isAccessibleTaskForOwner(task, ownerUserId, workspace)) return false
-    val workspaceId = task.workspaceId ?: return true
-    return workspace != null && workspace.id == workspaceId &&
-        workspace.ownerUserId == ownerUserId &&
-        workspace.status == WorkspaceStatus.ACTIVE
+    return isAccessibleTaskForOwner(task, ownerUserId, workspace) &&
+        (task.workspaceId == null || workspace?.status == WorkspaceStatus.ACTIVE)
 }
 
 /** 个人工作时段是否允许编辑或拖拽改期：本人拥有、未脱链、处于 PLANNED 状态且关联任务未完成。BR11 允许归档后调整本人已有时段。 */
@@ -66,11 +63,8 @@ internal fun canTransitionWorkSessionStatus(
 ): Boolean {
     if (session.ownerUserId != ownerUserId || session.isDetached) return false
     if (session.status != WorkSessionStatus.PLANNED) return false
-    if (task == null) return false
-    val workspaceId = task.workspaceId ?: return true
-    return workspace != null && workspace.id == workspaceId &&
-        workspace.ownerUserId == ownerUserId &&
-        (workspace.status == WorkspaceStatus.ACTIVE || cancelling)
+    if (task == null || task.id != session.taskId || !isAccessibleTaskForOwner(task, ownerUserId, workspace)) return false
+    return task.workspaceId == null || workspace?.status == WorkspaceStatus.ACTIVE || cancelling
 }
 
 internal suspend fun requirePlannableTaskContext(
@@ -127,10 +121,9 @@ internal suspend fun WorkSessionWriteScope.requireTransitionableSession(session:
         "脱链时段已只读，不可变更状态，仅支持查看或删除"
     }
     val task = requireNotNull(findTaskById(linkedTaskId)) { "关联任务不存在或不可访问" }
-    val workspaceId = task.workspaceId ?: return
-    val workspace = requireNotNull(findWorkspaceById(workspaceId)) { "所属工作区不存在或不可访问" }
-    require(workspace.id == workspaceId && workspace.ownerUserId == ownerUserId &&
-        (workspace.status == WorkspaceStatus.ACTIVE || target == WorkSessionStatus.CANCELLED)) {
-        "所属工作区已归档或不可编辑"
+    val workspace = task.workspaceId?.let { findWorkspaceById(it) }
+    require(canTransitionWorkSessionStatus(session, ownerUserId, task, workspace,
+        cancelling = target == WorkSessionStatus.CANCELLED)) {
+        "所属工作区已归档或无权访问该任务"
     }
 }

@@ -749,6 +749,89 @@ class AccountSyncTest {
         assertEquals(remote.sent.first(), remote.sent.last())
     }
 
+    @Test fun memberPlansPrivatelyWithoutTaskWriteAccessAndLosesAccessOnRevocation() = runBlocking {
+        seed()
+        val graph = AppGraph(local)
+        val task = graph.taskUseCases.createFromDraft(TaskDraft("访谈复盘", workspaceId = id, estimatedMinutes = 90))
+        val plans = graph.workSessionUseCases
+        val start = 1_900_000_000_000L
+        assertFalse(graph.taskUseCases.getDetail(task.id)!!.canEdit)
+        assertTrue(plans.queryByTask(task.id).canScheduleMore)
+        assertTrue(graph.taskUseCases.queryTasks().items.single().canPlan)
+        assertFalse(graph.taskUseCases.queryTasks().items.single().canEdit)
+        assertFalse(plans.suggestSlots(task.id, start).canEditEstimate)
+        assertFailsWith<IllegalArgumentException> { plans.saveEstimate(TaskEstimateChange(task.id, 90, 60)) }
+        val draft = WorkSessionDraft(task.id, start, start + 1_800_000, note = "私人提纲")
+        val (first, second) = assertIs<WorkSessionSaveResult.Saved>(
+            plans.create(listOf(draft, draft.copy(id = other, startsAt = draft.endsAt, endsAt = start + 3_600_000)))
+        ).sessions
+        assertTrue(plans.getDetail(first.id)!!.canReschedule)
+        assertTrue(plans.getDetail(first.id)!!.canStartFocus)
+        val shifted = assertIs<WorkSessionSaveResult.Saved>(
+            plans.reschedule(second.id, start + 4_000_000, start + 6_000_000, second)
+        ).session
+        plans.setLocked(shifted, true)
+        plans.changeStatus(first.id, WorkSessionStatus.COMPLETED, first)
+        assertEquals(1, plans.queryByTask(task.id).completedCount)
+        assertEquals(1, dao.outstanding().count { it.entityType == "TASK" })
+        assertTrue(dao.outstanding().filter { it.entityType == "WORK_SESSION" }.all { it.scopeKey == "me" })
+        reopen()
+        val restored = AppGraph(local).workSessionUseCases
+        assertTrue(restored.getDetail(second.id)!!.canEdit)
+        assertTrue(restored.findById(second.id)!!.isLocked)
+        val timer = AppGraph(local).focusUseCases.start(second.id, start)
+        remote.lost = listOf(key)
+        remote.scopes = emptyMap()
+        assertEquals(SyncResult.REVOKED, sync.synchronize(remote))
+        assertEquals(FocusSessionStatus.INTERRUPTED, db.focusSessionDao().findById(timer.id)?.status)
+        assertFalse(restored.queryByTask(task.id).canScheduleMore)
+        assertFailsWith<IllegalArgumentException> { restored.create(listOf(draft)) }
+        assertFailsWith<IllegalArgumentException> { restored.setLocked(shifted, false) }
+        assertNull(restored.findById(first.id)?.taskId)
+        assertEquals("私人提纲", restored.findById(first.id)?.note)
+        assertTrue(restored.delete(first.id))
+        assertNull(restored.findById(first.id))
+        assertTrue(dao.outstanding().isEmpty())
+    }
+
+    @Test fun accountSessionReadsNeverReturnAnotherOwnersRows() = runBlocking {
+        seed()
+        val task = local.tasks.createTask(Task(title = "研究计划", workspaceId = id))
+        val row = com.kaixu.data.datasource.local.entity.WorkSessionEntity(
+            taskId = task.id, startsAt = 60_000, endsAt = 120_000, ownerUserId = other, note = "私人记录",
+        )
+        dao.merge(row)
+        val source = local.workSessions
+        assertNull(source.findWorkSessionById(row.id))
+        assertTrue(source.listWorkSessions().isEmpty())
+        assertTrue(source.listWorkSessionsByTask(task.id).isEmpty())
+        assertTrue(source.listWorkSessionsByOwnerAndTask(other, task.id).isEmpty())
+        assertTrue(source.listWorkSessionsByOwnerAndTasks(other, setOf(task.id)).isEmpty())
+        assertTrue(source.listWorkSessionsInRange(other, 0, 180_000).isEmpty())
+        assertFailsWith<IllegalArgumentException> { source.deleteWorkSessionById(row.id) }
+        assertEquals(row, dao.session(row.id))
+    }
+
+    @Test fun disappearingTaskKeepsUnsentSessionAsPrivateHistoryWithoutADeadUpload() = runBlocking {
+        seed()
+        val task = com.kaixu.data.datasource.local.entity.TaskEntity(
+            title = "项目复盘", workspaceId = id, createdBy = other, syncState = SyncState.SYNCED, serverVersion = 1,
+        )
+        dao.merge(task)
+        val session = WorkSession("offline", task.id, 60_000, 120_000, ownerUserId = account, note = "离线备注")
+        local.workSessions.createWorkSession(session)
+        remote.scopes = mapOf(key to "2")
+        remote.reply = { listOf(failure(it.single(), "REJECTED", "TASK_NOT_FOUND")) }
+        assertTrue(dao.outstanding().isNotEmpty())
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        assertNull(local.tasks.findTaskById(task.id))
+        val history = requireNotNull(local.workSessions.findWorkSessionById(session.id))
+        assertNull(history.taskId)
+        assertEquals("离线备注", history.note)
+        assertFailsWith<IllegalArgumentException> { local.workSessions.updateWorkSession(history.copy(note = "新备注")) }
+        assertTrue(dao.outstanding().isEmpty())
+    }
+
     @Test fun memberOverviewAndGlobalTaskUseTheSameRecordsAndOnlyOwnTime() = runBlocking {
         seed()
         val graph = AppGraph(local)

@@ -16,7 +16,7 @@ import com.kaixu.domain.validation.scheduling.SchedulingInput
 
 /**
  * 在写事务内对候选个人工作时段执行统一冲突与超截止审查：
- * 1. 使用 [Recurrence.expand] 按 [zone] 展开本人固定事件（含每周重复、跨零点回溯、改期例外与已取消占位，排除他人共享只读事件）；
+ * 1. 使用 [Recurrence.expand] 按 [zone] 展开本人和共享项目可见的固定事件（含每周重复、跨零点回溯、改期例外与已取消占位）；
  * 2. 检查本人非取消个人工作时段重叠（排除 [excludeIds]），回填关联任务标题；
  * 3. 检查批量候选时段内部两两重叠；
  * 4. 按 [TaskDeadline] 与 [zone] 判定截止超期警告；
@@ -56,15 +56,16 @@ internal object WorkSessionConflictChecker {
         val minStart = proposed.minOf { it.startsAt }
         val maxEnd = proposed.maxOf { it.endsAt }
 
-        val ownerEvents = scope.listAllFixedEvents().filter { it.createdBy == scope.ownerUserId }
+        // 仓储已按当前账号过滤。共享项目的固定日程也占用本人的可用时间。
+        val visibleEvents = scope.listAllFixedEvents()
         val overrides = scope.listFixedEventOverridesIncludingDeleted()
         val expandedOccurrences = Recurrence.expand(
-            events = ownerEvents,
+            events = visibleEvents,
             overridesIncludingCancelled = overrides,
             windowStart = minStart,
             windowEnd = maxEnd,
             zone = zone,
-        ).filter { it.createdBy == scope.ownerUserId }
+        )
 
         val eventConflicts = expandedOccurrences.mapNotNull { occurrence ->
             val matchedIds = proposed

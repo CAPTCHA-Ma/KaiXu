@@ -362,7 +362,7 @@ internal fun WorkspaceDetailScaffold(
                             workspaceName = space.name,
                             overview = activeOverview,
                             page = page,
-                            editable = actions?.editable == true,
+                            editable = actions?.canPlan == true,
                             onPage = { executionPage = it },
                             onPlan = { actions?.plan?.invoke(it) },
                             onManage = { actions?.manage?.invoke(it) },
@@ -1412,7 +1412,8 @@ private fun WorkspaceTasksPanelBody(
             if (data != null && data.allTaskCount > 0 && actions != null && onOpenRecord != null) {
                 WorkspaceExecutionPanel(
                     data = data,
-                    editable = actions.editable,
+                    shared = isSharedProject,
+                    editable = actions.canPlan,
                     onOpenPage = onOpenExecutionPage,
                 )
             } else if (data != null && data.allTaskCount > 0) {
@@ -1748,9 +1749,9 @@ private fun WorkspaceTaskRowCard(
             )
         }
 
-        if (actions?.editable == true && !completed) {
+        if (actions?.canPlan == true && !completed) {
             DesktopPillButton(
-                text = if (sessions.isEmpty()) "排期" else "再安排",
+                text = if (sessions.isNotEmpty()) "再安排" else if (actions.editable) "排期" else "为我排期",
                 onClick = { actions.plan(task.id) },
                 modifier = Modifier.testTag("overview-plan-${task.id}"),
                 tone = DesktopPillTone.SOFT,
@@ -1928,13 +1929,13 @@ private fun WorkspaceKanbanCard(
                 accentSignals = accentSignals,
             )
 
-            if (actions?.editable == true && !completed) {
+            if (actions?.canPlan == true && !completed) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
                     DesktopPillButton(
-                        text = if (sessions.isEmpty()) "排期" else "再安排",
+                        text = if (sessions.isNotEmpty()) "再安排" else if (actions.editable) "排期" else "为我排期",
                         onClick = { actions.plan(task.id) },
                         modifier = Modifier.testTag("overview-plan-${task.id}"),
                         tone = DesktopPillTone.SOFT,
@@ -2128,7 +2129,7 @@ private fun WorkspaceRightOverviewColumn(
             // 近期日程与工作时段（统一白瓷追光卡片 + 柔光图标徽章）
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 WorkspaceSectionHeader(
-                    title = "近期日程",
+                    title = if (space.visibility == "SHARED") "我的近期日程" else "近期日程",
                     badge = timelineItems.size.takeIf { it > 0 }?.toString(),
                 ) {
                     if (cancelled > 0) {
@@ -2321,7 +2322,7 @@ private fun WorkspaceRightOverviewColumn(
                                                 )
                                             }
                                         }
-                                        if (!archived && actions != null) {
+                                        if (!archived && actions?.canPlan == true) {
                                             DesktopPillButton(
                                                 text = if (highlight) "处理" else "管理",
                                                 onClick = { actions.manage(SessionRequest(ws)) },

@@ -70,7 +70,11 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
                     (it.operationType == "WORKSPACE_CREATE" ||
                         it.operationType == "WORKSPACE_UPDATE" && server?.status == WorkspaceStatus.ACTIVE))
         }
-        return row.copy(syncState = state, allowedActions = actions, issue = detail)
+        return row.copy(syncState = state, allowedActions = actions, issue = detail,
+            sharedWithUserId = account.takeIf {
+                row.kind == WorkspaceKind.PROJECT && row.visibility == "SHARED" &&
+                    row.serverVersion != null && row.ownerUserId != account
+            })
     }
 
     private suspend fun revoke(keys: Set<String>) {

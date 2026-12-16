@@ -350,6 +350,7 @@ internal fun TaskRecordView(
     val readOnlyNotice = when {
         detail.canEdit -> null
         workspace?.status == WorkspaceStatus.ARCHIVED -> "工作区已归档，任务只读"
+        sessions.canScheduleMore -> "任务只读，可安排个人时间"
         else -> "只读"
     }
     val deadlineDisplay = remember(task.deadline, isCompleted, nowMillis) {
@@ -1129,11 +1130,11 @@ private fun TaskSessionsListPanel(
                     }
                 }
             }
-            if (sessions.canScheduleMore && canEdit) {
+            if (sessions.canScheduleMore) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     DesktopPillButton("单段安排", onOpenNewSession, Modifier.testTag("task-schedule-session"),
                         enabled = !busy, padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp))
-                    DesktopPillButton("智能排期", onPlan, Modifier.testTag("task-plan-batch"), DesktopPillTone.SOFT,
+                    DesktopPillButton(if (canEdit) "智能排期" else "为我排期", onPlan, Modifier.testTag("task-plan-batch"), DesktopPillTone.SOFT,
                         enabled = !busy, padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp))
                 }
             }

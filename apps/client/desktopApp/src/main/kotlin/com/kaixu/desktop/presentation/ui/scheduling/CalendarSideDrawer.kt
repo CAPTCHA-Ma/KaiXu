@@ -876,7 +876,7 @@ private fun DrawerTaskCard(
                         )
                     }
                 }
-                if (task.canEdit && !task.isCompleted) {
+                if (task.canPlan && !task.isCompleted) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
@@ -887,7 +887,8 @@ private fun DrawerTaskCard(
                             tone = DesktopPillTone.GHOST, padding = inset,
                         )
                         DesktopPillButton(
-                            "智能排期", onPlan, Modifier.testTag("schedule-task-plan-${task.id}"),
+                            if (task.canEdit) "智能排期" else "为我排期",
+                            onPlan, Modifier.testTag("schedule-task-plan-${task.id}"),
                             tone = DesktopPillTone.SOFT, padding = inset,
                         )
                     }

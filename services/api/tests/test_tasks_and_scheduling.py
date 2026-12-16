@@ -581,3 +581,99 @@ async def test_private_session_lock_complete_and_remove(api_client, register_use
         url, params={"includeCancelled": True}, headers=member["headers"]
     )
     assert listing.status_code == 200 and listing.json()["items"] == []
+
+
+async def test_member_planning_checks_task_state_membership_and_detached_history(
+    api_client, register_user
+):
+    owner, member, project = await _setup_shared_project(api_client, register_user, "member-plan")
+    guest = await register_user("plan-guest@example.com", "访客")
+    task_id = str(uuid4())
+    url = f"{BASE}/work-sessions"
+    project_url = f"{BASE}/workspaces/{project}"
+
+    def headers(user):
+        return {**user["headers"], "Idempotency-Key": str(uuid4())}
+
+    created = await api_client.post(
+        f"{BASE}/tasks",
+        json={"id": task_id, "workspaceId": project, "title": "未指派的任务"},
+        headers=headers(owner),
+    )
+    assert created.status_code == 201
+
+    async def plan(user, note):
+        return await api_client.post(
+            url,
+            json={
+                "id": str(uuid4()),
+                "taskId": task_id,
+                "note": note,
+                "startsAt": "2030-04-15T09:00:00+08:00",
+                "endsAt": "2030-04-15T09:45:00+08:00",
+            },
+            headers=headers(user),
+        )
+
+    assert (await plan(guest, "无权限")).status_code == 404
+    invitation = await api_client.post(
+        project_url + "/invitations", json={}, headers=headers(owner)
+    )
+    joined = await api_client.post(
+        f"{BASE}/invitations:accept",
+        json={"token": invitation.json()["token"]},
+        headers=headers(guest),
+    )
+    assert joined.status_code == 200
+    peer = await plan(guest, "另一位成员")
+    theirs = await plan(owner, "组长安排")
+    mine = await plan(member, "成员私人笔记")
+    assert mine.status_code == theirs.status_code == peer.status_code == 201
+    item = f"{url}/{mine.json()['id']}"
+    for user, own, other in [(owner, theirs, mine), (member, mine, peer), (guest, peer, mine)]:
+        listing = await api_client.get(url, headers=user["headers"])
+        assert listing.json()["items"] == [own.json()]
+        assert other.json()["id"] not in listing.text and other.json()["note"] not in listing.text
+        foreign = f"{url}/{other.json()['id']}"
+        denied = await api_client.patch(
+            foreign, json={"baseVersion": 1, "note": "越权修改"}, headers=headers(user)
+        )
+        assert denied.status_code == 404
+        assert (await api_client.delete(foreign, headers=headers(user))).status_code == 404
+
+    completed = await api_client.post(
+        f"{BASE}/tasks/{task_id}:complete",
+        json={"baseVersion": 1, "sessionPolicy": "KEEP_FUTURE"},
+        headers=headers(owner),
+    )
+    assert completed.status_code == 200
+    assert (await plan(member, "已完成")).status_code == 409
+    edit = await api_client.patch(
+        item, json={"baseVersion": 1, "isLocked": True}, headers=headers(member)
+    )
+    assert edit.status_code == 409
+    reopened = await api_client.post(
+        f"{BASE}/tasks/{task_id}:reopen", json={"baseVersion": 2}, headers=headers(owner)
+    )
+    assert reopened.status_code == 200
+    members = (await api_client.get(project_url + "/members", headers=owner["headers"])).json()[
+        "items"
+    ]
+    membership = next(m["membershipId"] for m in members if m["userId"] == member["user"]["id"])
+    left = await api_client.post(
+        project_url + ":leave", params={"membershipId": membership}, headers=headers(member)
+    )
+    assert left.status_code == 204
+    assert (await plan(member, "已退出")).status_code in (403, 404)
+    history = (await api_client.get(url, headers=member["headers"])).json()["items"][0]
+    assert history["taskId"] is None and history["note"] == "成员私人笔记"
+    edit = await api_client.patch(
+        item, json={"baseVersion": history["version"], "note": "禁止调整"}, headers=headers(member)
+    )
+    assert edit.status_code == 409
+    removed = await api_client.patch(
+        item, json={"baseVersion": history["version"], "action": "REMOVE"}, headers=headers(member)
+    )
+    assert removed.status_code == 200
+    assert (await api_client.get(url, headers=owner["headers"])).json()["items"] == [theirs.json()]
+    assert (await api_client.get(url, headers=guest["headers"])).json()["items"] == [peer.json()]
