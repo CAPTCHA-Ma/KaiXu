@@ -138,9 +138,9 @@ internal fun AccountResourceDetails(id: String, sources: LocalDataSources, back:
 private fun VersionList(client: ResourceClient, row: ConfirmedResource, active: Boolean,
                         actions: ResourceActions, recover: (Restore) -> Unit) {
     val save = LocalSaveVersion.current
-    var history by remember { mutableStateOf<List<Attachment>?>(null) }
+    var history by remember { mutableStateOf<List<AccountAttachmentVersion>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var confirmation by remember { mutableStateOf<Attachment?>(null) }
+    var confirmation by remember { mutableStateOf<AccountAttachmentVersion?>(null) }
     LaunchedEffect(row) {
         try {
             history = client.history(row)

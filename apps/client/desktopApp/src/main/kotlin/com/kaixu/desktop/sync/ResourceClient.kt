@@ -17,7 +17,7 @@ import kotlinx.serialization.json.*
 internal const val MAX_RESOURCE_BYTES = 20 * 1024 * 1024
 internal class ResourceFileError(message: String) : Exception(message)
 
-internal data class Attachment(
+internal data class AccountAttachmentVersion(
     val id: String,
     val version: Int,
     val file: ResourceFile,
@@ -29,7 +29,7 @@ internal data class Attachment(
 
 private fun JsonObject.string(key: String) = getValue(key).jsonPrimitive.content
 private fun JsonObject.id(key: String) = UUID.fromString(string(key)).toString()
-private fun JsonObject.attachment() = Attachment(
+private fun JsonObject.attachment() = AccountAttachmentVersion(
     id("attachmentId"), getValue("versionNo").jsonPrimitive.int.also { require(it > 0) },
     ResourceFile(string("fileName"), getValue("sizeBytes").jsonPrimitive.long.also {
         require(it in 1L..MAX_RESOURCE_BYTES.toLong())
@@ -55,7 +55,7 @@ internal class Upload(val file: File, existing: String? = null) {
     val key = newId()
 }
 
-internal class Restore(val historical: Attachment, val key: String = newId())
+internal class Restore(val historical: AccountAttachmentVersion, val key: String = newId())
 
 /** 一个客户端只属于一次登录。所有资料均以已授权的同一轮快照为准。 */
 internal class ResourceClient(
@@ -134,7 +134,7 @@ internal class ResourceClient(
         else session.authed("$path/$task", method = "DELETE")
     }
 
-    suspend fun history(row: ConfirmedResource): List<Attachment> {
+    suspend fun history(row: ConfirmedResource): List<AccountAttachmentVersion> {
         val data = request(row.resource.workspaceId) { session.authed("/resources/${row.resource.id}/attachments") }
         val items = data.getValue("items").jsonArray.map { it.jsonObject.attachment() }
         val current = data.getValue("currentAttachmentId").jsonPrimitive.contentOrNull
@@ -190,7 +190,7 @@ internal class ResourceClient(
         require(done.version > old.version && done.id != old.id && done.file == old.file && done.uploaderId == session.account)
     }
 
-    suspend fun download(row: ConfirmedResource, version: Attachment, destination: File) {
+    suspend fun download(row: ConfirmedResource, version: AccountAttachmentVersion, destination: File) {
         val bytes = request(row.resource.workspaceId) {
             val ticket = session.authed("/attachments/${version.id}/download-url")
             checkMount()
