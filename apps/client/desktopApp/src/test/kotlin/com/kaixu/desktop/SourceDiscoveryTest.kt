@@ -80,6 +80,8 @@ class SourceDiscoveryTest {
 
     @Test
     fun memberFiltersShanghaiLimitsAndConfirmationWhitelist() {
+        assertFalse(config.copy(account = "school/account").valid(false))
+        assertTrue(config.copy(account = "school/account", memberIds = emptyList()).valid(false))
         val member = GroupMember("id1", "名字", "名片", "member", "wx1", "备注")
         for (query in listOf("名字", "ID1", "名片", "备注", "wx1")) assertTrue(member.matches(query))
         assertFalse(member.matches("未知"))

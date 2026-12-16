@@ -36,9 +36,11 @@ internal data class SourceConfig(
             range.singleOrNull() in demoScenarios
         if (type == SourceType.CANVAS) return (discovering && range.isEmpty()) ||
             (range.size in 1..20 && range.distinct() == range && range.all(courseId::matches))
-        return local && safeIdentifier(account) && range.isNotEmpty() && range.all(::safeIdentifier) && days in 1..90 &&
-            (memberIds.isEmpty() || (range.size == 1 && memberIds.size <= 200 &&
-                memberIds.all(::safeIdentifier) && memberIds.distinct() == memberIds))
+        if (!local || range.isEmpty() || range.any(String::isBlank)) return false
+        // Legacy gateway identifiers are opaque. Only bridge scopes carry memberIds and days.
+        if (memberIds.isEmpty()) return true
+        return safeIdentifier(account) && range.size == 1 && safeIdentifier(range.single()) && days in 1..90 &&
+            memberIds.size <= 200 && memberIds.all(::safeIdentifier) && memberIds.distinct() == memberIds
     }
 }
 
