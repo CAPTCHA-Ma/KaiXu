@@ -12,6 +12,7 @@ ksp = "2.2.20-2.0.4"
 jbr-api = "1.5.0"
 
 [libraries]
+jsoup = { module = "org.jsoup:jsoup", version = "1.21.2" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version = "1.8.1" }
 jbr-api = { module = "org.jetbrains.runtime:jbr-api", version.ref = "jbr-api" }
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }

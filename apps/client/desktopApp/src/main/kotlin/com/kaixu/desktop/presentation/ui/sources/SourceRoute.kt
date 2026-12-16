@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,12 +20,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kaixu.desktop.presentation.components.*
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.viewmodel.sources.RetrievalPhase
+import com.kaixu.desktop.presentation.viewmodel.sources.RetrievalProgress
 import com.kaixu.desktop.presentation.viewmodel.sources.SourceState
 import com.kaixu.desktop.presentation.viewmodel.sources.SourceViewModel
 import com.kaixu.desktop.presentation.viewmodel.sources.sourceMessage
 import com.kaixu.desktop.sync.*
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun SourceRoute(repository: SourceRepository?, onLogin: () -> Unit) {
@@ -124,8 +128,27 @@ private fun Directory(ui: SourceState, model: SourceViewModel) {
 private fun OffsetDateTime.display() = format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss xxx"))
 
 @Composable
+private fun RetrievalFeedback(progress: RetrievalProgress) {
+    var seconds by remember(progress) { mutableStateOf(progress.seconds) }
+    LaunchedEffect(progress) {
+        while (progress.active) {
+            delay(500)
+            seconds = progress.seconds
+        }
+    }
+    val label = if (progress.observed) "本次查看已用时" else "已用时"
+    val elapsed = if (seconds == 0L) "不足 1 秒" else "$seconds 秒"
+    Note("${progress.phase.label}  ·  $label $elapsed", warning = progress.phase == RetrievalPhase.FAILED)
+    if (progress.active) {
+        LinearProgressIndicator(Modifier.fillMaxWidth(), color = currentKaiXuPalette.primaryDeep,
+            trackColor = currentKaiXuPalette.primarySoft)
+    }
+}
+
+@Composable
 private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source, enabled: Boolean) {
     val canAct = !ui.busy && !ui.listing
+    val submitting = ui.progress?.phase == RetrievalPhase.SUBMITTING
     val config = source.config
     val rangeLabel = when {
         config.demo -> "测试场景"
@@ -151,6 +174,7 @@ private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source,
                     Note("账号  ${config.account}")
                     Note("$rangeLabel  ${config.range.joinToString("、").ifEmpty { "未指定" }}")
                     Note("上次成功  ${source.lastSuccessAt?.display() ?: "暂无记录"}")
+                    ui.progress?.let { RetrievalFeedback(it) }
                     source.warnings.forEach { Note(it) }
                     if (config.local) Note("已选 ${config.memberIds.size} 位成员 · 近 ${config.days} 天 · 仅本机预览")
                     if (!source.isTest && config.type == SourceType.CANVAS) {
@@ -161,19 +185,25 @@ private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source,
                         source.revoked -> Note("来源授权已撤销，历史候选仍可查看。")
                         !enabled -> Note("测试来源未启用，仅可查看历史记录。")
                         source.paused -> Note("暂停期间无法获取。恢复后请手动获取。")
-                        source.lastErrorCode != null -> Note(sourceMessage(source.lastErrorCode), true)
+                        !submitting && source.lastErrorCode != null -> Note(sourceMessage(source.lastErrorCode), true)
                     }
                     if (source.hasOtherScope) Note("包含额外范围，请联系管理员修改配置。")
                     ui.notice?.takeUnless { it == sourceMessage(source.lastErrorCode) && source.lastErrorCode != null }
                         ?.let { Note(it, true) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (!config.local) {
+                            val label = when {
+                                submitting -> "等待接受…"
+                                source.running -> if (ui.progress?.active == false) "待确认" else "获取中…"
+                                source.lastErrorCode != null || ui.progress?.phase == RetrievalPhase.FAILED -> "重试"
+                                else -> "获取"
+                            }
+                            DesktopPillButton(label, { model.act(source, SourceAction.RETRIEVE) },
+                                tone = DesktopPillTone.PRIMARY, enabled = canAct && enabled && source.canRetrieve)
+                        }
                         if (source.running) {
                             DesktopPillButton("取消获取", { model.act(source, SourceAction.CANCEL) },
                                 tone = DesktopPillTone.DANGER, enabled = canAct && enabled && source.jobId != null)
-                        } else if (!config.local) {
-                            DesktopPillButton(if (source.lastErrorCode == null) "获取" else "重试",
-                                { model.act(source, SourceAction.RETRIEVE) }, tone = DesktopPillTone.PRIMARY,
-                                enabled = canAct && enabled && source.canRetrieve)
                         }
                         DesktopPillButton(if (source.paused) "恢复" else "暂停", {
                             model.act(source, if (source.paused) SourceAction.RESUME else SourceAction.PAUSE)
@@ -229,7 +259,9 @@ private fun CandidateRow(item: Candidate, detail: Candidate?, onRead: () -> Unit
         if (detail != null) {
             DesktopSubSurface(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), Arrangement.spacedBy(6.dp)) {
-                    Text(detail.text?.ifBlank { null } ?: "暂无原文", color = colors.ink, fontSize = 14.sp)
+                    val original = remember(detail.text) { candidateText(detail.text) }
+                    Text(original, Modifier.testTag("candidate-original"), color = colors.ink,
+                        fontSize = 14.sp, lineHeight = 20.sp)
                     for (file in detail.attachments) {
                         Note(listOfNotNull("附件  ${file.name}", file.type, file.bytes?.let { "$it 字节" }, file.sourceId)
                             .joinToString("  ·  "))

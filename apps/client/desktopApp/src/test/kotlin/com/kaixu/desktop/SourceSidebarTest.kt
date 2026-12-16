@@ -94,6 +94,38 @@ class SourceSidebarTest {
     }
 
     @Test
+    fun savedCanvasRetrievalAndNativeCandidatePreview() {
+        SourceFixture().use { stub ->
+            stub.savedCourses()
+            withHost(stub.api, "example@example.test", UUID.randomUUID().toString()) {
+                shown("课程  1、8")
+                click("获取")
+                shown("等待服务器接受")
+                compose.onNodeWithText("等待接受…").assertIsNotEnabled()
+                stub.accept.countDown()
+                shown("获取中…")
+                compose.onNodeWithText("获取中…").assertIsNotEnabled()
+                waitFor(hasText("获取中  ·  已用时", substring = true) and !hasText("不足", substring = true))
+                capture("retrieving", hasText("取消获取"))
+                stub.finish.countDown()
+                shown("获取已结束  ·  已用时")
+                click("获取")
+                shown("获取已结束  ·  已用时")
+                shown("08:30:02")
+                check(stub.canvasRequests == 2)
+                shown("第八周实验安排")
+                compose.onNodeWithText("查看原文").performScrollTo().performClick()
+                waitFor(hasTestTag("candidate-original"))
+                val body = tag("candidate-original").fetchSemanticsNode().config[SemanticsProperties.Text].single()
+                check("实验课 & 答疑" in body.text && "阅读说明文档" in body.text && "school.invalid" in body.text)
+                check("PRIVATE" !in body.text && "<" !in body.text && "verifier" !in body.text)
+                check(body.spanStyles.isNotEmpty())
+                capture("original", hasTestTag("candidate-original"))
+            }
+        }
+    }
+
+    @Test
     fun fixedBackendAndBridge() {
         assumeTrue(System.getenv("KAIXU_DISCOVERY_LIVE") == "true")
         val base = "http://127.0.0.1:58182/api/v1"
