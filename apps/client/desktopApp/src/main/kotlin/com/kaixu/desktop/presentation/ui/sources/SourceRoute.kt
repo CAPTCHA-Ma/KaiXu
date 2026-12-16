@@ -1,0 +1,233 @@
+package com.kaixu.desktop.presentation.ui.sources
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.kaixu.desktop.presentation.components.*
+import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.viewmodel.sources.SourceState
+import com.kaixu.desktop.presentation.viewmodel.sources.SourceViewModel
+import com.kaixu.desktop.presentation.viewmodel.sources.sourceMessage
+import com.kaixu.desktop.sync.*
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
+
+@Composable
+internal fun SourceRoute(repository: SourceRepository?, onLogin: () -> Unit) {
+    if (repository == null) {
+        Column(Modifier.fillMaxSize(), Arrangement.spacedBy(14.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+            Heading("来源管理")
+            Note("登录后可连接课程或群组，查看获取状态和候选记录。")
+            DesktopPillButton("前往设置登录", onLogin, tone = DesktopPillTone.PRIMARY)
+        }
+        return
+    }
+    val model = viewModel<SourceViewModel> { SourceViewModel(repository) }
+    val ui by model.state.collectAsStateWithLifecycle()
+    Row(Modifier.fillMaxSize().testTag("source-management")) {
+        Directory(ui, model)
+        Box(Modifier.fillMaxHeight().width(1.dp).background(DesktopSurfaceTokens.HairlineDivider))
+        Box(Modifier.weight(1f).fillMaxHeight().padding(22.dp)) {
+            val selected = ui.selected
+            when {
+                ui.editing -> SourceEditor(ui, model, repository.allowTest)
+                selected != null -> key(selected.id) {
+                    SourcePanel(ui, model, selected, repository.enabled(selected))
+                }
+                else -> Column(Modifier.align(Alignment.Center), Arrangement.spacedBy(10.dp)) {
+                    Heading(if (ui.listing) "正在读取来源…" else "连接你的第一个来源")
+                    Note("选择已授权的账号与范围，获取后可在此预览候选。")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Heading(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, color = currentKaiXuPalette.ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+}
+
+@Composable
+internal fun Note(text: String, warning: Boolean = false) {
+    Text(text, color = if (warning) currentKaiXuPalette.liveAccent else currentKaiXuPalette.muted,
+        fontSize = 13.sp, lineHeight = 20.sp)
+}
+
+@Composable
+private fun DemoLabel() {
+    val palette = currentKaiXuPalette
+    Text("模拟数据", Modifier.background(palette.sharedTint, RoundedCornerShape(6.dp)).padding(7.dp, 3.dp),
+        color = palette.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+}
+
+private val Source.label: String get() = when {
+    revoked -> "已撤销"
+    paused -> "已暂停"
+    running -> "排队或获取中"
+    status == "ERROR" || jobStatus == "FAILED" -> "获取失败"
+    status == "CONNECTED" -> "已连接"
+    else -> "状态待刷新"
+}
+
+@Composable
+private fun Directory(ui: SourceState, model: SourceViewModel) {
+    val colors = currentKaiXuPalette
+    val enabled = !ui.busy && !ui.editing && !ui.listing
+    Column(Modifier.width(242.dp).fillMaxHeight().padding(16.dp, 22.dp), Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Heading("来源管理", Modifier.weight(1f))
+            DesktopPillButton("刷新", { model.list() }, tone = DesktopPillTone.GHOST, enabled = enabled)
+        }
+        DesktopPillButton("＋  连接来源", { model.edit(true) }, Modifier.fillMaxWidth(), DesktopPillTone.PRIMARY,
+            enabled = enabled)
+        ui.listError?.let { Note(it, warning = true) }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(ui.sources.items, key = { it.id }) { source ->
+                val selected = source.id == ui.selected?.id && !ui.creating
+                Column(
+                    Modifier.fillMaxWidth().background(
+                        if (selected) colors.primarySoft else androidx.compose.ui.graphics.Color.Transparent,
+                        RoundedCornerShape(10.dp),
+                    ).clickable(enabled = enabled) { model.select(source) }.padding(12.dp),
+                    Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(source.config.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        color = if (selected) colors.primaryDeep else colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Note("${source.config.type.label}  ·  ${source.label}")
+                    if (source.isTest) DemoLabel()
+                }
+            }
+            if (ui.sources.next != null) item {
+                DesktopPillButton("加载更多来源", { model.list(true) }, enabled = enabled)
+            }
+        }
+    }
+}
+
+private fun OffsetDateTime.display() = format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss xxx"))
+
+@Composable
+private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source, enabled: Boolean) {
+    val canAct = !ui.busy && !ui.listing
+    val config = source.config
+    val rangeLabel = when {
+        config.demo -> "测试场景"
+        config.type == SourceType.CANVAS -> "课程"
+        config.type == SourceType.TIMETABLE -> "课表"
+        else -> "群组"
+    }
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Heading(config.name, Modifier.weight(1f))
+                if (source.isTest) DemoLabel()
+                DesktopPillButton("修改配置", { model.edit(false) },
+                    enabled = canAct && enabled && !source.hasOtherScope && config.type != SourceType.TIMETABLE)
+            }
+        }
+        item {
+            DesktopSubSurface(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), Arrangement.spacedBy(7.dp)) {
+                    Text("${config.type.label}   /   ${source.label}", color = currentKaiXuPalette.primaryDeep,
+                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Note("账号  ${config.account}")
+                    Note("$rangeLabel  ${config.range.joinToString("、").ifEmpty { "未指定" }}")
+                    Note("上次成功  ${source.lastSuccessAt?.display() ?: "暂无记录"}")
+                    when {
+                        source.revoked -> Note("来源授权已撤销，历史候选仍可查看。")
+                        !enabled -> Note("测试来源未启用，仅可查看历史记录。")
+                        source.paused -> Note("暂停期间无法获取。恢复后请手动获取。")
+                        source.lastErrorCode != null -> Note(sourceMessage(source.lastErrorCode), true)
+                    }
+                    if (source.hasOtherScope) Note("包含额外范围，请联系管理员修改配置。")
+                    ui.notice?.takeUnless { it == sourceMessage(source.lastErrorCode) && source.lastErrorCode != null }
+                        ?.let { Note(it, true) }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (source.running) {
+                            DesktopPillButton("取消获取", { model.act(SourceAction.CANCEL) },
+                                tone = DesktopPillTone.DANGER, enabled = canAct && enabled && source.jobId != null)
+                        } else {
+                            DesktopPillButton(if (source.lastErrorCode == null) "获取" else "重试",
+                                { model.act(SourceAction.RETRIEVE) }, tone = DesktopPillTone.PRIMARY,
+                                enabled = canAct && enabled && source.canRetrieve)
+                        }
+                        DesktopPillButton(if (source.paused) "恢复" else "暂停", {
+                            model.act(if (source.paused) SourceAction.RESUME else SourceAction.PAUSE)
+                        }, enabled = canAct && enabled)
+                        DesktopPillButton("刷新状态", model::refresh, tone = DesktopPillTone.GHOST, enabled = canAct)
+                    }
+                }
+            }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Heading("候选预览", Modifier.weight(1f))
+                DesktopPillButton("刷新候选", { model.preview() }, tone = DesktopPillTone.GHOST, enabled = !ui.previewLoading)
+            }
+            Note("仅供核对，确认与入库请在收件箱中完成。")
+            if (ui.previewLoading) Note("正在读取…")
+            else if (ui.previewError != null) Note(ui.previewError, true)
+            else if (ui.candidates.items.isEmpty()) Note("此来源暂无候选。")
+        }
+        items(ui.candidates.items, key = { it.id }) { candidate ->
+            CandidateRow(candidate, ui.detail?.takeIf { it.id == candidate.id }) { model.detail(candidate) }
+        }
+        if (ui.candidates.next != null) item {
+            DesktopPillButton("加载更多候选", { model.preview(true) }, enabled = !ui.previewLoading)
+        }
+    }
+}
+
+private val candidateLabels = mapOf(
+    "NEW" to "新增", "SUSPECTED_DUPLICATE" to "疑似重复", "FIELD_CHANGE" to "字段变更",
+    "PENDING" to "待确认", "NEEDS_REVIEW" to "待复核", "ACCEPTED" to "已接受",
+    "IGNORED" to "已忽略", "SUPERSEDED" to "已被新版替代",
+)
+
+@Composable
+private fun CandidateRow(item: Candidate, detail: Candidate?, onRead: () -> Unit) {
+    val row = detail ?: item
+    val colors = currentKaiXuPalette
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(7.dp)) {
+        DesktopHairlineDivider()
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(row.title, Modifier.weight(1f), color = colors.ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            if (row.isTest) DemoLabel()
+            DesktopPillButton("查看原文", onRead, tone = DesktopPillTone.SOFT)
+        }
+        Note("${candidateLabels[row.type] ?: "候选"}  ·  ${candidateLabels[row.status] ?: "待核对"}  ·  来源版本 ${row.sourceVersion ?: "未知"}  ·  候选版本 ${row.version}")
+        Note(when {
+            row.occurredAt != null -> "发生时刻  ${row.occurredAt.display()}"
+            row.occurredDate != null -> "发生日期  ${row.occurredDate}（仅日期）"
+            else -> "发生时间待核实"
+        })
+        if (detail != null) {
+            DesktopSubSurface(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), Arrangement.spacedBy(6.dp)) {
+                    Text(detail.text?.ifBlank { null } ?: "暂无原文", color = colors.ink, fontSize = 14.sp)
+                    for (file in detail.attachments) {
+                        Note(listOfNotNull("附件  ${file.name}", file.type, file.bytes?.let { "$it 字节" }, file.sourceId)
+                            .joinToString("  ·  "))
+                    }
+                    detail.recordId?.let { Note("原始记录  $it") }
+                    detail.recordKey?.let { Note("来源键  $it") }
+                }
+            }
+        }
+    }
+}
