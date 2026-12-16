@@ -52,6 +52,7 @@ internal fun SessionManagementDialog(
     request: SessionRequest,
     cases: WorkSessionUseCases,
     onDismiss: () -> Unit,
+    fullScreen: Boolean = false,
     onApplied: (SessionOperation, WorkSession) -> Unit,
 ) {
     val palette = currentKaiXuPalette
@@ -78,7 +79,7 @@ internal fun SessionManagementDialog(
             lookup?.isFailure == true -> "读取失败，请重试。"
             else -> "时段或权限已变化，请返回重新打开。"
         }
-        RecordModalShell("个人工作时段", message, onDismiss) {
+        RecordModalShell("个人工作时段", message, onDismiss, fullScreen = fullScreen) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DesktopPillButton("返回", onDismiss)
                 if (lookup?.isFailure == true) DesktopPillButton("重试", { retry++ })
@@ -95,6 +96,7 @@ internal fun SessionManagementDialog(
         WorkSessionPlannerDialog(
             taskId = requireNotNull(original.taskId), useCases = cases, original = original,
             onDismiss = ::back, onSaved = { onApplied(SessionOperation.EDIT, it.single()) },
+            fullScreen = fullScreen,
         )
         return
     }
@@ -127,7 +129,7 @@ internal fun SessionManagementDialog(
         }
     }
 
-    RecordModalShell(operation.title, detail.task?.title ?: "已解除任务关联", ::back, dismissEnabled = !busy) {
+    RecordModalShell(operation.title, detail.task?.title ?: "已解除任务关联", ::back, dismissEnabled = !busy, fullScreen = fullScreen) {
         Column(Modifier.fillMaxWidth().testTag("session-action-card")
             .background(DesktopSurfaceTokens.SubCardBg, RoundedCornerShape(12.dp))
             .padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -45,14 +45,14 @@ class WorkspaceDetailsScreenTest {
     private val timetable = directory.resolve("课表.csv")
     private val courseName = "系统分析与设计"
 
-    private fun start(compact: Boolean = false, mounted: LocalDataSources = sources) {
+    private fun start(viewport: Modifier = Modifier, mounted: LocalDataSources = sources) {
         val graph = AppGraph(mounted)
         compose.setContent {
             if (visible.value) CompositionLocalProvider(
                 LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner,
                 LocalTimetablePicker provides { timetable },
             ) {
-                Box(if (compact) Modifier.size(740.dp, 460.dp) else Modifier) {
+                Box(viewport) {
                     DesktopApp(graph, localDataSources = mounted)
                 }
             }
@@ -82,20 +82,22 @@ class WorkspaceDetailsScreenTest {
     }
 
     private fun tag(value: String) = compose.onNodeWithTag(value)
-    private fun click(value: String) = compose.onNodeWithText(value).performClick()
+    private fun click(value: String) = compose.onNodeWithText(value).performSemanticsAction(SemanticsActions.OnClick) { it() }
     private fun input(key: String, value: String) = tag(key).performTextReplacement(value)
     private fun waitFor(key: String) {
         compose.waitUntil(8000) { compose.onAllNodesWithTag(key).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private fun save() {
-        tag("workspace-form-save").assertIsDisplayed().performClick()
-        compose.waitUntil(8000) { compose.onAllNodesWithTag("workspace-form").fetchSemanticsNodes().isEmpty() }
+    private fun save(form: String = "workspace-form", button: String = "workspace-form-save") {
+        val saveButton = tag(button)
+        if (form != "workspace-form") saveButton.performScrollTo()
+        saveButton.assertIsDisplayed().performClick()
+        compose.waitUntil(8000) { compose.onAllNodesWithTag(form).fetchSemanticsNodes().isEmpty() }
     }
 
-    private fun screenshot(name: String, dialog: Boolean = false) {
+    private fun screenshot(name: String, dialogTag: String? = null) {
         compose.waitForIdle()
-        val image = (if (dialog) tag("workspace-form") else compose.onRoot()).captureToImage()
+        val image = (if (dialogTag != null) tag(dialogTag) else compose.onRoot()).captureToImage()
         val output = File("build/reports/workspaces/$name.png")
         output.parentFile.mkdirs()
         Image.makeFromBitmap(image.asSkiaBitmap()).use { output.writeBytes(requireNotNull(it.encodeToData()).bytes) }
@@ -115,12 +117,12 @@ class WorkspaceDetailsScreenTest {
         input("course-classroom", "工学楼 A301")
         input("course-credits", "-1")
         tag("assessment-COURSEWORK").performClick()
-        tag("workspace-form-save").performClick()
+        tag("workspace-editor-save").performScrollTo().performClick()
         compose.waitUntil(5000) { compose.onAllNodesWithText("学分请填写", substring = true).fetchSemanticsNodes().isNotEmpty() }
         input("course-credits", "3.5")
         input("workspace-description", "平时作业 40% · 课程项目 60%")
-        screenshot("course-form", true)
-        save()
+        screenshot("course-form", "workspace-editor-modal")
+        save("workspace-editor-modal", "workspace-editor-save")
         waitFor("workspace-profile")
         compose.onNodeWithText("陈老师").assertIsDisplayed()
         compose.onNodeWithText("创建关联项目").performScrollTo().performClick()
@@ -131,8 +133,8 @@ class WorkspaceDetailsScreenTest {
         input("project-deliverable", "桌面原型与验收报告")
         tag("phase-DEVELOPING").performClick()
         input("workspace-description", "完成课程资料导入、任务创建与日历联动。")
-        screenshot("project-form", true)
-        save()
+        screenshot("project-form", "workspace-editor-modal")
+        save("workspace-editor-modal", "workspace-editor-save")
         waitFor("workspace-profile")
         compose.onNodeWithText("桌面原型与验收报告").assertIsDisplayed()
         val spaces = runBlocking { sources.workspaces.listWorkspaces() }
@@ -141,7 +143,7 @@ class WorkspaceDetailsScreenTest {
         assertEquals(ProjectPhase.DEVELOPING, project.details.phase)
         assertNull(project.details.teacher)
         screenshot("project-profile")
-        click("← 返回工作区")
+        tag("workspace-back").performClick()
         screenshot("workspace-directory")
         input("workspace-search", "陈老师")
         tag("workspace-card-${project.id}").assertDoesNotExist()
@@ -153,13 +155,13 @@ class WorkspaceDetailsScreenTest {
         val project = runBlocking { account.workspaces.createWorkspace(WorkspaceKind.PROJECT, "线上项目") }
         start(mounted = account)
         tag("workspace-card-${project.id}").performClick()
-        waitFor("workspace-new-task")
-        tag("workspace-new-task").assertIsDisplayed().performClick()
+        waitFor("overview-create-task")
+        tag("overview-create-task").assertIsDisplayed().performClick()
         tag("task-minutes").assertDoesNotExist()
         compose.onNodeWithText("预计用时（分钟）").assertDoesNotExist()
-        input("workspace-task-title", "同步评审记录")
+        input("workspace-quick-task-title", "同步评审记录")
         tag("task-priority-HIGH").performClick()
-        save()
+        save("workspace-quick-task-modal", "workspace-quick-task-save")
         val task = runBlocking { account.tasks.listTasksByWorkspace(project.id).single() }
         assertEquals("同步评审记录", task.title)
         assertEquals(TaskPriority.HIGH, task.priority)
@@ -182,25 +184,31 @@ class WorkspaceDetailsScreenTest {
                 credits = "3.5", term = "2026 秋季", classroom = "工学楼 A301", assessment = Assessment.COURSEWORK)) }
         start()
         tag("workspace-card-${course.id}").performClick()
-        waitFor("workspace-new-task")
-        tag("workspace-new-task").assertIsDisplayed().performClick()
-        input("workspace-task-title", "整理用例图与验收清单")
+        waitFor("overview-create-task")
+        tag("overview-create-task").assertIsDisplayed().performClick()
+        input("workspace-quick-task-title", "整理用例图与验收清单")
         tag("task-priority-HIGH").performClick()
+        click("具体时刻")
         click("明天")
         input("task-minutes", "45")
-        input("task-time", "17:30")
-        screenshot("workspace-task", true)
-        save()
+        input("workspace-quick-task-time", "17:30")
+        screenshot("workspace-task", "workspace-quick-task-modal")
+        save("workspace-quick-task-modal", "workspace-quick-task-save")
         val task = runBlocking { sources.tasks.listTasksByWorkspace(course.id).single() }
         waitFor("overview-task-${task.id}")
         tag("course-add").performClick()
-        input("lesson-date", workspaceToday().plusDays(1).toString())
+        tag("workspace-tasks-panel").assertIsDisplayed()
+        val firstLesson = workspaceToday().plusDays(1)
+        val extraDay = firstLesson.plusDays(2).dayOfWeek.value
+        input("lesson-date", firstLesson.toString())
         tag("lesson-weekly-true").performClick()
-        screenshot("weekly-form", true)
+        tag("lesson-day-$extraDay").performScrollTo().performClick()
+        screenshot("weekly-form", "workspace-form")
         save()
         waitFor("course-saved")
         val event = runBlocking { sources.fixedEvents.listEventsByWorkspace(course.id).single() }
-        waitFor("course-event-${event.id}@${workspaceToday().plusDays(1)}")
+        assertEquals(setOf(firstLesson.dayOfWeek.value, extraDay), event.repeatWeekdays)
+        waitFor("course-event-${event.id}@$firstLesson")
         screenshot("course-profile")
         stop()
         val reopened = openDesktopDatabase(file)
@@ -230,7 +238,7 @@ class WorkspaceDetailsScreenTest {
         tag("course-import").performClick()
         tag("course-csv-file").performClick()
         waitFor("course-csv-row-c1")
-        screenshot("course-import", true)
+        screenshot("course-import", "workspace-form")
         assertTrue(runBlocking { sources.fixedEvents.listEventsByWorkspace(space.id).isEmpty() })
         click("取消")
         assertTrue(runBlocking { sources.fixedEvents.listEventsByWorkspace(space.id).isEmpty() })
@@ -245,19 +253,35 @@ class WorkspaceDetailsScreenTest {
     }
 
     @Test fun compactViewportAndDatePickerDoNotTrapAnOpenDraft() {
-        start(compact = true)
+        start(Modifier.size(740.dp, 460.dp))
         click("新建工作区")
         tag("workspace-kind-PROJECT").performClick()
         input("workspace-name", "小窗口测试")
         input("project-start", "不规范日期")
         tag("project-start-picker").performClick()
         click("返回")
-        tag("workspace-form-save").assertIsDisplayed()
-        compose.onNodeWithText("取消").assertIsDisplayed().performClick()
+        tag("workspace-editor-save").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("取消").performScrollTo().assertIsDisplayed().performClick()
         click("新建工作区")
         tag("workspace-name").assertTextEquals("")
         click("取消")
         assertTrue(runBlocking { sources.workspaces.listWorkspaces().isEmpty() })
+    }
+
+    @Test fun inlineProjectEditorKeepsCourseSelectionReachableInShortSplitView() {
+        val course = runBlocking { sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "交互设计") }
+        val project = runBlocking { sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "原型验证") }
+        start(Modifier.size(1000.dp, 500.dp))
+        tag("workspace-card-${project.id}").performClick()
+        waitFor("workspace-edit-btn")
+        tag("workspace-edit-btn").performClick()
+        tag("project-start-picker").performClick()
+        compose.onNodeWithText("今天").performScrollTo().assertIsDisplayed()
+        screenshot("inline-project-picker")
+        compose.onNodeWithText(course.name).performScrollTo().assertIsDisplayed().performClick()
+        tag("workspace-editor-save").assertIsDisplayed().performClick()
+        waitFor("workspace-linked-course-chip")
+        assertEquals(course.id, runBlocking { sources.workspaces.findWorkspaceById(project.id)?.linkedCourseId })
     }
 
     @Test fun archivedWorkspaceHidesWriteActions() {
@@ -267,12 +291,13 @@ class WorkspaceDetailsScreenTest {
             }
         }
         start()
-        click("已归档 (1)")
+        tag("workspace-status-ARCHIVED").performClick()
         tag("workspace-card-${space.id}").performClick()
         waitFor("workspace-profile")
-        tag("workspace-new-task").assertDoesNotExist()
+        tag("overview-create-task").assertDoesNotExist()
         tag("course-add").assertDoesNotExist()
         tag("course-import").assertDoesNotExist()
-        compose.onNodeWithText("编辑信息").assertDoesNotExist()
+        tag("workspace-edit-btn").assertDoesNotExist()
+        tag("workspace-restore-btn").assertIsDisplayed()
     }
 }

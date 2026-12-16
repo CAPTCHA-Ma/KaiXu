@@ -57,13 +57,14 @@ internal fun FutureSessionsDialog(
     decision: CompleteTaskResult.NeedsFutureSessionDecision,
     busy: Boolean,
     onDismiss: () -> Unit,
+    fullScreen: Boolean = false,
     onChoose: (FutureSessionPolicy) -> Unit,
 ) {
     val palette = currentKaiXuPalette
     val sessions = decision.futureSessions
     val total = sessions.sumOf { it.plannedDurationMillis }
     val duration = RecordTimeFormatter.formatDurationMillis(total, compact = false)
-    RecordModalShell("完成任务", decision.task.title, onDismiss, dismissEnabled = !busy) {
+    RecordModalShell("完成任务", decision.task.title, onDismiss, dismissEnabled = !busy, fullScreen = fullScreen) {
         if (decision.refreshed) {
             Text("任务或时段有变化，请按最新安排重新确认。", color = palette.liveAccent,
                 fontSize = 13.sp, modifier = Modifier.testTag("task-decision-refreshed"))

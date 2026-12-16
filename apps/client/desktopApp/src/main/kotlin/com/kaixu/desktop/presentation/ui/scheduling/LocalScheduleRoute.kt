@@ -96,6 +96,7 @@ internal fun LocalScheduleRoute(
     initialPresentationMode: CalendarPresentationMode = CalendarPresentationMode.CALENDAR,
     initialDrawerOpen: Boolean = true,
     focusDateRequest: Pair<Long, String>? = null,
+    focusWorkspaceRequest: Pair<Long, String>? = null,
 ) {
     val activeFixedEventUseCases = fixedEventUseCases ?: remember(sources) { localFixedEventUseCases(sources) }
     val activeTaskUseCases = taskUseCases ?: remember(sources) { localTaskUseCases(sources) }
@@ -132,6 +133,16 @@ internal fun LocalScheduleRoute(
 
     var taskBucket by rememberSaveable { mutableStateOf(CalendarTaskBucket.INCOMPLETE) }
     var taskFilterCriteria by rememberSaveable(stateSaver = taskFiltersSaver) { mutableStateOf(CalendarTaskFilterCriteria()) }
+    var handledWorkspaceFocus by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(focusWorkspaceRequest) {
+        val (request, targetWorkspaceId) = focusWorkspaceRequest ?: return@LaunchedEffect
+        if (handledWorkspaceFocus == request) return@LaunchedEffect
+        handledWorkspaceFocus = request
+        workspaceFilter = CalendarWorkspaceFilter.Workspace(targetWorkspaceId)
+        taskFilterCriteria = taskFilterCriteria.copy(
+            workspaceFilter = TaskWorkspaceFilter.Workspace(targetWorkspaceId),
+        )
+    }
     var searchKeyword by rememberSaveable { mutableStateOf("") }
     var selectedBlockKey by remember { mutableStateOf<String?>(null) }
     var savedSessionId by remember(sources, presentationMode) { mutableStateOf<String?>(null) }
@@ -140,7 +151,7 @@ internal fun LocalScheduleRoute(
     val realWorkspaces by produceState<List<Workspace>>(emptyList(), sources, reload, eventRevision, taskRevision) {
         value = try {
             sources.workspaces.listWorkspaces(null)
-                .filter { it.ownerUserId == sources.actorId }
+                .filter { it.ownerUserId == sources.actorId || it.visibility == "SHARED" }
                 .sortedWith(compareBy({ it.status == WorkspaceStatus.ARCHIVED }, { it.name }))
         } catch (_: Exception) {
             emptyList()

@@ -52,6 +52,7 @@ internal fun WorkSessionPlannerDialog(
     fromDate: String? = null,
     initialDraft: WorkSessionDraft? = null,
     original: WorkSession? = null,
+    fullScreen: Boolean = false,
     onDismiss: () -> Unit,
     onEstimateSaved: () -> Unit = onDismiss,
     onSaved: (List<WorkSession>) -> Unit,
@@ -67,6 +68,8 @@ internal fun WorkSessionPlannerDialog(
     var saving by remember { mutableStateOf(false) }
     var onlyEstimate by remember { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
+    var editingEstimate by remember { mutableStateOf(false) }
+    var allocationRequest by remember { mutableStateOf<AllocationRequest?>(null) }
     var confirmation by remember { mutableStateOf<WorkSessionConfirmation?>(null) }
     val revision by useCases.revision.collectAsState()
     var loadedRevision by remember { mutableLongStateOf(-1) }
@@ -160,11 +163,13 @@ internal fun WorkSessionPlannerDialog(
             onDismiss = { adjust(review.conflicts.firstOrNull()?.proposedSessionIds?.firstOrNull()
                 ?: review.pastDeadlineIds.firstOrNull()) },
             onAdjust = ::adjust,
+            fullScreen = fullScreen,
         )
         onlyEstimate -> RecordConfirmModal(
             "只保存任务预估？",
             "任务预估将${planner.estimate?.let { "改为 $it 分钟" } ?: "被清除"}。已保存的时段保持不变，本次时段草稿将丢弃。",
             "只保存预估", danger = false, busy = saving, confirmTag = "estimate-confirm-only",
+            fullScreen = fullScreen,
             onConfirm = ::saveEstimate, onDismiss = { onlyEstimate = false },
         )
         discard -> RecordConfirmModal(
@@ -172,13 +177,19 @@ internal fun WorkSessionPlannerDialog(
             if (planner.estimateChanged) "任务预估和本次时段都不会更改。"
             else if (original == null) "还有 ${planner.parts.size} 段没有保存。" else "原时段和备注将保持不变。",
             "放弃草稿",
-            confirmTag = "plan-discard", onConfirm = onDismiss, onDismiss = { discard = false },
+            confirmTag = "plan-discard", fullScreen = fullScreen,
+            onConfirm = onDismiss, onDismiss = { discard = false },
         )
         data != null && data.task.estimatedMinutes != planner.originalEstimate ->
-            EstimateReview(planner, data, ::close)
-        else -> Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.widthIn(max = 924.dp).fillMaxWidth().testTag("plan-dialog"),
-                shape = RoundedCornerShape(20.dp), color = Color.White, shadowElevation = 18.dp) {
+            EstimateReview(planner, data, fullScreen = fullScreen, onClose = ::close)
+        editingEstimate && data != null -> {
+            val current = data.copy(task = data.task.copy(estimatedMinutes = planner.estimate))
+            EstimateEditor(planner, current, fullScreen = fullScreen) { editingEstimate = false }
+        }
+        else -> {
+            val activeAllocation = allocationRequest
+            @Composable
+            fun plannerSurfaceContent() {
                 if (data == null) {
                     Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         val failure = lookup?.exceptionOrNull()
@@ -191,8 +202,48 @@ internal fun WorkSessionPlannerDialog(
                     }
                 } else {
                     val current = data.copy(task = data.task.copy(estimatedMinutes = planner.estimate))
-                    PlannerContent(planner, current, saving, ::close, ::submit,
-                        refresh = if (revision != loadedRevision) ({ retry++ }) else null) { onlyEstimate = true }
+                    PlannerContent(
+                        planner = planner,
+                        data = current,
+                        saving = saving,
+                        fullScreen = fullScreen,
+                        onClose = ::close,
+                        onSubmit = ::submit,
+                        onOpenEstimate = { editingEstimate = true },
+                        onOpenAllocation = { allocationRequest = it },
+                        refresh = if (revision != loadedRevision) ({ retry++ }) else null,
+                    ) { onlyEstimate = true }
+                }
+            }
+
+            if (fullScreen) {
+                if (activeAllocation != null && data != null) {
+                    val current = data.copy(task = data.task.copy(estimatedMinutes = planner.estimate))
+                    SmartSessionStudioView(planner, current, activeAllocation, fullScreen = true) {
+                        allocationRequest = null
+                    }
+                } else {
+                    DesktopPanelSurface(Modifier.fillMaxSize().testTag("plan-dialog")) {
+                        plannerSurfaceContent()
+                    }
+                }
+            } else {
+                Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                    if (activeAllocation != null && data != null) {
+                        val current = data.copy(task = data.task.copy(estimatedMinutes = planner.estimate))
+                        SmartSessionStudioView(planner, current, activeAllocation, fullScreen = false) {
+                            allocationRequest = null
+                        }
+                    } else {
+                        Surface(
+                            Modifier.widthIn(max = 924.dp).fillMaxWidth().testTag("plan-dialog"),
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color.White,
+                            shadowElevation = 18.dp,
+                        ) {
+                            plannerSurfaceContent()
+                        }
+                    }
                 }
             }
         }
@@ -204,16 +255,17 @@ private fun PlannerContent(
     planner: SessionPlanner,
     data: WorkSessionSuggestions,
     saving: Boolean,
+    fullScreen: Boolean,
     onClose: () -> Unit,
     onSubmit: () -> Unit,
+    onOpenEstimate: () -> Unit,
+    onOpenAllocation: (AllocationRequest) -> Unit,
     refresh: (() -> Unit)?,
     onEstimateOnly: () -> Unit,
 ) {
     val palette = currentKaiXuPalette
     val deadline = RecordTimeFormatter.formatDeadline(data.task.deadline, false, data.nowMillis)
-    var editingEstimate by remember { mutableStateOf(false) }
-    if (editingEstimate) EstimateEditor(planner, data) { editingEstimate = false }
-    Column {
+    Column(if (fullScreen) Modifier.fillMaxSize() else Modifier) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Canvas(Modifier.size(38.dp).background(palette.sessionTint, RoundedCornerShape(12.dp)).padding(9.dp)) {
@@ -227,24 +279,29 @@ private fun PlannerContent(
                 Text(listOfNotNull(if (planner.original == null) "安排工作时段" else "调整工作时段", deadline?.label ?: "无截止时间", deadline?.hint).joinToString("   ·   "), fontSize = 12.sp,
                     color = if (deadline?.isOverdue == true) palette.liveAccent else palette.muted)
             }
-            EstimateButton(data, planner.estimateChanged, !saving) { editingEstimate = true }
+            EstimateButton(data, planner.estimateChanged, !saving, onOpenEstimate)
         }
         DesktopHairlineDivider()
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 514.dp)) {
+        val bodyMod = if (fullScreen) {
+            Modifier.fillMaxWidth().weight(1f)
+        } else {
+            Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 514.dp)
+        }
+        BoxWithConstraints(bodyMod) {
             if (maxWidth >= 775.dp) {
                 Row(Modifier.fillMaxSize()) {
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SlotPicker(planner, data, !saving)
                     }
-                    PlanSummary(planner, data, !saving, Modifier.width(284.dp).fillMaxHeight())
+                    PlanSummary(planner, data, !saving, onOpenAllocation, Modifier.width(284.dp).fillMaxHeight())
                 }
             } else {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SlotPicker(planner, data, !saving)
                     }
-                    PlanSummary(planner, data, !saving, Modifier.fillMaxWidth().height(320.dp))
+                    PlanSummary(planner, data, !saving, onOpenAllocation, Modifier.fillMaxWidth().height(320.dp))
                 }
             }
         }
@@ -280,10 +337,16 @@ private fun preservePrecision(value: Long, original: Long) =
     if (value == original - original.mod(MINUTE_MS)) original else value
 
 @Composable
-private fun PlanSummary(planner: SessionPlanner, data: WorkSessionSuggestions, enabled: Boolean, modifier: Modifier) {
+private fun PlanSummary(
+    planner: SessionPlanner,
+    data: WorkSessionSuggestions,
+    enabled: Boolean,
+    onOpenAllocation: (AllocationRequest) -> Unit,
+    modifier: Modifier,
+) {
     val original = planner.original
     if (original == null) {
-        BatchSummary(planner, data, enabled, modifier)
+        BatchSummary(planner, data, enabled, onOpenAllocation, modifier)
         return
     }
     val palette = currentKaiXuPalette
@@ -366,17 +429,21 @@ private fun PlanSummary(planner: SessionPlanner, data: WorkSessionSuggestions, e
 }
 
 @Composable
-private fun BatchSummary(planner: SessionPlanner, data: WorkSessionSuggestions, enabled: Boolean, modifier: Modifier) {
+private fun BatchSummary(
+    planner: SessionPlanner,
+    data: WorkSessionSuggestions,
+    enabled: Boolean,
+    onOpenAllocation: (AllocationRequest) -> Unit,
+    modifier: Modifier,
+) {
     val palette = currentKaiXuPalette
     val displayed = planner.displayedParts
     val slots = displayed.mapNotNull { it.slot }
     val listState = rememberLazyListState()
-    var request by remember { mutableStateOf<AllocationRequest?>(null) }
     LaunchedEffect(planner.index, planner.parts.size) {
         val viewport = listState.layoutInfo
         val item = viewport.visibleItemsInfo.find { it.index == planner.index }
         if (item == null || item.offset < 0 || item.offset + item.size > viewport.viewportEndOffset) {
-            // 补齐和撤销会同时改变列表高度与内容，等下一次测量再定位，避免嵌套重测。
             listState.requestScrollToItem(planner.index)
         }
     }
@@ -388,7 +455,7 @@ private fun BatchSummary(planner: SessionPlanner, data: WorkSessionSuggestions, 
         }
         PlannerWorkload(planner, data, slots, enabled) {
             val remaining = data.workload(slots).remainingMinutes
-            if (remaining != null && remaining > 0) request = AllocationRequest(remaining, append = true)
+            if (remaining != null && remaining > 0) onOpenAllocation(AllocationRequest(remaining, append = true))
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(displayed, key = { _, part -> part.id }) { i, part ->
@@ -425,10 +492,9 @@ private fun BatchSummary(planner: SessionPlanner, data: WorkSessionSuggestions, 
             DesktopPillButton("＋ 添加时段", { planner.add(data) }, Modifier.weight(1f).testTag("plan-add"),
                 enabled = enabled && planner.active.slot != null, padding = PaddingValues(vertical = 10.dp))
             val label = if (planner.parts.size == 1) "智能拆分" else "拆分第 ${planner.index + 1} 段"
-            DesktopPillButton(label, { if (minutes != null) request = AllocationRequest(minutes, append = false) },
+            DesktopPillButton(label, { if (minutes != null) onOpenAllocation(AllocationRequest(minutes, append = false)) },
                 Modifier.weight(1f).testTag("plan-split"), DesktopPillTone.SOFT, enabled = enabled && (minutes ?: 0) > 1,
                 padding = PaddingValues(vertical = 10.dp))
         }
     }
-    request?.let { SmartSessionDialog(planner, data, it) { request = null } }
 }

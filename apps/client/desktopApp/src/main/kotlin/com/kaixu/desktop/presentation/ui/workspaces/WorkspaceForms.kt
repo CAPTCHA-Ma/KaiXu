@@ -1,155 +1,295 @@
 package com.kaixu.desktop.presentation.ui.workspaces
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.unit.sp
 import com.kaixu.core.platform.CalendarDate
-import com.kaixu.desktop.presentation.components.DesktopHairlineDivider
 import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
+import com.kaixu.desktop.presentation.components.DesktopSubSurface
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.ui.home.MiniMonthCalendar
 import com.kaixu.desktop.presentation.ui.records.RecordCompactInput
 import com.kaixu.desktop.presentation.ui.records.RecordOptionChipRow
-import com.kaixu.domain.model.workspaces.*
+import com.kaixu.domain.model.workspaces.Assessment
+import com.kaixu.domain.model.workspaces.ProjectPhase
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
+import com.kaixu.domain.model.workspaces.WorkspaceKind
 import java.time.LocalDate
+import java.time.YearMonth
 
-/** 内容独立滚动，缩放或窗口较矮时仍能取消、保存和看到错误。 */
 @Composable
-internal fun WorkspaceForm(
-    title: String,
-    hint: String,
-    busy: Boolean,
-    error: String?,
-    onCancel: () -> Unit,
-    onSave: () -> Unit,
-    action: String = "保存",
-    saveEnabled: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit,
+internal fun FormCaption(label: String, modifier: Modifier = Modifier) {
+    Text(
+        text = label,
+        color = currentKaiXuPalette.muted,
+        style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+        modifier = modifier,
+    )
+}
+
+/**
+ * 页内展开式日期输入与迷你月历选择器：
+ * 彻底移除浮层 DatePickerDialog，与整站白瓷卡片及首页迷你月历视觉一致。
+ */
+@Composable
+internal fun DateField(
+    label: String,
+    value: String,
+    tag: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onChange: (String) -> Unit,
 ) {
-    val palette = currentKaiXuPalette
-    Dialog(onDismissRequest = { if (!busy) onCancel() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            Modifier.padding(20.dp).widthIn(max = 584.dp).fillMaxWidth().heightIn(max = 700.dp)
-                .testTag("workspace-form"),
-            shape = RoundedCornerShape(20.dp), shadowElevation = 12.dp,
+    val today = remember { workspaceToday() }
+    var open by remember { mutableStateOf(false) }
+    val initialMonth = remember(value, open) {
+        value.takeIf(CalendarDate::isValidDate)?.let { YearMonth.from(LocalDate.parse(it)) }
+            ?: YearMonth.from(today)
+    }
+    var displayedYear by remember(open) { mutableIntStateOf(initialMonth.year) }
+    var displayedMonth by remember(open) { mutableIntStateOf(initialMonth.monthValue) }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Column(Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {
-                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(5.dp))
-                Text(hint, style = MaterialTheme.typography.bodySmall, color = palette.muted,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(16.dp))
+            RecordCompactInput(
+                label = label,
+                value = value,
+                onValueChange = onChange,
+                placeholder = "YYYY-MM-DD",
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+                inputTag = tag,
+            )
+            DesktopPillButton(
+                text = "选日期",
+                onClick = { open = !open },
+                modifier = Modifier.testTag("$tag-picker"),
+                tone = if (open) DesktopPillTone.PRIMARY else DesktopPillTone.SOFT,
+                enabled = enabled,
+                padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = open && enabled,
+            enter = fadeIn(tween(140)) + expandVertically(tween(160)),
+            exit = fadeOut(tween(110)) + shrinkVertically(tween(130)),
+        ) {
+            DesktopSubSurface(Modifier.fillMaxWidth()) {
                 Column(
-                    Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(14.dp), content = content,
-                )
-                Spacer(Modifier.height(16.dp))
-                DesktopHairlineDivider()
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f)) {
-                        if (error != null) Text(error, color = palette.liveAccent, style = MaterialTheme.typography.bodySmall)
+                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MiniMonthCalendar(
+                        year = displayedYear,
+                        month = displayedMonth,
+                        selectedDate = value.takeIf(CalendarDate::isValidDate),
+                        today = today.toString(),
+                        onPrevMonth = {
+                            val ym = YearMonth.of(displayedYear, displayedMonth).minusMonths(1)
+                            displayedYear = ym.year
+                            displayedMonth = ym.monthValue
+                        },
+                        onNextMonth = {
+                            val ym = YearMonth.of(displayedYear, displayedMonth).plusMonths(1)
+                            displayedYear = ym.year
+                            displayedMonth = ym.monthValue
+                        },
+                        tagPrefix = tag,
+                        onSelectDate = { iso ->
+                            onChange(iso)
+                            open = false
+                        },
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DesktopPillButton(
+                            text = "今天",
+                            tone = DesktopPillTone.SOFT,
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            onClick = {
+                                onChange(today.toString())
+                                open = false
+                            },
+                        )
+                        DesktopPillButton(
+                            text = "返回",
+                            tone = DesktopPillTone.GHOST,
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            onClick = { open = false },
+                        )
                     }
-                    DesktopPillButton("取消", onCancel, enabled = !busy, tone = DesktopPillTone.GHOST)
-                    DesktopPillButton(if (busy) "保存中…" else action, onSave,
-                        Modifier.testTag("workspace-form-save"), tone = DesktopPillTone.PRIMARY, enabled = !busy && saveEnabled)
                 }
             }
         }
     }
 }
 
-@Composable
-internal fun FormCaption(label: String) {
-    Text(label, color = currentKaiXuPalette.muted, style = MaterialTheme.typography.labelMedium)
-}
+internal val assessmentOptions = listOf(
+    null to "未设置",
+    Assessment.EXAM to "考试",
+    Assessment.COURSEWORK to "考查",
+    Assessment.OTHER to "其他",
+)
 
-@OptIn(ExperimentalMaterial3Api::class)
+internal val phaseOptions = listOf(
+    null to "未设置",
+    ProjectPhase.PLANNING to "规划",
+    ProjectPhase.DEVELOPING to "实施",
+    ProjectPhase.REVIEW to "验收",
+    ProjectPhase.DELIVERED to "已交付",
+)
+
 @Composable
-internal fun DateField(
-    label: String, value: String, tag: String, enabled: Boolean, modifier: Modifier = Modifier,
-    onChange: (String) -> Unit,
+internal fun WorkspaceFields(
+    kind: WorkspaceKind,
+    data: WorkspaceDetails,
+    enabled: Boolean,
+    change: (WorkspaceDetails) -> Unit,
 ) {
-    var open by remember { mutableStateOf(false) }
-    Row(modifier, verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        RecordCompactInput(label, value, onChange, "YYYY-MM-DD", enabled, Modifier.weight(1f), tag)
-        DesktopPillButton("选日期", { open = true }, Modifier.testTag("$tag-picker"),
-            tone = DesktopPillTone.SOFT, enabled = enabled, padding = PaddingValues(horizontal = 9.dp, vertical = 8.dp))
-    }
-    if (open) {
-        // Material 日期选择器以 UTC 零时表示自然日，与上海时区的事件时间分开处理。
-        val selected = value.takeIf(CalendarDate::isValidDate)?.let { LocalDate.parse(it).toEpochDay() * 86_400_000L }
-        val picker = rememberDatePickerState(
-            initialSelectedDateMillis = selected,
-            initialDisplayedMonthMillis = selected ?: workspaceToday().toEpochDay() * 86_400_000L,
-            yearRange = 1..9999,
-        )
-        DatePickerDialog(onDismissRequest = { open = false }, confirmButton = {
-            TextButton(onClick = {
-                picker.selectedDateMillis?.let { onChange(LocalDate.ofEpochDay(it / 86_400_000L).toString()) }
-                open = false
-            }, enabled = picker.selectedDateMillis != null) { Text("确定") }
-        }, dismissButton = { TextButton(onClick = { open = false }) { Text("返回") } }) {
-            DatePicker(picker, title = null, headline = null, showModeToggle = false)
-        }
-    }
-}
-
-internal val assessmentOptions = listOf(null to "未设置", Assessment.EXAM to "考试",
-    Assessment.COURSEWORK to "考查", Assessment.OTHER to "其他")
-internal val phaseOptions = listOf(null to "未设置", ProjectPhase.PLANNING to "规划",
-    ProjectPhase.DEVELOPING to "实施", ProjectPhase.REVIEW to "验收", ProjectPhase.DELIVERED to "已交付")
-
-@Composable
-internal fun WorkspaceFields(kind: WorkspaceKind, data: WorkspaceDetails, enabled: Boolean, change: (WorkspaceDetails) -> Unit) {
     if (kind == WorkspaceKind.COURSE) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            RecordCompactInput("课程编号", data.code.orEmpty(), { change(data.copy(code = it)) },
-                "如 CS310", enabled, Modifier.weight(1f), "course-code")
-            RecordCompactInput("任课教师", data.teacher.orEmpty(), { change(data.copy(teacher = it)) },
-                "姓名", enabled, Modifier.weight(1f), "course-teacher")
-            RecordCompactInput("学分", data.credits.orEmpty(), { change(data.copy(credits = it)) },
-                "如 3.5", enabled, Modifier.weight(.55f), "course-credits")
+            RecordCompactInput(
+                label = "课程编号",
+                value = data.code.orEmpty(),
+                onValueChange = { change(data.copy(code = it)) },
+                placeholder = "如 CS310",
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+                inputTag = "course-code",
+            )
+            RecordCompactInput(
+                label = "任课教师",
+                value = data.teacher.orEmpty(),
+                onValueChange = { change(data.copy(teacher = it)) },
+                placeholder = "姓名",
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+                inputTag = "course-teacher",
+            )
+            RecordCompactInput(
+                label = "学分",
+                value = data.credits.orEmpty(),
+                onValueChange = { change(data.copy(credits = it)) },
+                placeholder = "如 3.5",
+                enabled = enabled,
+                modifier = Modifier.weight(.55f),
+                inputTag = "course-credits",
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            RecordCompactInput("学期", data.term.orEmpty(), { change(data.copy(term = it)) },
-                "如 2026 秋季", enabled, Modifier.weight(1f), "course-term")
-            RecordCompactInput("上课地点", data.classroom.orEmpty(), { change(data.copy(classroom = it)) },
-                "教学楼、教室或线上", enabled, Modifier.weight(1f), "course-classroom")
+            RecordCompactInput(
+                label = "学期",
+                value = data.term.orEmpty(),
+                onValueChange = { change(data.copy(term = it)) },
+                placeholder = "如 2026 秋季",
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+                inputTag = "course-term",
+            )
+            RecordCompactInput(
+                label = "上课地点",
+                value = data.classroom.orEmpty(),
+                onValueChange = { change(data.copy(classroom = it)) },
+                placeholder = "教学楼、教室或线上",
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+                inputTag = "course-classroom",
+            )
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             FormCaption("考核方式")
-            RecordOptionChipRow(assessmentOptions, data.assessment, { change(data.copy(assessment = it)) }, enabled, "assessment")
+            RecordOptionChipRow(
+                options = assessmentOptions,
+                selected = data.assessment,
+                onSelect = { change(data.copy(assessment = it)) },
+                enabled = enabled,
+                tagPrefix = "assessment",
+            )
         }
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            RecordCompactInput("负责人", data.lead.orEmpty(), { change(data.copy(lead = it)) },
-                "姓名", enabled, Modifier.weight(.7f), "project-lead")
-            RecordCompactInput("交付成果", data.deliverable.orEmpty(), { change(data.copy(deliverable = it)) },
-                "如可交互原型、答辩材料", enabled, Modifier.weight(1.3f), "project-deliverable")
+            RecordCompactInput(
+                label = "负责人",
+                value = data.lead.orEmpty(),
+                onValueChange = { change(data.copy(lead = it)) },
+                placeholder = "姓名",
+                enabled = enabled,
+                modifier = Modifier.weight(.7f),
+                inputTag = "project-lead",
+            )
+            RecordCompactInput(
+                label = "交付成果",
+                value = data.deliverable.orEmpty(),
+                onValueChange = { change(data.copy(deliverable = it)) },
+                placeholder = "如可交互原型、答辩材料",
+                enabled = enabled,
+                modifier = Modifier.weight(1.3f),
+                inputTag = "project-deliverable",
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            DateField("开始日期", data.start.orEmpty(), "project-start", enabled, Modifier.weight(1f)) {
+            DateField(
+                label = "开始日期",
+                value = data.start.orEmpty(),
+                tag = "project-start",
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+            ) {
                 change(data.copy(start = it))
             }
-            DateField("目标日期", data.deadline.orEmpty(), "project-deadline", enabled, Modifier.weight(1f)) {
+            DateField(
+                label = "目标日期",
+                value = data.deadline.orEmpty(),
+                tag = "project-deadline",
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+            ) {
                 change(data.copy(deadline = it))
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             FormCaption("当前阶段")
-            RecordOptionChipRow(phaseOptions, data.phase, { change(data.copy(phase = it)) }, enabled, "phase")
+            RecordOptionChipRow(
+                options = phaseOptions,
+                selected = data.phase,
+                onSelect = { change(data.copy(phase = it)) },
+                enabled = enabled,
+                tagPrefix = "phase",
+            )
         }
     }
 }
