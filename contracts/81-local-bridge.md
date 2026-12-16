@@ -18,6 +18,7 @@ Refs #81 · [范围](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-
 | action | 输入（均另带 requestId） | 成功响应 |
 | --- | --- | --- |
 | status | 无 | {state:"READY",accountId,platform} |
+| login（仅 QQ） | 无，仅用户点击后调用 | {state:"INTERACTIVE",loginUrl:"http://127.0.0.1:6099/webui/qq_login"}；端口取用户配置 KAIXU_NAPCAT_WEBUI_PORT，未配返回 SOURCE_NOT_CONFIGURED。桌面校验回环、固定路径、无参数后打开系统浏览器。用户在 NapCat 自己的授权页查看与刷新二维码，扫码后重新调用 status。禁止自动打开、转发登录参数、轮询提取二维码或以页面已打开推断登录成功 |
 | groups | accountId | items 中有 groupId、groupName |
 | members | accountId、groupId，可选 query 字符串 | items 中有 memberId、nickname、card、role、username、remark，后四项可空 |
 | messages | accountId、groupId、memberIds（1–200 个不同字符串）、days（整数默认 7，1–90） | items 中有 messageId、senderId、senderName、occurredAt、text（仅本机）、attachments |

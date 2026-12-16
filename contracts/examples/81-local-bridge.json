@@ -42,6 +42,10 @@
       ]
     }
   },
+  "login": {
+    "request": {"requestId": "00000000-0000-4000-8000-000000000003"},
+    "response": {"state": "INTERACTIVE", "loginUrl": "http://127.0.0.1:6099/webui/qq_login"}
+  },
   "status": {
     "request": {
       "requestId": "00000000-0000-4000-8000-000000000001"
