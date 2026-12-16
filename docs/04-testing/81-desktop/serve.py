@@ -19,7 +19,8 @@ async def run():
         settings = Settings(
             _env_file=None, env="test", database_url=url, redis_url=None,
             test_source_enabled=os.environ.get("KAIXU_TEST_SOURCE_ENABLED") == "true",
-            source_endpoints={}, debug=False, argon2_time_cost=1, argon2_memory_cost=8192,
+            source_endpoints={}, canvas_base_url=None, qq_event_endpoint=None,
+            debug=False, argon2_time_cost=1, argon2_memory_cost=8192,
         )
         app = create_app(settings)
         engine = create_async_engine(url)

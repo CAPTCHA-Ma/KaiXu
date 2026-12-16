@@ -1,8 +1,10 @@
 # #81 Windows 来源管理联调
 
-2026-12-16 · K12/P1 · [产品规则](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7762354249) · [固定后端](https://github.com/CAPTCHA-Ma/KaiXu/tree/a4ebdec2e6d50e3f7129f4e7396acb428608d908/services/api/src/kaixu_api/modules/intake) · [后端 PR #84](https://github.com/CAPTCHA-Ma/KaiXu/pull/84)
+2026-12-16 · K12/P1 · [产品规则](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7762354249) · [已合入的来源契约](https://github.com/CAPTCHA-Ma/KaiXu/blob/91b0aa112e831ce89b2b3a095aaa5fefb6d1d7cf/services/api/src/kaixu_api/modules/intake/README.md) · [后端 PR #84](https://github.com/CAPTCHA-Ma/KaiXu/pull/84)
 
-前端从 `f704f95` 分支，同步了 [#72](https://github.com/CAPTCHA-Ma/KaiXu/pull/72) 合入后的 `3cfe3da`。运行依赖 #84 提供的状态、按任务取消、来源过滤与模拟器。当前不改 Room、数据库迁移或候选确认逻辑。K06 继续负责确认、变更审阅和入库。
+[#84](https://github.com/CAPTCHA-Ma/KaiXu/pull/84) 已合入 `master`。本次从合并提交 [91b0aa1](https://github.com/CAPTCHA-Ma/KaiXu/commit/91b0aa112e831ce89b2b3a095aaa5fefb6d1d7cf) 导出服务端，`services/api` 与后端提交 `b584ef4` 的 Git 目录哈希相同。同步主线时只有 AI 台账冲突，已保留 #84、#87 两行。客户端与前次提交 `0085023` 一致，没有 Room 变动或迁移。K06 继续负责确认、变更审阅和入库，尚未验收该链路。
+
+相较首轮 `a4ebdec`，主线新增 Canvas 和 QQ 专用适配器地址，收紧发生时刻与日期校验，将取消时的并发版本冲突也映射为 409 JOB_CHANGED。客户端沿用当前任务 ID 与状态刷新逻辑。隔离服务同时清空通用、Canvas 和 QQ 地址。
 
 ## 真实来源边界
 
@@ -27,10 +29,10 @@ Windows，JBR 21.0.9，Python 3.13.5，使用 [PR #87](https://github.com/CAPTCH
 | slow 取消、暂停、恢复 | [已暂停](paused.png)。获取按钮禁用，恢复后未自动获取。等待 5.5 秒后确认旧任务没有覆盖时间或候选。 |
 | unauthorized、unavailable、改回 updated 后重试 | [连接失败](unavailable.png)。失权提示重新授权，连接异常提示稍后重试。失败保留上次成功时间，重试成功后时间前移。 |
 | 目录 B 从正常导航查看新旧候选，然后退出 | [版本对照](versions.png)。两个目录数据一致。退出后旧仓储失效，界面返回登录引导。 |
-| 固定服务端 `.\.venv\Scripts\python.exe -m pytest -q tests/test_intake.py` | 12 项通过，含测试来源禁用、渠道受限及并发取消。 |
-| [CI 回归](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/49748763012) | `0434952` 上共享 JVM 250 项通过，桌面 153 项通过，显式联调 1 项按预期跳过。该次 CI 后修复了联调测试缺失的生命周期宿主，再完成上述 Windows 实测。 |
+| 主线服务端 `.\.venv\Scripts\python.exe -m pytest -q tests/test_intake.py tests/test_intake_adapters.py tests/test_online.py` | 26 项通过，含测试来源禁用、渠道受限、并发取消及模拟适配器回归。 |
+| [PR 检查](https://github.com/CAPTCHA-Ma/KaiXu/pull/87/checks) | 按当前提交核对推送和 PR 两项 CI。CI 未启用隔离 API，双目录联调单独在 Windows 运行。 |
 
-四张截图只含模拟数据。来源键来自随机合成账号，不含真实平台记录或身份凭据。
+四张截图由同步主线后的 Windows 专项生成，只含模拟数据。来源键来自随机合成账号，不含真实平台记录或身份凭据。最终提交的复跑命令、结果和固定检查链接见 [PR #87](https://github.com/CAPTCHA-Ma/KaiXu/pull/87)。
 
 ## 可复验步骤
 
@@ -40,7 +42,7 @@ Windows，JBR 21.0.9，Python 3.13.5，使用 [PR #87](https://github.com/CAPTCH
 # 在前端仓库根目录运行
 $serve = (Resolve-Path 'docs/04-testing/81-desktop/serve.py').Path
 $tmp = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))
-git archive --format=zip --output="$tmp/api.zip" a4ebdec2e6d50e3f7129f4e7396acb428608d908 services/api
+git archive --format=zip --output="$tmp/api.zip" 91b0aa112e831ce89b2b3a095aaa5fefb6d1d7cf services/api
 python -m zipfile -e "$tmp/api.zip" "$tmp/fixed"
 Set-Location "$tmp/fixed/services/api"
 uv sync --locked
@@ -54,10 +56,10 @@ $env:KAIXU_API_URL = 'http://127.0.0.1:58181/api/v1'
 $env:KAIXU_TEST_SOURCE_ENABLED = 'true'
 $env:KAIXU_SOURCE_EVIDENCE = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))).FullName
 Set-Location apps/client
-.\gradlew.bat --offline --console=plain --max-workers=2 "-PdesktopOnly=true" "-PjbrHome=$env:JBR_HOME" :desktopApp:test --tests '*Source*Test' --tests '*AppNavigationTest.localSpace*'
+.\gradlew.bat --offline --console=plain --max-workers=2 "-PdesktopOnly=true" "-PjbrHome=$env:JBR_HOME" :desktopApp:test --rerun --tests '*Source*Test' --tests '*AppNavigationTest.localSpace*'
 ```
 
-本次 Gradle 使用已缓存依赖，首次装机时去掉 `--offline`。重复联调可添加 `--rerun-tasks`。退出时关闭测试进程并清除本终端的三个临时环境变量。日常回归不启用联调。手工复核时从侧栏进入「来源管理」，本机空间可转到设置登录。在线后选择「连接来源 → 模拟 Canvas」，使用固定账号 `kaixu-test:demo`。仅显式开关与回环地址同时满足时才开放测试操作。切换场景需先保存配置，再手动获取。
+本次 Gradle 使用已缓存依赖，首次装机时去掉 `--offline`。追加 `:shared:jvmTest --rerun` 可同时重跑共享测试。退出时关闭测试进程并清除本终端的三个临时环境变量。日常回归不启用联调。手工复核时从侧栏进入「来源管理」，本机空间可转到设置登录。在线后选择「连接来源 → 模拟 Canvas」，使用固定账号 `kaixu-test:demo`。仅显式开关与回环地址同时满足时才开放测试操作。切换场景需先保存配置，再手动获取。
 
 ## 固定后端实际 HTTP 核对
 
