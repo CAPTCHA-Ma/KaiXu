@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import io
+import json
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -11,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kaixu_api.core.ids import generate_uuid7
 from kaixu_api.core.online import conflict, missing
+from kaixu_api.core.pagination import to_shanghai
+from kaixu_api.jobs.simulator import is_simulated
 from kaixu_api.modules.intake.models import Candidate, Source
 from kaixu_api.modules.intake.schemas import Acceptance, Decisions, SourceRecord
 from kaixu_api.modules.scheduling.schemas import FixedEventCreateFields, FixedEventPatchFields
@@ -20,12 +23,33 @@ from kaixu_api.modules.tasks.service import TaskService
 from kaixu_api.modules.workspaces.service import validation_error
 
 
+def source_record_key(row: Candidate) -> str | None:
+    if row.external_record_id is None:
+        return None
+    identity = [str(row.user_id), row.source_type, row.external_account_id, row.external_record_id]
+    return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
+
+
 def project(row: Candidate, *, detail: bool = True):
+    fields = row.fields.copy()
+    metadata = fields.get("_kaixu_intake")
+    if isinstance(metadata, dict) and metadata.get("schema") == "intake-v1":
+        del fields["_kaixu_intake"]
+    else:
+        metadata = {}
     result = {
         "id": row.id,
+        "candidateId": row.id,
+        "candidateVersion": row.version,
+        "isTest": is_simulated(row.external_account_id),
         "sourceId": row.source_connection_id,
         "sourceType": row.source_type,
         "sourceRecordId": row.external_record_id,
+        "sourceRecordKey": source_record_key(row),
+        "occurredAt": metadata.get("occurredAt"),
+        "occurredDate": metadata.get("occurredDate"),
+        "receivedAt": to_shanghai(row.created_at),
+        "attachments": metadata.get("attachments", []),
         "sourceVersion": row.source_version,
         "type": row.candidate_type,
         "status": row.status,
@@ -35,9 +59,7 @@ def project(row: Candidate, *, detail: bool = True):
         "targetEventId": row.target_event_id,
     }
     if detail:
-        result.update(
-            originalText=row.original_text, fields=row.fields, fieldChanges=row.field_changes
-        )
+        result.update(originalText=row.original_text, fields=fields, fieldChanges=row.field_changes)
     return result
 
 
@@ -113,6 +135,23 @@ async def ingest(
         fields = record.fields.model_dump(
             mode="json", by_alias=True, exclude_unset=True, exclude={"workspace_id"}
         )
+        if source_id:
+            for attr, key in (
+                ("starts_at", "startsAt"),
+                ("ends_at", "endsAt"),
+                ("deadline_at", "deadlineAt"),
+            ):
+                value = to_shanghai(getattr(record.fields, attr, None))
+                if value is not None:
+                    fields[key] = value.isoformat()
+        # 仅保留在服务端 JSON 中，不能参与目标事项的字段比较或写入。
+        occurred = to_shanghai(record.occurred_at)
+        metadata = {
+            "schema": "intake-v1",
+            "occurredAt": occurred.isoformat() if occurred else None,
+            "occurredDate": record.occurred_date.isoformat() if record.occurred_date else None,
+            "attachments": [item.model_dump(by_alias=True) for item in record.attachments],
+        }
         candidate = Candidate(
             user_id=user,
             source_connection_id=source_id,
@@ -121,7 +160,7 @@ async def ingest(
             external_record_id=record.record_id,
             source_version=record.version,
             original_text=record.original_text,
-            fields=fields,
+            fields={**fields, "_kaixu_intake": metadata} if source_id else fields,
         )
         accepted = next((item for item in history if item.status == "ACCEPTED"), None)
         for item in history:
