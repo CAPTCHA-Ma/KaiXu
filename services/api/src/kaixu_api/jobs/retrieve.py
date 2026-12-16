@@ -3,11 +3,13 @@
 import asyncio
 import base64
 import os
+import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from uuid import UUID
 
 import httpx
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import SecretStr, TypeAdapter, ValidationError
 from sqlalchemy import select
@@ -15,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from kaixu_api.core.config import Settings
 from kaixu_api.core.errors import AppError, service_unavailable
-from kaixu_api.jobs.canvas import fetch_canvas
+from kaixu_api.jobs.canvas import CanvasLimit, discover_courses, fetch_canvas
 from kaixu_api.jobs.qq import group_records
 from kaixu_api.jobs.simulator import is_simulated, simulate
 from kaixu_api.modules.intake.models import Credential, Source
@@ -26,6 +28,7 @@ ERROR_MESSAGES = {
     "SOURCE_NOT_CONFIGURED": "来源尚未配置，请联系管理员配置适配器后重试。",
     "SOURCE_BLOCKED": "尚无已授权的群消息接口，请联系管理员核实平台授权。",
     "SOURCE_AUTH_FAILED": "来源授权缺失或已失效，请核对权限并重新授权后重试。",
+    "SOURCE_LIMIT_EXCEEDED": "Canvas 数据达到读取上限，请缩小课程范围后重试。",
     "SOURCE_UNAVAILABLE": "来源暂时不可用，请稍后重试。",
     "INVALID_SOURCE_DATA": "来源数据或范围无效，请检查来源配置后重试。",
     "RETRIEVAL_FAILED": "获取失败，请检查连接后重试。",
@@ -67,7 +70,12 @@ def endpoint(settings: Settings, source_type: str, account: str) -> str:
         if url:
             # 不能让同一凭据在两种不同的授权目标间静默切换。
             raise unavailable("SOURCE_NOT_CONFIGURED")
-        url = native.rstrip("/") if source_type == "CANVAS" else native
+        # 原始配置只允许管理员指定的单个 HTTPS origin；在 URL 规范化前拒绝路径等。
+        if source_type == "CANVAS" and not re.fullmatch(
+            r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/?", native
+        ):
+            raise unavailable("SOURCE_NOT_CONFIGURED")
+        url = native.removesuffix("/") if source_type == "CANVAS" else native
     if not url and source_type in ("WECHAT", "QQ"):
         raise unavailable("SOURCE_BLOCKED")
     try:
@@ -81,19 +89,55 @@ def endpoint(settings: Settings, source_type: str, account: str) -> str:
     return url
 
 
+def credential_headers(settings, source, credential):
+    if not credential:
+        return {}
+    try:
+        raw = cipher(settings).decrypt(credential.nonce, credential.ciphertext, source.id.bytes)
+        if not re.fullmatch(rb"[!-~]+", raw):
+            raise PermissionError
+        return {"Authorization": "Bearer " + raw.decode("ascii")}
+    except (ValueError, InvalidTag) as exc:
+        raise PermissionError from exc
+
+
+async def list_canvas_courses(settings, source, credential, active):
+    if source.source_type != "CANVAS" or is_simulated(source.external_account_id):
+        raise unavailable("SOURCE_BLOCKED")
+    if not settings.canvas_base_url:
+        raise unavailable("SOURCE_NOT_CONFIGURED")
+    origin = endpoint(settings, "CANVAS", source.external_account_id)
+    if not credential:
+        raise unavailable("SOURCE_AUTH_FAILED")
+    try:
+        headers = credential_headers(settings, source, credential)
+        async with asyncio.timeout(60), httpx.AsyncClient(timeout=15, trust_env=False) as client:
+            return await discover_courses(client, origin, headers, active)
+    except CanvasLimit:
+        raise unavailable("SOURCE_LIMIT_EXCEEDED") from None
+    except PermissionError:
+        raise unavailable("SOURCE_AUTH_FAILED") from None
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (401, 403):
+            raise unavailable("SOURCE_AUTH_FAILED") from None
+        raise unavailable("SOURCE_UNAVAILABLE") from None
+    except (TimeoutError, httpx.HTTPError):
+        raise unavailable("SOURCE_UNAVAILABLE") from None
+    except (ValueError, TypeError, KeyError, httpx.InvalidURL):
+        raise unavailable("INVALID_SOURCE_DATA") from None
+
+
 async def fetch_records(
     settings: Settings,
     source: Source,
     credential: Credential | None,
     active: Callable[[], Awaitable[bool]],
+    warnings: list[dict],
 ):
     url = endpoint(settings, source.source_type, source.external_account_id)
     if is_simulated(source.external_account_id):
         return await simulate(source.scope)
-    headers = {}
-    if credential:
-        token = cipher(settings).decrypt(credential.nonce, credential.ciphertext, source.id.bytes)
-        headers["Authorization"] = "Bearer " + token.decode()
+    headers = credential_headers(settings, source, credential)
     canvas = source.source_type == "CANVAS" and settings.canvas_base_url
     qq = source.source_type == "QQ" and settings.qq_event_endpoint
     if (canvas or qq) and not credential:
@@ -101,9 +145,9 @@ async def fetch_records(
     if qq and not source.scope.get("groupIds"):
         raise ValueError("select a group")
     payload = {"externalAccountId": source.external_account_id, "scope": source.scope}
-    async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+    async with httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False) as client:
         if canvas:
-            records = await fetch_canvas(client, url, source.scope, headers, active)
+            records = await fetch_canvas(client, url, source.scope, headers, active, warnings)
         else:
             if not await active():
                 raise InterruptedError
@@ -144,7 +188,8 @@ async def retrieve(
             credential = await db.get(Credential, source_id)
             await db.commit()
             async with asyncio.timeout(120):
-                records = await fetch_records(settings, source, credential, active)
+                warnings = []
+                records = await fetch_records(settings, source, credential, active, warnings)
         # 检索期间发生暂停、撤权或配置变化时丢弃迟到的结果。
         async with factory.begin() as db:
             source = await db.scalar(query.with_for_update())
@@ -158,11 +203,14 @@ async def retrieve(
                 records,
                 source_id,
             )
+            source.warnings = warnings
             source.last_success_at = datetime.now(UTC)
             source.last_error_code = None
             source.job_id = None
             source.queued_at = None
         return
+    except CanvasLimit:
+        error = "SOURCE_LIMIT_EXCEEDED"
     except (ValidationError, ValueError, KeyError, TypeError, AttributeError):
         error = "INVALID_SOURCE_DATA"
     except AppError as exc:

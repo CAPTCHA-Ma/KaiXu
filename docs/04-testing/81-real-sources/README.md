@@ -6,6 +6,8 @@
 
 [客户端实现](https://github.com/CAPTCHA-Ma/KaiXu/commit/4c05f0524e917b1fed49f925f8ab3d6d78ee8447) 基于已含 #87、#88 的 [33b6857](https://github.com/CAPTCHA-Ma/KaiXu/commit/33b6857ecf7bb9b81fb08ed99b01704b6f690d0a)。保留资料与来源两处入口、账号挂载和候选预览。桌面不新增 Room 字段、依赖或迁移。
 
+最终基线为 [#90 合入的 master](https://github.com/CAPTCHA-Ma/KaiXu/commit/b98495802221e3fea68c60c2c10c1ccdb18cea04)。其 `services/api` 与 `26cfc4d` 目录哈希相同。对比首版 `b86663c`，本机连接禁止上传凭据和走后台获取，分别提示 LOCAL_CREDENTIAL、LOCAL_SELECTION_REQUIRED。桥接拒绝异常游标，微信只读导出在操作中变化时拒绝旧结果，缓存文件先核验后落盘。入箱拒绝重复 JSON 字段。客户端已按本机选中范围调用，响应与字段无须调整。主线联调结果、两项 CI 和最终 SHA 见 [PR #91](https://github.com/CAPTCHA-Ma/KaiXu/pull/91)。
+
 ## 如何操作
 
 从正常侧栏的「来源管理」进入。在线账号使用原有 KaiXu 登录会话。正式环境需连接 KaiXu HTTPS 服务。手工切换来源、切群、调整筛选或取消会丢弃过期预览。已提交的候选不会随本机取消而回滚。
@@ -38,7 +40,7 @@ Windows、JBR 21.0.9、Python 3.13.5。所有账号、消息、文件、凭据�
 ```powershell
 $verify = (Resolve-Path 'docs/04-testing/81-real-sources/verify.py').Path
 $tmp = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))).FullName
-$backend = 'fb57f26537c74d11b67578ceb93100e88721e3eb'
+$backend = 'b98495802221e3fea68c60c2c10c1ccdb18cea04'
 git archive --format=zip --output="$tmp/api.zip" $backend services/api contracts/examples/81-local-bridge.json
 python -m zipfile -e "$tmp/api.zip" "$tmp/fixed"
 Push-Location "$tmp/fixed/services/api"

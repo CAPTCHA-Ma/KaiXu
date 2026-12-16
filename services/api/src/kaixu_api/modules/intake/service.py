@@ -46,6 +46,9 @@ def project(row: Candidate, *, detail: bool = True):
         "sourceType": row.source_type,
         "sourceRecordId": row.external_record_id,
         "sourceRecordKey": source_record_key(row),
+        "groupId": metadata.get("groupId"),
+        "senderId": metadata.get("senderId"),
+        "senderName": metadata.get("senderName"),
         "occurredAt": metadata.get("occurredAt"),
         "occurredDate": metadata.get("occurredDate"),
         "receivedAt": to_shanghai(row.created_at),
@@ -148,6 +151,9 @@ async def ingest(
         occurred = to_shanghai(record.occurred_at)
         metadata = {
             "schema": "intake-v1",
+            "groupId": record.group_id,
+            "senderId": record.sender_id,
+            "senderName": record.sender_name,
             "occurredAt": occurred.isoformat() if occurred else None,
             "occurredDate": record.occurred_date.isoformat() if record.occurred_date else None,
             "attachments": [item.model_dump(by_alias=True) for item in record.attachments],

@@ -1,6 +1,7 @@
 # AI 使用报告 · Windows 课程发现与本机群消息
 
-- 关联 [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · K12/P1 阶段二 · [对应 PR](https://github.com/CAPTCHA-Ma/KaiXu/pulls?q=is%3Apr+head%3Afeat%2F81-real-sources-desktop)。GitHub 未设置 Milestone。
+- 关联 [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · K12/P1 阶段二 · [PR #91](https://github.com/CAPTCHA-Ma/KaiXu/pull/91)。GitHub 未设置 Milestone。
+- 同步 #90 合入后的主线 `b984958`，仅贡献台账冲突。保留双方记录并核对本机协议、快照变化、文件校验及服务端入箱规则。桌面代码与 `4c05f05` 相同，最终两项 CI 与主线联调记录见 PR 正文。
 - Codex 核对产品评论、固定后端源码与接口样例，编写 Windows 来源编辑器、回环客户端、白名单入箱逻辑、测试和复验说明。沿用 #87 的导航、状态与候选预览，保留 #88 的资料入口与会话变更。
 - 采用范围限桌面端、测试和记录。未改 Android、Room、后端与 K06 确认逻辑。凭据值仅在隔离进程中随机生成，材料和截图只含合成数据。
 - 自动核对并修正了输入框清空断言、未选课程的拉取条件、微信导出状态文案、异步取消和本机元数据校验。来源回归发现旧网关标识与本机标识规则不同，已保留旧格式并补充测试。执行过程、验收证据与未验边界见[验证记录](../04-testing/81-real-sources/README.md)。
