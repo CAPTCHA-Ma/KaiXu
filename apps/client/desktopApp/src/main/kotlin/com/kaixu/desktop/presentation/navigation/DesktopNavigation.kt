@@ -28,14 +28,12 @@ import com.kaixu.desktop.presentation.viewmodel.home.HomeViewModel
 import com.kaixu.presentation.viewmodel.workspaces.WorkspaceViewModel
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceRoute
-import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceTools
-import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceOverviewRoute
 import com.kaixu.desktop.presentation.ui.workspaces.currentWorkspaceWindow
 import com.kaixu.desktop.presentation.ui.records.LocalRecordRoute
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
-import com.kaixu.desktop.presentation.ui.resources.AccountResourcesSection
 import com.kaixu.desktop.presentation.ui.resources.ResourceRecordRoute
+import com.kaixu.desktop.presentation.ui.resources.AccountResourcesSection
 import com.kaixu.desktop.presentation.ui.resources.WorkspaceResourcesSection
 import com.kaixu.desktop.presentation.ui.scheduling.LocalScheduleRoute
 import com.kaixu.data.datasource.local.LocalDataSources
@@ -65,6 +63,8 @@ fun DesktopNavigation(
     var pendingWorkspaceId by remember { mutableStateOf<String?>(null) }
     var scheduleFocusSeq by remember { mutableLongStateOf(0L) }
     var scheduleFocusDate by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var scheduleWorkspaceSeq by remember { mutableLongStateOf(0L) }
+    var scheduleFocusWorkspace by remember { mutableStateOf<Pair<Long, String>?>(null) }
     val onPreview: (String, DesktopDestination?) -> Unit = { source, destination ->
         if (destination != null) preview = source to destination
         else if (preview?.first == source) preview = null
@@ -86,6 +86,13 @@ fun DesktopNavigation(
         if (sources != null) {
             scheduleFocusSeq += 1L
             scheduleFocusDate = scheduleFocusSeq to date
+            navigator.open(DesktopDestination.Schedule)
+        }
+    }
+    val locateWorkspaceInSchedule: (String) -> Unit = { workspaceId ->
+        if (sources != null) {
+            scheduleWorkspaceSeq += 1L
+            scheduleFocusWorkspace = scheduleWorkspaceSeq to workspaceId
             navigator.open(DesktopDestination.Schedule)
         }
     }
@@ -160,30 +167,32 @@ fun DesktopNavigation(
                         }
                     } else null
                     WorkspaceRoute(
-                        workspaceViewModel, accountHost = accountHost,
-                        tools = WorkspaceTools(workspaces.actorId, graph.taskUseCases, graph.fixedEventUseCases,
-                            openRecord, onSaved = { overviewViewModel?.refresh(it) }),
+                        viewModel = workspaceViewModel,
+                        overviewViewModel = overviewViewModel,
+                        sources = sources,
+                        taskUseCases = if (sources != null) graph.taskUseCases else null,
+                        workSessionUseCases = if (sources != null) graph.workSessionUseCases else null,
+                        fixedEventUseCases = if (sources != null) graph.fixedEventUseCases else null,
+                        accountHost = accountHost,
                         accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,
-                        overviewContent = if (overviewViewModel != null) {
-                            { space ->
-                                WorkspaceOverviewRoute(
-                                    space, overviewViewModel, workspaces, graph.fixedEventUseCases,
-                                    graph.workSessionUseCases, graph.taskUseCases, openRecord,
-                                )
-                            }
-                        } else null,
+                        onOpenRecord = if (sources != null) openRecord else null,
+                        onOpenScheduleForWorkspace = if (sources != null) locateWorkspaceInSchedule else null,
+                        onOpenSettings = { navigator.open(DesktopDestination.Settings) },
                         resourcesContent = sources?.let { localSources ->
-                            { space, summary, openAll ->
+                            { space, summary, refreshSignal, openAll ->
                                 if (localSources.sync != null) {
-                                    AccountResourcesSection(space, localSources, summary, openAll)
+                                    AccountResourcesSection(space, localSources, summary, refreshSignal, openAll)
                                 } else WorkspaceResourcesSection(
-                                    space, localSources,
+                                    workspace = space,
+                                    sources = localSources,
                                     onOpenResource = { id ->
                                         navigationScope.launch(Dispatchers.Main.immediate) {
                                             navigator.open(DesktopDestination.ResourceRecord(id))
                                         }
                                     },
-                                    onOpenAll = openAll, summary = summary,
+                                    onOpenAll = openAll,
+                                    summary = summary,
+                                    refreshSignal = refreshSignal,
                                 )
                             }
                         },
@@ -199,11 +208,17 @@ fun DesktopNavigation(
                         taskUseCases = graph.taskUseCases,
                         workSessionUseCases = graph.workSessionUseCases,
                         focusDateRequest = scheduleFocusDate,
+                        focusWorkspaceRequest = scheduleFocusWorkspace,
                     )
                 }
                 composable(DesktopDestination.RESOURCE) { entry ->
                     val id = requireNotNull(entry.arguments).read { getString("id") }
-                    ResourceRecordRoute(id, sources, onBack = navigator::back)
+                    ResourceRecordRoute(
+                        id = id,
+                        sources = sources,
+                        onBack = navigator::back,
+                        onOpenWorkspace = openWorkspaceById,
+                    )
                 }
                 composable(
                     route = DesktopDestination.RECORD,

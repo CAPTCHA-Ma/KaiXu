@@ -30,10 +30,11 @@ import com.kaixu.domain.usecase.scheduling.*
 internal data class AllocationRequest(val minutes: Int, val append: Boolean)
 
 @Composable
-internal fun SmartSessionDialog(
+internal fun SmartSessionStudioView(
     planner: SessionPlanner,
     data: WorkSessionSuggestions,
     request: AllocationRequest,
+    fullScreen: Boolean = false,
     onClose: () -> Unit,
 ) {
     val palette = currentKaiXuPalette
@@ -71,132 +72,150 @@ internal fun SmartSessionDialog(
     }
     val deadline = RecordTimeFormatter.formatDeadline(data.task.deadline, false, data.nowMillis)
     val title = if (request.append) "补齐剩余工时" else "智能拆分 · 第 ${planner.index + 1} 段"
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.widthIn(max = 912.dp).fillMaxWidth().testTag("plan-studio"),
-            shape = RoundedCornerShape(20.dp), color = Color.White, shadowElevation = 18.dp) {
-            Column {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.ink)
-                        Text(data.task.title, color = palette.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text(deadline?.label ?: "无截止时间", fontSize = 13.sp,
-                        color = if (deadline?.isOverdue == true) palette.liveAccent else palette.muted)
+    @Composable
+    fun studioBody() {
+        Column(if (fullScreen) Modifier.fillMaxSize() else Modifier) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.ink)
+                    Text(data.task.title, color = palette.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                DesktopHairlineDivider()
-                @Composable fun filters(modifier: Modifier) {
-                    Column(modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        SettingGroup("安排节奏") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                for (option in SessionPace.entries) {
-                                    val compact = option == SessionPace.COMPACT
-                                    Choice(if (compact) "集中安排" else "分天均衡", pace == option,
-                                        "plan-pace-$option", if (compact) "优先尽早排完" else "平摊到可用日期") {
-                                        comparison = null
-                                        pace = option
-                                    }
-                                }
-                            }
-                        }
-                        SettingGroup("专注与休息  ·  分钟") {
-                            ControlPair {
-                                NumberControl("每段最长", limit, "plan-split-limit", true, Modifier.weight(1f),
-                                    onInput = { comparison = null; limit = it }, duration = true,
-                                    onStep = { comparison = null; limit = ((limit.toIntOrNull() ?: 0) + it).coerceIn(1, maximum).toString() })
-                                NumberControl("至少休息", rest, "plan-split-break", true, Modifier.weight(1f),
-                                    onInput = { comparison = null; rest = it }, duration = true,
-                                    onStep = { comparison = null; rest = ((rest.toIntOrNull() ?: 0) + it).coerceIn(0, 999999).toString() })
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for ((length, gap) in listOf(25 to 5, 45 to 10, 60 to 15)) {
-                                    DesktopPillButton("$length + $gap", {
-                                        comparison = null
-                                        limit = length.toString()
-                                        rest = gap.toString()
-                                    }, Modifier.weight(1f).testTag("plan-preset-$length"),
-                                        if (cap == length && pause == gap) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY,
-                                        enabled = length <= maximum, padding = PaddingValues(vertical = 5.dp))
-                                }
-                            }
-                        }
-                        SettingGroup("从何时开始") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                val earliest = start == data.nowMillis
-                                val fixed = if (earliest) anchor else start
-                                Choice(RecordTimeFormatter.formatDateTimeCompact(fixed), !earliest,
-                                    "plan-split-from-false") { comparison = null; start = fixed }
-                                Choice("最早可用空档", earliest,
-                                    "plan-split-from-true") { comparison = null; start = data.nowMillis }
-                            }
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("每天可用时间", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                                    color = palette.ink)
-                                val all = open == 0 && close == 1440
-                                DesktopPillButton(if (all) "恢复常用" else "全天", {
+                Text(deadline?.label ?: "无截止时间", fontSize = 13.sp,
+                    color = if (deadline?.isOverdue == true) palette.liveAccent else palette.muted)
+            }
+            DesktopHairlineDivider()
+            @Composable fun filters(modifier: Modifier) {
+                Column(modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    SettingGroup("安排节奏") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (option in SessionPace.entries) {
+                                val compact = option == SessionPace.COMPACT
+                                Choice(if (compact) "集中安排" else "分天均衡", pace == option,
+                                    "plan-pace-$option", if (compact) "优先尽早排完" else "平摊到可用日期") {
                                     comparison = null
-                                    from = if (all) "08:00" else "00:00"
-                                    until = if (all) "22:00" else "24:00"
-                                }, Modifier.testTag("plan-split-all-${!all}"), DesktopPillTone.GHOST,
-                                    padding = PaddingValues(horizontal = 8.dp, vertical = 2.dp))
-                            }
-                            ControlPair {
-                                NumberControl("最早开始", from, "plan-hours-start", true, Modifier.weight(1f),
-                                    onInput = { comparison = null; from = it },
-                                    onStep = { comparison = null; from = minuteToClock(((open ?: 480) + it).coerceIn(0, 1439)) })
-                                NumberControl("最晚结束", until, "plan-hours-end", true, Modifier.weight(1f),
-                                    onInput = { comparison = null; until = it },
-                                    onStep = { comparison = null; until = endClock(((close ?: 1320) + it).coerceIn(1, 1440)) })
+                                    pace = option
+                                }
                             }
                         }
                     }
-                }
-                @Composable fun agenda(modifier: Modifier) {
-                    AllocationAgenda(data, request, reserved, settings, preview, error, comparison,
-                        onTry = { option ->
-                            if (settings != null && proposal != null) {
-                                comparison = comparison ?: AllocationAlternative(settings, proposal)
-                                use(option.settings)
+                    SettingGroup("专注与休息  ·  分钟") {
+                        ControlPair {
+                            NumberControl("每段最长", limit, "plan-split-limit", true, Modifier.weight(1f),
+                                onInput = { comparison = null; limit = it }, duration = true,
+                                onStep = { comparison = null; limit = ((limit.toIntOrNull() ?: 0) + it).coerceIn(1, maximum).toString() })
+                            NumberControl("至少休息", rest, "plan-split-break", true, Modifier.weight(1f),
+                                onInput = { comparison = null; rest = it }, duration = true,
+                                onStep = { comparison = null; rest = ((rest.toIntOrNull() ?: 0) + it).coerceIn(0, 999999).toString() })
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for ((length, gap) in listOf(25 to 5, 45 to 10, 60 to 15)) {
+                                DesktopPillButton("$length + $gap", {
+                                    comparison = null
+                                    limit = length.toString()
+                                    rest = gap.toString()
+                                }, Modifier.weight(1f).testTag("plan-preset-$length"),
+                                    if (cap == length && pause == gap) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY,
+                                    enabled = length <= maximum, padding = PaddingValues(vertical = 5.dp))
                             }
-                        }, onRestore = { comparison?.let { use(it.settings) }; comparison = null }, modifier = modifier)
-                }
-                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 496.dp)) {
-                    if (maxWidth >= 776.dp) {
-                        Row(Modifier.fillMaxSize()) {
-                            filters(Modifier.width(326.dp).fillMaxHeight().verticalScroll(rememberScrollState()))
-                            agenda(Modifier.weight(1f).fillMaxHeight())
-                        }
-                    } else {
-                        Column(Modifier.verticalScroll(rememberScrollState())) {
-                            filters(Modifier.fillMaxWidth())
-                            agenda(Modifier.fillMaxWidth().height(496.dp))
                         }
                     }
-                }
-                DesktopHairlineDivider()
-                Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (request.append) "只追加到草稿，保留已有时段" else "只替换当前草稿，首段保留备注",
-                        Modifier.weight(1f), color = palette.muted, fontSize = 12.sp)
-                    DesktopPillButton("返回", onClose, Modifier.testTag("plan-split-back"), DesktopPillTone.GHOST)
-                    val label = when {
-                        proposal == null || proposal.slots.isEmpty() -> "加入草稿"
-                        proposal.missingMinutes > 0 -> "先安排 ${proposal.allocatedMinutes} 分钟"
-                        request.append -> "追加 ${proposal.slots.size} 段"
-                        else -> "应用 ${proposal.slots.size} 段"
-                    }
-                    DesktopPillButton(label, {
-                        if (proposal != null && proposal.slots.isNotEmpty()) {
-                            planner.applyAllocation(proposal, request.append)
-                            onClose()
+                    SettingGroup("从何时开始") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val earliest = start == data.nowMillis
+                            val fixed = if (earliest) anchor else start
+                            Choice(RecordTimeFormatter.formatDateTimeCompact(fixed), !earliest,
+                                "plan-split-from-false") { comparison = null; start = fixed }
+                            Choice("最早可用空档", earliest,
+                                "plan-split-from-true") { comparison = null; start = data.nowMillis }
                         }
-                    }, Modifier.testTag("plan-split-apply"), DesktopPillTone.PRIMARY,
-                        enabled = !proposal?.slots.isNullOrEmpty(),
-                        padding = PaddingValues(horizontal = 19.dp, vertical = 10.dp))
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("每天可用时间", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                color = palette.ink)
+                            val all = open == 0 && close == 1440
+                            DesktopPillButton(if (all) "恢复常用" else "全天", {
+                                comparison = null
+                                from = if (all) "08:00" else "00:00"
+                                until = if (all) "22:00" else "24:00"
+                            }, Modifier.testTag("plan-split-all-${!all}"), DesktopPillTone.GHOST,
+                                padding = PaddingValues(horizontal = 8.dp, vertical = 2.dp))
+                        }
+                        ControlPair {
+                            NumberControl("最早开始", from, "plan-hours-start", true, Modifier.weight(1f),
+                                onInput = { comparison = null; from = it },
+                                onStep = { comparison = null; from = minuteToClock(((open ?: 480) + it).coerceIn(0, 1439)) })
+                            NumberControl("最晚结束", until, "plan-hours-end", true, Modifier.weight(1f),
+                                onInput = { comparison = null; until = it },
+                                onStep = { comparison = null; until = endClock(((close ?: 1320) + it).coerceIn(1, 1440)) })
+                        }
+                    }
                 }
             }
+            @Composable fun agenda(modifier: Modifier) {
+                AllocationAgenda(data, request, reserved, settings, preview, error, comparison,
+                    onTry = { option ->
+                        if (settings != null && proposal != null) {
+                            comparison = comparison ?: AllocationAlternative(settings, proposal)
+                            use(option.settings)
+                        }
+                    }, onRestore = { comparison?.let { use(it.settings) }; comparison = null }, modifier = modifier)
+            }
+            val bodyMod = if (fullScreen) {
+                Modifier.fillMaxWidth().weight(1f)
+            } else {
+                Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 496.dp)
+            }
+            BoxWithConstraints(bodyMod) {
+                if (maxWidth >= 776.dp) {
+                    Row(Modifier.fillMaxSize()) {
+                        filters(Modifier.width(326.dp).fillMaxHeight().verticalScroll(rememberScrollState()))
+                        agenda(Modifier.weight(1f).fillMaxHeight())
+                    }
+                } else {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        filters(Modifier.fillMaxWidth())
+                        agenda(Modifier.fillMaxWidth().height(496.dp))
+                    }
+                }
+            }
+            DesktopHairlineDivider()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (request.append) "只追加到草稿，保留已有时段" else "只替换当前草稿，首段保留备注",
+                    Modifier.weight(1f), color = palette.muted, fontSize = 12.sp)
+                DesktopPillButton("返回", onClose, Modifier.testTag("plan-split-back"), DesktopPillTone.GHOST)
+                val label = when {
+                    proposal == null || proposal.slots.isEmpty() -> "加入草稿"
+                    proposal.missingMinutes > 0 -> "先安排 ${proposal.allocatedMinutes} 分钟"
+                    request.append -> "追加 ${proposal.slots.size} 段"
+                    else -> "应用 ${proposal.slots.size} 段"
+                }
+                DesktopPillButton(label, {
+                    if (proposal != null && proposal.slots.isNotEmpty()) {
+                        planner.applyAllocation(proposal, request.append)
+                        onClose()
+                    }
+                }, Modifier.testTag("plan-split-apply"), DesktopPillTone.PRIMARY,
+                    enabled = !proposal?.slots.isNullOrEmpty(),
+                    padding = PaddingValues(horizontal = 19.dp, vertical = 10.dp))
+            }
+        }
+    }
+
+    if (fullScreen) {
+        DesktopPanelSurface(Modifier.fillMaxSize().testTag("plan-studio")) {
+            studioBody()
+        }
+    } else {
+        Surface(
+            Modifier.widthIn(max = 912.dp).fillMaxWidth().testTag("plan-studio"),
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White,
+            shadowElevation = 18.dp,
+        ) {
+            studioBody()
         }
     }
 }

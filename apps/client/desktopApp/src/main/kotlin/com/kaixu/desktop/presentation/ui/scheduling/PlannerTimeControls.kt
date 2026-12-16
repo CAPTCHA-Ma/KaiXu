@@ -146,25 +146,33 @@ internal fun NumberControl(
 internal fun endClock(minutes: Int) = if (minutes == 1440) "24:00" else minuteToClock(minutes)
 
 @Composable
-internal fun CustomWindowDialog(planner: SessionPlanner, onClose: () -> Unit) {
+internal fun InlineCustomWindowPanel(planner: SessionPlanner, onClose: () -> Unit) {
     val palette = currentKaiXuPalette
     var start by remember { mutableStateOf(minuteToClock(planner.customWindow.startMinute)) }
     var end by remember { mutableStateOf(endClock(planner.customWindow.endMinute)) }
     val a = clockMillis(start)?.let { (it / MINUTE_MS).toInt() }
     val b = if (end == "24:00" || end == "2400") 1440 else clockMillis(end)?.let { (it / MINUTE_MS).toInt() }
     val range = if (a != null && b != null && a < b) DailyWorkWindow(a, b) else null
-    RecordModalShell("自定每天的可用时间", "用于这次推荐和拆分，已经选好的时段保持不变。", onDismiss = onClose) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            NumberControl("最早开始", start, "plan-window-start", true, Modifier.weight(1f),
-                onInput = { start = it }, onStep = { start = minuteToClock((a ?: 540) + it) })
-            NumberControl("最晚结束", end, "plan-window-end", true, Modifier.weight(1f),
-                onInput = { end = it }, onStep = { end = endClock(((b ?: 1080) + it).coerceIn(1, 1440)) })
-        }
-        if (range == null) Text("结束时间需晚于开始时间，最晚可选 24:00。", fontSize = 13.sp, color = palette.liveAccent)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            DesktopPillButton("返回", onClose)
-            DesktopPillButton("查找空档", { range?.let { planner.filter(PlanPeriod.CUSTOM, it); onClose() } },
-                Modifier.testTag("plan-window-apply"), DesktopPillTone.PRIMARY, enabled = range != null)
+    DesktopSubSurface(Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                NumberControl("最早开始", start, "plan-window-start", true, Modifier.weight(1f),
+                    onInput = { start = it }, onStep = { start = minuteToClock((a ?: 540) + it) })
+                NumberControl("最晚结束", end, "plan-window-end", true, Modifier.weight(1f),
+                    onInput = { end = it }, onStep = { end = endClock(((b ?: 1080) + it).coerceIn(1, 1440)) })
+            }
+            if (range == null) {
+                Text("结束时间需晚于开始时间，最晚可选 24:00。", fontSize = 12.sp, color = palette.liveAccent)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                DesktopPillButton("返回", onClose, tone = DesktopPillTone.GHOST, padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp))
+                DesktopPillButton("查找空档", { range?.let { planner.filter(PlanPeriod.CUSTOM, it); onClose() } },
+                    Modifier.testTag("plan-window-apply"), DesktopPillTone.PRIMARY, enabled = range != null,
+                    padding = PaddingValues(horizontal = 12.dp, vertical = 5.dp))
+            }
         }
     }
 }

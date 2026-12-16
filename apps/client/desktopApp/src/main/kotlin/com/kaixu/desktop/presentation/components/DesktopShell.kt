@@ -49,6 +49,8 @@ fun DesktopShell(
         )
         val usesSplitBackdrop = currentDestination == DesktopDestination.Home ||
             currentDestination == DesktopDestination.Schedule ||
+            currentDestination == DesktopDestination.Workspaces ||
+            currentDestination is DesktopDestination.ResourceRecord ||
             currentDestination is DesktopDestination.TaskRecord ||
             currentDestination is DesktopDestination.EventRecord ||
             currentDestination is DesktopDestination.SessionRecord

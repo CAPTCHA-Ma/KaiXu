@@ -1,31 +1,49 @@
 package com.kaixu.desktop.presentation.ui.workspaces
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.kaixu.desktop.presentation.components.*
+import androidx.compose.ui.unit.sp
+import com.kaixu.desktop.presentation.components.DesktopHairlineDivider
+import com.kaixu.desktop.presentation.components.DesktopPillButton
+import com.kaixu.desktop.presentation.components.DesktopPillTone
+import com.kaixu.desktop.presentation.components.DesktopSubSurface
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
 import com.kaixu.desktop.presentation.ui.records.RecordZone
 import com.kaixu.domain.model.scheduling.ScheduleOccurrence
-import com.kaixu.domain.model.workspaces.*
+import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceKind
+import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
-import com.kaixu.domain.usecase.tasks.TaskUseCases
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class WorkspaceTools(
     val actorId: String,
-    val tasks: TaskUseCases,
     val events: FixedEventUseCases,
     val openRecord: (LocalRecordTarget) -> Unit,
     val onSaved: (String) -> Unit,
@@ -68,128 +86,209 @@ internal fun Workspace.cardSummary(): String = with(details) {
     lines.joinToString("\n").ifBlank { description.orEmpty() }
 }
 
+/**
+ * 右栏工作区档案信息与课程排课栏：
+ * - 移除嵌套阴影卡片、重复的「编辑信息」按钮与说教式空态废话；
+ * - 无档案属性且非课程时彻底静默隐藏；
+ * - 课程排课入口统一派发至右栏原地子视图（添加上课时间）与全画布页面（导入课表）。
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun WorkspaceProfile(
-    space: Workspace, tools: WorkspaceTools?, linkedCourse: Workspace?,
-    onOpenCourse: (String) -> Unit, onEdit: () -> Unit,
+    space: Workspace,
+    tools: WorkspaceTools?,
+    savedNotice: String?,
+    onOpenAddCourseMeeting: () -> Unit,
+    onOpenImportTimetable: () -> Unit,
 ) {
     val palette = currentKaiXuPalette
     val course = space.kind == WorkspaceKind.COURSE
     val editable = space.status == WorkspaceStatus.ACTIVE && space.allowedActions?.contains("UPDATE") != false
-    val fields = space.facts()
-    DesktopPanelSurface(Modifier.fillMaxWidth().testTag("workspace-profile"), fillMaxSize = false) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (course) "课程信息" else "项目信息", style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                if (editable) DesktopPillButton("编辑信息", onEdit, tone = DesktopPillTone.GHOST)
-            }
-            if (fields.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp), maxItemsInEachRow = 6) {
+    val fields = remember(space) { space.facts() }
+    val showCourseCalendar = course && tools != null
+
+    if (fields.isEmpty() && !showCourseCalendar && !course) return
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("workspace-profile"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        WorkspaceSectionHeader(
+            title = if (course) "课程档案" else "项目档案",
+        )
+
+        if (fields.isNotEmpty()) {
+            DesktopSubSurface(Modifier.fillMaxWidth()) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 13.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     fields.forEach { (label, value) ->
-                        Column(Modifier.widthIn(min = 94.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            FormCaption(label)
-                            Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Column(
+                            modifier = Modifier.widthIn(min = 84.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                                color = palette.muted,
+                            )
+                            Text(
+                                text = value,
+                                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                                color = palette.ink,
+                            )
                         }
                     }
                 }
-            } else if (editable && tools != null && space.description.isNullOrBlank()) {
-                Text(if (course) "可补充教师、学分、上课地点和考核方式。" else "可补充负责人、交付成果和目标日期。",
-                    color = palette.muted, style = MaterialTheme.typography.bodySmall)
-            }
-            space.description?.takeIf { it.isNotBlank() }?.let { description ->
-                Text(description, color = palette.muted, style = MaterialTheme.typography.bodyMedium)
-            }
-            if (course && tools != null) {
-                DesktopHairlineDivider()
-                CourseCalendar(space, tools, editable && space.ownerUserId == tools.actorId)
-            } else if (!course) {
-                if (linkedCourse != null) {
-                    val suffix = if (linkedCourse.status == WorkspaceStatus.ARCHIVED) "（已归档）" else ""
-                    DesktopPillButton("关联课程  ${linkedCourse.name}$suffix", { onOpenCourse(linkedCourse.id) },
-                        tone = DesktopPillTone.SOFT)
-                } else if (space.linkedCourseId != null) Text("关联课程暂不可读取，请重试加载。")
             }
         }
+
+        if (showCourseCalendar && tools != null) {
+            CourseCalendarSection(
+                space = space,
+                tools = tools,
+                editable = editable && space.ownerUserId == tools.actorId,
+                savedNotice = savedNotice,
+                onOpenAddCourseMeeting = onOpenAddCourseMeeting,
+                onOpenImportTimetable = onOpenImportTimetable,
+            )
+        }
+
+        DesktopHairlineDivider()
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CourseCalendar(space: Workspace, tools: WorkspaceTools, editable: Boolean) {
+private fun CourseCalendarSection(
+    space: Workspace,
+    tools: WorkspaceTools,
+    editable: Boolean,
+    savedNotice: String?,
+    onOpenAddCourseMeeting: () -> Unit,
+    onOpenImportTimetable: () -> Unit,
+) {
+    val palette = currentKaiXuPalette
     val revision by tools.events.revision.collectAsState()
     var retry by remember { mutableIntStateOf(0) }
-    var editing by remember { mutableStateOf(false) }
-    var importing by remember { mutableStateOf(false) }
-    var notice by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(notice) { if (notice != null) { kotlinx.coroutines.delay(5000); notice = null } }
     val upcoming by produceState<Result<List<ScheduleOccurrence>>?>(null, tools.events, revision, retry) {
         value = try {
             val now = System.currentTimeMillis()
-            Result.success(withContext(Dispatchers.Default) {
-                tools.events.workspaceOccurrences(space.id, now, now + 366L * 86_400_000, RecordZone)
-                    .sortedBy { it.startsAt }.take(3)
-            })
+            Result.success(
+                withContext(Dispatchers.Default) {
+                    tools.events.workspaceOccurrences(space.id, now, now + 366L * 86_400_000, RecordZone)
+                        .sortedBy { it.startsAt }
+                        .take(3)
+                },
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             Result.failure(failure)
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val next = upcoming?.getOrNull()?.firstOrNull()
-            val days = next?.repeatWeekdays?.sorted()?.joinToString("、") { RecordTimeFormatter.weekdayShortChar(it) }
-            FormCaption(if (days.isNullOrEmpty()) "近期课程日程" else "每周$days  ·  至 ${next?.repeatUntil}")
-            when {
-                upcoming == null -> Text("正在读取日历…")
-                upcoming?.isFailure == true -> DesktopPillButton("读取失败，重试", { retry++ })
-                upcoming?.getOrNull().isNullOrEmpty() -> Text("未来一年暂无安排", style = MaterialTheme.typography.bodyMedium)
-                else -> {
-                    var expanded by remember { mutableStateOf(false) }
-                    val items = upcoming?.getOrNull().orEmpty()
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (event in items.take(if (expanded) 3 else 1)) {
-                            val start = localMoment(event.startsAt)
-                            val date = start.take(10)
-                            val end = localMoment(event.endsAt)
-                            val range = "${start.drop(11)}–${if (end.startsWith(date)) end.drop(11) else end}"
-                            val suffix = if (event.title == space.name) "" else "  ·  ${event.title}"
-                            val label = "$date ${RecordTimeFormatter.weekdayLabel(date)}  $range$suffix"
-                            DesktopPillButton(label, {
-                                tools.openRecord(LocalRecordTarget(
-                                    RecordKind.EVENT, event.seriesId ?: event.eventId, event.originalDate,
-                                ))
-                            }, Modifier.testTag("course-event-${event.key}"), tone = DesktopPillTone.SOFT)
-                        }
-                        if (items.size > 1) DesktopPillButton(if (expanded) "收起" else "查看最近 ${items.size} 次",
-                            { expanded = !expanded }, tone = DesktopPillTone.GHOST)
+
+    val items = upcoming?.getOrNull().orEmpty()
+    val next = items.firstOrNull()
+    val days = next?.repeatWeekdays?.sorted()?.joinToString("、") { RecordTimeFormatter.weekdayShortChar(it) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!days.isNullOrEmpty()) {
+            FormCaption("每周$days · 至 ${next.repeatUntil}")
+        }
+
+        when {
+            upcoming?.isFailure == true -> {
+                DesktopPillButton(
+                    text = "课表读取失败 · 重试",
+                    tone = DesktopPillTone.GHOST,
+                    padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    onClick = { retry++ },
+                )
+            }
+            items.isNotEmpty() -> {
+                var expanded by remember { mutableStateOf(false) }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    for (event in items.take(if (expanded) 3 else 1)) {
+                        val start = localMoment(event.startsAt)
+                        val date = start.take(10)
+                        val end = localMoment(event.endsAt)
+                        val range = "${start.drop(11)}–${if (end.startsWith(date)) end.drop(11) else end}"
+                        val suffix = if (event.title == space.name) "" else " · ${event.title}"
+                        val label = "$date ${RecordTimeFormatter.weekdayLabel(date)} $range$suffix"
+                        DesktopPillButton(
+                            text = label,
+                            onClick = {
+                                tools.openRecord(
+                                    LocalRecordTarget(
+                                        RecordKind.EVENT,
+                                        event.seriesId ?: event.eventId,
+                                        event.originalDate,
+                                    ),
+                                )
+                            },
+                            modifier = Modifier.testTag("course-event-${event.key}"),
+                            tone = DesktopPillTone.SOFT,
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 4.5.dp),
+                        )
+                    }
+                    if (items.size > 1) {
+                        DesktopPillButton(
+                            text = if (expanded) "收起" else "近 ${items.size} 次",
+                            onClick = { expanded = !expanded },
+                            tone = DesktopPillTone.GHOST,
+                            padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        )
                     }
                 }
             }
         }
+
         if (editable) {
-            DesktopPillButton("导入课表", { importing = true }, Modifier.testTag("course-import"))
-            DesktopPillButton("添加上课时间", { editing = true }, Modifier.testTag("course-add"),
-                tone = DesktopPillTone.SOFT)
-        }
-    }
-    notice?.let { message ->
-        Text(message, color = currentKaiXuPalette.primaryDeep, style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.testTag("course-saved"))
-    }
-    if (editing || importing) {
-        CourseMeetingDialog(space, tools, importing) { result ->
-            editing = false
-            importing = false
-            notice = result
-            if (result != null) {
-                retry++
-                tools.onSaved(space.id)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                DesktopPillButton(
+                    text = "导入课表",
+                    onClick = onOpenImportTimetable,
+                    modifier = Modifier.testTag("course-import"),
+                    tone = DesktopPillTone.SECONDARY,
+                    padding = PaddingValues(horizontal = 10.dp, vertical = 4.5.dp),
+                )
+                DesktopPillButton(
+                    text = "添加上课时间",
+                    onClick = onOpenAddCourseMeeting,
+                    modifier = Modifier.testTag("course-add"),
+                    tone = DesktopPillTone.SOFT,
+                    padding = PaddingValues(horizontal = 10.dp, vertical = 4.5.dp),
+                    leading = {
+                        WorkspaceVectorIcon(
+                            kind = WorkspaceIconKind.PLUS,
+                            color = palette.primary,
+                            modifier = Modifier.size(11.dp),
+                        )
+                    },
+                )
             }
+        }
+
+        savedNotice?.let { message ->
+            Text(
+                text = message,
+                color = palette.primaryDeep,
+                style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                modifier = Modifier.testTag("course-saved"),
+            )
         }
     }
 }
