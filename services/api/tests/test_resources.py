@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from sqlalchemy import select
 
 from kaixu_api.core.audit import AuditLog
+from kaixu_api.modules.resources.models import ResourceTaskLink
 
 BASE = "/api/v1"
 
@@ -428,3 +429,64 @@ async def test_shared_project_resources_sync_and_revocation(
     result = replay.json()["results"][0]
     assert result["code"] == "MEMBERSHIP_REVOKED" and "linkedTaskIds" not in result
     assert (await api_client.get(url, headers=owner["headers"])).json() == updated.json()
+
+
+async def test_hidden_legacy_reference_cannot_leak_or_be_silently_deleted(
+    api_app, api_client, register_user
+):
+    """SQLite 无 PostgreSQL 同区触发器，模拟旧库异常引用。"""
+    h = (await register_user("project@example.com"))["headers"]
+    other = (await register_user("other@example.com"))["headers"]
+    wid, rid, hidden, visible = (str(uuid4()) for _ in range(4))
+    url = f"{BASE}/resources/{rid}"
+    key = {**h, "Idempotency-Key": str(uuid4())}
+    assert (
+        await api_client.post(
+            f"{BASE}/workspaces",
+            headers=key,
+            json={"id": wid, "kind": "PROJECT", "name": "共享资料"},
+        )
+    ).status_code == 201
+    assert (
+        await api_client.post(
+            f"{BASE}/workspaces/{wid}/resources",
+            headers={**h, "Idempotency-Key": str(uuid4())},
+            json={"id": rid, "kind": "TEXT", "name": "概要", "textContent": "摘要"},
+        )
+    ).status_code == 201
+    for tid, workspace, actor in ((hidden, None, other), (visible, wid, h)):
+        assert (
+            await api_client.post(
+                f"{BASE}/tasks",
+                headers={**actor, "Idempotency-Key": str(uuid4())},
+                json={"id": tid, "workspaceId": workspace, "title": "待办"},
+            )
+        ).status_code == 201
+    inaccessible = await api_client.post(f"{url}/links", headers=h, json={"taskId": hidden})
+    assert inaccessible.status_code == 404
+    assert (
+        await api_client.post(
+            f"{url}/links",
+            headers=h,
+            json={"taskId": visible},
+        )
+    ).status_code == 201
+    async with api_app.state.db.session_factory()() as db:
+        db.add(ResourceTaskLink(task_id=UUID(hidden), resource_id=UUID(rid)))
+        await db.commit()
+    blocked_key = {**h, "Idempotency-Key": str(uuid4())}
+    blocked = await api_client.delete(url, headers=blocked_key)
+    assert blocked.status_code == 409 and blocked.json()["linkedTaskIds"] == [visible]
+    assert (await api_client.get(url, headers=h)).json()["linkedTaskIds"] == [visible]
+    assert (
+        await api_client.delete(
+            f"{BASE}/tasks/{visible}",
+            headers={**h, "Idempotency-Key": str(uuid4())},
+        )
+    ).status_code == 204
+    for headers in (blocked_key, {**h, "Idempotency-Key": str(uuid4())}):
+        rejected = await api_client.delete(url, headers=headers)
+        assert rejected.status_code == 409 and rejected.json()["linkedTaskIds"] == []
+    async with api_app.state.db.session_factory()() as db:
+        links = (await db.scalars(select(ResourceTaskLink.task_id))).all()
+        assert links == [UUID(hidden)]

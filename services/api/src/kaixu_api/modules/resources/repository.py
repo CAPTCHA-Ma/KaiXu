@@ -130,3 +130,8 @@ class ResourceRepository:
             delete(ResourceTaskLink).where(ResourceTaskLink.resource_id == resource_id)
         )
         return int(result.rowcount or 0)
+
+    async def delete_links_for_task(self, task_id: UUID) -> None:
+        await self._session.execute(
+            delete(ResourceTaskLink).where(ResourceTaskLink.task_id == task_id)
+        )
