@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -37,6 +39,7 @@ import com.kaixu.core.session.SpaceMode
 import com.kaixu.data.repository.DefaultFocusRepository
 import com.kaixu.data.repository.DefaultWorkSessionRepository
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.ui.resources.TaskResources
 import com.kaixu.desktop.presentation.ui.scheduling.localFixedEventUseCases
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailContent
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailViewModel
@@ -73,6 +76,9 @@ internal fun localFocusUseCases(sources: LocalDataSources): FocusUseCases = Focu
 )
 
 enum class RecordKind { TASK, EVENT, SESSION }
+
+/** K05 本机选择器与账号在线关系互斥。独立任务也不能回退到演示引用。 */
+internal val LocalAccountTaskLinks = staticCompositionLocalOf<(@Composable () -> Unit)?> { null }
 
 data class LocalRecordTarget(
     val kind: RecordKind,
@@ -160,19 +166,27 @@ fun LocalRecordRoute(
                     message = "记录已不可用，请返回上一页刷新。",
                 )
                 else -> when (val content = state.content) {
-                    is RecordDetailContent.TaskContent -> TaskRecordView(
-                        content = content,
-                        workSessionUseCases = activeWorkSessionUseCases,
-                        nowMillis = state.nowMillis,
-                        busy = state.busy,
-                        viewModel = vm,
-                        extensions = extensions,
-                        onBack = onBack,
-                        onOpenRecord = onOpenRecord,
-                        onOpenWorkspace = onOpenWorkspace,
-                        onOpenResource = onOpenResource,
-                        onToast = showToast,
-                    )
+                    is RecordDetailContent.TaskContent -> {
+                        val task = content.detail.task
+                        val links: (@Composable () -> Unit)? = if (sources.sync == null) null else {
+                            { task.workspaceId?.let { TaskResources(sources, it, task.id, onOpenResource) } }
+                        }
+                        CompositionLocalProvider(LocalAccountTaskLinks provides links) {
+                            TaskRecordView(
+                                content = content,
+                                workSessionUseCases = activeWorkSessionUseCases,
+                                nowMillis = state.nowMillis,
+                                busy = state.busy,
+                                viewModel = vm,
+                                extensions = extensions,
+                                onBack = onBack,
+                                onOpenRecord = onOpenRecord,
+                                onOpenWorkspace = onOpenWorkspace,
+                                onOpenResource = onOpenResource,
+                                onToast = showToast,
+                            )
+                        }
+                    }
                     is RecordDetailContent.EventContent -> FixedEventRecordView(
                         content = content,
                         nowMillis = state.nowMillis,

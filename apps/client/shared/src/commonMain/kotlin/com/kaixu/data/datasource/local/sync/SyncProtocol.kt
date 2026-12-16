@@ -6,7 +6,6 @@ import com.kaixu.data.datasource.local.entity.SyncOutboxEntity
 import com.kaixu.data.datasource.local.entity.TaskEntity
 import com.kaixu.data.datasource.local.entity.ResourceEntity
 import com.kaixu.data.datasource.local.entity.WorkSessionEntity
-import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.data.datasource.local.entity.WorkspaceEntity
 import com.kaixu.domain.model.tasks.TaskPriority
@@ -26,7 +25,10 @@ interface SyncRemote {
     suspend fun workspace(id: String): JsonObject
 }
 
-class SyncProblem(val status: Int, val code: String?, val scope: String? = null) : Exception()
+class SyncProblem(
+    val status: Int, val code: String?, val scope: String? = null,
+    val linkedTaskIds: Set<String> = emptySet(),
+) : Exception()
 
 internal fun JsonObject.string(key: String) = getValue(key).jsonPrimitive.also { require(it.isString) }.content
 internal fun JsonObject.optional(key: String) = if (getValue(key) == JsonNull) null else string(key)
@@ -118,11 +120,15 @@ private fun JsonObject.millisOrNull(field: String) =
 
 private fun JsonObject.millis(field: String) = requireNotNull(millisOrNull(field))
 
+internal data class ResourceProjection(
+    val row: ResourceEntity, val current: String?, val links: Set<String>,
+)
+
 internal data class Snapshot(
     val key: String, val revision: String, val space: Projection?, val tasks: List<TaskEntity>,
     val events: List<EventProjection> = emptyList(),
     val sessions: List<WorkSessionEntity> = emptyList(),
-    val resources: List<ResourceEntity> = emptyList(),
+    val resources: List<ResourceProjection> = emptyList(),
     val remaining: Map<String, Int?> = emptyMap(),
 )
 
@@ -131,7 +137,7 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
     val tasks = mutableMapOf<String, TaskEntity>()
     val events = mutableMapOf<String, EventProjection>()
     val sessions = mutableListOf<WorkSessionEntity>()
-    val resources = mutableListOf<ResourceEntity>()
+    val resources = mutableListOf<ResourceProjection>()
     val remaining = mutableMapOf<String, Int?>()
     val identities = mutableSetOf<Pair<String, String>>()
     var workspace: Projection? = null
@@ -171,20 +177,7 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
                         createdAt = millis("createdAt"), updatedAt = millis("updatedAt"),
                         serverVersion = version("version"), syncState = SyncState.SYNCED)
                 }
-                "RESOURCE" -> with(record) {
-                    val space = uuid("workspaceId")
-                    require(workspaceKey(space) == key)
-                    val kind = when (val raw = string("kind")) {
-                        "ATTACHMENT" -> ResourceKind.FILE
-                        "TEXT", "LINK" -> ResourceKind.valueOf(raw)
-                        else -> error("未知资料类型")
-                    }
-                    resources += ResourceEntity(id, space, createdBy = "00000000-0000-0000-0000-000000000000",
-                        name = string("name"), description = optional("description"), kind = kind,
-                        url = optional("url"), textContent = optional("textContent"),
-                        createdAt = millis("createdAt"), updatedAt = millis("updatedAt"),
-                        serverVersion = version("version"), syncState = SyncState.SYNCED)
-                }
+                "RESOURCE" -> resources += record.resourceProjection(key)
                 "TASK_USER_STATE" -> {
                     require(key == "me")
                     record.version("version")
