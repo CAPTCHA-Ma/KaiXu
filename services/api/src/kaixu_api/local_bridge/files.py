@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import os
 import re
+import stat
 import tempfile
 from pathlib import Path
 
@@ -28,28 +29,40 @@ def valid_name(name):
     )
 
 
-def expected(item, platform):
+def add_digests(checks, item):
+    # 历史、get_msg 与文件定位结果的摘要都是约束，后一个不能覆盖前一个。
+    for key, length in (("sha256", 64), ("md5", 32)):
+        for name in (key, "file_" + key):
+            value = item.get(name)
+            if value is None:
+                continue
+            if (
+                not isinstance(value, str)
+                or not re.fullmatch(rf"[a-fA-F0-9]{{{length}}}", value)
+                or checks.setdefault(key, value.lower()) != value.lower()
+            ):
+                raise Failure("FILE_INVALID", 409)
+
+
+def expected(item, platform, *, trusted_qq=False):
     size = item.get("sizeBytes")
     if not valid_name(item.get("fileName")) or type(size) is not int or size < 0:
         raise Failure("FILE_INVALID", 409)
     checks = {}
-    for key, length in (("sha256", 64), ("md5", 32)):
-        value = item.get(key)
-        if value is not None:
-            if not isinstance(value, str) or not re.fullmatch(rf"[a-fA-F0-9]{{{length}}}", value):
-                raise Failure("FILE_INVALID", 409)
-            checks[key] = value.lower()
+    add_digests(checks, item)
+    if platform == "QQ" and trusted_qq:
+        return checks
     if not checks or (platform == "QQ" and "sha256" not in checks):
         raise Failure("FILE_INVALID", 409)
     return checks
 
 
-def public_file(item, platform):
+def public_file(item, platform, *, trusted_qq=False):
     data = {k: item.get(k) for k in ("sourceAttachmentId", "fileName", "sizeBytes", "contentType")}
     if not isinstance(data["sourceAttachmentId"], str) or not data["sourceAttachmentId"]:
         raise Failure()
     try:
-        expected(item, platform)
+        expected(item, platform, trusted_qq=trusted_qq)
         status = "AVAILABLE"
     except Failure:
         status = "UNVERIFIED"
@@ -58,6 +71,68 @@ def public_file(item, platform):
     if item.get("expired"):
         status = "EXPIRED"
     return {**data, "status": status}
+
+
+def checked_qq_path(value, *, root=None):
+    """先按字面限制访问范围，再逐层检查，禁止经父目录或重解析点跨界。"""
+    if not isinstance(value, str) or value.replace("\\", "/").startswith("//"):
+        raise Failure("FILE_INVALID", 409)
+    path = Path(value)
+    if (
+        not path.is_absolute()
+        or any(not valid_name(part) for part in path.parts[1:])
+        or (root is not None and root not in path.parents)
+    ):
+        raise Failure("FILE_INVALID", 409)
+    if os.name == "nt":
+        import ctypes
+
+        if ctypes.windll.kernel32.GetDriveTypeW(path.anchor) != 3:
+            raise Failure("FILE_INVALID", 409)
+    try:
+        for part in (*reversed(path.parents), path):
+            info = part.lstat()
+            if (
+                stat.S_ISLNK(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or part.is_junction()
+            ):
+                raise Failure("FILE_INVALID", 409)
+        if root is None:
+            if not stat.S_ISDIR(info.st_mode):
+                raise Failure("FILE_INVALID", 409)
+        elif (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
+            or root.resolve(strict=True) not in path.resolve(strict=True).parents
+        ):
+            raise Failure("FILE_INVALID", 409)
+        return path
+    except (OSError, ValueError, RuntimeError):
+        raise Failure("FILE_INVALID", 409) from None
+
+
+async def qq_cached(root, value, size):
+    path = checked_qq_path(value, root=root)
+    try:
+        before = path.stat()
+        if before.st_size != size:
+            raise Failure("FILE_INVALID", 409)
+        flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with open(path, "rb", opener=lambda p, mode: os.open(p, mode | flags)) as stream:
+            opened = os.fstat(stream.fileno())
+            current = checked_qq_path(value, root=root).stat()
+            if (
+                not os.path.samestat(before, opened)
+                or not os.path.samestat(current, opened)
+                or opened.st_size != size
+            ):
+                raise Failure("FILE_INVALID", 409)
+            while data := stream.read(65536):
+                yield data
+                await asyncio.sleep(0)
+    except OSError:
+        raise Failure("FILE_INVALID", 409) from None
 
 
 def matching_names(root, name):
@@ -160,17 +235,29 @@ async def visible_download(env, item, root):
 async def receive(env, platform, provider, cmd, item, check_account):
     if item.get("expired"):
         raise Failure("FILE_EXPIRED", 409)
-    checks = expected(item, platform)
+    qq = platform == "QQ"
+    checks = expected(item, platform, trusted_qq=qq and provider.trusted_files)
     name = item["fileName"]
     output = local_path(env.get("KAIXU_RECEIVE_DIR"))
-    if not output.is_dir() or output.is_symlink() or output.is_junction():
+    if qq:
+        output = checked_qq_path(str(output))
+    elif not output.is_dir() or output.is_symlink() or output.is_junction():
         raise Failure()
     target = output / name
-    if target.exists():
+    if os.path.lexists(target):
         raise Failure("FILE_EXISTS", 409)
     location = env.get(f"KAIXU_{platform}_CACHE")
     paths = []
-    if location:
+    cache = None
+    if qq and provider.cache_dir:
+        cache = checked_qq_path(provider.cache_dir)
+        if output.is_relative_to(cache) or cache.is_relative_to(output):
+            raise Failure("FILE_INVALID", 409)
+        await check_account()
+        current = await provider.confirm_file(cmd, item)
+        add_digests(checks, current)
+    elif location and (not qq or "sha256" in checks):
+        # 旧 QQ 缓存依赖按名称查找，仍须独立 SHA-256，不能用长度替代。
         root = local_path(location)
         paths = await asyncio.to_thread(matching_names, root, name)
         if not paths and platform == "WECHAT" and cmd.allow_ui_download:
@@ -193,9 +280,19 @@ async def receive(env, platform, provider, cmd, item, check_account):
         if paths and not matches:
             raise Failure("FILE_AMBIGUOUS" if len(paths) > 1 else "FILE_INVALID", 409)
         await check_account()
+        if matches:
+            chunks = cached(matches[0])
+        else:
+            data = await provider.locate_file(cmd, item)
+            add_digests(checks, data)
+            await check_account()
+            chunks = (
+                qq_cached(cache, data.get("file"), item["sizeBytes"])
+                if cache is not None
+                else provider.download(data)
+            )
         with tempfile.NamedTemporaryFile(dir=output, delete=False, suffix=".part") as tmp:
             path = Path(tmp.name)
-            chunks = cached(matches[0]) if matches else provider.download(cmd, item)
             async with contextlib.aclosing(chunks):
                 digest = await verify(chunks, tmp, item, checks)
             if not digest:

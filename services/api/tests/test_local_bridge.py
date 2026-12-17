@@ -211,6 +211,8 @@ async def test_guards_login_and_no_send(local, caplog):
         "get_group_member_list",
         "get_group_msg_history",
         "get_group_file_url",
+        "get_msg",
+        "get_file",
     }
     for action in ["login", "status"]:
         assert (await c.post(QQ + action, json=body())).json()["code"] == "SOURCE_NOT_CONFIGURED"
@@ -406,7 +408,11 @@ async def test_onebot_login_scoping_and_file(local, monkeypatch, caplog):
             "get_group_member_list": [
                 {"group_id": 1, "user_id": 3, "nickname": "Alice", "card": "A", "role": "admin"}
             ],
-            "get_group_msg_history": {"messages": [event, dict(event, user_id=4, message_id=43)]},
+            "get_group_msg_history": {
+                "messages": []
+                if "message_seq" in payload
+                else [event, dict(event, user_id=4, message_id=43)]
+            },
             "get_group_file_url": {"url": "https://files.example/demo"},
         }
         if "group_id" in payload:
@@ -502,11 +508,11 @@ async def test_onebot_history_pages_and_order(monkeypatch):
         pages.append(params.get("message_seq"))
         if len(pages) == 1:
             return {"messages": [event(n) for n in range(2, 102)]}
-        return {"messages": [event(1), event(2)]}
+        return {"messages": [event(1), event(2)] if len(pages) == 2 else []}
 
     monkeypatch.setattr(client, "read", response)
     rows = await client.messages(cmd, *cmd.window())
-    assert len(rows) == 101 and pages == [None, "2"]
+    assert len(rows) == 101 and pages == [None, "2", "1"]
 
 
 async def test_replaced_export_cannot_publish(local, monkeypatch):
@@ -531,7 +537,7 @@ async def test_replaced_export_cannot_publish(local, monkeypatch):
     assert not list(output.iterdir())
 
 
-def test_qq_requires_independent_sha():
+def test_untrusted_qq_cache_requires_independent_sha():
     from kaixu_api.local_bridge.protocol import Failure
 
     with pytest.raises(Failure, match="FILE_INVALID"):

@@ -22,8 +22,14 @@ uv run --locked python -m kaixu_api.local_bridge
 ## QQ
 
 - 配置用户已经授权的本机 NapCat HTTP 服务端口 KAIXU_ONEBOT_PORT 和访问令牌 KAIXU_ONEBOT_TOKEN。可独立配置 KAIXU_NAPCAT_WEBUI_PORT 供用户打开本机原生授权页。二维码仅在 NapCat 页面内查看、刷新和扫码，再由用户主动刷新 status。OneBot 未启动时可能连不上状态接口，此时显示 SOURCE_UNAVAILABLE，不能推断扫码状态。
-- 本机按群和成员选择，使用 [OneBot v11](https://github.com/botuniverse/onebot-11/blob/master/api/public.md) 的登录、状态、群、成员及 NapCat 的 get_group_msg_history 与 [get_group_file_url](https://github.com/NapNeko/NapCatQQ/blob/main/packages/napcat-onebot/action/example/FileActionsExamples.ts)。群历史接口按群返回，桥接仅在本机内存按指定发送者及上海时窗筛选。每次最多 100 页，每页请求 100 条。无法继续分页时报告受阻。卡片和引用不加载外链。
-- 可指定 KAIXU_QQ_CACHE。无匹配缓存时，只有已提供可信 SHA-256、大小和文件 ID 的消息才允许下载。KAIXU_QQ_FILE_HOSTS 由本机用户按实际授权配置为逗号分隔的精确主机名，默认不允许任何主机。仅接受 HTTPS 默认端口，单独连接不携带 OneBot 凭据，不跟随重定向。若当前版本不提供摘要，显示 UNVERIFIED 并拒绝接收。不能把下载后自行计算的摘要当作独立校验依据。
+- 在桌面选择群、成员和天数。使用 [OneBot v11](https://github.com/botuniverse/onebot-11/blob/master/api/public.md) 的登录、状态、群、成员及 NapCat 的 `get_group_msg_history`。仅在本机按发送者和上海时窗筛选。每页请求 100 条，短页继续，最早时刻等于起点也继续，按消息 ID 去重。空页或已越过起点正常结束。重复游标或 100 页仍未结束时显示 SOURCE_BLOCKED，可缩短时间窗重试。卡片和引用不加载外链。
+
+### 选择附件来源
+
+1. 适配目标为 [#110 指定的 NapCat v4.18.42](https://github.com/CAPTCHA-Ma/KaiXu/issues/110)。仅在桥接会话中将 `KAIXU_QQ_FILE_CACHE_DIR` 设为已授权的专用文件缓存目录，将 `KAIXU_RECEIVE_DIR` 设为另一个独立目录。两者不能互相包含。仅用本机固定磁盘上已存在的绝对路径，不指定整个用户目录、QQ 数据库目录、网络盘、符号链接或目录联接。
+2. 显式选择附件后，桥接重查群历史，调用 `get_msg` 复核消息、原发送者和附件，再用 `get_file` 获取文件位置。只读指定缓存树下的普通文件，不扫描同名文件、不跟随链接、不使用返回的额外 URL。拒绝多硬链接文件。若位置不符，请自行核对授权范围，勿扩大到整个磁盘。
+3. 不设置该缓存变量时可继续使用 [`get_group_file_url`](https://github.com/NapNeko/NapCatQQ/blob/main/packages/napcat-onebot/action/example/FileActionsExamples.ts)。`KAIXU_QQ_FILE_HOSTS` 仅填写获授权的精确主机名，以逗号分隔，默认不允许任何主机。仅接受 HTTPS 默认端口，独立连接不携带 OneBot 凭据，不跟随跳转。旧 `KAIXU_QQ_CACHE` 按文件名搜索仅用于已有上游 SHA-256 的文件。
+4. 文件名必须合法，长度必须已知且精确，零字节有效。上游提供 SHA-256 或 MD5 时逐项核对。没有上游摘要时仅允许第 1 或第 3 项中的受控来源，按流核对大小并返回 SHA-256。此时 VERIFIED 只能说明来源和长度符合约定，本机指纹不能证明上游内容真实性。出现 FILE_INVALID 请重新核对文件，FILE_EXISTS 时原文件保持不动。取消后桥接不发布文件。详见[契约](../../../../../contracts/81-local-bridge.md)。
 
 ## 微信 · 用户主动分享
 

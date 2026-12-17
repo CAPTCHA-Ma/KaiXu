@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx
 
-from .protocol import SHANGHAI, Failure, file_id, member, mismatch, unique_rows
+from .protocol import SHANGHAI, Failure, file_id, member, mismatch
 
 
 def port_number(value):
@@ -110,6 +110,8 @@ READ_ACTIONS = frozenset(
         "get_group_member_list",
         "get_group_msg_history",
         "get_group_file_url",
+        "get_msg",
+        "get_file",
     }
 )
 
@@ -125,6 +127,8 @@ class OneBot:
         self.download_hosts = {
             x.strip().lower() for x in env.get("KAIXU_QQ_FILE_HOSTS", "").split(",") if x.strip()
         }
+        self.cache_dir = env.get("KAIXU_QQ_FILE_CACHE_DIR")
+        self.trusted_files = bool(self.cache_dir or self.download_hosts)
 
     async def read(self, action, **payload):
         if action not in READ_ACTIONS:
@@ -189,8 +193,8 @@ class OneBot:
             "disable_get_url": True,
             "parse_mult_msg": False,
         }
-        selected = []
-        seen = set()
+        selected = {}
+        cursors = set()
         for _ in range(100):
             if await self.account() != cmd.account_id:
                 raise mismatch()
@@ -201,30 +205,94 @@ class OneBot:
                 if (
                     str(row["group_id"]) != cmd.group_id
                     or str(row.get("self_id", cmd.account_id)) != cmd.account_id
+                    or row.get("message_type", "group") != "group"
                 ):
                     raise mismatch()
                 sender = str(row["user_id"])
                 stamp = datetime.fromtimestamp(int(row["time"]), SHANGHAI)
                 if sender in cmd.member_ids and start <= stamp <= end:
-                    selected.append(qq_message(row, stamp, sender))
-            oldest = min(rows, key=lambda r: (int(r["time"]), int(r.get("message_seq", 0))))
-            if len(rows) < 100 or int(oldest["time"]) < start.timestamp():
+                    message = qq_message(row, stamp, sender)
+                    mid = message["messageId"]
+                    # 跨页名片等展示信息可能变化。按 ID 保留首条，授权依据冲突则拒绝。
+                    previous = selected.setdefault(mid, message)
+                    if not mid or any(
+                        previous[key] != message[key]
+                        for key in ("senderId", "occurredAt", "attachments")
+                    ):
+                        raise Failure()
+            # NapCat 可缩小每页条数、重复边界记录，起点同一秒还可能有更多消息。
+            oldest = min(rows, key=history_order)
+            if int(oldest["time"]) < start.timestamp():
                 break
-            cursor = str(oldest["message_seq"])
-            if cursor in seen:
+            cursor = history_cursor(oldest)
+            if not cursor or cursor in cursors:
                 raise Failure()
-            seen.add(cursor)
+            cursors.add(cursor)
             params["message_seq"] = cursor
         else:
             raise Failure()
-        return unique_rows(selected, "messageId")
+        return list(selected.values())
 
-    async def download(self, cmd, item):
+    async def confirm_file(self, cmd, item):
+        """在历史授权范围内复查精确消息，拒绝同群其他已选成员的同名附件。"""
+        row = await self.read("get_msg", message_id=cmd.message_id)
+        if (
+            str(row.get("group_id")) != cmd.group_id
+            or str(row.get("message_id")) != cmd.message_id
+            or str(row.get("self_id", cmd.account_id)) != cmd.account_id
+            or row.get("message_type", "group") != "group"
+            or str(row.get("user_id")) != item["_sender"]
+            or row.get("time") is None
+            or int(row["time"]) != item["_time"]
+        ):
+            raise mismatch()
+        stamp = datetime.fromtimestamp(item["_time"], SHANGHAI)
+        matches = [
+            a
+            for a in qq_message(row, stamp, item["_sender"])["attachments"]
+            if a["sourceAttachmentId"] == cmd.source_attachment_id
+        ]
+        if not matches:
+            raise Failure("FILE_MISSING", 409)
+        if len(matches) != 1:
+            raise Failure("FILE_AMBIGUOUS", 409)
+        current = matches[0]
+        if current.get("expired"):
+            raise Failure("FILE_EXPIRED", 409)
+        if any(current[k] != item[k] for k in ("_id", "fileName", "sizeBytes")):
+            raise Failure("FILE_INVALID", 409)
+        return current
+
+    async def locate_file(self, cmd, item):
+        if self.cache_dir:
+            data = await self.read("get_file", file_id=item["_id"])
+        else:
+            if not self.download_hosts:
+                raise Failure("SOURCE_NOT_CONFIGURED")
+            data = await self.read(
+                "get_group_file_url",
+                group_id=cmd.group_id,
+                file_id=item["_id"],
+                busid=item["_busid"],
+            )
+        if (
+            not isinstance(data, dict)
+            or str(data.get("group_id", cmd.group_id)) != cmd.group_id
+            or str(data.get("message_id", cmd.message_id)) != cmd.message_id
+            or str(data.get("file_id", item["_id"])) != str(item["_id"])
+            or any(data[k] != item["fileName"] for k in ("file_name", "name") if k in data)
+            or any(
+                byte_count(data[key]) != item["sizeBytes"]
+                for key in ("file_size", "size")
+                if key in data
+            )
+        ):
+            raise Failure("FILE_INVALID", 409)
+        return data
+
+    async def download(self, data):
         if not self.download_hosts:
             raise Failure("SOURCE_NOT_CONFIGURED")
-        data = await self.read(
-            "get_group_file_url", group_id=cmd.group_id, file_id=item["_id"], busid=item["_busid"]
-        )
         url = httpx.URL(data["url"])
         if (
             url.scheme != "https"
@@ -249,6 +317,24 @@ class OneBot:
                     yield chunk
 
 
+def history_cursor(row):
+    return str(row.get("message_seq") or row["message_id"])
+
+
+def history_order(row):
+    cursor = history_cursor(row)
+    # 序号通常为数字，兼容仅提供不透明消息 ID 的上游。
+    return int(row["time"]), int(cursor) if re.fullmatch("-?[0-9]+", cursor) else 0
+
+
+def byte_count(value):
+    if type(value) is int and value >= 0:
+        return value
+    if isinstance(value, str) and re.fullmatch("[0-9]{1,20}", value):
+        return int(value)
+    return None
+
+
 def qq_message(row, stamp, sender):
     profile = row.get("sender") or {}
     if str(profile.get("user_id", sender)) != sender:
@@ -268,15 +354,22 @@ def qq_message(row, stamp, sender):
             raw_id = data.get("file_id") or data.get("file_unique") or data.get("id")
             if not raw_id:
                 raise Failure()
-            size = data.get("file_size", data.get("size"))
+            size = byte_count(data.get("file_size", data.get("size")))
+            if "size" in data and byte_count(data["size"]) != size:
+                size = None
             attachments.append(
                 {
                     "sourceAttachmentId": file_id(raw_id),
-                    "fileName": data.get("file") or data["name"],
-                    "sizeBytes": int(size) if size is not None else None,
+                    "fileName": data.get("file") or data.get("name"),
+                    "sizeBytes": size,
                     "contentType": data.get("content_type"),
                     "sha256": data.get("sha256"),
+                    "md5": data.get("md5"),
+                    "file_sha256": data.get("file_sha256"),
+                    "file_md5": data.get("file_md5"),
                     "expired": data.get("expired", False),
+                    "_sender": sender,
+                    "_time": int(row["time"]),
                     "_id": raw_id,
                     "_busid": data.get("busid", 102),
                 }
