@@ -35,6 +35,8 @@ Windows、JBR 21.0.9、Python 3.13.5。所有账号、消息、文件、凭据�
 
 ## Windows 复验
 
+以下命令对应阶段二历史版本。K12 第三轮已改用动态端口、0015 迁移和详情接收附件，当前分支请按[第三轮复验步骤](../windows-candidate-preview/README.md)运行 `verify.py`。要复现本节结果，请同时检出 [PR #91](https://github.com/CAPTCHA-Ma/KaiXu/pull/91) 对应的客户端与脚本。
+
 在仓库根目录用 PowerShell 运行。先配置 JBR_HOME、JAVA_HOME 并缓存客户端 Gradle 依赖。只对全新隔离的测试环境执行，关闭既有桥接后再运行。测试脚本先绑定 127.0.0.1 的 17881 和 58182 端口，绑定失败即停止。没有真实上游回退。脚本只为测试子进程生成随机本机令牌，结束后关闭两项服务。无需提供个人凭据。
 
 ```powershell

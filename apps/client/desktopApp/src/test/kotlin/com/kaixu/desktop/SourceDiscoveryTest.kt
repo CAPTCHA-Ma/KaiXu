@@ -97,7 +97,7 @@ class SourceDiscoveryTest {
             row.copy(groupId = "g2"), row.copy(account = "else"), row.copy(senderId = "u2"))) {
             assertFalse(window.contains(wrong))
             assertThrows(IllegalArgumentException::class.java) {
-                selectedBatch(source, window, listOf(wrong), mapOf("m1" to "群消息"))
+                selectedBatch(source, window, listOf(wrong), mapOf("m1" to MessageDraft("练习")))
             }
         }
         for (bad in listOf("CON.txt", "COM0", "LPT²", "a/b", "c:\\temp", "data:stream", "x.", "..")) {
@@ -106,16 +106,16 @@ class SourceDiscoveryTest {
         for (file in listOf(row.files.single().copy(id = "https://example.test"),
             row.files.single().copy(contentType = "file:/temp"), row.files.single().copy(name = "../other"))) {
             assertThrows(IllegalArgumentException::class.java) {
-                selectedBatch(source, window, listOf(row.copy(files = listOf(file))), mapOf("m1" to "群消息"))
+                selectedBatch(source, window, listOf(row.copy(files = listOf(file))), mapOf("m1" to MessageDraft("练习")))
             }
         }
-        val batch = selectedBatch(source, window, listOf(row), mapOf("m1" to "群消息"))
+        val batch = selectedBatch(source, window, listOf(row), mapOf("m1" to MessageDraft("练习")))
         assertFalse(batch.toString().contains(row.text))
         assertFalse("status" in batch.toString())
         assertTrue("senderName" in batch.toString())
         assertFalse(validTitle("https://example.test"))
         fun many(n: Int, files: List<LocalFile> = row.files) = (1..n).map { row.copy(id = it.toString(), files = files) }
-            .let { selectedBatch(source, window, it, it.associate { r -> r.id to "群消息" }) }
+            .let { selectedBatch(source, window, it, it.associate { r -> r.id to MessageDraft("练习") }) }
         assertEquals(200, many(200)["records"]!!.jsonArray.size)
         assertThrows(SyncProblem::class.java) { many(201) }
         assertThrows(SyncProblem::class.java) {

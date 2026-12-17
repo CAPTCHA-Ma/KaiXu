@@ -100,6 +100,7 @@ internal class SourceViewModel(
     private var statusJob: Job? = null
     private var previewJob: Job? = null
     val secureSources get() = repository.secureSources
+    val files = CandidateFileModel(viewModelScope, repository) { ui }
     val chat = LocalSourceModel(viewModelScope, repository, { ui.candidates.items.map { it.id }.toSet() }) { origin, result ->
         if (ui.selected?.id == origin.id) {
             ui = ui.copy(notice = result)
@@ -141,6 +142,7 @@ internal class SourceViewModel(
 
     fun select(source: Source?) {
         if (ui.busy || ui.editing) return
+        files.close()
         chat.close()
         statusJob?.cancel()
         previewJob?.cancel()
@@ -156,6 +158,7 @@ internal class SourceViewModel(
 
     fun edit(create: Boolean) {
         if (ui.busy || ui.listing) return
+        files.close()
         chat.close()
         if (ui.allCandidates) {
             previewJob?.cancel()
@@ -173,6 +176,7 @@ internal class SourceViewModel(
 
     fun delete(source: Source) {
         if (ui.busy || ui.listing || ui.creating || source.id != ui.selected?.id) return
+        files.close()
         chat.close()
         statusJob?.cancel()
         previewJob?.cancel()
@@ -247,6 +251,7 @@ internal class SourceViewModel(
     private fun change(previous: Source?, keepEditor: Boolean = false, action: SourceAction? = null,
                        operation: suspend () -> Source) {
         if (ui.busy || ui.listing) return
+        files.close()
         statusJob?.cancel()
         val submitting = action == SourceAction.RETRIEVE
         val progress = if (submitting) RetrievalProgress(RetrievalPhase.SUBMITTING, clock.markNow()) else ui.progress
@@ -372,6 +377,7 @@ internal class SourceViewModel(
     }
 
     private fun loadPreview(block: suspend () -> Unit) {
+        files.close()
         previewJob?.cancel()
         ui = ui.copy(previewLoading = true, previewError = null)
         previewJob = viewModelScope.launch {

@@ -34,7 +34,8 @@ internal class DesktopApi(
     private val root = base.trimEnd('/')
     internal val localBridge by lazy { bridge ?: LoopbackBridge.configured() }
     internal val secureSources get() = URI(root).let {
-        it.scheme == "https" || syntheticSources && it.host == "127.0.0.1" && it.scheme == "http"
+        it.host != null && it.userInfo == null && it.query == null && it.fragment == null &&
+            (it.scheme == "https" || syntheticSources && it.host == "127.0.0.1" && it.scheme == "http")
     }
     val allowTestSource: Boolean
         get() = System.getenv("KAIXU_TEST_SOURCE_ENABLED") == "true" &&
@@ -133,6 +134,16 @@ internal class DesktopApi(
                 throw IOException("附件传输未完成")
             }
         }
+
+    internal suspend fun downloadCanvas(
+        sourceId: String, fileId: String, destination: java.io.File, bearer: String, isCurrent: () -> Boolean,
+    ) {
+        require(secureSources && URI(root).rawPath == "/api/v1")
+        require(keyPattern.matches(sourceId) && courseId.matches(fileId))
+        val request = HttpRequest.newBuilder(URI("$root/sources/$sourceId/files/$fileId"))
+            .timeout(Duration.ofSeconds(90)).header("Authorization", "Bearer $bearer").GET().build()
+        saveCanvasDownload(client, request, destination, isCurrent)
+    }
 
     suspend fun login(email: String, password: String, displayName: String? = null): DesktopSession {
         val response = send(if (displayName == null) "/auth/login" else "/auth/register", buildJsonObject {
@@ -246,7 +257,10 @@ internal class DesktopSession(private val api: DesktopApi, response: JsonObject)
 
     fun sourceRepository(isCurrent: () -> Boolean) =
         SourceRepository(api.allowTestSource, isCurrent, api.secureSources, api.localBridge,
-            ingest = { path, json, key -> authed(path, json, "POST", key) }
+            ingest = { path, json, key -> authed(path, json, "POST", key) },
+            canvasDownload = { sourceId, fileId, destination ->
+                api.downloadCanvas(sourceId, fileId, destination, tokens.access, isCurrent)
+            },
         ) { path, json, method -> authed(path, json, method) }
 
     suspend fun acceptInvitation(rawToken: String): JsonObject {

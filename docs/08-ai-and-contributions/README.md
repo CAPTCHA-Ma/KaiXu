@@ -2,6 +2,7 @@
 
 | 日期 | 关联事项 | 工具与用途 | 核验记录 |
 | --- | --- | --- | --- |
+| 2026-12-17 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [#99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99) · [Windows 综合 PR #107](https://github.com/CAPTCHA-Ma/KaiXu/pull/107) | Codex，Windows 候选正文、附件操作及合成验证 | [综合 AI 使用报告](windows-candidate-preview.md) · [附件报告](81-candidate-files.md) · [验证记录](../04-testing/windows-candidate-preview/README.md)。待非作者人工复核。 |
 | 2026-12-17 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [#99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99) · [PR #103](https://github.com/CAPTCHA-Ma/KaiXu/pull/103) | Codex，Canvas 受控附件、确认正文、定位字段、脱敏迁移与回归 | [AI 使用报告](81-confirmed-files.md) · [验证与追溯](../04-testing/81-confirmed-files.md)。待非作者复核和真实授权联调。 |
 | 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [#80](https://github.com/CAPTCHA-Ma/KaiXu/issues/80) · [PR #97](https://github.com/CAPTCHA-Ma/KaiXu/pull/97) | Codex，来源删除、桥接筛选、QQ 调研结论、附件恢复来源及写连接回归 | [AI 使用报告](81-80-round-two.md) · [验证记录](../04-testing/81-80-round-two.md)。待非作者人工核验和桌面实盘。 |
 | 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [PR #93](https://github.com/CAPTCHA-Ma/KaiXu/pull/93) | Codex，Canvas 有界并发、Uvicorn 复验、微信本机分享与合成测试 | [AI 使用报告](81-canvas-share.md) · [验证记录](../04-testing/81-canvas-share.md)。待非作者人工核验，微信真实直读受阻。 |
