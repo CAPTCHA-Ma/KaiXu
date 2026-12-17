@@ -15,3 +15,9 @@
 ## 验证
 
 [联调样例](../../contracts/examples/resource-sync.md) 与 [双账户、故障和跨重启记录](../04-testing/80-resource-versions.md)。待非作者复核。
+
+## 2026-12-16 · [恢复来源确认](https://github.com/CAPTCHA-Ma/KaiXu/issues/80#issuecomment-7793236226)
+
+附件上传可能产生与旧版相同的摘要，无法据此判断是否发生恢复。将所选行的版本号与复制内容同事务写入新行的可空整数 restored_from_version_no。再次恢复时仅记录本次直接选择的版本。旧行和普通上传均为空。视图、历史及回执重放读取同一列，沿用 #82 的引用保护和逐次鉴权。
+
+主线 [#92](https://github.com/CAPTCHA-Ma/KaiXu/pull/92) 已将 0013_private_session_state 接在 0012_source_warnings 之后，故新增 0014_attachment_restored_from 顺接 0013，避免双头。降级至 0013 会丢失新记录的恢复来源，保留文件与版本。详见[迁移验证](../04-testing/81-80-round-two.md)。
