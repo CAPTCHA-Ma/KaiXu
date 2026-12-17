@@ -158,6 +158,96 @@ class SourceDiscoveryTest {
     }
 
     @Test
+    fun groupsSearchBindsCursorFiltersOldPagesAndPreservesAuthFailure() = runBlocking {
+        SourceFixture().use { server ->
+            server.userReady = true
+            val repo = SourceRepository(false, { true }, true, server.bridge) { _, _, _ -> error("Unexpected") }
+            val chat = LocalSourceModel(this, repo, { emptySet() }) { _, _ -> }
+            suspend fun idle(): LocalState = withTimeout(10_000) {
+                while (chat.state.value.busy) delay(10)
+                chat.state.value
+            }
+            server.groupMode = "pages"
+            chat.open(SourceType.WECHAT, null)
+            idle()
+            chat.groupQuery("  lab  ")
+            chat.searchGroups()
+            assertTrue(idle().groups!!.items.isEmpty())
+            chat.moreGroups()
+            val group = idle().groups!!.items.single()
+            assertEquals("G2", group.id)
+            assertEquals(listOf("lab" to null, "lab" to "a+=/"), server.groupRequests.takeLast(2))
+            chat.choose(group)
+            idle()
+            chat.query("助教")
+            chat.search()
+            assertEquals("u1", idle().members!!.items.single().id)
+            chat.member("u1")
+            chat.groupQuery("g2")
+            assertTrue(chat.state.value.selected.isEmpty())
+            assertNull(chat.state.value.group)
+            chat.moreGroups()
+            server.groupMode = "legacy"
+            chat.searchGroups()
+            assertTrue(idle().localGroupSearch)
+            chat.moreGroups()
+            assertEquals(group, idle().groups!!.items.single())
+            assertEquals(listOf("g2" to null, null to null, null to "a+=/"), server.groupRequests.takeLast(3))
+            chat.groupQuery("")
+            assertEquals("g1", idle().groups!!.items.single().id)
+            assertEquals(null to null, server.groupRequests.last())
+            server.groupMode = "expired"
+            chat.groupQuery("g")
+            chat.searchGroups()
+            idle()
+            chat.moreGroups()
+            assertTrue("筛选条件" in idle().notice.orEmpty())
+            assertEquals("g" to "a+=/", server.groupRequests.last())
+            server.groupMode = "auth"
+            chat.searchGroups()
+            val failed = idle()
+            assertFalse(failed.ready)
+            assertNull(failed.groups)
+            assertTrue("SOURCE_AUTH_FAILED" in failed.notice.orEmpty())
+            assertEquals("g" to null, server.groupRequests.last())
+        }
+    }
+
+    @Test
+    fun lateGroupPageDoesNotOverwriteANewQueryOrPlatform() = runBlocking {
+        SourceFixture().use { server ->
+            server.userReady = true
+            lateinit var pending: Continuation<Page<Group>>
+            val bridge = object : LocalBridge by server.bridge {
+                override suspend fun groups(type: SourceType, account: String, cursor: String?, query: String): Page<Group> =
+                    if (query == "old") suspendCoroutine { pending = it } else Page(listOf(Group("new", type.name)))
+            }
+            val repo = SourceRepository(false, { true }, true, bridge) { _, _, _ -> error("Unexpected") }
+            val chat = LocalSourceModel(this, repo, { emptySet() }) { _, _ -> }
+            suspend fun idle() = withTimeout(10_000) { while (chat.state.value.busy) delay(10) }
+            chat.open(SourceType.WECHAT, null)
+            idle()
+            for (switch in listOf(false, true)) {
+                chat.groupQuery("old")
+                chat.searchGroups()
+                yield()
+                if (switch) chat.open(SourceType.QQ, null) else {
+                    chat.groupQuery("new")
+                    chat.searchGroups()
+                }
+                idle()
+                pending.resume(Page(listOf(Group("old", "old")), "stale"))
+                yield()
+                val state = chat.state.value
+                assertEquals(if (switch) "" else "new", state.groupQuery)
+                val groups = checkNotNull(state.groups)
+                assertEquals(if (switch) "QQ" else "WECHAT", groups.items.single().name)
+                assertNull(groups.next)
+            }
+        }
+    }
+
+    @Test
     fun receiveHasNoPathValidatesReceiptAndCancelUsesOriginalRequest() = runBlocking {
         SourceFixture().use { server ->
             val bridge = server.bridge

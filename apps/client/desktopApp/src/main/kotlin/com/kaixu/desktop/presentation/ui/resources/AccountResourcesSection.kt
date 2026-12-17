@@ -8,12 +8,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.sync.*
 import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
+import com.kaixu.desktop.presentation.components.DesktopSubSurface
 import com.kaixu.desktop.sync.*
 import com.kaixu.domain.model.resources.Resource
 import com.kaixu.domain.model.resources.ResourceKind
@@ -183,10 +185,35 @@ internal fun AccountResourcesSection(
     }
 }
 
+private const val UNKNOWN_REFERENCES = "仍有任务引用此资料，请先核对并解除关联。"
+
+private fun readableTitles(ids: Set<String>, titles: Map<String, String>) =
+    ids.mapNotNull { titles[it]?.trim()?.takeIf(String::isNotEmpty) }
+
 private fun referenceMessage(scope: ResourceScope, row: ConfirmedResource): String {
-    val titles = row.linkedTaskIds.mapNotNull(scope.taskTitles::get).joinToString("、")
-    return if (titles.isEmpty()) "仍有任务引用此资料，请先核对并解除关联。"
+    val titles = readableTitles(row.linkedTaskIds, scope.taskTitles).joinToString("、")
+    return if (titles.isEmpty()) UNKNOWN_REFERENCES
     else "请先解除任务引用。关联任务为 $titles。"
+}
+
+@Composable
+internal fun ReferenceNotice(linkedTaskIds: Set<String>, taskTitles: Map<String, String>) {
+    val titles = readableTitles(linkedTaskIds, taskTitles)
+    if (titles.isEmpty()) {
+        Text(UNKNOWN_REFERENCES)
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("请先解除以下任务与资料的关联。")
+        Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (title in titles) DesktopSubSurface(Modifier.fillMaxWidth(),
+                backgroundColor = MaterialTheme.colorScheme.surfaceVariant) {
+                Text(title, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
 }
 
 @Composable
@@ -199,7 +226,10 @@ internal fun DeleteResource(client: ResourceClient, scope: ResourceScope, row: C
         val linked = refused || row.hasUnresolvedLinks || row.linkedTaskIds.isNotEmpty()
         AlertDialog(onDismissRequest = { confirm = false; refused = false }, modifier = Modifier.testTag("delete-resource-dialog"),
             title = { Text(if (linked) "资料仍在使用" else "删除资料？") },
-            text = { Text(if (linked) referenceMessage(scope, row) else "从工作区删除「${row.resource.name}」，保留任务和本机源文件。") },
+            text = {
+                if (linked) ReferenceNotice(row.linkedTaskIds, scope.taskTitles)
+                else Text("从工作区删除「${row.resource.name}」，保留任务和本机源文件。")
+            },
             dismissButton = { if (!linked) TextButton(onClick = { confirm = false }) { Text("取消") } },
             confirmButton = {
                 TextButton(onClick = {

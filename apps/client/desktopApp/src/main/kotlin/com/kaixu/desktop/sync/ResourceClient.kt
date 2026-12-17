@@ -25,16 +25,19 @@ internal data class AccountAttachmentVersion(
     val uploader: String,
     val createdAt: OffsetDateTime,
     val current: Boolean,
+    val restoredFromVersionNo: Int? = null,
 )
 
 private fun JsonObject.string(key: String) = getValue(key).jsonPrimitive.content
 private fun JsonObject.id(key: String) = UUID.fromString(string(key)).toString()
-private fun JsonObject.attachment() = AccountAttachmentVersion(
+internal fun JsonObject.attachment() = AccountAttachmentVersion(
     id("attachmentId"), getValue("versionNo").jsonPrimitive.int.also { require(it > 0) },
     ResourceFile(string("fileName"), getValue("sizeBytes").jsonPrimitive.long.also {
         require(it in 1L..MAX_RESOURCE_BYTES.toLong())
     }, string("sha256")), id("uploadedByUserId"), string("uploadedByDisplayName"),
     OffsetDateTime.parse(string("createdAt")), getValue("isCurrent").jsonPrimitive.boolean,
+    restoredFromVersionNo = this["restoredFromVersionNo"]?.takeUnless { it == JsonNull }
+        ?.jsonPrimitive?.int?.also { require(it > 0) },
 )
 
 private val types = mapOf(

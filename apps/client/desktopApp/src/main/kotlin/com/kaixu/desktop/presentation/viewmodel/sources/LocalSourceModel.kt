@@ -14,6 +14,8 @@ internal data class LocalState(
     val source: Source? = null,
     val groups: Page<Group>? = null,
     val group: Group? = null,
+    val groupQuery: String = "",
+    val localGroupSearch: Boolean = false,
     val query: String = "",
     val members: Page<GroupMember>? = null,
     val selected: Set<String> = emptySet(),
@@ -130,9 +132,34 @@ internal class LocalSourceModel(
     }
 
     private suspend fun fetchGroups(type: SourceType, account: String, cursor: String?) {
-        val page = repository.local { groups(type, account, cursor) }
-        val rows = ui.groups?.items.orEmpty() + page.items
-        ui = ui.copy(groups = Page(rows.distinctBy { it.id }, page.next))
+        val query = ui.groupQuery.trim()
+        var localOnly = cursor != null && ui.localGroupSearch
+        val page = try {
+            repository.local { groups(type, account, cursor, if (localOnly) "" else query) }
+        } catch (problem: SyncProblem) {
+            // 旧版禁止额外字段。只在带查询的首页遇到参数错误时降级，不能混用签名游标或吞掉授权错误。
+            if (cursor != null || query.isEmpty() || problem.status !in setOf(400, 422) ||
+                problem.code != "VALIDATION_FAILED") throw problem
+            localOnly = true
+            repository.local { groups(type, account, null) }
+        }
+        val rows = if (cursor == null) emptyList() else ui.groups?.items.orEmpty()
+        val matches = page.items.filter { it.matches(query) }
+        ui = ui.copy(groups = Page((rows + matches).distinctBy { it.id }, page.next), localGroupSearch = localOnly)
+    }
+
+    fun groupQuery(value: String) {
+        if (!ui.ready || ui.groupQuery == value) return
+        replace(LocalState(ui.type, ui.account, ui.source, groupQuery = value.take(256)))
+        if (value.isBlank()) searchGroups()
+    }
+
+    fun searchGroups() {
+        val type = ui.type ?: return
+        val account = ui.account ?: return
+        if (ui.busy) return
+        replace(LocalState(type, account, ui.source, groupQuery = ui.groupQuery))
+        load { fetchGroups(type, account, null) }
     }
 
     fun moreGroups() {
@@ -150,6 +177,7 @@ internal class LocalSourceModel(
         if (!ui.ready || group !in ui.groups?.items.orEmpty()) return
         val saved = ui.source?.config?.takeIf { it.range.singleOrNull() == group.id }
         replace(LocalState(ui.type, ui.account, ui.source, ui.groups, group,
+            groupQuery = ui.groupQuery, localGroupSearch = ui.localGroupSearch,
             selected = saved?.memberIds.orEmpty().toSet(), days = saved?.days?.toString() ?: "7"))
         search()
     }
@@ -246,7 +274,7 @@ internal class LocalSourceModel(
             retryKey = null
             seen += knownIds()
             val duplicates = ids.count { !seen.add(it) }
-            val summary = "已同步 ${ids.size} 条 · 已知重复 $duplicates 条（按候选 ID 核对）"
+            val summary = "已导入 ${ids.size} 条 · 已知重复 $duplicates 条（按候选 ID 核对）"
             ui = ui.copy(checked = emptyMap(), notice = summary)
             onSynced(source, summary)
         }

@@ -71,7 +71,7 @@ internal data class Attachment(val name: String, val type: String?, val bytes: L
 internal data class Candidate(
     val id: String,
     val version: Long,
-    val sourceId: String,
+    val sourceId: String?,
     val sourceType: String,
     val recordKey: String?,
     val recordId: String?,
@@ -136,8 +136,9 @@ private fun JsonObject.source(): Source {
     )
 }
 
-internal fun JsonObject.candidate(sourceId: String): Candidate {
-    require(uuid("sourceId") == sourceId)
+internal fun JsonObject.candidate(expectedSource: String?): Candidate {
+    val sourceId = if (getValue("sourceId") == JsonNull) null else uuid("sourceId")
+    require(expectedSource == null || sourceId == expectedSource)
     val at = value("occurredAt")?.let(OffsetDateTime::parse)
     val date = value("occurredDate")?.let(LocalDate::parse)
     require(at == null || date == null)
@@ -198,6 +199,10 @@ internal class SourceRepository(
     }
 
     suspend fun sources(cursor: String?) = page("/sources?limit=20", cursor) { it.source() }
+
+    suspend fun delete(source: Source) {
+        request("/sources/${source.id}", method = "DELETE")
+    }
 
     suspend fun status(id: String) = request("/sources/$id/status").source().also { require(it.id == id) }
 
@@ -282,9 +287,11 @@ internal class SourceRepository(
         }
     }
 
-    suspend fun candidates(id: String, cursor: String?) =
-        page("/candidates?sourceId=$id&limit=20", cursor) { it.candidate(id) }
+    suspend fun candidates(id: String?, cursor: String?): Page<Candidate> {
+        val query = if (id == null) "limit=20" else "sourceId=$id&limit=20"
+        return page("/candidates?$query", cursor) { it.candidate(id) }
+    }
 
     suspend fun detail(item: Candidate) = request("/candidates/${item.id}").candidate(item.sourceId)
-        .also { require(it.id == item.id) }
+        .also { require(it.id == item.id && it.sourceId == item.sourceId) }
 }

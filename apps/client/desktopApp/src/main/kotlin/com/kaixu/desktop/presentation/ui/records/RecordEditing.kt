@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.kaixu.core.platform.CalendarDate
 import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
+import com.kaixu.domain.model.scheduling.FixedEventDetail
+import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -32,6 +34,33 @@ internal class RecordEditState<T>(initial: T) {
     fun clearErrors() {
         titleError = null
         error = null
+    }
+}
+
+/** 自动顺延只提供新的序列截止日，仍可选择仅改本次课次。 */
+internal data class RepeatUntilInput(val text: String = "", private val entered: String = text) {
+    fun onStartChanged(previous: String, next: String, repeating: Boolean): RepeatUntilInput {
+        val start = next.trim()
+        if (!repeating || start == previous.trim() || !endsBefore(start)) return this
+        val end = LocalDate.parse(start).plusMonths(1).coerceAtMost(LocalDate.of(9999, 12, 31))
+        return copy(text = end.toString())
+    }
+
+    fun changedByUser(original: String?) = text.trim() != original && entered.trim() != original
+
+    fun rangeError(date: String, detail: FixedEventDetail? = null): String? {
+        val start = date.trim()
+        if (!endsBefore(start)) return null
+        // 已有单次改期可以晚于序列末日，原样编辑该课次不改变重复范围。
+        if (detail?.supportsScopeSelection == true && start == RecordZone.localDateOf(detail.occurrenceStart) &&
+            text.trim() == detail.initialDraft.repeatUntil) return null
+        return "重复结束日期不能早于开始日期"
+    }
+
+    private fun endsBefore(start: String): Boolean {
+        val end = text.trim()
+        return CalendarDate.isValidDate(start) && CalendarDate.isValidDate(end) &&
+            CalendarDate.compareDates(end, start) < 0
     }
 }
 

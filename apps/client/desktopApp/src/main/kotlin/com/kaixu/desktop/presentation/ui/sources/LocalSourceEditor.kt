@@ -47,10 +47,20 @@ internal fun LocalSourceEditor(type: SourceType, name: String, ui: SourceState, 
         }
     }
     if (!ready) return
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(view.groupQuery, chat::groupQuery, Modifier.weight(1f).testTag("group-query"),
+            label = { Text("群名称或群 ID") }, singleLine = true, enabled = !ui.busy)
+        DesktopPillButton("搜索群", chat::searchGroups, enabled = idle)
+        if (view.groupQuery.isNotEmpty()) DesktopPillButton("清空", { chat.groupQuery("") }, enabled = !ui.busy)
+    }
     val groups = view.groups ?: return
-    if (groups.items.isEmpty()) Note("暂无获授权的群，请核对账号后刷新。")
+    if (groups.items.isEmpty()) Note(when {
+        groups.next != null -> "本页没有匹配的群，可继续加载更多群。"
+        view.groupQuery.isNotBlank() -> "没有匹配的群，请修改群名称或群 ID。"
+        else -> "暂无获授权的群，请核对账号后刷新。"
+    })
     else {
-        Note("选择一个群 · 切换将清除预览与未提交的选择")
+        Note("选择一个群 · 搜索或切换群将清除预览与未提交的选择")
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 144.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(groups.items) { group ->
                 DesktopPillButton("${group.name}  ·  ${group.id}", { chat.choose(group) }, enabled = !ui.busy,
@@ -87,7 +97,7 @@ internal fun LocalSourceEditor(type: SourceType, name: String, ui: SourceState, 
         if (members.next != null) DesktopPillButton("更多成员", { chat.search(true) }, enabled = idle)
     }
     Note("已选 ${view.selected.size} / 200 人  " + view.selected.joinToString("、"))
-    if (!model.secureSources) Note("连接 KaiXu HTTPS 服务后可保存范围并同步候选。", true)
+    if (!model.secureSources) Note("连接 KaiXu HTTPS 服务后可保存范围并导入候选。", true)
     val config = view.config(name)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DesktopPillButton("保存群与成员范围", { config?.let(model::save) },
@@ -142,17 +152,18 @@ private fun MessageList(view: LocalState, chat: LocalSourceModel, secure: Boolea
         }
     }
     if (messages.next != null) DesktopPillButton("更多消息", { chat.preview(true) }, enabled = !view.busy)
-    if (!secure) Note("同步候选需先连接 KaiXu HTTPS 服务。", true)
+    if (!secure) Note("导入候选需先连接 KaiXu HTTPS 服务。", true)
+    Note("仅将勾选项的标题与附件元信息导入 KaiXu 候选箱，原始聊天留在本机。")
     if (view.confirming) {
-        Note("确认同步以下 ${view.checked.size} 条记录？仅提交标题、群与消息 ID、发送者、时间及附件标识、名称、类型和大小。原文与文件留在本机。")
+        Note("确认导入以下 ${view.checked.size} 条记录？同时提交来源、账号、群与消息 ID、天数、发送者和时间用于核对。附件仅含标识、名称、类型和大小。")
         for (row in messages.items.filter { it.id in view.checked }) {
             Note("${view.checked[row.id]} · ${row.senderName}（${row.senderId}） · 附件 ${row.files.size} 个")
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DesktopPillButton("确认同步", chat::sync, tone = DesktopPillTone.PRIMARY)
+            DesktopPillButton("确认导入", chat::sync, tone = DesktopPillTone.PRIMARY)
             DesktopPillButton("继续核对", { chat.confirm(false) })
         }
-    } else DesktopPillButton("同步所选（${view.checked.size}）", { chat.confirm(true) }, enabled =
+    } else DesktopPillButton("导入所选到候选箱（${view.checked.size}）", { chat.confirm(true) }, enabled =
         secure && !view.busy && view.checked.size in 1..200 && view.checked.values.all(::validTitle))
     if (view.busy) DesktopPillButton("取消", chat::cancel, tone = DesktopPillTone.DANGER)
     view.notice?.let { Note(it) }

@@ -1,10 +1,14 @@
 package com.kaixu.desktop
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.*
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -14,6 +18,7 @@ import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.sync.*
 import com.kaixu.desktop.app.DesktopApp
+import com.kaixu.desktop.presentation.theme.KaiXuTheme
 import com.kaixu.desktop.presentation.ui.resources.*
 import com.kaixu.desktop.sync.*
 import com.kaixu.domain.model.tasks.Task
@@ -22,13 +27,14 @@ import java.io.File
 import java.net.SocketTimeoutException
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
 import org.jetbrains.skia.Image
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 
-/** 用真实服务、Room、桌面导航与 Compose 操作。仅替代系统文件对话框。 */
+/** 以合成响应检查向后兼容，另用真实服务、Room 与桌面导航验证完整操作。 */
 class ResourceVersionsUiTest {
     @get:Rule val compose = createComposeRule()
 
@@ -54,6 +60,49 @@ class ResourceVersionsUiTest {
         Image.makeFromBitmap(node.captureToImage().asSkiaBitmap()).use {
             path.writeBytes(requireNotNull(it.encodeToData()).bytes)
         }
+    }
+
+    @Test fun versionLabelsFollowTheDirectSourceAndAcceptLegacyRows() {
+        fun version(number: Int, source: JsonPrimitive? = null) = buildJsonObject {
+            put("attachmentId", "00000000-0000-4000-8000-00000000000$number")
+            put("versionNo", number)
+            put("fileName", "课堂笔记.txt")
+            put("sizeBytes", 9)
+            put("sha256", "a".repeat(64))
+            put("uploadedByUserId", "00000000-0000-4000-8000-000000000010")
+            put("uploadedByDisplayName", "林老师")
+            put("createdAt", "2026-12-16T12:00:00+08:00")
+            put("isCurrent", number == 4)
+            if (source != null) put("restoredFromVersionNo", source)
+        }.attachment()
+        val history = listOf(version(4, JsonPrimitive(3)), version(3, JsonPrimitive(1)), version(2, JsonNull), version(1))
+        assertEquals(listOf(3, 1, null, null), history.map { it.restoredFromVersionNo })
+        compose.setContent {
+            KaiXuTheme { Column { history.forEach { VersionLabel(it) } } }
+        }
+        compose.onNodeWithText("v4 · 当前版本").assertIsDisplayed()
+        compose.onNodeWithText("由 v3 恢复").assertIsDisplayed()
+        compose.onNodeWithText("由 v1 恢复").assertIsDisplayed()
+        compose.onAllNodesWithText("恢复", substring = true).assertCountEquals(2)
+    }
+
+    @Test fun referenceNoticeListsOnlyReadableTasksAndFallsBackWhenEmpty() {
+        val longTitle = "整理课堂笔记与课程材料".repeat(12)
+        val titles = mutableStateOf(mapOf("one" to longTitle, "two" to "核对结论", "other" to "无关任务", "blank" to " "))
+        compose.setContent {
+            KaiXuTheme {
+                Column(Modifier.width(240.dp)) {
+                    ReferenceNotice(setOf("one", "two", "unavailable", "blank"), titles.value)
+                }
+            }
+        }
+        compose.onNodeWithText(longTitle).assertExists()
+        compose.onNodeWithText("核对结论").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("无关任务").assertDoesNotExist()
+        compose.onNodeWithText("unavailable", substring = true).assertDoesNotExist()
+        compose.runOnIdle { titles.value = mapOf("blank" to " ") }
+        compose.onNodeWithText("仍有任务引用此资料，请先核对并解除关联。").assertIsDisplayed()
+        compose.onNodeWithText(longTitle).assertDoesNotExist()
     }
 
     @Test fun workspaceTaskAndHistory() {
@@ -115,12 +164,19 @@ class ResourceVersionsUiTest {
             waitFor(hasText("v2 · 当前版本"))
             click(hasText("删除资料"))
             waitFor(hasText("资料仍在使用"))
-            waitFor(hasText("关联任务为 整理课堂笔记", substring = true))
+            waitFor(hasText("整理课堂笔记") and hasAnyAncestor(hasTestTag("delete-resource-dialog")))
+            compose.onNodeWithText("确认删除").assertDoesNotExist()
             screenshot("protected", compose.onNodeWithTag("delete-resource-dialog"))
             click(hasText("知道了"))
             click(hasTestTag("restore-v1"))
             click(hasText("确认恢复"))
             waitFor(hasText("v3 · 当前版本"))
+            val restored = runBlocking { aa.history(aa.sync.resourceScopes.value.getValue(wid).records.getValue(id)) }
+                .single { it.current }
+            if (restored.restoredFromVersionNo != null) {
+                assertEquals(1, restored.restoredFromVersionNo)
+                waitFor(hasText("由 v1 恢复") and hasAnyAncestor(hasTestTag("attachment-v3")))
+            } else compose.onNodeWithText("由 v1 恢复").assertDoesNotExist()
             waitFor(hasTestTag("download-v1")).performScrollTo()
             screenshot("history")
             click(hasTestTag("download-v1"))
@@ -143,6 +199,17 @@ class ResourceVersionsUiTest {
             runBlocking {
                 bb.refresh()
                 assertEquals(3, bb.history(bb.sync.resourceScopes.value.getValue(wid).records.getValue(id)).size)
+            }
+            if (restored.restoredFromVersionNo != null) {
+                // 同一份内容连续恢复，v4 必须指向直接选择的 v3，不能按摘要追溯到 v1。
+                runBlocking {
+                    aa.restore(aa.sync.resourceScopes.value.getValue(wid).records.getValue(id), Restore(restored))
+                }
+                click(hasText("刷新资料"))
+                waitFor(hasText("v4 · 当前版本"))
+                waitFor(hasText("由 v3 恢复") and hasAnyAncestor(hasTestTag("attachment-v4")))
+                waitFor(hasText("由 v1 恢复") and hasAnyAncestor(hasTestTag("attachment-v3")))
+                screenshot("history-chain")
             }
             click(hasText("删除资料"))
             click(hasText("确认删除"))

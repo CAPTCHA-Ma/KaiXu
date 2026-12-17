@@ -14,6 +14,7 @@ import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
 import com.kaixu.desktop.presentation.ui.records.RecordWorkSessionConflictModal
 import com.kaixu.desktop.presentation.ui.records.RecordZone
+import com.kaixu.desktop.presentation.ui.records.RepeatUntilInput
 import com.kaixu.domain.model.scheduling.EditScope
 import com.kaixu.domain.model.scheduling.FixedEventDraft
 import com.kaixu.domain.model.scheduling.FixedEventTarget
@@ -121,8 +122,10 @@ internal class CalendarDrawerEditor(
     fun change(value: CalendarEditorDraft) {
         if (busy || draft.readOnlyHint != null || value.draftId != draft.draftId) return
         loading?.cancel()
-        error = null
-        draft = value
+        draft = if (value.kind == CalendarEditorKind.FIXED_EVENT && value.date != draft.date) {
+            value.copy(repeatUntil = value.repeatUntil.onStartChanged(draft.date, value.date, value.repeatEnabled))
+        } else value
+        error = draft.repeatError
     }
 
     fun open(target: LocalRecordTarget, show: (CalendarEditorDraft) -> Unit) {
@@ -173,6 +176,7 @@ internal class CalendarDrawerEditor(
     fun save(onSaved: () -> Unit) {
         if (busy || draft.readOnlyHint != null || (!draft.isCreating && !changed)) return
         loading?.cancel()
+        draft.repeatError?.let { error = it; return }
         if (draft.isOccurrence) prompt = DrawerPrompt.Scope
         else persist(onSaved)
     }
@@ -285,7 +289,7 @@ internal class CalendarDrawerEditor(
                     reminderMinutes = draft.reminderOffsetMinutes,
                     repeatEnabled = draft.repeatWeekdays != null,
                     repeatWeekdays = draft.repeatWeekdays.orEmpty(),
-                    repeatUntil = draft.repeatUntil.orEmpty(),
+                    repeatUntil = RepeatUntilInput(draft.repeatUntil.orEmpty()),
                     readOnlyHint = when {
                         detail.isSharedReadOnly -> "共享事件 · 仅创建者可编辑"
                         detail.workspaceArchived -> "工作区已归档，事件只读"
@@ -373,11 +377,12 @@ internal class CalendarDrawerEditor(
     ): FixedEventSaveResult {
         val detail = input.event
         val (start, end) = input.times(detail?.occurrenceStart, detail?.occurrenceEnd)
+        val until = input.repeatUntil.text.trim()
         if (input.repeatEnabled && !input.isOccurrence) {
             require(input.repeatWeekdays.isNotEmpty()) { "请至少选择一个重复星期" }
-            require(CalendarDate.isValidDate(input.repeatUntil.trim())) { "请输入有效的重复截止日期" }
+            require(CalendarDate.isValidDate(until)) { "请输入有效的重复截止日期" }
             val first = RecordZone.localDateOf(start)
-            val span = CalendarDate.daysBetween(first, input.repeatUntil.trim())
+            val span = CalendarDate.daysBetween(first, until)
             require((0L..minOf(6L, span)).any { offset ->
                 CalendarDate.isoWeekday(CalendarDate.plusDays(first, offset)) in input.repeatWeekdays
             }) { "所选日期范围内没有对应的重复日" }
@@ -390,7 +395,7 @@ internal class CalendarDrawerEditor(
             workspaceId = input.workspaceId,
             reminderOffsetMinutes = input.reminderMinutes,
             repeatWeekdays = input.repeatWeekdays.takeIf { input.repeatEnabled },
-            repeatUntil = input.repeatUntil.trim().takeIf { input.repeatEnabled },
+            repeatUntil = until.takeIf { input.repeatEnabled },
         )
         if (detail == null) return events.create(draft, confirmed, RecordZone)
         val current = events.getDetail(detail.target, RecordZone)

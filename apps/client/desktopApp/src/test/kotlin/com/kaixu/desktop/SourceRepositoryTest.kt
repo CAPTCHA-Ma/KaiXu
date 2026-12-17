@@ -156,6 +156,75 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun deleteRefreshesWithoutSelectingAnotherSourceAndHistoryKeepsNullOrigin() = runBlocking(Dispatchers.Main) {
+        val other = UUID.randomUUID().toString()
+        val historical = buildJsonObject { include(item()); put("sourceId", JsonNull); put("sourceRecordKey", "stable") }
+        assertTrue(runCatching { historical.candidate(id) }.isFailure)
+        assertTrue(runCatching { JsonObject(historical - "sourceId").candidate(null) }.isFailure)
+        val calls = mutableListOf<String>()
+        var deleted = false
+        val repository = SourceRepository(true, { true }) { path, body, method ->
+            calls += "$method $path"
+            assertNull(body)
+            when (path) {
+                "/sources?limit=20" -> if (deleted) page(source(key = other)) else page(source(job), source(key = other))
+                "/sources/$id" -> { deleted = true; buildJsonObject {} }
+                "/candidates?sourceId=$id&limit=20" -> page(item())
+                "/candidates?limit=20" -> page(historical)
+                "/candidates?limit=20&cursor=a%2B%2F%3D" -> page(item(other))
+                "/candidates/$candidateId" -> historical
+                else -> error("unexpected call $path")
+            }
+        }
+        val model = SourceViewModel(repository)
+        val selected = checkNotNull(model.state.value.selected)
+        model.delete(selected)
+        model.delete(selected)
+        assertEquals(listOf("GET /sources?limit=20", "GET /candidates?sourceId=$id&limit=20",
+            "DELETE /sources/$id", "GET /sources?limit=20"), calls)
+        assertEquals(other, model.state.value.sources.items.single().id)
+        assertNull(model.state.value.selected)
+        assertNull(model.state.value.progress)
+        model.showAllCandidates()
+        val prior = model.state.value.candidates.items.single()
+        assertNull(prior.sourceId)
+        model.detail(prior)
+        assertEquals("stable", model.state.value.detail?.recordKey)
+        model.preview(true)
+        assertEquals("GET /candidates?limit=20&cursor=a%2B%2F%3D", calls.last())
+    }
+
+    @Test
+    fun detachedDeleteAndCancelledPreviewCannotPublishOrReload() = runBlocking(Dispatchers.Main) {
+        var current = true
+        lateinit var deletion: Continuation<JsonObject>
+        lateinit var preview: Continuation<JsonObject>
+        var lists = 0
+        var deletes = 0
+        val model = SourceViewModel(SourceRepository(true, { current }) { path, _, method ->
+            when {
+                path.startsWith("/sources?") -> { lists++; page(source(status = "REVOKED")) }
+                path.startsWith("/candidates?") -> suspendCoroutine { preview = it }
+                method == "DELETE" -> { deletes++; suspendCoroutine { deletion = it } }
+                else -> error(path)
+            }
+        })
+        val selected = checkNotNull(model.state.value.selected)
+        model.delete(selected)
+        model.delete(selected)
+        preview.resume(page(item()))
+        yield()
+        assertTrue(model.state.value.candidates.items.isEmpty())
+        current = false
+        val prior = model.state.value
+        deletion.resume(buildJsonObject {})
+        yield()
+        assertEquals(1, deletes)
+        assertEquals(1, lists)
+        assertEquals(prior, model.state.value)
+    }
+
+    @Test
     fun pausedCannotRetrieveAndJobChangedRefreshesWithoutCancellingReplacement() = runBlocking(Dispatchers.Main) {
         val next = UUID.randomUUID().toString()
         val operations = mutableListOf<String>()

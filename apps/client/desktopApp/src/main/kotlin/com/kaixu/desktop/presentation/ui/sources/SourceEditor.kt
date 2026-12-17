@@ -27,6 +27,10 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Heading(if (ui.creating) "连接来源" else if (draft.local) "群成员与文件" else "修改配置", Modifier.weight(1f))
+            if (!ui.creating && ui.selected != null) {
+                DeleteSourceButton(ui.selected, model, !ui.busy && !ui.listing)
+                Spacer(Modifier.width(8.dp))
+            }
             DesktopPillButton(if (draft.local) "返回候选" else "返回", model::closeEditor, enabled = !ui.busy)
         }
         if (previous == null) {

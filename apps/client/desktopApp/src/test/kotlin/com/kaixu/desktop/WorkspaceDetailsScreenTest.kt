@@ -197,6 +197,26 @@ class WorkspaceDetailsScreenTest {
         tag("plan-save").assertIsEnabled()
     }
 
+    @Test fun courseRepeatRangeKeepsTheTermDefaultUntilTheStartExceedsIt() {
+        val course = runBlocking { sources.workspaces.createWorkspace(WorkspaceKind.COURSE, courseName) }
+        start()
+        tag("workspace-card-${course.id}").performClick()
+        waitFor("course-add")
+        tag("course-add").performClick()
+        input("lesson-date", "2026-09-01")
+        tag("lesson-weekly-true").performClick()
+        tag("lesson-until").assertTextEquals("2026-12-15")
+        input("lesson-date", "2027-01-31")
+        tag("lesson-until").assertTextEquals("2027-02-28")
+        input("lesson-until", "2027-01-30")
+        tag("workspace-form-save").performClick()
+        compose.onNodeWithText("重复结束日期不能早于开始日期").assertExists()
+        assertTrue(runBlocking { sources.fixedEvents.listEventsByWorkspace(course.id).isEmpty() })
+        input("lesson-until", "2027-01-31")
+        save()
+        assertEquals("2027-01-31", runBlocking { sources.fixedEvents.listEventsByWorkspace(course.id).single().repeatUntil })
+    }
+
     @Test fun activeCourseCreatesTaskAndWeeklyEventThenReopensFromDisk() {
         val course = runBlocking { sources.workspaces.createWorkspace(WorkspaceKind.COURSE, courseName,
             description = "平时作业 40% · 课程项目 60%", details = WorkspaceDetails(code = "CS310", teacher = "陈老师",

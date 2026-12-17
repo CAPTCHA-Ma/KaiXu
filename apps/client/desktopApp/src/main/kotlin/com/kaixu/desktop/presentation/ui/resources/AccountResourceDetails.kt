@@ -161,8 +161,7 @@ private fun VersionList(client: ResourceClient, row: ConfirmedResource, active: 
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("v${item.version}${if (item.current) " · 当前版本" else ""}",
-                        color = if (item.current) palette.primary else palette.muted, fontWeight = FontWeight.Bold)
+                    VersionLabel(item)
                     Spacer(Modifier.width(16.dp))
                     Text(item.file.originalName, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     DesktopPillButton("下载", enabled = !actions.busy, tone = DesktopPillTone.SOFT,
@@ -192,5 +191,18 @@ private fun VersionList(client: ResourceClient, row: ConfirmedResource, active: 
             text = { Text("将用这个版本的内容创建新的当前版本，原有历史仍可下载。") },
             dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } },
             confirmButton = { TextButton(onClick = { confirmation = null; recover(Restore(old)) }) { Text("确认恢复") } })
+    }
+}
+
+@Composable
+internal fun VersionLabel(item: AccountAttachmentVersion) {
+    val palette = currentKaiXuPalette
+    Column {
+        Text("v${item.version}${if (item.current) " · 当前版本" else ""}",
+            color = if (item.current) palette.primary else palette.muted, fontWeight = FontWeight.Bold)
+        item.restoredFromVersionNo?.let { source ->
+            Text("由 v$source 恢复", style = MaterialTheme.typography.bodySmall,
+                color = palette.primary, fontWeight = FontWeight.SemiBold)
+        }
     }
 }

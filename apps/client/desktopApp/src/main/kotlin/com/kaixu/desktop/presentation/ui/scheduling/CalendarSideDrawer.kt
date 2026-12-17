@@ -65,6 +65,7 @@ import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
+import com.kaixu.desktop.presentation.ui.records.RepeatUntilInput
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.tasks.TaskWorkspaceFilter
 
@@ -1327,8 +1328,8 @@ private fun EventScheduleFields(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("重复至", style = CalendarWorkspaceStyle.SmallPillTextStyle, color = CalendarWorkspaceStyle.Muted)
                 EditorTextInput(
-                    draft.repeatUntil, "YYYY-MM-DD", "schedule-editor-repeat-until", enabled = editable,
-                    onValueChange = { onChange(draft.copy(repeatUntil = it)) },
+                    draft.repeatUntil.text, "YYYY-MM-DD", "schedule-editor-repeat-until", enabled = editable,
+                    onValueChange = { onChange(draft.copy(repeatUntil = RepeatUntilInput(it))) },
                 )
             }
         }

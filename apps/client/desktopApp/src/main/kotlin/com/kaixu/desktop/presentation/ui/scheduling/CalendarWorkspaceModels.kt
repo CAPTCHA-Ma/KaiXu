@@ -3,6 +3,7 @@ package com.kaixu.desktop.presentation.ui.scheduling
 import com.kaixu.core.platform.CalendarDate
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
+import com.kaixu.desktop.presentation.ui.records.RepeatUntilInput
 import com.kaixu.domain.model.scheduling.CalendarBlockKind
 import com.kaixu.domain.model.scheduling.CalendarDaySlice
 import com.kaixu.domain.model.scheduling.CalendarDeadlineItem
@@ -197,7 +198,7 @@ internal data class CalendarEditorDraft(
     val priority: TaskPriority = TaskPriority.NORMAL,
     val repeatEnabled: Boolean = false,
     val repeatWeekdays: Set<Int> = emptySet(),
-    val repeatUntil: String = "",
+    val repeatUntil: RepeatUntilInput = RepeatUntilInput(),
     val reminderMinutes: Int? = null,
     val workspaceName: String? = null,
     val linkedTaskId: String? = null,
@@ -208,7 +209,9 @@ internal data class CalendarEditorDraft(
     val isCreating get() = target == null
     val isOccurrence get() = event?.supportsScopeSelection == true
     val ruleChanged get() = isOccurrence &&
-        (repeatWeekdays != event?.initialDraft?.repeatWeekdays || repeatUntil.trim() != event?.initialDraft?.repeatUntil)
+        (repeatWeekdays != event?.initialDraft?.repeatWeekdays || repeatUntil.changedByUser(event?.initialDraft?.repeatUntil))
+    val repeatError get() = if (kind == CalendarEditorKind.FIXED_EVENT && repeatEnabled)
+        repeatUntil.rangeError(date, event) else null
 }
 
 internal data class CalendarSnapshotUiModel(

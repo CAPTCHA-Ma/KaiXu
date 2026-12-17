@@ -7,6 +7,7 @@ import java.net.InetSocketAddress
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.*
@@ -41,6 +42,13 @@ internal class SourceFixture : AutoCloseable {
     @Volatile var gatewayTimeout = false
     @Volatile var original = canvasNotice
     @Volatile var detailRequests = 0
+    @Volatile var deletes = 0
+    @Volatile var denyDelete = false
+    @Volatile var deleted = false
+    @Volatile var groupMode = "default"
+    val groupRequests = CopyOnWriteArrayList<Pair<String?, String?>>()
+
+    private fun currentCandidate() = if (deleted) JsonObject(canvasRow + ("sourceId" to JsonNull)) else canvasRow
 
     fun savedCourses() {
         sources[canvas] = buildJsonObject {
@@ -118,11 +126,24 @@ internal class SourceFixture : AutoCloseable {
             }
             "groups" -> {
                 check(data.value("accountId") == "demo")
-                x.respond("""{"items":[{"groupId":"g1","groupName":"课程讨论"},{"groupId":"g2","groupName":"实验小组"}]}""")
+                val query = data.value("query")
+                val cursor = data.value("cursor")
+                groupRequests += query to cursor
+                val first = """{"groupId":"g1","groupName":"课程讨论"}"""
+                val last = """{"groupId":"G2","groupName":"LAB 实验小组"}"""
+                when {
+                    groupMode == "auth" -> x.respond("""{"code":"SOURCE_AUTH_FAILED"}""", 401)
+                    groupMode == "legacy" && query != null || groupMode == "expired" && cursor != null ->
+                        x.respond("""{"code":"VALIDATION_FAILED"}""", 400)
+                    groupMode == "default" -> x.respond("""{"items":[$first,{"groupId":"g2","groupName":"实验小组"}]}""")
+                    cursor == null -> x.respond("""{"items":[$first],"hasMore":true,"nextCursor":"a+=/"}""")
+                    cursor == "a+=/" -> x.respond("""{"items":[$first,$last]}""")
+                    else -> error("Bad cursor")
+                }
             }
             "members" -> {
                 val a = """{"memberId":"u1","nickname":"示例甲","card":"助教","role":"member","remark":"答疑"}"""
-                val b = """{"memberId":"u2","nickname":"示例乙","username":"class-b"}"""
+                val b = """{"memberId":"u2","nickname":"示例乙","card":null,"username":"class-b"}"""
                 when {
                     empty -> x.respond("""{"items":[]}""")
                     data.value("cursor") == "a+=/" -> x.respond("""{"items":[$b]}""")
@@ -182,6 +203,14 @@ internal class SourceFixture : AutoCloseable {
             path.startsWith("/sync/") -> x.respond("""{"scopes":[]}""")
             path == "/sources" && x.requestMethod == "GET" ->
                 x.respond("""{"items":[${sources.values.joinToString()}]}""")
+            path == "/sources/$canvas" && x.requestMethod == "DELETE" -> {
+                check(data.isEmpty() && x.requestHeaders["Idempotency-Key"] == null)
+                deletes++
+                if (denyDelete) return x.respond("""{"code":"FORBIDDEN"}""", 403)
+                check(sources.remove(canvas) != null)
+                deleted = true
+                x.sendResponseHeaders(204, -1)
+            }
             path == "/sources" || x.requestMethod == "PATCH" -> {
                 val sourceId = if (path == "/sources") uuid() else id
                 val old = sources[sourceId].orEmpty()
@@ -221,11 +250,13 @@ internal class SourceFixture : AutoCloseable {
             path == "/candidates/$candidateId" -> {
                 check(canvasRequests > 0)
                 detailRequests++
-                x.respond(JsonObject(canvasRow + ("originalText" to JsonPrimitive(original))).toString())
+                x.respond(JsonObject(currentCandidate() + ("originalText" to JsonPrimitive(original))).toString())
             }
             path.endsWith(":ingest") -> {
                 val key = UUID.fromString(x.requestHeaders.getFirst("Idempotency-Key")).toString()
                 val record = data.getValue("records").jsonArray.single().jsonObject
+                check(data.keys == setOf("confirmed", "sourceType", "externalAccountId", "groupId", "days", "records"))
+                check(data.value("sourceType") == sources.getValue(id).value("sourceType"))
                 check(data.value("confirmed") == "true" && data.value("groupId") == "g1")
                 check(record.value("messageId") == "m1" && record.value("title") == "群消息")
                 check(record.keys == setOf("senderId", "senderName", "occurredAt", "messageId", "title", "attachments"))
@@ -241,10 +272,10 @@ internal class SourceFixture : AutoCloseable {
                 }
             }
             path == "/candidates" -> {
-                val sourceId = x.requestURI.query.substringAfter("sourceId=").substringBefore('&')
+                val sourceId = x.requestURI.query.substringAfter("sourceId=", "").substringBefore('&')
                 val row = """{"id":"$candidateId","sourceId":"$sourceId","sourceType":"QQ","title":"群消息","senderName":"示例甲","senderId":"u1","groupId":"g1","type":"NEW","status":"PENDING","version":1}"""
                 val item = when {
-                    sourceId == canvas && canvasRequests > 0 -> canvasRow.toString()
+                    (sourceId.isEmpty() || sourceId == canvas && !deleted) && canvasRequests > 0 -> currentCandidate().toString()
                     synced > 0 && sources[sourceId]?.value("sourceType") == "QQ" -> row
                     else -> ""
                 }
