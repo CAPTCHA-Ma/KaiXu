@@ -349,7 +349,7 @@ internal fun LocalScheduleRoute(
         selectedBlockKey = selectedBlockKey,
         selectedSlot = selectedSlot,
         editor = editor,
-        availableTasks = remember(incompleteTasks) { incompleteTasks.filter { it.canEdit } },
+        availableTasks = remember(incompleteTasks) { incompleteTasks.filter { it.canPlan } },
         onScopeModeChange = { scopeMode = it },
         onPresentationModeChange = { next ->
             editor.leave {

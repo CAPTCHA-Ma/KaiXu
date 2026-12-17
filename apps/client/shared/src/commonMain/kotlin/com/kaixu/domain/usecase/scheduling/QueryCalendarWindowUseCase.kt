@@ -127,7 +127,10 @@ class QueryCalendarWindowUseCase(
 
         val deadlines = allTasks
             .asSequence()
-            .filter { it.createdBy == ownerId || it.assigneeUserId == ownerId }
+            .filter { task ->
+                task.createdBy == ownerId || task.assigneeUserId == ownerId ||
+                    task.workspaceId?.let(workspacesById::get)?.sharedWithUserId == ownerId
+            }
             .filter { it.status != TaskStatus.COMPLETED }
             .filter { query.workspaceFilter.matches(it.workspaceId) }
             .mapNotNull { task ->

@@ -10,6 +10,8 @@ import com.kaixu.desktop.sync.DesktopSession
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.scheduling.WorkSessionDraft
+import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.tasks.FutureSessionPolicy
 import com.kaixu.domain.model.tasks.Task
@@ -21,7 +23,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 
-/** Two independent databases and device sessions. No credentials or user data in logs. */
+/** Two devices on one account and a separate project member. No credentials or user data in logs. */
 fun main(args: Array<String>) = runBlocking {
     fun id() = UUID.randomUUID().toString()
     val url = "http://127.0.0.1:${args.single().toInt()}/api/v1"
@@ -42,10 +44,6 @@ fun main(args: Array<String>) = runBlocking {
         SpaceContext.account(first.account, 1))
     var a = open("primary.db")
     val b = open("peer.db")
-    suspend fun sync(local: LocalDataSources, remote: DesktopSession) {
-        val result = local.sync!!.synchronize(remote, 1)
-        check(result == SyncResult.COMPLETE) { "Sync result: $result" }
-    }
     try {
         val graph = AppGraph(a)
         val space = graph.workspaceUseCases!!.create(WorkspaceKind.PROJECT, "Project")
@@ -73,10 +71,10 @@ fun main(args: Array<String>) = runBlocking {
         println("PASS offline reopen, paged task, event, private session and resource snapshots")
 
         check(peer.update(copy.copy(title = "Edited", deadlineDate = "2030-04-20")))
-        peer.complete(task.id, nowMillis = start + 6000000, policy = FutureSessionPolicy.KEEP_FUTURE)
         check(b.fixedEvents.updateEvent(b.fixedEvents.findEventById(event.id)!!.copy(title = "Updated")))
         val adjusted = slot.copy(note = "Private note", isLocked = false, startsAt = slot.startsAt + 60000)
         check(b.workSessions.updateWorkSession(adjusted))
+        peer.complete(task.id, nowMillis = start + 6000000, policy = FutureSessionPolicy.KEEP_FUTURE)
         val text = b.resources.findResourceById(resource.id)!!
         b.resources.updateResource(text.id, "Text", null, ResourceKind.TEXT, null, "After", text.localRevision)
         sync(b, second)
@@ -109,6 +107,8 @@ fun main(args: Array<String>) = runBlocking {
         check(b.workSessions.listWorkSessionsByTask(task.id).single().id == concurrent.id)
         println("PASS cancellation and completion stay distinct, deletion propagates without resurrection")
 
+        verifyMemberPlanning(a, first, root, args.single().toInt())
+
         check(a.workSessions.updateWorkSession(concurrent.copy(note = "My draft")))
         check(b.workSessions.updateWorkSession(concurrent.copy(note = "Their edit")))
         val primary = AppGraph(a).taskUseCases
@@ -138,5 +138,85 @@ fun main(args: Array<String>) = runBlocking {
         root.deleteRecursively()
         first.logout()
         second.logout()
+    }
+}
+
+private suspend fun sync(local: LocalDataSources, remote: DesktopSession) {
+    val result = local.sync!!.synchronize(remote, 1)
+    check(result == SyncResult.COMPLETE) { "Sync result: $result" }
+}
+
+private suspend fun verifyMemberPlanning(
+    primary: LocalDataSources, account: DesktopSession, root: java.io.File, port: Int,
+) {
+    fun id() = UUID.randomUUID().toString()
+    val start = 1_900_000_000_000L
+    val owner = AppGraph(primary)
+    val project = owner.workspaceUseCases!!.create(WorkspaceKind.PROJECT, "Research")
+    val shared = owner.taskUseCases.create(Task(title = "Interview", workspaceId = project.id, estimatedMinutes = 90))
+    val meeting = start + 86_400_000
+    primary.fixedEvents.createEvent(FixedEvent(id(), "Meeting", meeting, meeting + 600_000, workspaceId = project.id))
+    sync(primary, account)
+    val member = testSession("Member", port)
+    val joined = LocalDataSources(openDesktopDatabase(root.resolve("member.db")), SpaceContext.account(member.account, 1))
+    try {
+        share(account, member, primary.sync!!.resourceScopes.value.getValue(project.id))
+        sync(primary, account)
+        sync(joined, member)
+        val memberGraph = AppGraph(joined)
+        check(!memberGraph.taskUseCases.getDetail(shared.id)!!.canEdit)
+        val plans = memberGraph.workSessionUseCases
+        val overlap = WorkSessionDraft(shared.id, meeting, meeting + 1_800_000)
+        check(plans.create(listOf(overlap)) !is WorkSessionSaveResult.Saved)
+        val draft = WorkSessionDraft(shared.id, meeting + 600_000, meeting + 2_400_000, note = "Member only")
+        val mine = (plans.create(listOf(draft, WorkSessionDraft(shared.id, draft.endsAt,
+            draft.endsAt + 1_800_000))) as WorkSessionSaveResult.Saved).sessions
+        val theirs = (owner.workSessionUseCases.create(listOf(draft.copy(id = id(), note = "Owner only")))
+            as WorkSessionSaveResult.Saved).session
+        sync(joined, member)
+        sync(primary, account)
+        sync(joined, member)
+        check(joined.workSessions.listWorkSessionsByTask(shared.id).toSet() == mine.toSet())
+        check(primary.workSessions.listWorkSessionsByTask(shared.id) == listOf(theirs))
+        check(primary.tasks.findTaskById(shared.id)?.estimatedMinutes == 90)
+        plans.setLocked(mine.first(), true)
+        sync(joined, member)
+        owner.taskUseCases.complete(shared.id, nowMillis = start, policy = FutureSessionPolicy.KEEP_FUTURE)
+        sync(primary, account)
+        sync(joined, member)
+        check(!plans.queryByTask(shared.id).canScheduleMore)
+        check(plans.findById(mine.last().id) == mine.last())
+        owner.taskUseCases.reopen(shared.id)
+        sync(primary, account)
+        sync(joined, member)
+        check(plans.queryByTask(shared.id).canScheduleMore)
+        owner.workspaceUseCases!!.archive(project.id)
+        sync(primary, account)
+        sync(joined, member)
+        check(!plans.queryByTask(shared.id).canScheduleMore)
+        val last = mine.last()
+        val moved = (plans.reschedule(last.id, last.startsAt + 600_000, last.endsAt + 600_000, last)
+            as WorkSessionSaveResult.Saved).session
+        sync(joined, member)
+        owner.workspaceUseCases!!.restore(project.id)
+        sync(primary, account)
+        sync(joined, member)
+        check(plans.findById(last.id) == moved)
+        check(joined.workSessions.updateWorkSession(moved.copy(note = "Offline draft")))
+        removeMember(account, member, project.id)
+        check(joined.sync!!.synchronize(member, 1) == SyncResult.REVOKED)
+        check(!plans.queryByTask(shared.id).canScheduleMore)
+        check(plans.findById(mine.first().id)?.isLocked == true)
+        val history = requireNotNull(plans.findById(mine.last().id))
+        check(history.taskId == null && history.note == "Offline draft")
+        check(plans.delete(history.id))
+        sync(joined, member)
+        check(plans.findById(history.id) == null)
+        sync(primary, account)
+        check(primary.workSessions.listWorkSessionsByTask(shared.id) == listOf(theirs))
+        println("PASS private member scheduling, shared conflict, owner isolation and detached offline history")
+    } finally {
+        joined.close()
+        member.logout()
     }
 }

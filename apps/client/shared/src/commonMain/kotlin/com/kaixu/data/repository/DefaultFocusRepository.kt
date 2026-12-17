@@ -81,9 +81,9 @@ class DefaultFocusRepository(
         return workSessions?.findWorkSessionById(id)?.takeIf { it.ownerUserId == ownerUserId }
     }
 
-    private suspend fun findOwnerWorkspace(id: String): Workspace? {
+    private suspend fun findAccessibleWorkspace(id: String): Workspace? {
         SchedulingInput.requireId(id)
-        return workspaces?.findWorkspaceById(id)?.takeIf { it.ownerUserId == ownerUserId }
+        return workspaces?.findWorkspaceById(id)?.takeIf { workspaces.canRead(it, ownerUserId) }
     }
 
     private suspend fun findAccessibleTask(id: String): Task? {
@@ -92,7 +92,7 @@ class DefaultFocusRepository(
         val workspaceId = task.workspaceId
         val accessible = task.createdBy == ownerUserId ||
             task.assigneeUserId == ownerUserId ||
-            (workspaceId != null && findOwnerWorkspace(workspaceId) != null)
+            (workspaceId != null && findAccessibleWorkspace(workspaceId) != null)
         return task.takeIf { accessible }
     }
 
@@ -121,7 +121,7 @@ class DefaultFocusRepository(
                 findAccessibleTask(id)
 
             override suspend fun findWorkspaceById(id: String): Workspace? =
-                findOwnerWorkspace(id)
+                findAccessibleWorkspace(id)
 
             override suspend fun updateWorkSession(session: WorkSession): Boolean {
                 val checked = SchedulingInput.workSession(session)
