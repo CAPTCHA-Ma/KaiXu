@@ -101,7 +101,7 @@ internal class SourceViewModel(
     private var previewJob: Job? = null
     val secureSources get() = repository.secureSources
     val files = CandidateFileModel(viewModelScope, repository) { ui }
-    val chat = LocalSourceModel(viewModelScope, repository, { ui.candidates.items.map { it.id }.toSet() }) { origin, result ->
+    val chat = LocalSourceModel(viewModelScope, repository, { ui.candidates.items.map { it.id }.toSet() }, clock) { origin, result ->
         if (ui.selected?.id == origin.id) {
             ui = ui.copy(notice = result)
             preview()

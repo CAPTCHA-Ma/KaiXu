@@ -13,10 +13,12 @@ import com.kaixu.desktop.app.DesktopApp
 import com.kaixu.desktop.app.DesktopAppContainer
 import com.kaixu.desktop.app.DesktopSpace
 import com.kaixu.desktop.presentation.ui.sources.LocalCandidateSaveAs
+import com.kaixu.desktop.presentation.ui.sources.LocalQqLoginBrowser
 import com.kaixu.desktop.sync.*
 import kotlinx.serialization.json.*
 import org.junit.Assume.assumeTrue
 import java.io.File
+import java.net.URI
 import java.nio.file.Files
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -71,7 +73,11 @@ class SourceSidebarTest {
 
     private var canvasTarget: File? = null
 
-    private fun withHost(api: DesktopApi, email: String, password: String, actions: (DesktopAppContainer) -> Unit) {
+    private fun withHost(
+        api: DesktopApi, email: String, password: String,
+        browse: (URI) -> Unit = { throw AssertionError("Unexpected browser request") },
+        actions: (DesktopAppContainer) -> Unit,
+    ) {
         val root = Files.createTempDirectory("source-ui").toFile()
         val host = DesktopAppContainer(root, api)
         val owner = TestHostOwner()
@@ -79,6 +85,7 @@ class SourceSidebarTest {
         try {
             compose.setContent {
                 CompositionLocalProvider(LocalLifecycleOwner provides owner,
+                    LocalQqLoginBrowser provides browse,
                     LocalCandidateSaveAs provides { name ->
                         check(name == "练习.txt")
                         root.resolve("canvas.txt").also { canvasTarget = it }
@@ -107,6 +114,70 @@ class SourceSidebarTest {
             }
             runBlocking { host.shutdown() }
             root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun qqGuideWaitAndReadyFromSidebar() {
+        SourceFixture().use { stub ->
+            val opened = mutableListOf<URI>()
+            withHost(stub.api, "example@example.test", UUID.randomUUID().toString(), { opened.add(it) }) {
+                click("＋  连接来源")
+                click("QQ")
+                shown("手动启动已获授权的 NapCat")
+                shown("退出电脑端同一账号的 QQ，保持手机 QQ 在线")
+                capture("qq-guide", hasText("打开扫码授权页"))
+                Thread.sleep(2_200) // 留出一个完整节拍，确认进入 QQ 不会启动轮询。
+                check(opened.isEmpty() && stub.loginCount == 0 && stub.statusRequests.isEmpty())
+                click("打开扫码授权页")
+                shown("等待手机 QQ 扫码")
+                check(opened.single().toString() == "http://127.0.0.1:6099/webui/qq_login")
+                check(stub.loginCount == 1 && stub.groupRequests.isEmpty())
+                capture("qq-wait", hasText("取消等待"))
+                compose.waitUntil(10_000) { stub.statusRequests.isNotEmpty() }
+                waitFor(hasText("立即刷新状态") and isEnabled())
+                check(stub.groupRequests.isEmpty())
+                stub.userReady = true
+                shown("课程讨论  ·  g1")
+                compose.onNodeWithText("取消等待").assertDoesNotExist()
+                check(stub.statusRequests.all { it == "QQ" } && stub.groupRequests.size == 1)
+                capture("qq-ready", hasText("课程讨论  ·  g1"))
+            }
+        }
+    }
+
+    @Test
+    fun qqBrowserFailureCancelSwitchAndLeaveFromSidebar() {
+        SourceFixture().use { stub ->
+            var blocked = true
+            withHost(stub.api, "example@example.test", UUID.randomUUID().toString(), {
+                if (blocked) throw java.io.IOException("private detail")
+            }) {
+                click("＋  连接来源")
+                click("QQ")
+                click("打开扫码授权页")
+                shown("无法打开扫码授权页")
+                compose.onNodeWithText("取消等待").assertDoesNotExist()
+                blocked = false
+                click("打开扫码授权页")
+                click("取消等待")
+                shown("已取消等待")
+                click("打开扫码授权页")
+                shown("取消等待")
+                click("微信")
+                shown("已授权的微信导出")
+                click("QQ")
+                stub.holdStatus = true
+                click("打开扫码授权页")
+                click("立即刷新状态")
+                compose.waitUntil(10_000) { stub.delayed.count == 0L }
+                compose.onNodeWithText("立即刷新状态").assertIsNotEnabled()
+                tap(hasTestTag("nav-home"))
+                compose.waitUntil(10_000) { stub.cancelled.count == 0L }
+                stub.userReady = true
+                stub.release.countDown()
+                check(stub.loginCount == 4 && stub.statusRequests == listOf("QQ") && stub.groupRequests.isEmpty())
+            }
         }
     }
 

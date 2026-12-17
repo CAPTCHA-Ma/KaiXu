@@ -55,7 +55,8 @@ internal class LoopbackBridge(
         val data = runCatching { Json.parseToJsonElement(response.body()).jsonObject }.getOrNull()
         if (response.statusCode() !in 200..299 || data == null) {
             val code = when {
-                data?.value("state") == "SCAN_REQUIRED" -> "SCAN_REQUIRED"
+                response.statusCode() == 401 && data?.value("code") == "SOURCE_AUTH_FAILED" &&
+                    data.value("state") == "SCAN_REQUIRED" -> "SCAN_REQUIRED"
                 response.statusCode() == 401 -> "SOURCE_AUTH_FAILED"
                 else -> data?.value("code") ?: "SOURCE_UNAVAILABLE"
             }

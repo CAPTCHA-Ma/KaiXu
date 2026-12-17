@@ -4,7 +4,9 @@
 
 客户端行为、依赖版本或数据库结构发生变化时，在同一个 PR 更新本文件。每条写明日期、涉及范围、改动及原因、升级影响和已完成的验证，并链接到 PR、提交或验收记录。编号只递增，已有编号不改号、不复用。回退或替换时追加条目并引用原编号。数据库升级须同时提交新结构快照、迁移及旧库升级验证。
 
-**下一条编号为 V29。**
+**下一条编号为 V30。**
+
+- **V29 · 2026-12-17 · Windows QQ 扫码授权**。[#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) 按[变更 #112](https://github.com/CAPTCHA-Ma/KaiXu/issues/112)补充扫码准备提示。用户点击并成功打开本机授权页后，每 2 秒检查一次登录状态，最多等待 120 秒。就绪时自动加载群，取消、切换或离页停止等待。沿用本机只读桥接与 Room v11，无新增依赖、配置或迁移。[Windows 回环验证与截图](docs/04-testing/112-qq-auth/README.md)
 
 - **V28 · 2026-12-17 · Windows 候选预览**。[#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) 按[变更 #99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99)允许用户逐条核对、修改并二次确认微信和 QQ 正文，候选详情按纯文本显示。可从详情受控下载 Canvas 附件或通过本机桥接接收群文件，保护同名文件。需配套第三轮服务端，沿用 Room v11，无新增客户端依赖或迁移。[Windows 验证](docs/04-testing/windows-candidate-preview/README.md) · [附件专项](docs/04-testing/81-candidate-files/README.md)
 
