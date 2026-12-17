@@ -2,6 +2,16 @@
 
 Refs #81 · [范围](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767352303) · [五项细则](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767561659) · [合成请求响应](examples/81-local-bridge.json)
 
+## [第二轮联调定稿](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7793235214)
+
+- 登录后 `DELETE /api/v1/sources/{sourceId}`，UUID 路径，无请求体，无需幂等键。本人任何状态（含已撤权）成功返回 **204 空响应**。未登录 401，他人、已删除或不存在统一 404 NOT_FOUND。删除连接、凭据及当前检索，迟到结果失效。客户端同时取消本机操作、丢弃迟到响应并刷新来源。
+- 删除后原 `sourceId` 筛选为空。本人不带该筛选仍可分页查看、处理历史候选，列表及详情的 `sourceId` 为 null，`sourceRecordKey`、确认目标和正式任务保留。同账号重建连接会分配新 ID，再次导入同一记录同一版本时沿用候选并关联新连接。请以最新列表或详情的候选版本提交确认。
+- QQ、WECHAT 的 `POST /v1/{platform}/groups` 与 `members` 均在 JSON 中接受可选字符串 `query`（最多 256 字符，省略或空白表示全部）。去除两端空白后忽略大小写做子串匹配，先筛选再分页。群查 groupName 或 groupId，成员查 nickname、memberId、username、remark 或 card。微信 card 为可空群名片，保留昵称和备注。更换查询条件清空 cursor，续页携带相同筛选及 limit。
+- 示例群查询 `{"requestId":"9de4bb1f-c4c3-465e-982b-cfa694100a0f","accountId":"example","query":"LAB","limit":20}`。响应示例 `{"items":[{"groupId":"g1","groupName":"Lab 1"}],"hasMore":false,"nextCursor":null}`。
+- 服务端正常启动使用 65 秒 HTTP 空闲窗口。客户端仍须应对更短的代理或连接池时限。仅在接口支持幂等回执时使用原键和原参重试（如 :ingest），无回执的写入遇到不明结果先核对状态。
+
+同批 [#80 附件历史与恢复响应](examples/resource-sync.md#恢复版本来源)。
+
 ## KaiXu API
 
 沿用 /api/v1、登录 Authorization Bearer 与 Problem（code/detail）。禁止传本机令牌。
@@ -19,7 +29,7 @@ Refs #81 · [范围](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-
 | --- | --- | --- |
 | status | 无 | {state:"READY",accountId,platform} |
 | login（仅 QQ） | 无，仅用户点击后调用 | {state:"INTERACTIVE",loginUrl:"http://127.0.0.1:6099/webui/qq_login"}；端口取用户配置 KAIXU_NAPCAT_WEBUI_PORT，未配返回 SOURCE_NOT_CONFIGURED。桌面校验回环、固定路径、无参数后打开系统浏览器。用户在 NapCat 自己的授权页查看与刷新二维码，扫码后重新调用 status。禁止自动打开、转发登录参数、轮询提取二维码或以页面已打开推断登录成功 |
-| groups | accountId | items 中有 groupId、groupName |
+| groups | accountId，可选 query 字符串 | items 中有 groupId、groupName |
 | members | accountId、groupId，可选 query 字符串 | items 中有 memberId、nickname、card、role、username、remark，后四项可空 |
 | messages | accountId、groupId、memberIds（1–200 个不同字符串）、days（整数默认 7，1–90） | items 中有 messageId、senderId、senderName、occurredAt、text（仅本机）、attachments |
 | receive | 同 messages，另带 messageId、sourceAttachmentId、allowUiDownload（布尔默认 false） | {status:"VERIFIED",fileName,sizeBytes,sha256}，保存在本机配置接收目录，禁止传路径 |
