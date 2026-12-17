@@ -25,6 +25,6 @@ fun SettingsScreen(onBack: () -> Unit) {
         Text("当前为学习示例", style = MaterialTheme.typography.titleMedium)
         Text("已保存任务存放在本机数据库中，关闭应用后仍会保留；未保存草稿不会持久化。")
         Text("返回任务页后，可以继续编辑刚才未保存的标题。")
-        Text("账号与云端同步尚未接入。")
+        Text("在线工作区使用独立账号。登录后可修改云端任务和日程，返回本机不会退出账号。请在在线工作区点击“退出”结束会话。")
     }
 }

@@ -25,6 +25,9 @@ android {
         versionName = "0.1.0"
         buildConfigField("String", "API_ROOT", "\"$apiRoot\"")
     }
+    if (providers.gradleProperty("isolatedAndroidTest").isPresent) {
+        buildTypes.getByName("debug").applicationIdSuffix = ".integration"
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
