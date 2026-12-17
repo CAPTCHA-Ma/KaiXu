@@ -35,6 +35,7 @@ async def serve(directory):
     logging.disable(logging.CRITICAL)
     instances = [uvicorn.Server(uvicorn.Config(
         create_app(settings), host="127.0.0.1", port=port, access_log=False, log_config=None,
+        timeout_keep_alive=65,
     )) for port in (58280, 58281)]
     servers = asyncio.gather(*(instance.serve() for instance in instances))
     while not all(instance.started for instance in instances):

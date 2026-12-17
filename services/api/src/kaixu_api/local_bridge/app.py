@@ -46,6 +46,13 @@ def guard(request, secret):
         raise Failure("VALIDATION_FAILED", 400)
 
 
+def matching(rows, query, keys):
+    query = query.strip().casefold()
+    if not query:
+        return rows
+    return [row for row in rows if any(query in (row[k] or "").casefold() for k in keys)]
+
+
 async def run(env, platform, action, cmd, secret):
     if action == "login":
         if platform != "QQ":
@@ -71,21 +78,15 @@ async def run(env, platform, action, cmd, secret):
             raise mismatch()
         groups = unique_rows(await provider.groups(), "groupId")
         if type(cmd) is Groups:
-            rows = groups
+            rows = matching(groups, cmd.query, ("groupName", "groupId"))
         else:
             if cmd.group_id not in {g["groupId"] for g in groups}:
                 raise mismatch()
             members = unique_rows(await provider.members(cmd.group_id), "memberId")
             if isinstance(cmd, Members):
-                query = cmd.query.strip().casefold()
-                rows = [
-                    m
-                    for m in members
-                    if any(
-                        query in (m[k] or "").casefold()
-                        for k in ("nickname", "memberId", "card", "remark", "username")
-                    )
-                ]
+                rows = matching(
+                    members, cmd.query, ("nickname", "memberId", "card", "remark", "username")
+                )
             else:
                 if not set(cmd.member_ids) <= {m["memberId"] for m in members}:
                     raise mismatch()

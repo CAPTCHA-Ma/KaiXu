@@ -2,7 +2,7 @@
 # 使用方式：
 #   1. cp infra/env.example infra/.env  并填写本地开发配置
 #   2. docker compose -f infra/compose.dev.yml --env-file infra/.env up -d
-#   3. 在 services/api 目录运行 uv run alembic upgrade head 与 uv run uvicorn kaixu_api.main:app --reload
+#   3. 在 services/api 目录运行 uv run alembic upgrade head 与 uv run --locked python -m kaixu_api --reload --timeout-keep-alive 65
 
 services:
   postgres:

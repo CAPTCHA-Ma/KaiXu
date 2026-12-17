@@ -45,6 +45,13 @@ class Resource(Base):
             name="text_requires_content",
         ),
         CheckConstraint("version >= 1", name="version_positive"),
+        # 0006 已在 PostgreSQL 创建，保留现有 GIN 索引，避免自动迁移误删。
+        Index(
+            "ix_resource_name_trgm",
+            "name",
+            postgresql_using="gin",
+            postgresql_ops={"name": "gin_trgm_ops"},
+        ).ddl_if(dialect="postgresql"),
         Index(
             "ix_resource_workspace_updated",
             "workspace_id",
@@ -118,6 +125,7 @@ class Attachment(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=generate_uuid7)
     resource_id: Mapped[UUID] = mapped_column(ForeignKey("resource.id", ondelete="CASCADE"))
     version_no: Mapped[int]
+    restored_from_version_no: Mapped[int | None]
     created_by: Mapped[UUID] = mapped_column(ForeignKey("app_user.id"))
     file_name: Mapped[str]
     content_type: Mapped[str]

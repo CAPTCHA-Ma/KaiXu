@@ -14,7 +14,7 @@
 | Uvicorn + PostgreSQL，`uv run --directory services/api --locked python tests/check_local_collaboration.py <临时端口>` | 真实 HTTP 全流程及接受与撤销竞争通过。以下 requestId 来自本轮，未保存响应正文或邀请令牌。 |
 | 事务失败 | SQLite 在接受、退出已经 flush 后注入回执写入失败，503 后资格、待接受邀请、范围版本均回滚，接受以原键重试成功。存在未覆盖的模块表时确认返回 503，仍为 PERSONAL。 |
 
-复验请将 `KAIXU_DATABASE_URL` 指向一次性 PostgreSQL 库，账号具备安装 pg_trgm 权限，用同一环境从 services/api 目录运行 `uv run --locked alembic upgrade head`、`uv run --locked alembic check`、`uv run --locked uvicorn kaixu_api.main:app --host 127.0.0.1 --port 8000 --no-access-log`。另一个终端运行上表回环脚本，端口填 8000。脚本会注册新账号和写入记录，不在生产环境执行。迁移遵循单向规则，应用回退与备份恢复见上方用法。
+复验请将 `KAIXU_DATABASE_URL` 指向一次性 PostgreSQL 库，账号具备安装 pg_trgm 权限，用同一环境从 services/api 目录运行 `uv run --locked alembic upgrade head`、`uv run --locked alembic check`、`uv run --locked uvicorn kaixu_api.main:app --host 127.0.0.1 --port 8000 --timeout-keep-alive 65 --no-access-log`。另一个终端运行上表回环脚本，端口填 8000。脚本会注册新账号和写入记录，不在生产环境执行。迁移遵循单向规则，应用回退与备份恢复见上方用法。
 
 ## 真实请求节选
 

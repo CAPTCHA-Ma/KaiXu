@@ -89,7 +89,7 @@ Set-Location services/api
 uv sync --locked
 uv run --locked alembic upgrade head
 uv run --locked alembic current
-uv run --locked uvicorn kaixu_api.main:app --host 127.0.0.1 --port 8000
+uv run --locked uvicorn kaixu_api.main:app --host 127.0.0.1 --port 8000 --timeout-keep-alive 65 --no-access-log
 ```
 
 在另一终端进入 `services/api`，运行以下验证。程序注册一个新的合成账号，核对真实服务、回执和持久化结果，最后退出会话。

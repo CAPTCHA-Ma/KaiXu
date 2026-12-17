@@ -51,6 +51,8 @@ uv run --locked python -m kaixu_api.local_bridge.wechat_share
 
 ## 微信 · 已有授权导出
 
+群搜索匹配群名或群 ID，成员搜索匹配昵称、群名片、备注和标识。群名片取授权快照中的可选 `card`，缺失时返回 null。桥接不会从微信进程或受保护的数据库中提取该字段。
+
 KAIXU_WECHAT_EXPORT 指向由用户授权并核对的 UTF-8 JSON 快照，最大 32 MiB。仅表示快照可读，不能证明实时微信已登录。导出可用 loggedIn:false 显式表示登录已失效。下面仅为数据形状示例，时刻需在所选时间窗内。
 
 ```json
@@ -59,7 +61,7 @@ KAIXU_WECHAT_EXPORT 指向由用户授权并核对的 UTF-8 JSON 快照，最大
   "accountId":"example-account",
   "groups":[{
     "groupId":"group-1","groupName":"示例群",
-    "members":[{"username":"u1","nickname":"甲","remark":"示例备注"}],
+    "members":[{"username":"u1","nickname":"甲","remark":"示例备注","card":"示例群名片"}],
     "messages":[{
       "messageId":"m1","senderId":"u1","senderName":"甲",
       "occurredAt":"2026-12-16T08:00:00+08:00","text":"合成消息",

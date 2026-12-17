@@ -63,6 +63,7 @@ class PresignedUpload(ResponseModel):
 class AttachmentView(ResponseModel):
     attachment_id: UUID
     version_no: int
+    restored_from_version_no: int | None
     file_name: str
     size_bytes: int
     content_type: str
@@ -85,6 +86,7 @@ def view(row: Attachment, display_name: str, current_id: UUID | None) -> Attachm
     return AttachmentView(
         attachment_id=row.id,
         version_no=row.version_no,
+        restored_from_version_no=row.restored_from_version_no,
         file_name=row.file_name,
         size_bytes=row.size_bytes,
         content_type=row.content_type,
@@ -348,6 +350,7 @@ async def restore(
         resource_id=resourceId,
         created_by=actor.user_id,
         version_no=await next_number(db, resourceId),
+        restored_from_version_no=old.version_no,
         expires_at=datetime.now(UTC),
         data=old.data,
         file_name=old.file_name,

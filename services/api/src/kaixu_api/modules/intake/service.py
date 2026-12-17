@@ -133,6 +133,9 @@ async def ingest(
         )
         known = next((item for item in history if item.source_version == record.version), None)
         if known:
+            # 同账号重建连接，仅重关联本次实际读到的版本，保留原审核状态及目标。
+            if source_id is not None and known.source_connection_id is None:
+                known.source_connection_id = source_id
             result.append(known)
             continue
         fields = record.fields.model_dump(

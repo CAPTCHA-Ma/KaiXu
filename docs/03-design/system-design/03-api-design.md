@@ -248,8 +248,8 @@
 | DELETE | `/resources/{resourceId}/links/{taskId}` | 解除引用 |
 | POST | `/resources/{resourceId}/attachments:presign` | 申请上传 URL |
 | POST | `/resources/{resourceId}/attachments/{versionNo}:complete` | 完成上传、校验、切换 current |
-| GET | `/resources/{resourceId}/attachments` | 版本历史 |
-| POST | `/resources/{resourceId}/attachments/{versionNo}:restore` | 旧版本复制为新当前版本 |
+| GET | `/resources/{resourceId}/attachments` | 版本历史。restoredFromVersionNo 记录直接恢复来源，普通上传和迁移前版本为 null |
+| POST | `/resources/{resourceId}/attachments/{versionNo}:restore` | 旧版本复制为新当前版本，响应含 restoredFromVersionNo |
 | GET | `/attachments/{attachmentId}/download-url` | 短时下载 URL（鉴权） |
 
 ### 4.6 外部来源与候选
@@ -259,6 +259,7 @@
 | GET | `/sources` | 来源连接列表/状态 |
 | POST | `/sources` | 新建来源连接（Canvas/微信/QQ/课表） |
 | PATCH | `/sources/{sourceId}` | 修改显示名/范围 |
+| DELETE | `/sources/{sourceId}` | 本人删除来源、凭据及检索返回 204。其他账号或无记录返回 404。候选断开来源后保留，确认事项不变 |
 | POST | `/sources/{sourceId}:pause` | 暂停 |
 | POST | `/sources/{sourceId}:resume` | 恢复 |
 | POST | `/sources/{sourceId}:revoke` | 断开/撤回授权 |

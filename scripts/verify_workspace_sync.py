@@ -31,7 +31,7 @@ async def verify(folder: Path) -> None:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
         server = uvicorn.Server(
-            uvicorn.Config(app, access_log=False, log_level="critical")
+            uvicorn.Config(app, access_log=False, log_level="critical", timeout_keep_alive=65)
         )
         serving = asyncio.create_task(server.serve(sockets=[listener]))
         try:

@@ -106,6 +106,25 @@ async def test_login_selection_replay_and_current_auth(api_client, selection, re
     assert (await c.post(url, headers=h, json=batch)).json()["code"] == "SOURCE_REVOKED"
 
 
+async def test_deleted_source_rejects_old_receipt_and_reuses_candidate(api_client, selection):
+    path, h, batch = selection
+    original = (await api_client.post(path + ":ingest", headers=h, json=batch)).json()
+    assert (await api_client.delete(path, headers=h)).status_code == 204
+    assert (await api_client.post(path + ":ingest", headers=h, json=batch)).status_code == 404
+    history = (await api_client.get(INBOX, headers=h)).json()["items"]
+    assert len(history) == 1 and history[0]["sourceId"] is None
+    assert history[0]["senderId"] == batch["records"][0]["senderId"]
+    source = json.loads(EXAMPLES.read_text("utf-8"))["create"]
+    new_id = (await api_client.post(SOURCES, headers=h, json=source)).json()["id"]
+    url = f"{SOURCES}/{new_id}:ingest"
+    assert (await api_client.post(url, headers=h, json=batch)).status_code == 409
+    fresh = {**h, "Idempotency-Key": str(uuid4())}
+    assert (await api_client.post(url, headers=fresh, json=batch)).json() == original
+    rows = (await api_client.get(INBOX, headers=h)).json()["items"]
+    assert len(rows) == 1 and rows[0]["sourceId"] == new_id
+    assert rows[0]["sourceRecordKey"] == history[0]["sourceRecordKey"]
+
+
 async def test_batch_limits_are_inclusive_and_atomic(api_client, selection):
     path, h, batch = selection
     c = api_client
