@@ -1,6 +1,6 @@
 # Windows 候选详情附件 AI 使用报告
 
-2026-12-17 · K12 · Refs [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · Refs [#99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99) · 主责 CNnx686 · 待综合 PR 关联
+2026-12-17 · K12 · Refs [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · Refs [#99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99) · 主责 CNnx686 · [综合 PR 与后续验证](windows-candidate-preview.md)
 
 | 项目 | 记录 |
 | --- | --- |
