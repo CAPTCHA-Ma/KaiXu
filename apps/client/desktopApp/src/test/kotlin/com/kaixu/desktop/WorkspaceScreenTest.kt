@@ -19,7 +19,6 @@ import androidx.room.useWriterConnection
 import com.kaixu.app.di.AppGraph
 import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.LocalDataSources
-import com.kaixu.data.datasource.local.database.KaiXuDatabase
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.entity.WorkspaceEntity
 import com.kaixu.desktop.app.DesktopApp
@@ -38,54 +37,12 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
-import com.kaixu.data.datasource.local.sync.SyncRemote
 import org.jetbrains.skia.Image
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-
-internal suspend fun KaiXuDatabase.authorizeTestProject(account: LocalDataSources, project: WorkspaceEntity) {
-    syncDao().merge(project)
-    assertEquals(null, account.workspaces.findWorkspaceById(project.id))
-    val scope = "workspace:" + project.id
-    val remote = object : SyncRemote {
-        override suspend fun verify() = account.actorId
-        override suspend fun receipt(operationId: String): JsonObject = error("unexpected receipt")
-        override suspend fun push(operations: List<JsonObject>): JsonObject = error("unexpected write")
-        override suspend fun scopes(known: List<String>) = buildJsonObject {
-            putJsonArray("scopes") { addJsonObject { put("scopeKey", scope); put("revision", "1") } }
-            putJsonArray("revokedScopeKeys") {}
-        }
-        override suspend fun workspace(id: String) = buildJsonObject {
-            put("id", id)
-            put("ownerUserId", project.ownerUserId)
-            put("name", project.name)
-            put("version", project.serverVersion)
-            put("visibility", "SHARED")
-            put("kind", "PROJECT")
-            put("status", "ACTIVE")
-            put("description", JsonNull)
-            put("archivedAt", JsonNull)
-            put("createdAt", "2026-12-12T00:00:00Z")
-            put("updatedAt", "2026-12-12T00:00:00Z")
-            putJsonObject("courseRelation") { put("state", "PRIVATE"); put("label", "私人课程") }
-            putJsonArray("allowedActions") { add("UPDATE"); add("CREATE_TASK") }
-        }
-        override suspend fun pull(key: String, revision: String, limit: Int, cursor: String?): JsonObject {
-            val record = workspace(project.id)
-            return buildJsonObject {
-                put("scopeKey", key)
-                put("revision", revision)
-                put("nextCursor", JsonNull)
-                put("complete", true)
-                putJsonArray("items") { addJsonObject { put("entityType", "WORKSPACE"); put("record", record) } }
-            }
-        }
-    }
-    requireNotNull(account.sync).refreshResources(remote)
-}
 
 class WorkspaceScreenTest {
     @get:Rule val compose = createComposeRule()
@@ -226,7 +183,7 @@ class WorkspaceScreenTest {
             courseRelationState = CourseRelationState.PRIVATE,
         )
         runBlocking {
-            database.authorizeTestProject(account, project)
+            database.authorizeSharedProject(account, project)
             database.useWriterConnection {
                 it.execSQL("CREATE TRIGGER abort_insert BEFORE INSERT ON sync_outbox BEGIN SELECT RAISE(ABORT,'test'); END")
             }
@@ -282,7 +239,7 @@ class WorkspaceScreenTest {
             syncState = SyncState.SYNCED,
             courseRelationState = CourseRelationState.PRIVATE,
         )
-        runBlocking { database.authorizeTestProject(account, project) }
+        runBlocking { database.authorizeSharedProject(account, project) }
         compose.setContent {
             if (visible.value) {
                 CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {

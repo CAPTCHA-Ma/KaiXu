@@ -12,6 +12,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kaixu.desktop.app.DesktopApp
 import com.kaixu.desktop.app.DesktopAppContainer
 import com.kaixu.desktop.app.DesktopSpace
+import com.kaixu.desktop.presentation.ui.sources.LocalCandidateSaveAs
 import com.kaixu.desktop.sync.*
 import kotlinx.serialization.json.*
 import org.junit.Assume.assumeTrue
@@ -68,6 +69,8 @@ class SourceSidebarTest {
         }
     }
 
+    private var canvasTarget: File? = null
+
     private fun withHost(api: DesktopApi, email: String, password: String, actions: (DesktopAppContainer) -> Unit) {
         val root = Files.createTempDirectory("source-ui").toFile()
         val host = DesktopAppContainer(root, api)
@@ -75,7 +78,11 @@ class SourceSidebarTest {
         val mounted = mutableStateOf(true)
         try {
             compose.setContent {
-                CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                CompositionLocalProvider(LocalLifecycleOwner provides owner,
+                    LocalCandidateSaveAs provides { name ->
+                        check(name == "练习.txt")
+                        root.resolve("canvas.txt").also { canvasTarget = it }
+                    }) {
                     if (mounted.value) DesktopApp(container = host)
                 }
             }
@@ -212,9 +219,13 @@ class SourceSidebarTest {
     @Test
     fun fixedBackendAndBridge() {
         assumeTrue(System.getenv("KAIXU_DISCOVERY_LIVE") == "true")
-        val base = "http://127.0.0.1:58182/api/v1"
+        val port = checkNotNull(System.getenv("KAIXU_ISOLATED_API_PORT")).toInt()
+        val local = checkNotNull(System.getenv("KAIXU_ISOLATED_BRIDGE_PORT")).toInt()
+        check(port in 1024..65535 && local in 1024..65535 && local != 17881)
+        val base = "http://127.0.0.1:$port/api/v1"
         check(System.getenv("KAIXU_API_URL") == base)
-        val api = DesktopApi(base, syntheticSources = true) { UUID.randomUUID().toString() }
+        val bridge = LoopbackBridge(checkNotNull(System.getenv("KAIXU_BRIDGE_TOKEN")), null, local)
+        val api = DesktopApi(base, bridge, syntheticSources = true) { UUID.randomUUID().toString() }
         val email = "test-${UUID.randomUUID()}@example.test"
         val password = UUID.randomUUID().toString()
         runBlocking {
@@ -242,6 +253,16 @@ class SourceSidebarTest {
             shown("已跳过测验")
             shown("已跳过公告")
             shown("示例课程")
+            shown("附件作业")
+            tap(hasText("查看原文") and hasAnySibling(hasText("附件作业")))
+            waitFor(hasTestTag("candidate-original"))
+            check("verifier" !in tag("candidate-original").fetchSemanticsNode().config[SemanticsProperties.Text].single().text)
+            click("下载附件")
+            shown("附件已保存。")
+            check(canvasTarget?.readText() == "synthetic")
+            capture("fixed-canvas", hasText("附件已保存。"))
+            click("下载附件")
+            shown("目标已有同名文件")
             for (platform in listOf("QQ", "微信")) {
                 click("＋  连接来源")
                 click(platform)
@@ -252,23 +273,37 @@ class SourceSidebarTest {
                 click("保存群与成员范围")
                 shown("范围已保存")
                 click("预览消息与文件")
-                shown("仅本机 $platform")
-                click("接收文件")
-                shown("校验通过")
+                val body = "$platform 提交说明\n请查阅练习。"
+                shown("$platform 提交说明")
                 repeat(2) { attempt ->
                     tap(hasTestTag("message-m1"))
                     click("导入所选到候选箱（1）")
+                    waitFor(hasTestTag("confirm-body-m1"))
+                    tag("confirm-body-m1").assertTextEquals(body)
                     click("确认导入")
                     shown("已知重复 $attempt 条")
                 }
                 click("返回候选")
                 shown("发送者  示例甲")
+                click("查看详情")
+                waitFor(hasTestTag("candidate-original"))
+                tag("candidate-original").assertTextEquals(body)
+                if (platform == "QQ") {
+                    click("接收文件")
+                    shown("目标磁盘需可写且支持硬链接")
+                }
+                click("接收文件")
+                shown("已接收，大小和摘要校验通过。")
+                capture(if (platform == "QQ") "fixed-qq" else "fixed-wechat", hasText("已接收，大小和摘要校验通过。"))
+                click("接收文件")
+                shown("目录已有同名文件，内容未核验")
                 runBlocking(Dispatchers.Main) {
                     val repo = checkNotNull(host.sourceRepository((host.state.value as DesktopSpace).sources))
                     val source = repo.sources(null).items.single { it.config.name == "联调 $platform" }
                     check(!source.hasOtherScope && source.lastSuccessAt != null && source.hasCredential == false)
                     val item = repo.detail(repo.candidates(source.id, null).items.single())
-                    check(item.text == "群消息" && item.senderId == "u1" && item.groupId == "g1")
+                    check(item.text == body.replace('\n', '\u2028') && item.senderId == "u1" && item.groupId == "g1")
+                    check(item.sourceMessageId == "m1")
                     check(item.attachments.single().bytes == 9L)
                 }
             }
@@ -337,7 +372,7 @@ class SourceSidebarTest {
                 shown("此范围内暂无消息")
                 stub.empty = false
                 click("预览消息与文件")
-                shown("<b>仅本机</b> m1")
+                shown("提交说明")
                 for (id in listOf("stray", "old", "new")) tag("message-$id").assertDoesNotExist()
                 stub.fileError = "FILE_EXISTS"
                 click("接收文件")
@@ -346,9 +381,27 @@ class SourceSidebarTest {
                 click("接收文件")
                 shown("校验通过")
                 tap(hasTestTag("message-m1"))
+                tag("message-title-m1").assertTextContains("提交说明")
+                input("message-title-m1", "修改后的标题")
+                input("message-body-m1", "测试正文\n第二行")
+                click("导入所选到候选箱（1）")
+                tag("confirm-body-m1").assertTextEquals("测试正文\n第二行")
+                click("继续核对")
+                tag("message-title-m1").assertTextContains("修改后的标题")
+                tap(hasTestTag("message-send-m1"))
+                click("导入所选到候选箱（1）")
+                tag("confirm-body-m1").assertDoesNotExist()
+                shown("不发送正文，候选原文将使用标题。")
+                click("继续核对")
+                check(stub.ingestAttempts == 0)
+                tap(hasTestTag("message-send-m1"))
+                input("message-title-m1", "提交说明")
+                input("message-body-m1", stub.chatText)
                 capture("files", hasText("导入所选到候选箱（1）"))
                 click("导入所选到候选箱（1）")
                 shown("确认导入以下 1 条")
+                tag("confirm-body-m1").assertTextEquals(stub.chatText)
+                capture("confirm-content", hasText("确认导入"), dialog = true)
                 check(stub.synced == 0)
                 stub.failOnce = true
                 click("确认导入")
@@ -364,7 +417,12 @@ class SourceSidebarTest {
                 check(stub.synced == 2)
                 click("返回候选")
                 shown("发送者  示例甲")
-                capture("candidate", hasText("群消息"))
+                click("查看详情")
+                waitFor(hasTestTag("candidate-original"))
+                tag("candidate-original").assertTextEquals(stub.chatText)
+                val body = tag("candidate-original").fetchSemanticsNode().config
+                check(SemanticsActions.OnClick !in body && body[SemanticsProperties.Text].single().spanStyles.isEmpty())
+                capture("chat-detail", hasTestTag("candidate-original"))
                 click("群成员与文件")
                 click("刷新本机状态")
                 click("课程讨论  ·  g1")
@@ -408,12 +466,16 @@ class SourceSidebarTest {
                 shown("校验通过")
                 check(stub.lastAuto)
                 tap(hasTestTag("message-m1"))
-                shown("原始聊天留在本机")
+                shown("未选消息与附件原件留在本机")
                 capture("wechat", hasText("导入所选到候选箱（1）"))
                 click("导入所选到候选箱（1）")
                 click("确认导入")
                 shown("已导入 1 条")
                 check(stub.synced == 3)
+                click("返回候选")
+                click("查看详情")
+                waitFor(hasTestTag("candidate-original"))
+                tag("candidate-original").assertTextEquals(stub.chatText)
                 compose.runOnIdle { host.logout() }
                 tap(hasTestTag("nav-sources"))
                 shown("前往设置登录")

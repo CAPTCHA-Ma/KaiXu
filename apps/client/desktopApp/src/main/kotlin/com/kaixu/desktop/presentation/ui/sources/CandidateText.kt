@@ -6,6 +6,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.sp
+import com.kaixu.desktop.sync.displayLines
+import com.kaixu.desktop.sync.removeLinkParameters
 import java.net.URI
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
@@ -78,6 +80,10 @@ private fun AnnotatedString.redacted(): AnnotatedString {
     }
     return replace(replace(this, url, ::safeHost), query) { "" }
 }
+
+/** Group messages are literal text, even if a legacy record looks like Canvas markup. */
+internal fun chatOriginal(raw: String?, title: String): AnnotatedString =
+    AnnotatedString((raw?.takeUnless { it.isBlank() } ?: title).displayLines().removeLinkParameters())
 
 /** Parse strings only. Never resolve attributes, construct a browser, fetch resources or emit clickable annotations. */
 internal fun candidateText(raw: String?): AnnotatedString {
