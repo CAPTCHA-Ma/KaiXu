@@ -38,6 +38,16 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
 
     private fun changed() = revision.update { it + 1 }
 
+    private val reviews = Reviews(local, db)
+
+    suspend fun comparisons() = local.writeTransaction { reviews.list() }
+
+    suspend fun resolve(review: Comparison, retry: Boolean) = lock.withLock {
+        local.writeTransaction { reviews.resolve(review, retry) }
+        changed()
+        request()
+    }
+
     suspend fun lastRefresh() = local.writeTransaction { db.syncDao().states().maxOfOrNull { it.updatedAt } }
 
     internal fun visible(space: Workspace) = space.visibility == "PERSONAL" || space.id in resources.value

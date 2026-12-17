@@ -498,6 +498,68 @@ class AccountSyncTest {
         assertNotEquals(remote.sent.first().first().string("operationId"), dao.outstanding().single().operationId)
     }
 
+    @Test fun independentTaskLifecycleDoesNotReviveAfterLateReceipt() = runBlocking {
+        val task = local.tasks.createTask("独立任务")
+        val store = SyncStore(local, db)
+        val first = dao.outstanding().single()
+        store.markSending(listOf(first))
+        val estimated = task.copy(estimatedMinutes = 35)
+        local.tasks.updateTask(estimated)
+        local.tasks.updateTask(estimated.copy(status = com.kaixu.domain.model.tasks.TaskStatus.COMPLETED, completedAt = 1800000000000L))
+        local.tasks.updateTask(estimated)
+        local.tasks.deleteTaskById(task.id)
+        reopen()
+        val resumed = SyncStore(local, db)
+        resumed.result(first, applied(first.envelope()), receipt = true)
+        assertNull(local.tasks.findTaskById(task.id))
+        assertEquals(SyncState.PENDING, dao.task(task.id)?.syncState)
+        val pending = dao.outstanding()
+        assertEquals(listOf("TASK_UPDATE", "TASK_COMPLETE", "TASK_REOPEN", "TASK_DELETE"), pending.map { it.operationType })
+        assertEquals(listOf(1L, 2L, 3L, 4L), pending.map { it.baseVersion })
+        assertTrue(pending.all { it.scopeKey == "me" })
+        resumed.markSending(pending)
+        pending.forEach { resumed.result(it, applied(it.envelope())) }
+        assertNull(local.tasks.findTaskById(task.id))
+        assertEquals(SyncState.SYNCED, dao.task(task.id)?.syncState)
+    }
+
+    @Test fun taskConflictRetainsDraftAndRequiresFreshConsent() = runBlocking {
+        remote.pull = { k, v, _, _ ->
+            val task = project.with("id" to JsonPrimitive(other), "workspaceId" to JsonNull,
+                "title" to JsonPrimitive("远端$v"), "priority" to JsonPrimitive("MEDIUM"),
+                "status" to JsonPrimitive("TODO"), "version" to JsonPrimitive(v.toLong()),
+                "deadlineDate" to JsonNull, "deadlineAt" to JsonNull)
+            page(k, v, project).with("items" to buildJsonArray {
+                addJsonObject { put("entityType", "TASK"); put("record", task) }
+            })
+        }
+        remote.scopes = mapOf("me" to "1")
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        val task = local.tasks.listTasks().single()
+        local.tasks.updateTask(task.copy(title = "草稿"))
+        local.tasks.updateTask(task.copy(title = "最终输入", estimatedMinutes = 25))
+        remote.reply = { ops -> ops.mapIndexed { i, op ->
+            if (i == 0) failure(op, "CONFLICT", "VERSION_CONFLICT")
+            else failure(op, "SKIPPED", "DEPENDENCY_UNSATISFIED")
+        } }
+        remote.scopes = mapOf("me" to "2")
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote))
+        val first = sync.comparisons().single()
+        assertTrue("最终输入" in first.localText && "远端2" in first.serverText)
+        reopen()
+        remote.scopes = mapOf("me" to "3")
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote))
+        assertFails { sync.resolve(first, true) }
+        sync.resolve(sync.comparisons().single(), true)
+        assertEquals(3L, dao.outstanding().single().baseVersion)
+        assertEquals(25, local.tasks.listTasks().single().estimatedMinutes)
+        remote.scopes = mapOf("me" to "4")
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote))
+        sync.resolve(sync.comparisons().single(), false)
+        assertEquals("远端4", local.tasks.listTasks().single().title)
+        assertTrue(dao.outstanding().isEmpty())
+    }
+
     @Test fun offlineRestartHidesSharedRowsAndKeepsPersonalPendingInput() = runBlocking {
         seed()
         val shared = local.tasks.createTask(Task(title = "成员任务", workspaceId = id))

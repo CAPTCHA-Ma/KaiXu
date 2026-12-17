@@ -130,6 +130,7 @@ internal data class Snapshot(
     val sessions: List<WorkSessionEntity> = emptyList(),
     val resources: List<ResourceProjection> = emptyList(),
     val remaining: Map<String, Int?> = emptyMap(),
+    val records: Map<Pair<String, String>, JsonObject> = emptyMap(),
 )
 
 internal suspend fun SyncRemote.snapshot(account: String, key: String, revision: String, limit: Int): Snapshot {
@@ -139,6 +140,7 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
     val sessions = mutableListOf<WorkSessionEntity>()
     val resources = mutableListOf<ResourceProjection>()
     val remaining = mutableMapOf<String, Int?>()
+    val records = mutableMapOf<Pair<String, String>, JsonObject>()
     val identities = mutableSetOf<Pair<String, String>>()
     var workspace: Projection? = null
     var cursor: String? = null
@@ -152,6 +154,7 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
             val type = item.jsonObject.string("entityType")
             val id = record.uuid(if (type == "TASK_USER_STATE") "taskId" else "id")
             require(identities.add(type to id))
+            if (type == "TASK") records[type to id] = record
             when (type) {
                 "WORKSPACE" -> {
                     require(workspace == null && workspaceKey(record.uuid("id")) == key)
@@ -201,5 +204,5 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
     } while (cursor != null)
     require((key == "me") == (workspace == null))
     validateEventSeries(events)
-    return Snapshot(key, revision, workspace, tasks.values.toList(), events.values.toList(), sessions, resources, remaining)
+    return Snapshot(key, revision, workspace, tasks.values.toList(), events.values.toList(), sessions, resources, remaining, records)
 }
