@@ -4,7 +4,9 @@
 
 客户端行为、依赖版本或数据库结构发生变化时，在同一个 PR 更新本文件。每条写明日期、涉及范围、改动及原因、升级影响和已完成的验证，并链接到 PR、提交或验收记录。编号只递增，已有编号不改号、不复用。回退或替换时追加条目并引用原编号。数据库升级须同时提交新结构快照、迁移及旧库升级验证。
 
-**下一条编号为 V27。**
+**下一条编号为 V28。**
+
+- **V27 · 2026-12-16 · Windows 第二轮实盘反馈**。[#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) 写请求独立建连，限制丢回执后的同键重试。支持确认删除来源、查看历史候选、搜索群和微信名片，导入前说明提交范围。[#80](https://github.com/CAPTCHA-Ma/KaiXu/issues/80) 展示附件恢复来源及引用任务。[#79](https://github.com/CAPTCHA-Ma/KaiXu/issues/79) 调整重复日期联动与错误提示。沿用 Room v11，无新增依赖或迁移。[Windows 测试与合成截图](docs/04-testing/windows-round2/README.md)
 
 - **V26 · 2026-12-16 · Windows 来源发现与确认同步**。[#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) 阶段二支持先保存 Canvas 令牌再选课。QQ 与微信通过本机授权桥接筛选群成员、预览消息及接收附件，用户确认后仅同步标题与白名单元数据。沿用 Room v9，无新增依赖或迁移。Windows 侧栏与回环测试使用合成数据，真实平台授权仍待验。[复验记录](docs/04-testing/81-real-sources/README.md)
 
