@@ -12,8 +12,9 @@ import pytest
 
 from kaixu_api.local_bridge import files
 from kaixu_api.local_bridge.app import create_bridge
-from kaixu_api.local_bridge.protocol import HOST, SHANGHAI
+from kaixu_api.local_bridge.protocol import HOST, SHANGHAI, Failure
 from kaixu_api.local_bridge.providers import READ_ACTIONS
+from kaixu_api.local_bridge.share import Share, save_share
 
 BASE = "http://" + HOST
 TOKEN = "X-KaiXu-Bridge-Token"
@@ -88,6 +89,101 @@ def export(env, cache, **file):
         ],
     }
     path.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize("algorithm", ["sha256", "md5"])
+async def test_windows_share_to_bridge_refresh(local, caplog, algorithm):
+    client, env, cache, output = local
+    client.headers[TOKEN] = env["KAIXU_BRIDGE_TOKEN"]
+    path = cache.parent / "shares.json"
+    env["KAIXU_WECHAT_EXPORT"] = str(path)
+
+    async def items(action, **scope):
+        response = await client.post(WX + action, json=body(**scope))
+        assert response.status_code == 200
+        return response.json()["items"]
+
+    base = {"account": "a", "group": "g", "group_name": "群一"}
+    save_share(env, Share(account="a", group="g2", group_name="群二"))
+    save_share(env, Share(**base, sender="u2", nickname="乙"))
+    sender = dict(**base, sender="u1", nickname="甲", remark="备注")
+    stamp = datetime.now(SHANGHAI).replace(tzinfo=None, microsecond=0).isoformat(" ")
+    first = Share(**sender, occurred=stamp, text="本机合成正文")
+    save_share(env, first)
+    snapshot = path.read_bytes()
+    save_share(env, first)
+    assert snapshot == path.read_bytes()
+    assert len(await items("groups", **USER)) == 2
+    assert len(await items("members", **GROUP)) == 2
+    assert (await items("members", **GROUP, query="备注"))[0]["memberId"] == "u1"
+    assert not await items("messages", **GROUP, memberIds=["u2"])
+    (message,) = await items("messages", **SCOPE)
+    assert message["text"] == first.text and message["occurredAt"].endswith("+08:00")
+    selected = cache / "demo.txt"
+    selected.write_bytes(DATA)
+    updated = Share(**sender, occurred=stamp, message=message["messageId"], text="更新后")
+    digest = hashlib.new(algorithm, DATA, usedforsecurity=False).hexdigest()
+    save_share(env, updated, selected=selected, size=len(DATA), digest=digest.upper())
+    (new,) = await items("messages", **SCOPE)
+    assert new["messageId"] == message["messageId"] and new["text"] == updated.text
+    (attachment,) = new["attachments"]
+    assert attachment["status"] == "AVAILABLE" and digest not in str(attachment)
+    command = dict(
+        **SCOPE, messageId=new["messageId"], sourceAttachmentId=attachment["sourceAttachmentId"]
+    )
+    selected.write_bytes(b"xxxx")
+    result = await client.post(WX + "receive", json=body(**command))
+    assert result.json()["code"] == "FILE_INVALID" and not list(output.iterdir())
+    selected.write_bytes(DATA)
+    result = await client.post(WX + "receive", json=body(**command))
+    assert result.json()["sha256"] == SHA and (output / selected.name).read_bytes() == DATA
+    assert first.text not in caplog.text and updated.text not in caplog.text
+    assert str(cache) not in path.read_text(encoding="utf8")
+
+
+async def test_share_rejects_scope_and_file_errors(local, monkeypatch):
+    _, env, cache, _ = local
+    path = cache.parent / "shares.json"
+    env["KAIXU_WECHAT_EXPORT"] = str(path)
+    source = Share(
+        account="a",
+        group="g",
+        group_name="群",
+        sender="u1",
+        message="m",
+        occurred="2026-10-01T09:00:00+08:00",
+        text="仅合成",
+    )
+    save_share(env, source)
+    before = path.read_bytes()
+    selected = cache / "demo.txt"
+    selected.write_bytes(DATA)
+    outside = cache.parent / "demo.txt"
+    outside.write_bytes(DATA)
+    for file, size, digest in (
+        (selected, 5, SHA),
+        (selected, 4, ""),
+        (selected, 4, "0" * 64),
+        (outside, 4, SHA),
+        (cache / ".." / "demo.txt", 4, SHA),
+    ):
+        with pytest.raises(Failure):
+            save_share(env, source, selected=file, size=size, digest=digest)
+    for change in ({"account": "b"}, {"sender": "u2"}, {"sender": None}, {"occurred": None}):
+        with pytest.raises(Failure):
+            save_share(env, source.model_copy(update=change))
+
+    def fail(*args):
+        raise OSError
+
+    monkeypatch.setattr(files.os, "replace", fail)
+    with pytest.raises(OSError):
+        save_share(env, source.model_copy(update={"text": "新版本"}))
+    assert path.read_bytes() == before
+    assert not list(cache.parent.glob("*.part")) and not list(cache.parent.glob("*.lock"))
+    export(env, cache)
+    with pytest.raises(Failure):
+        save_share(env, source)
 
 
 async def test_guards_login_and_no_send(local, caplog):

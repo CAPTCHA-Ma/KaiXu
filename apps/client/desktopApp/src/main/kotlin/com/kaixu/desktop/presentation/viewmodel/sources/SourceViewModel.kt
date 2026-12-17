@@ -4,6 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.desktop.sync.*
+import java.net.ConnectException
+import java.net.http.HttpConnectTimeoutException
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -11,7 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-internal fun sourceMessage(code: String?, http: Int? = null): String = when (code) {
+private fun sourceProblemMessage(code: String?): String? = when (code) {
     "SOURCE_AUTH_FAILED" -> "来源授权已失效，请重新授权并核对配置后重试。"
     "SOURCE_LIMIT_EXCEEDED" -> "超出来源上限，请缩小课程范围或减少所选消息后重试。"
     "COURSE_SELECTION_REQUIRED" -> "请先选择 1–20 门课程并保存。"
@@ -28,19 +32,40 @@ internal fun sourceMessage(code: String?, http: Int? = null): String = when (cod
     "SOURCE_EXISTS" -> "此账号已有连接，请在列表中选择并修改配置。"
     "SOURCE_REVOKED" -> "授权已撤销，无法继续获取。"
     "SOURCE_PAUSED" -> "来源已暂停，请恢复后手动获取。"
+    "RATE_LIMITED" -> "操作过于频繁，请稍后重试。"
     "JOB_CHANGED" -> "原任务已结束或更换，请核对最新状态。"
     "INVALID_CURSOR" -> "列表已变化，请重新刷新。"
-    else -> when (http) {
+    else -> null
+}
+
+internal fun sourceMessage(code: String?, http: Int? = null): String =
+    sourceProblemMessage(code) ?: when (http) {
         401 -> "登录已过期，请前往设置重新登录。"
         403 -> "当前账号没有操作权限，请核对授权。"
         404 -> "记录不可用，请刷新列表。"
         400, 422 -> "请核对来源账号和范围后重试。"
         429 -> "操作过于频繁，请稍后重试。"
-        else -> "无法完成操作，请检查连接并刷新后重试。"
+        null -> "无法完成操作，请检查连接并刷新后重试。"
+        else -> "来源服务返回 HTTP $http，请刷新状态后重试。"
     }
-}
 
 internal fun Exception.safeMessage() = (this as? SyncProblem).let { sourceMessage(it?.code, it?.status) }
+
+internal enum class RetrievalPhase(val label: String) {
+    SUBMITTING("等待服务器接受"), RUNNING("获取中"), ENDED("获取已结束"), FAILED("获取失败"),
+    CANCELLED("获取已取消"), UNKNOWN("获取结果待确认"),
+}
+
+internal data class RetrievalProgress(
+    val phase: RetrievalPhase,
+    private val start: TimeMark,
+    val observed: Boolean = false,
+    private val stoppedAt: Long? = null,
+) {
+    val active get() = stoppedAt == null
+    val seconds get() = stoppedAt ?: start.elapsedNow().inWholeSeconds
+    fun stop(result: RetrievalPhase) = copy(phase = result, stoppedAt = seconds)
+}
 
 internal data class SourceState(
     val sources: Page<Source> = Page(emptyList()),
@@ -48,6 +73,7 @@ internal data class SourceState(
     val listing: Boolean = false,
     val listError: String? = null,
     val busy: Boolean = false,
+    val progress: RetrievalProgress? = null,
     val editing: Boolean = false,
     val creating: Boolean = false,
     val notice: String? = null,
@@ -58,7 +84,10 @@ internal data class SourceState(
     val previewError: String? = null,
 )
 
-internal class SourceViewModel(private val repository: SourceRepository) : ViewModel() {
+internal class SourceViewModel(
+    private val repository: SourceRepository,
+    private val clock: TimeSource = TimeSource.Monotonic,
+) : ViewModel() {
     private val mutable = MutableStateFlow(SourceState())
     val state = mutable.asStateFlow()
     private var ui: SourceState
@@ -117,7 +146,10 @@ internal class SourceViewModel(private val repository: SourceRepository) : ViewM
         ui = SourceState(sources = ui.sources, selected = source, listing = ui.listing, listError = ui.listError)
         if (source != null) {
             preview()
-            watch(source)
+            if (source.running) {
+                ui = ui.copy(progress = observing())
+                statusJob = viewModelScope.launch { watch(source) }
+            }
         }
     }
 
@@ -166,7 +198,8 @@ internal class SourceViewModel(private val repository: SourceRepository) : ViewM
     fun act(source: Source, action: SourceAction) {
         // 点击与轮询回包可能同帧发生。只能操作用户看到的任务，不能取新任务的 ID 代替。
         if (ui.editing || source != ui.selected) return
-        change(source) { repository.act(source, action) }
+        if (action == SourceAction.RETRIEVE && !repository.canStart(source)) return
+        change(source, action = action) { repository.act(source, action) }
     }
 
     fun refresh() {
@@ -174,10 +207,13 @@ internal class SourceViewModel(private val repository: SourceRepository) : ViewM
         change(source) { repository.status(source.id) }
     }
 
-    private fun change(previous: Source?, keepEditor: Boolean = false, operation: suspend () -> Source) {
+    private fun change(previous: Source?, keepEditor: Boolean = false, action: SourceAction? = null,
+                       operation: suspend () -> Source) {
         if (ui.busy || ui.listing) return
         statusJob?.cancel()
-        ui = ui.copy(busy = true, notice = null)
+        val submitting = action == SourceAction.RETRIEVE
+        val progress = if (submitting) RetrievalProgress(RetrievalPhase.SUBMITTING, clock.markNow()) else ui.progress
+        ui = ui.copy(busy = true, notice = null, progress = progress)
         statusJob = viewModelScope.launch {
             val result = try {
                 operation()
@@ -185,62 +221,97 @@ internal class SourceViewModel(private val repository: SourceRepository) : ViewM
                 throw cancelled
             } catch (failure: Exception) {
                 // 409 不对新任务重放取消。503 也可能已经写入来源状态。
-                val latest = if (previous == null) null else try {
+                val unsent = submitting && (failure is ConnectException || failure is HttpConnectTimeoutException)
+                // A gateway timeout does not establish whether the upstream accepted the POST.
+                val gatewayTimeout = failure is SyncProblem && failure.status == 504 && sourceProblemMessage(failure.code) == null
+                val unknown = submitting && !unsent && (failure !is SyncProblem || gatewayTimeout)
+                var readFailure: Exception? = null
+                val latest = if (previous == null || unsent) null else try {
                     repository.status(previous.id)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) { null }
-                ui = ui.copy(busy = false, notice = failure.safeMessage())
-                if (latest != null) {
-                    publish(latest)
-                    preview()
+                } catch (error: Exception) {
+                    readFailure = error
+                    null
                 }
+                // EOF、超时和无法解码的 202 都不能证明未建任务。终态也可能是刚完成的任务。
+                val notice = when {
+                    unsent -> "未能连接服务器，获取请求未发出。请检查连接后重试。"
+                    !unknown -> failure.safeMessage()
+                    latest?.running == true -> null
+                    else -> (if (gatewayTimeout) "网关超时（HTTP 504）。" else "") +
+                        "未能确认服务器是否接受获取，未自动重发。请核对状态和候选。" +
+                        (readFailure as? SyncProblem)?.safeMessage().orEmpty()
+                }
+                val after = when {
+                    !submitting || latest?.running == true -> progress
+                    unknown -> progress?.stop(RetrievalPhase.UNKNOWN)
+                    else -> progress?.stop(RetrievalPhase.FAILED)
+                }
+                val next = ui.copy(busy = false, notice = notice, progress = after)
+                if (latest != null) {
+                    publish(latest, next)
+                    preview()
+                } else ui = next
                 watch(ui.selected)
                 return@launch
             }
             if (keepEditor && result.config.local) chat.saved(result)
-            ui = ui.copy(busy = false, editing = keepEditor, creating = false, courses = null,
+            val next = ui.copy(busy = false, editing = keepEditor, creating = false, courses = null,
+                progress = if (action == SourceAction.CANCEL) progress?.stop(RetrievalPhase.CANCELLED) else progress,
                 notice = when {
                     !keepEditor -> null
                     result.config.local -> "范围已保存。"
                     else -> "令牌已提交。请获取课程并保存范围。"
                 })
-            publish(result)
+            publish(result, next)
             if (!result.running) preview()
             watch(result)
         }
     }
 
-    private fun publish(source: Source) {
+    private fun observing() = RetrievalProgress(RetrievalPhase.RUNNING, clock.markNow(), observed = true)
+
+    private fun publish(source: Source, next: SourceState = ui) {
         val items = ui.sources.items
         val rows = if (items.any { it.id == source.id }) items.map { if (it.id == source.id) source else it }
             else items + source
         val switched = ui.selected?.id != source.id
-        ui = ui.copy(
+        val prior = next.progress
+        ui = next.copy(
             selected = source, sources = ui.sources.copy(items = rows),
+            progress = when {
+                source.running && prior?.phase == RetrievalPhase.SUBMITTING -> prior.copy(phase = RetrievalPhase.RUNNING)
+                source.running && (prior?.active != true || ui.selected?.jobId != source.jobId) -> observing()
+                switched -> null
+                !source.running && prior?.active == true -> prior.stop(
+                    if (source.jobStatus == "FAILED" || source.status == "ERROR") RetrievalPhase.FAILED
+                    else RetrievalPhase.ENDED
+                )
+                else -> prior
+            },
             candidates = if (switched) Page(emptyList()) else ui.candidates,
             detail = if (switched) null else ui.detail,
         )
     }
 
-    private fun watch(source: Source?) {
+    private suspend fun watch(source: Source?) {
         if (source?.running != true) return
-        statusJob = viewModelScope.launch {
-            try {
-                while (true) {
-                    delay(900)
-                    val latest = repository.status(source.id)
-                    publish(latest)
-                    if (!latest.running) {
-                        preview()
-                        break
-                    }
+        try {
+            while (true) {
+                delay(900)
+                val latest = repository.status(source.id)
+                publish(latest)
+                if (!latest.running) {
+                    preview()
+                    break
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                ui = ui.copy(notice = failure.safeMessage())
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            ui = ui.copy(progress = ui.progress?.stop(RetrievalPhase.UNKNOWN),
+                notice = ui.notice ?: "状态读取中断，请刷新状态。" + (failure as? SyncProblem)?.safeMessage().orEmpty())
         }
     }
 

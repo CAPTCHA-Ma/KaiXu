@@ -14,6 +14,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kaixu.android.data.Action
 import com.kaixu.android.presentation.viewmodel.Content
 import com.kaixu.android.presentation.viewmodel.WorkspaceState
 import com.kaixu.data.datasource.remote.*
@@ -35,6 +36,8 @@ internal fun WorkspaceScreen(
     task: (String) -> Unit,
     next: () -> Unit,
     refresh: () -> Unit,
+    register: (String, String, String) -> Unit,
+    send: (Action) -> Unit,
 ) {
     val content = state.content
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
@@ -47,8 +50,10 @@ internal fun WorkspaceScreen(
             }
         }
         HorizontalDivider()
+        state.message?.let { Text(it, Modifier.padding(vertical = 6.dp)) }
+        if (content != Content.Loading) state.focus?.let { FocusControls(it, send) }
         when (content) {
-            is Content.Login -> SignInForm(content.message, login)
+            is Content.Login -> SignInForm(content.message, login, register)
             Content.Loading -> {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text("正在核实访问权限…", Modifier.padding(vertical = 24.dp))
@@ -63,7 +68,31 @@ internal fun WorkspaceScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 when (content) {
+                    is Content.Devices -> {
+                        item { Text("登录设备", style = MaterialTheme.typography.titleLarge) }
+                        items(content.items, key = { it.id }) { device ->
+                            Text(if (device.current) "当前设备" else "设备 …" + device.id.takeLast(6))
+                            Text("最近登录 " + device.lastUsed)
+                            ConfirmAction("撤销设备", "该设备的所有会话将退出。") { send(Action.Revoke(device)) }
+                        }
+                    }
+                    is Content.Schedule -> {
+                        item { Text("我的在线工作时段", style = MaterialTheme.typography.titleLarge) }
+                        if (content.items.isEmpty()) item { Text("暂无工作时段") }
+                        items(content.items, key = { it.id }) { SlotControls(it, send) }
+                    }
                     is Content.Directory -> {
+                        item {
+                            Row {
+                                TextButton(onClick = { send(Action.Schedule) }) { Text("在线日程") }
+                                TextButton(onClick = { send(Action.Devices) }) { Text("设备") }
+                                QuickInput("邀请令牌", "加入项目") { send(Action.Join(it)) }
+                            }
+                            Row {
+                                QuickInput("项目名称", "新建项目") { send(Action.NewProject(it)) }
+                                QuickInput("粘贴文字，保存为待确认候选", "快速录入") { send(Action.Paste(it)) }
+                            }
+                        }
                         item { Filters(state.filter, state.search, search, filter) }
                         items(content.page.items, key = { it.space.id }) { row ->
                             val space = row.space
@@ -79,6 +108,15 @@ internal fun WorkspaceScreen(
                     }
                     is Content.Details -> {
                         item { WorkspaceHeader(content.workspace, course) }
+                        val space = content.workspace.space
+                        if (space.status != WorkspaceStatus.ARCHIVED) item {
+                            Row {
+                                QuickInput("任务名称", "新增任务") { send(Action.Create(space.id, it)) }
+                                if (space.visibility == "SHARED" && space.ownerUserId != state.user) {
+                                    ConfirmAction("退出项目", "退出后将无法访问此项目。") { send(Action.Leave(space.id)) }
+                                }
+                            }
+                        }
                         item { Text("任务", style = MaterialTheme.typography.titleMedium) }
                         items(content.page.items, key = { it.id }) { row ->
                             OutlinedCard(onClick = { task(row.id) }, modifier = Modifier.fillMaxWidth()) {
@@ -100,6 +138,9 @@ internal fun WorkspaceScreen(
                             Text(row.deadline())
                             row.description?.let { Text(it) }
                             Caption("服务器已确认 · v" + row.version)
+                            if (content.workspace.space.status != WorkspaceStatus.ARCHIVED) {
+                                TaskControls(row, state.focus, state.draft, send)
+                            }
                         }
                     }
                     else -> Unit
@@ -110,21 +151,34 @@ internal fun WorkspaceScreen(
 }
 
 @Composable
-private fun SignInForm(message: String?, login: (String, String) -> Unit) {
+private fun SignInForm(
+    message: String?,
+    login: (String, String) -> Unit,
+    register: (String, String, String) -> Unit,
+) {
+    var registering by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("登录账号", style = MaterialTheme.typography.headlineSmall)
-        Text("仅在线查看已确认的工作区与任务。本机任务和草稿不会上传。")
+        Text(if (registering) "注册账号" else "登录账号", style = MaterialTheme.typography.headlineSmall)
+        Text("在线修改会同步至账号。本机任务和草稿不会上传。")
+        if (registering) OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(),
+            label = { Text("显示名称") }, singleLine = true)
         OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("邮箱") },
             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
         OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("密码") },
             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             visualTransformation = PasswordVisualTransformation())
         if (message != null) Text(message, color = MaterialTheme.colorScheme.error)
-        Button(onClick = { login(email, password) }, modifier = Modifier.fillMaxWidth(),
-            enabled = email.isNotBlank() && password.isNotEmpty()) { Text("登录并查看") }
+        Button(onClick = { if (registering) register(email, password, name) else login(email, password) }, modifier = Modifier.fillMaxWidth(),
+            enabled = email.isNotBlank() && password.isNotEmpty() && (!registering || name.isNotBlank())) {
+            Text(if (registering) "注册并登录" else "登录并查看")
+        }
+        TextButton(onClick = { registering = !registering }) {
+            Text(if (registering) "已有账号，返回登录" else "创建新账号")
+        }
     }
 }
 
@@ -144,7 +198,7 @@ private fun Filters(filter: DirectoryFilter, search: String, edit: (String) -> U
             FilterChip(selected = filter.archived,
                 onClick = { change(filter.copy(archived = !filter.archived)) }, label = { Text("归档") })
         }
-        Caption(if (filter.archived) "已归档 · 只读" else "进行中 · 只读")
+        Caption(if (filter.archived) "已归档 · 只读" else "进行中 · 在线")
     }
 }
 

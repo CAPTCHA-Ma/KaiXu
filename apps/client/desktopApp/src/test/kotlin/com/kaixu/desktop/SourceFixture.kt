@@ -23,6 +23,36 @@ internal class SourceFixture : AutoCloseable {
     private val candidateId = uuid()
     private val received = mutableMapOf<String, JsonObject>()
     private val sources = linkedMapOf<String, JsonObject>()
+    private val canvas = uuid()
+    private val canvasRow = buildJsonObject {
+        put("id", candidateId)
+        put("sourceId", canvas)
+        put("sourceType", "CANVAS")
+        put("title", "第八周实验安排")
+        put("type", "NEW")
+        put("status", "PENDING")
+        put("version", 1)
+        put("sourceVersion", "1")
+        put("occurredAt", "2031-05-01T08:00:00+08:00")
+    }
+    val accept = CountDownLatch(1)
+    val finish = CountDownLatch(1)
+    @Volatile var canvasRequests = 0
+    @Volatile var gatewayTimeout = false
+    @Volatile var original = canvasNotice
+    @Volatile var detailRequests = 0
+
+    fun savedCourses() {
+        sources[canvas] = buildJsonObject {
+            put("id", canvas)
+            put("externalAccountId", "school")
+            put("displayName", "课程公告")
+            put("sourceType", "CANVAS")
+            put("hasCredential", true)
+            put("status", "CONNECTED")
+            putJsonObject("scope") { putJsonArray("courseIds") { add("1"); add("8") } }
+        }
+    }
     val bridge = LoopbackBridge(localToken, 6099, port)
     val api = DesktopApi("http://127.0.0.1:$port/api/v1", bridge, syntheticSources = true) { uuid() }
     val delayed = CountDownLatch(1)
@@ -174,7 +204,25 @@ internal class SourceFixture : AutoCloseable {
                     x.respond("""{"items":[${if (empty) "" else courses}]}""")
                 }
             }
+            path == "/sources/$canvas:retrieve" -> {
+                check(x.requestMethod == "POST" && data.isEmpty() && x.requestHeaders["Idempotency-Key"] == null)
+                canvasRequests++
+                check(accept.await(12, TimeUnit.SECONDS))
+                if (gatewayTimeout) return x.respond("""{"code":"HTTP_ERROR"}""", 504)
+                val running = sources.getValue(id) + mapOf("jobStatus" to JsonPrimitive("RUNNING"), "jobId" to JsonPrimitive(uuid()))
+                x.respond(JsonObject(running).toString(), 202)
+            }
+            path == "/sources/$canvas/status" -> {
+                check(finish.await(12, TimeUnit.SECONDS))
+                val result = sources.getValue(id) + ("lastSuccessAt" to JsonPrimitive("2031-05-01T08:30:0$canvasRequests+08:00"))
+                x.respond(JsonObject(result).toString())
+            }
             path.endsWith("/status") -> x.respond(sources.getValue(id).toString())
+            path == "/candidates/$candidateId" -> {
+                check(canvasRequests > 0)
+                detailRequests++
+                x.respond(JsonObject(canvasRow + ("originalText" to JsonPrimitive(original))).toString())
+            }
             path.endsWith(":ingest") -> {
                 val key = UUID.fromString(x.requestHeaders.getFirst("Idempotency-Key")).toString()
                 val record = data.getValue("records").jsonArray.single().jsonObject
@@ -195,7 +243,12 @@ internal class SourceFixture : AutoCloseable {
             path == "/candidates" -> {
                 val sourceId = x.requestURI.query.substringAfter("sourceId=").substringBefore('&')
                 val row = """{"id":"$candidateId","sourceId":"$sourceId","sourceType":"QQ","title":"群消息","senderName":"示例甲","senderId":"u1","groupId":"g1","type":"NEW","status":"PENDING","version":1}"""
-                x.respond("""{"items":[${if (synced > 0 && sources[sourceId]?.value("sourceType") == "QQ") row else ""}]}""")
+                val item = when {
+                    sourceId == canvas && canvasRequests > 0 -> canvasRow.toString()
+                    synced > 0 && sources[sourceId]?.value("sourceType") == "QQ" -> row
+                    else -> ""
+                }
+                x.respond("""{"items":[$item]}""")
             }
             else -> error("Unsupported server action")
         }
@@ -211,6 +264,8 @@ internal class SourceFixture : AutoCloseable {
     private fun uuid() = UUID.randomUUID().toString()
 
     override fun close() {
+        accept.countDown()
+        finish.countDown()
         release.countDown()
         server.stop(0)
         workers.shutdownNow()

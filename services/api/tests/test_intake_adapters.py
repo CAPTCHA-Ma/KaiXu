@@ -433,3 +433,70 @@ async def test_canvas_boundaries_whole_operation(path):
         await execute(500, 4194303)
     with pytest.raises(CanvasLimit):
         await execute(499, 4194304)
+
+
+@pytest.mark.parametrize("reason", ["cancel", "objects", "bytes", "auth"])
+async def test_multi_course_atomic_failure(api_client, connected, reason):
+    """前三门已有完整新结果，末门阻塞、超限或失权时一条也不能发布。"""
+    finished = []
+    waiting = asyncio.Event()
+    closed = asyncio.Event()
+    revision = 1
+
+    async def handler(request):
+        path = request.url.path
+        if path.endswith("announcements"):
+            finished.append(request.url.params["context_codes[]"])
+            return httpx.Response(404)
+        if path.endswith("assignments"):
+            return httpx.Response(200, json=[{"id": 1, "name": "A"}] * 100)
+        if path.endswith("quizzes"):
+            if revision == 2 and "/4/" in path:
+                while len(finished) < 3:
+                    await asyncio.sleep(0.01)
+                waiting.set()
+                try:
+                    if reason == "cancel":
+                        await asyncio.Event().wait()
+                    if reason == "bytes":
+                        return httpx.Response(200, content=b"[]".ljust(4194303))
+                    if reason == "objects":
+                        return httpx.Response(200, json=[{"id": 7, "title": "Q"}] * 96)
+                    return httpx.Response(401)
+                finally:
+                    closed.set()
+            return httpx.Response(403)
+        return httpx.Response(200, json={"id": path.split("/")[-1], "name": f"v{revision}"})
+
+    c = api_client
+    h, path = await connected(handler, scope={"courseIds": ["1", "2", "3", "4"]})
+    old = await retrieve(c, h, path)
+    before = (await c.get(API + "/candidates", headers=h)).json()["items"]
+    assert len(before) == 8 and old["lastSuccessAt"] and old["warnings"]
+    finished.clear()
+    revision = 2
+    job = asyncio.create_task(retrieve(c, h, path))
+    try:
+        await asyncio.wait_for(waiting.wait(), 10)
+        if reason == "cancel":
+            status = (await c.get(path + "/status", headers=h)).json()
+            reply = await c.post(path + ":cancel", headers=h, json={"jobId": status["jobId"]})
+            assert reply.status_code == 200
+        state = await asyncio.wait_for(job, 5)
+    finally:
+        if not job.done():
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+    assert closed.is_set()
+    assert (
+        state["lastErrorCode"]
+        == {
+            "cancel": None,
+            "objects": "SOURCE_LIMIT_EXCEEDED",
+            "bytes": "SOURCE_LIMIT_EXCEEDED",
+            "auth": "SOURCE_AUTH_FAILED",
+        }[reason]
+    )
+    assert state["jobId"] is None and state["hasCredential"]
+    assert state["lastSuccessAt"] == old["lastSuccessAt"] and state["warnings"] == old["warnings"]
+    assert (await c.get(API + "/candidates", headers=h)).json()["items"] == before

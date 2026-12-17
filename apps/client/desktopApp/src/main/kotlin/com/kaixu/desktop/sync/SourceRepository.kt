@@ -204,6 +204,8 @@ internal class SourceRepository(
     fun enabled(source: Source) = !source.revoked && (!source.isTest ||
         allowTest && source.config.type == SourceType.CANVAS && source.config.account == DEMO_ACCOUNT)
 
+    fun canStart(source: Source) = enabled(source) && source.canRetrieve && !source.config.local
+
     suspend fun courses(source: Source): List<Course> {
         require(secureSources && !source.isTest && !source.revoked && source.config.type == SourceType.CANVAS)
         return page("/sources/${source.id}/courses", null) {
@@ -265,7 +267,7 @@ internal class SourceRepository(
         require(enabled(source))
         when (action) {
             SourceAction.CANCEL -> require(source.running)
-            SourceAction.RETRIEVE -> require(source.canRetrieve && !source.config.local)
+            SourceAction.RETRIEVE -> require(canStart(source))
             SourceAction.RESUME -> require(source.paused)
             SourceAction.PAUSE -> require(!source.paused)
         }
@@ -274,7 +276,10 @@ internal class SourceRepository(
         } else null
         val result = request("/sources/${source.id}:${action.path}", body, "POST")
         if (action == SourceAction.CANCEL) require(result.uuid("cancelledJobId") == source.jobId)
-        return result.source().also { require(it.id == source.id) }
+        return result.source().also {
+            require(it.id == source.id)
+            if (action == SourceAction.RETRIEVE) require(it.running && it.jobId != null)
+        }
     }
 
     suspend fun candidates(id: String, cursor: String?) =

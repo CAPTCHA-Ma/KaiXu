@@ -292,6 +292,14 @@ async def revoke(sourceId: UUID, actor: Actor, db: Database):
     return await change_status(db, actor, sourceId, "REVOKED")
 
 
+def active_job(row: Source, now: datetime) -> bool:
+    return (
+        row.job_id is not None
+        and row.queued_at is not None
+        and now - to_shanghai(row.queued_at) < timedelta(minutes=5)
+    )
+
+
 @router.post(
     "/sources/{sourceId}:retrieve",
     operation_id="retrieveSource",
@@ -320,7 +328,7 @@ async def queue_retrieval(
     await get_rate_limiter(request).check("source-retrieve", f"{actor.user_id}:{sourceId}", 5, 60)
     state = request.app.state
     now = datetime.now(UTC)
-    if row.job_id and row.queued_at and now - to_shanghai(row.queued_at) < timedelta(minutes=5):
+    if active_job(row, now):
         return await source_view(db, row)
     try:
         endpoint(state.settings, row.source_type, row.external_account_id)
@@ -328,13 +336,24 @@ async def queue_retrieval(
         row.status = "ERROR"
         row.job_id = row.queued_at = None
         row.last_error_code = exc.code
-        await db.commit()
+        try:
+            await db.commit()
+        except StaleDataError:
+            raise conflict("JOB_CHANGED", "来源已变化，请刷新状态。") from None
         raise
     row.job_id = generate_uuid7()
     row.queued_at = now
     row.status = "CONNECTED"
     row.last_error_code = None
-    await db.commit()
+    try:
+        await db.commit()
+    except StaleDataError:
+        # SQLite 不执行 FOR UPDATE。抢占失败时只复用已提交的活动任务，绝不补派。
+        await db.rollback()
+        current = await editable_source(db, actor, sourceId)
+        if current.status == "CONNECTED" and active_job(current, datetime.now(UTC)):
+            return await source_view(db, current)
+        raise conflict("JOB_CHANGED", "检索已结束或来源已变化，请刷新状态。") from None
     background.add_task(retrieve, state.db.session_factory(), state.settings, row.id, row.job_id)
     return await source_view(db, row)
 
