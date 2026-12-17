@@ -2,7 +2,7 @@
 
 | 日期 | 关联事项 | 工具与用途 | 核验记录 |
 | --- | --- | --- | --- |
-| 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [#80](https://github.com/CAPTCHA-Ma/KaiXu/issues/80) · [PR #97](https://github.com/CAPTCHA-Ma/KaiXu/pull/97) | Codex，来源删除、桥接筛选、附件恢复来源及写连接回归 | [AI 使用报告](81-80-round-two.md) · [验证记录](../04-testing/81-80-round-two.md)。待非作者人工核验和桌面实盘。 |
+| 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [#80](https://github.com/CAPTCHA-Ma/KaiXu/issues/80) · [PR #97](https://github.com/CAPTCHA-Ma/KaiXu/pull/97) | Codex，来源删除、桥接筛选、QQ 调研结论、附件恢复来源及写连接回归 | [AI 使用报告](81-80-round-two.md) · [验证记录](../04-testing/81-80-round-two.md)。待非作者人工核验和桌面实盘。 |
 | 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [PR #93](https://github.com/CAPTCHA-Ma/KaiXu/pull/93) | Codex，Canvas 有界并发、Uvicorn 复验、微信本机分享与合成测试 | [AI 使用报告](81-canvas-share.md) · [验证记录](../04-testing/81-canvas-share.md)。待非作者人工核验，微信真实直读受阻。 |
 | 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [PR #91](https://github.com/CAPTCHA-Ma/KaiXu/pull/91) Windows 阶段二 | Codex，Canvas 选课、只读桥接、确认同步、合成回环与固定后端测试 | [AI 使用报告](81-desktop-discovery.md) · [验证记录](../04-testing/81-real-sources/README.md)。真实来源阻塞，待授权与非作者评审。 |
 | 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [PR #94](https://github.com/CAPTCHA-Ma/KaiXu/pull/94) Windows 来源获取 | Codex，断线与计时、富文本预览，按两轮独立复验修正折行链接和英文前缀脱敏、代码保真与 504 核对，复跑合成入口探针 | [AI 使用报告](81-retry-preview.md) · [Windows 回环与合成截图](../04-testing/81-retry-preview/README.md)。生产根因未确认，待授权实盘与非作者复核。 |

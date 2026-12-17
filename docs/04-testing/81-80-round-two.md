@@ -33,7 +33,13 @@
 
 另在第三次 PATCH 已提交后阻塞响应。客户端读取超时后查状态见版本 4，服务端共收到三次 PATCH。无幂等回执时不能从超时推断写入失败。应用入口默认 65，环境 72，显式参数 80 覆盖环境，低于 65 拒绝。另拦截 Uvicorn CLI 解析后的 run 参数，裸命令为 5，进程环境设 17 得 17，显式 65 得 65。见[部署命令](../../services/api/README.md#本地运行)。
 
-以上仅验证服务端等待窗口与测试客户端的行为。请求未出现在应用日志，尚不能区分桌面连接池、网络或反向代理提前关闭等因素。原实盘故障及其根因、真实桌面客户端重试、生产代理和真实平台授权均未在本轮复现。微信名片依赖上游授权快照，未验证客户端数据库直读。QQ 真实接入方案另行调研。
+从正式入口启动进程时将 UVICORN_TIMEOUT_KEEP_ALIVE 设为 5，命令行传 65，实测空闲 6 秒后复用原连接。在独立 PostgreSQL 库中临时增加阻止删除的外键，删除返回 409，来源、加密凭据与候选关联均保留。解除测试约束后同一来源删除返回 204，历史候选的 sourceId 为空。
+
+以上仅验证服务端等待窗口与测试客户端的行为。请求未出现在应用日志，尚不能区分桌面连接池、网络或反向代理提前关闭等因素。原实盘故障及其根因、真实桌面客户端重试、生产代理和真实平台授权均未在本轮复现。微信名片依赖上游授权快照，未验证客户端数据库直读。
+
+### QQ 独立调研结论
+
+独立调研在禁用网络的隔离环境中运行三个 Windows 程序，均止于首次配置。另行执行的 17 次合成请求显示，[旧 Lagrange 的历史续页](https://github.com/LagrangeDev/Lagrange.Core/blob/625e9b29268c94feddaa64d57287b622b5bb2293/Lagrange.OneBot/Core/Operation/Message/GetGroupMessageHistoryOperation.cs#L19-L37) 与当前桥接不兼容，桥接可能将 [go-cqhttp 的 20 条短页](https://github.com/LagrangeDev/go-cqhttp/blob/b8893b52d984f18d0a87e086f03dd89e5969351c/coolq/api.go#L1297-L1326) 误判为末页，遗漏更早的消息。所查候选均缺少可独立核验的群文件来源 SHA-256。真实扫码、群与文件接收未验，暂不选替代方案。另见 [Lagrange 官方说明](https://lagrangedev.github.io/Lagrange.Doc/v2/)。
 
 ### OpenAPI
 
