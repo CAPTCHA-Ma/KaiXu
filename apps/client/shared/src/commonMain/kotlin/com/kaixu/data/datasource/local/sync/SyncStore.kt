@@ -30,27 +30,31 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
         for (key in keys) {
             require(key != "me")
             val id = key.validKey().removePrefix("workspace:")
-            // The private scope survives project revocation. Never submit orphaned commands
-            // referring to tasks that are no longer visible, including pending creates.
-            val orphaned = queue.scopedSessionIds(id).toSet()
-            queue.outstanding().filter { it.entityType == "WORK_SESSION" && it.entityId in orphaned }.forEach {
-                queue.update(it.copy(status = "SUPERSEDED", lastErrorCode = "MEMBERSHIP_REVOKED"))
-                queue.session(it.entityId)?.let { row -> queue.merge(row.copy(syncState = SyncState.LOCAL_ONLY)) }
-            }
             queue.forgetCommands(key)
             queue.forgetRevision(key)
             queue.removeResources(id)
             queue.removeEvents(id)
-            queue.scopedTasks(id).forEach { removeTask(it) }
+            removeTasks(queue.scopedTasks(id), "MEMBERSHIP_REVOKED")
             queue.hideCourse(id)
             queue.removeWorkspace(id)
         }
     }
 
-    private suspend fun removeTask(row: TaskEntity) {
-        // 沿用现有脱链及停止计时流程，个人时段留在本人库。
-        if (row.deletedAt == null) db.taskDao().deleteById(row.id)
-        queue.removeTask(row.id)
+    private suspend fun removeTasks(tasks: List<TaskEntity>, reason: String) {
+        if (tasks.isEmpty()) return
+        val ids = tasks.mapTo(mutableSetOf()) { it.id }
+        // 先停止引用失效任务的私人命令（包括本地已隐藏的记录），再脱链和中断计时。
+        val changes = queue.outstanding().filter { it.entityType == "WORK_SESSION" }.groupBy { it.entityId }
+        for ((id, commands) in changes) {
+            val row = queue.session(id) ?: continue
+            if (row.taskId !in ids) continue
+            commands.forEach { queue.update(it.copy(status = "SUPERSEDED", lastErrorCode = reason)) }
+            queue.merge(row.copy(syncState = SyncState.LOCAL_ONLY))
+        }
+        for (row in tasks) {
+            if (row.deletedAt == null) db.taskDao().deleteById(row.id)
+            queue.removeTask(row.id)
+        }
     }
 
     suspend fun retry(op: SyncOutboxEntity) = local.writeTransaction {
@@ -195,9 +199,10 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             val workspaceId = snapshot.space?.row?.id
             val received = snapshot.tasks.mapTo(mutableSetOf()) { it.id }
             val unconfirmed = ops.filter { it.entityType == "TASK" }.mapTo(mutableSetOf()) { it.entityId }
-            queue.scopedTasks(workspaceId).filter {
+            val removed = queue.scopedTasks(workspaceId).filter {
                 it.syncState == SyncState.SYNCED && it.id !in received && it.id !in unconfirmed
-            }.forEach { removeTask(it) }
+            }
+            removeTasks(removed, "TASK_DELETED")
             for (task in snapshot.tasks) {
                 val old = queue.task(task.id)
                 if (old == null) queue.merge(task) else {
@@ -245,6 +250,11 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             val old = queue.session(row.id)
             if (old != null) {
                 require(old.ownerUserId == local.actorId)
+                // 保留脱链前的离线备注，同时跟进服务端脱链版本，以便本人日后删除历史。
+                if (old.syncState == SyncState.LOCAL_ONLY && old.taskId == null && row.taskId == null &&
+                    row.deletedAt == null && row.serverVersion!! > (old.serverVersion ?: 0)) {
+                    queue.merge(old.copy(serverVersion = row.serverVersion))
+                }
                 if (old.syncState != SyncState.SYNCED) continue
                 require(row.serverVersion!! >= old.serverVersion!!)
             }

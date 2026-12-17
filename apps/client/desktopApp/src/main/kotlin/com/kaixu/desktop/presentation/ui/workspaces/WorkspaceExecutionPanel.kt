@@ -84,6 +84,7 @@ internal fun WorkspaceExecution.valueFor(page: ExecutionPage): String = when (pa
 @Composable
 internal fun WorkspaceExecutionPanel(
     data: WorkspaceOverview,
+    shared: Boolean,
     editable: Boolean,
     onOpenPage: (ExecutionPage) -> Unit,
 ) {
@@ -104,12 +105,12 @@ internal fun WorkspaceExecutionPanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
-                        TaskCompletion(data, Modifier.weight(.92f))
+                        TaskCompletion(data, shared, Modifier.weight(.92f))
                         NextStep(suggestion, Modifier.weight(1.28f)) { onOpenPage(suggestion.page) }
                     }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TaskCompletion(data, Modifier.fillMaxWidth())
+                        TaskCompletion(data, shared, Modifier.fillMaxWidth())
                         NextStep(suggestion, Modifier.fillMaxWidth()) { onOpenPage(suggestion.page) }
                     }
                 }
@@ -309,7 +310,7 @@ private fun NextStep(step: Suggestion, modifier: Modifier, onClick: () -> Unit) 
 }
 
 @Composable
-private fun TaskCompletion(data: WorkspaceOverview, modifier: Modifier) {
+private fun TaskCompletion(data: WorkspaceOverview, shared: Boolean, modifier: Modifier) {
     val palette = currentKaiXuPalette
     val done = data.completedTaskCount
     val total = data.allTaskCount
@@ -319,7 +320,7 @@ private fun TaskCompletion(data: WorkspaceOverview, modifier: Modifier) {
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "任务进度",
+                text = if (shared) "项目任务进度" else "任务进度",
                 modifier = Modifier.weight(1f),
                 style = TextStyle(fontSize = 13.5.sp, fontWeight = FontWeight.Bold),
                 color = palette.ink,

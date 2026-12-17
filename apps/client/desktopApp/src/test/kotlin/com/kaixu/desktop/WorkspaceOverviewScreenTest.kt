@@ -33,6 +33,8 @@ import com.kaixu.domain.repository.WorkSessionSync
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.kaixu.domain.model.scheduling.FixedEventTarget
 import com.kaixu.data.datasource.local.LocalDataSources
+import com.kaixu.data.datasource.local.entity.TaskEntity
+import com.kaixu.data.datasource.local.entity.WorkspaceEntity
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.datasource.local.entity.newLocalId
@@ -1004,6 +1006,73 @@ class WorkspaceOverviewScreenTest {
     }
 
     private data class SessionFixture(val task: Task, val first: WorkSession, val next: WorkSession, val last: WorkSession)
+
+    private fun sharedTask(): TaskEntity = runBlocking {
+        sources = LocalDataSources(database, SpaceContext.account(newLocalId(), 1))
+        val project = WorkspaceEntity(
+            ownerUserId = newLocalId(), kind = WorkspaceKind.PROJECT, visibility = "SHARED",
+            name = "用户研究小组", serverVersion = 2, syncState = SyncState.SYNCED,
+        )
+        database.syncDao().merge(project)
+        val task = TaskEntity(
+            workspaceId = project.id, createdBy = project.ownerUserId, title = "整理访谈记录，提炼核心需求",
+            estimatedMinutes = 90, serverVersion = 1, syncState = SyncState.SYNCED,
+        )
+        database.syncDao().merge(task)
+        task
+    }
+
+    @Test
+    fun memberCanPlanFromCalendarWithoutEditingSharedTask() {
+        val task = sharedTask()
+        startApp()
+        clickTag("nav-schedule")
+        val plan = "schedule-task-plan-${task.id}"
+        awaitTag(plan)
+        clickTag(plan)
+        awaitTag("plan-start")
+        compose.onNodeWithTag("estimate-open").assertDoesNotExist()
+        clickTag("plan-dismiss")
+        clickTag("schedule-task-schedule-${task.id}")
+        awaitTag("schedule-editor-save")
+    }
+
+    @Test
+    fun memberPlansTwoPrivateSlotsInWorkspaceAndReopensThemInReadOnlyTask() {
+        val task = sharedTask()
+        val day = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
+        startApp()
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${task.workspaceId}")
+        clickTag("workspace-card-${task.workspaceId}")
+        awaitTag("overview-plan-${task.id}")
+        compose.onNodeWithTag("overview-toggle-task-${task.id}").assertDoesNotExist()
+        clickTag("overview-plan-${task.id}", scroll = true)
+        awaitTag("plan-start")
+        compose.onNodeWithTag("estimate-open").assertDoesNotExist()
+        clickTag("plan-day-$day")
+        compose.onNodeWithTag("plan-start").performTextReplacement("1000")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("45")
+        compose.onNodeWithTag("plan-note").performTextReplacement("核对原始录音")
+        clickTag("plan-add")
+        compose.onNodeWithTag("plan-note").performTextReplacement("标出三条高频反馈")
+        compose.onNodeWithTag("plan-summary").assertTextContains("时段和备注仅自己可见", substring = true)
+        screenshot("member-personal-plan", compose.onNodeWithTag("plan-dialog"))
+        clickTag("plan-save")
+        gone("plan-dialog")
+        awaitTagText("overview-task-${task.id}", "已排 2 段")
+        screenshot("member-workspace", compose.onNodeWithTag("workspace-detail-scaffold"))
+        clickTag("overview-task-${task.id}", scroll = true)
+        awaitTag("task-plan-batch")
+        compose.onNodeWithTag("task-schedule-session").assertExists()
+        val rows = runBlocking { sources.workSessions.listWorkSessionsByTask(task.id) }
+        assertEquals(2, rows.size)
+        rows.forEach {
+            assertEquals(sources.actorId, it.ownerUserId)
+            awaitTag("task-session-row-${it.id}")
+        }
+        assertEquals(task, runBlocking { database.syncDao().task(task.id) })
+    }
 
     private fun createAccountSlot(): WorkSession = runBlocking {
         sources = LocalDataSources(database, SpaceContext.account(newLocalId(), 1))

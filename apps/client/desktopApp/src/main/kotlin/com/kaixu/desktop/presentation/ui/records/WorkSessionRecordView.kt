@@ -250,10 +250,7 @@ internal fun WorkSessionRecordView(
     }
 
     val readOnlyNotice = when {
-        detail.isDetached -> {
-            val reason = session.detachReason?.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
-            "已与原任务解除关联$reason"
-        }
+        detail.isDetached -> "原任务已不可用，个人记录仍可查看或删除"
         detail.workspaceArchived -> "工作区已归档，任务内容只读"
         else -> null
     }
@@ -263,7 +260,7 @@ internal fun WorkSessionRecordView(
     val effectiveTargetMillis = (session.focusTargetSeconds?.times(1_000L) ?: session.plannedDurationMillis).coerceAtLeast(60_000L)
     val targetPercent = ((liveFocusElapsedMillis.toFloat() / effectiveTargetMillis.toFloat()) * 100f).toInt().coerceAtLeast(0)
 
-    val titleText = linkedTask?.title ?: if (detail.isDetached) "已脱链工作时段" else "工作时段"
+    val titleText = linkedTask?.title ?: if (detail.isDetached) "个人时段记录" else "工作时段"
 
     val overflowActions = buildList {
         if (detail.canCancel) {

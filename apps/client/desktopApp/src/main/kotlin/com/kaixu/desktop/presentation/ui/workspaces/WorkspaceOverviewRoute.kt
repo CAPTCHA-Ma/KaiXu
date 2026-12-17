@@ -62,6 +62,7 @@ internal fun WorkSession.timeRange(): String {
 
 internal class WorkspaceActions(
     val editable: Boolean,
+    val canPlan: Boolean,
     val changing: Boolean,
     val error: String?,
     val planningTaskId: String?,
@@ -96,6 +97,7 @@ internal fun rememberWorkspaceActions(
     var changingTask by remember(workspaceId) { mutableStateOf(false) }
     var taskError by remember(workspaceId) { mutableStateOf<String?>(null) }
     val editable = !archived && workspace.ownerUserId == actorId
+    val canPlan = !archived && workspace.allowsPersonalSchedule(actorId)
 
     fun toggleTask(task: Task, policy: FutureSessionPolicy? = null) {
         if (!editable || changingTask) return
@@ -128,12 +130,13 @@ internal fun rememberWorkspaceActions(
 
     return WorkspaceActions(
         editable = editable,
+        canPlan = canPlan,
         changing = changingTask,
         error = taskError,
         planningTaskId = planningTaskId,
         sessionRequest = sessionRequest,
         decision = decision,
-        plan = { if (editable) planningTaskId = it },
+        plan = { if (canPlan) planningTaskId = it },
         dismissPlan = { planningTaskId = null },
         onEstimateSaved = {
             planningTaskId = null
@@ -143,7 +146,7 @@ internal fun rememberWorkspaceActions(
             planningTaskId = null
             viewModel.refresh(workspaceId)
         },
-        manage = { if (!archived) sessionRequest = it },
+        manage = { if (canPlan) sessionRequest = it },
         dismissManage = {
             sessionRequest = null
             viewModel.refresh(workspaceId)
