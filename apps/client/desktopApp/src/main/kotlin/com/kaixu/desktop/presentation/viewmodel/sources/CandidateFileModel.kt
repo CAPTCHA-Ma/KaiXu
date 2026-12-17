@@ -79,6 +79,7 @@ internal class CandidateFileModel(
 
 internal fun Exception.fileMessage(canvas: Boolean): String {
     if (this is RestrictedFile) return reason.label
+    if (this is CanvasPublishFailed) return "保存失败。请另选可写且支持硬链接的磁盘，已有文件不会被覆盖。"
     if (this is FileAlreadyExistsException) return "目标已有同名文件，请另选文件名。"
     if (this is AccessDeniedException || this is SecurityException) return "无法写入，请检查保存位置和权限。"
     if (this !is SyncProblem) return if (canvas) "下载未完成，请检查连接和保存位置后重试。"
@@ -89,6 +90,7 @@ internal fun Exception.fileMessage(canvas: Boolean): String {
         code == "SCAN_REQUIRED" -> "请先在本机扫码登录，再重试接收。"
         code == "SOURCE_AUTH_FAILED" && !canvas -> "请检查本机登录账号和桥接授权。"
         code == "SOURCE_NOT_CONFIGURED" && !canvas -> "请先配置本机桥接和接收目录。"
+        code == "SOURCE_BLOCKED" && !canvas -> "请核对本机授权和接收目录，目标磁盘需可写且支持硬链接。"
         code == "CANCELLED" -> "本机接收已取消。"
         status == 404 -> "来源或附件不可用，请刷新并核对授权。"
         status in 300..399 -> "已阻止重定向，请检查服务配置。"

@@ -9,9 +9,12 @@ import java.net.http.HttpResponse
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+
+internal class CanvasPublishFailed : IOException()
 
 /** 文件名只由保存对话框决定。响应中的地址、文件名和错误详情均不参与落盘。 */
 internal suspend fun saveCanvasDownload(
@@ -19,6 +22,7 @@ internal suspend fun saveCanvasDownload(
     request: HttpRequest,
     destination: File,
     isCurrent: () -> Boolean,
+    link: (Path, Path) -> Path = Files::createLink,
 ) {
     val saved = withTimeoutOrNull(90_000) {
         val context = currentCoroutineContext()
@@ -68,7 +72,16 @@ internal suspend fun saveCanvasDownload(
                     if (length != null && length != total) throw IOException()
                     checkCurrent()
                     // 同目录排他发布。即使下载期间出现了目标或链接，也绝不替换它。
-                    Files.createLink(target, temp)
+                    try {
+                        link(target, temp)
+                    } catch (exists: FileAlreadyExistsException) {
+                        throw exists
+                    } catch (_: UnsupportedOperationException) {
+                        throw CanvasPublishFailed()
+                    } catch (_: IOException) {
+                        // Windows may report an unsupported volume as a FileSystemException.
+                        throw CanvasPublishFailed()
+                    }
                 } finally {
                     Files.deleteIfExists(temp)
                 }

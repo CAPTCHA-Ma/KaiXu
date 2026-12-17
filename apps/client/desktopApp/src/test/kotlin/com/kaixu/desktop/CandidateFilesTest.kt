@@ -4,7 +4,9 @@ import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.desktop.presentation.viewmodel.sources.fileMessage
 import com.kaixu.desktop.sync.*
 import java.io.File
+import java.net.http.HttpClient
 import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystemException
 import java.time.OffsetDateTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -22,6 +24,27 @@ class CandidateFilesTest {
 
     private suspend fun CandidateFileServer.fetch(item: Candidate = candidate, path: File = target) =
         repo.transferCandidateFile(item, item.attachments.first(), if (platform == "CANVAS") path else null)
+
+    @Test
+    fun unsupportedHardLinksFailClosedAndRemoveTemporaryFiles() = runBlocking {
+        CandidateFileServer().use { server ->
+            val request = server.fileRequest()
+            HttpClient.newHttpClient().use { client ->
+                for (exception in listOf(UnsupportedOperationException(), FileSystemException("PRIVATE"))) {
+                    val failure = runCatching {
+                        saveCanvasDownload(client, request, target, { true }) { _, temp ->
+                            check(temp.toFile().length() == 3L)
+                            throw exception
+                        }
+                    }.exceptionOrNull()
+                    assertTrue(failure?.javaClass?.simpleName, failure is CanvasPublishFailed)
+                    assertTrue("硬链接" in (failure as CanvasPublishFailed).fileMessage(true))
+                    noFiles()
+                }
+            }
+        }
+        assertTrue("硬链接" in SyncProblem(503, "SOURCE_BLOCKED").fileMessage(false))
+    }
 
     @Test
     fun exactLimitWithAndWithoutLengthAndStaleDisplaySize() = runBlocking {

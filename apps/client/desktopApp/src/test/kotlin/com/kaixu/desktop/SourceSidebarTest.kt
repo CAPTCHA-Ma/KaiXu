@@ -12,6 +12,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kaixu.desktop.app.DesktopApp
 import com.kaixu.desktop.app.DesktopAppContainer
 import com.kaixu.desktop.app.DesktopSpace
+import com.kaixu.desktop.presentation.ui.sources.LocalCandidateSaveAs
 import com.kaixu.desktop.sync.*
 import kotlinx.serialization.json.*
 import org.junit.Assume.assumeTrue
@@ -59,6 +60,8 @@ class SourceSidebarTest {
         }
     }
 
+    private var canvasTarget: File? = null
+
     private fun withHost(api: DesktopApi, email: String, password: String, actions: (DesktopAppContainer) -> Unit) {
         val root = Files.createTempDirectory("source-ui").toFile()
         val host = DesktopAppContainer(root, api)
@@ -66,7 +69,11 @@ class SourceSidebarTest {
         val mounted = mutableStateOf(true)
         try {
             compose.setContent {
-                CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                CompositionLocalProvider(LocalLifecycleOwner provides owner,
+                    LocalCandidateSaveAs provides { name ->
+                        check(name == "练习.txt")
+                        root.resolve("canvas.txt").also { canvasTarget = it }
+                    }) {
                     if (mounted.value) DesktopApp(container = host)
                 }
             }
@@ -202,9 +209,13 @@ class SourceSidebarTest {
     @Test
     fun fixedBackendAndBridge() {
         assumeTrue(System.getenv("KAIXU_DISCOVERY_LIVE") == "true")
-        val base = "http://127.0.0.1:58182/api/v1"
+        val port = checkNotNull(System.getenv("KAIXU_ISOLATED_API_PORT")).toInt()
+        val local = checkNotNull(System.getenv("KAIXU_ISOLATED_BRIDGE_PORT")).toInt()
+        check(port in 1024..65535 && local in 1024..65535 && local != 17881)
+        val base = "http://127.0.0.1:$port/api/v1"
         check(System.getenv("KAIXU_API_URL") == base)
-        val api = DesktopApi(base, syntheticSources = true) { UUID.randomUUID().toString() }
+        val bridge = LoopbackBridge(checkNotNull(System.getenv("KAIXU_BRIDGE_TOKEN")), null, local)
+        val api = DesktopApi(base, bridge, syntheticSources = true) { UUID.randomUUID().toString() }
         val email = "test-${UUID.randomUUID()}@example.test"
         val password = UUID.randomUUID().toString()
         runBlocking {
@@ -232,6 +243,16 @@ class SourceSidebarTest {
             shown("已跳过测验")
             shown("已跳过公告")
             shown("示例课程")
+            shown("附件作业")
+            tap(hasText("查看原文") and hasAnySibling(hasText("附件作业")))
+            waitFor(hasTestTag("candidate-original"))
+            check("verifier" !in tag("candidate-original").fetchSemanticsNode().config[SemanticsProperties.Text].single().text)
+            click("下载附件")
+            shown("附件已保存。")
+            check(canvasTarget?.readText() == "synthetic")
+            capture("fixed-canvas", hasText("附件已保存。"))
+            click("下载附件")
+            shown("目标已有同名文件")
             for (platform in listOf("QQ", "微信")) {
                 click("＋  连接来源")
                 click(platform)
@@ -242,23 +263,37 @@ class SourceSidebarTest {
                 click("保存群与成员范围")
                 shown("范围已保存")
                 click("预览消息与文件")
-                shown("仅本机 $platform")
-                click("接收文件")
-                shown("校验通过")
+                val body = "$platform 提交说明\n请查阅练习。"
+                shown("$platform 提交说明")
                 repeat(2) { attempt ->
                     tap(hasTestTag("message-m1"))
                     click("导入所选到候选箱（1）")
+                    waitFor(hasTestTag("confirm-body-m1"))
+                    tag("confirm-body-m1").assertTextEquals(body)
                     click("确认导入")
                     shown("已知重复 $attempt 条")
                 }
                 click("返回候选")
                 shown("发送者  示例甲")
+                click("查看详情")
+                waitFor(hasTestTag("candidate-original"))
+                tag("candidate-original").assertTextEquals(body)
+                if (platform == "QQ") {
+                    click("接收文件")
+                    shown("目标磁盘需可写且支持硬链接")
+                }
+                click("接收文件")
+                shown("已接收，大小和摘要校验通过。")
+                capture(if (platform == "QQ") "fixed-qq" else "fixed-wechat", hasText("已接收，大小和摘要校验通过。"))
+                click("接收文件")
+                shown("目录已有同名文件，内容未核验")
                 runBlocking(Dispatchers.Main) {
                     val repo = checkNotNull(host.sourceRepository((host.state.value as DesktopSpace).sources))
                     val source = repo.sources(null).items.single { it.config.name == "联调 $platform" }
                     check(!source.hasOtherScope && source.lastSuccessAt != null && source.hasCredential == false)
                     val item = repo.detail(repo.candidates(source.id, null).items.single())
-                    check(item.text == "仅本机 $platform" && item.senderId == "u1" && item.groupId == "g1")
+                    check(item.text == body.replace('\n', '\u2028') && item.senderId == "u1" && item.groupId == "g1")
+                    check(item.sourceMessageId == "m1")
                     check(item.attachments.single().bytes == 9L)
                 }
             }

@@ -5,6 +5,8 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.URI
+import java.net.http.HttpRequest
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -32,6 +34,8 @@ internal class CandidateFileServer(val platform: String = "CANVAS") : AutoClosea
     private val canvas = platform == "CANVAS"
     val fileId = if (canvas) "42" else "f1"
     val filePath = "/api/v1/sources/$sourceId/files/$fileId"
+    fun fileRequest(): HttpRequest = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$filePath"))
+        .header("Authorization", "Bearer $bearer").GET().build()
     val calls = CopyOnWriteArrayList<String>()
     val receipts = CopyOnWriteArrayList<JsonObject>()
     private val failures = CopyOnWriteArrayList<Throwable>()
