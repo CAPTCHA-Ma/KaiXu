@@ -477,39 +477,48 @@ internal fun WorkspaceDetailScaffold(
 
                         @Composable
                         fun TasksMainContent(scrollable: Boolean) {
-                            WorkspaceTasksPanelBody(
-                                space = space,
-                                isSharedProject = isSharedProject,
-                                accountSpace = accountSpace,
-                                canCreateTask = canCreateTask && taskUseCases != null && sources != null,
-                                taskUseCases = taskUseCases,
-                                overviewState = overviewState,
-                                overviewViewModel = overviewViewModel,
-                                actions = actions,
-                                viewMode = taskViewMode,
-                                onViewModeChange = { next ->
-                                    taskViewMode = next
-                                    if (next == WorkspaceTaskViewMode.KANBAN) {
-                                        rightSubView = WorkspaceRightSubView.OVERVIEW
-                                        if (overviewState.statusFilter != null) {
-                                            overviewViewModel?.onStatusFilterChanged(null)
+                            val edits = sources?.sync?.resourceScopes?.collectAsStateWithLifecycle()
+                                ?.value?.get(space.id)?.taskEdits.orEmpty()
+                            val labels = edits.mapValues { (_, edit) ->
+                                val actor = members.firstOrNull { it.userId == edit.actor }?.displayName ?: edit.actor
+                                val time = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(edit.at))
+                                "$actor · $time" + if (edit.deadlineChanged) " · 截止已更改，请检查个人排期" else ""
+                            }
+                            androidx.compose.runtime.CompositionLocalProvider(LocalEditLabels provides labels) {
+                                WorkspaceTasksPanelBody(
+                                    space = space,
+                                    isSharedProject = isSharedProject,
+                                    accountSpace = accountSpace,
+                                    canCreateTask = canCreateTask && taskUseCases != null && sources != null,
+                                    taskUseCases = taskUseCases,
+                                    overviewState = overviewState,
+                                    overviewViewModel = overviewViewModel,
+                                    actions = actions,
+                                    viewMode = taskViewMode,
+                                    onViewModeChange = { next ->
+                                        taskViewMode = next
+                                        if (next == WorkspaceTaskViewMode.KANBAN) {
+                                            rightSubView = WorkspaceRightSubView.OVERVIEW
+                                            if (overviewState.statusFilter != null) {
+                                                overviewViewModel?.onStatusFilterChanged(null)
+                                            }
                                         }
-                                    }
-                                },
-                                showInlineComposer = showInlineTaskComposer,
-                                onToggleInlineComposer = { showInlineTaskComposer = !showInlineTaskComposer },
-                                onTaskCreated = { created ->
-                                    showInlineTaskComposer = false
-                                    savedTaskId = created.id
-                                    overviewViewModel?.refresh(space.id)
-                                    refreshSeq += 1
-                                },
-                                savedTaskId = savedTaskId,
-                                onDismissSavedTask = { savedTaskId = null },
-                                onOpenExecutionPage = { targetPage -> executionPage = targetPage },
-                                onOpenRecord = onOpenRecord,
-                                scrollState = if (scrollable) leftScroll else null,
-                            )
+                                    },
+                                    showInlineComposer = showInlineTaskComposer,
+                                    onToggleInlineComposer = { showInlineTaskComposer = !showInlineTaskComposer },
+                                    onTaskCreated = { created ->
+                                        showInlineTaskComposer = false
+                                        savedTaskId = created.id
+                                        overviewViewModel?.refresh(space.id)
+                                        refreshSeq += 1
+                                    },
+                                    savedTaskId = savedTaskId,
+                                    onDismissSavedTask = { savedTaskId = null },
+                                    onOpenExecutionPage = { targetPage -> executionPage = targetPage },
+                                    onOpenRecord = onOpenRecord,
+                                    scrollState = if (scrollable) leftScroll else null,
+                                )
+                            }
                         }
 
                         @Composable
@@ -539,7 +548,8 @@ internal fun WorkspaceDetailScaffold(
                                             tools = tools,
                                             courseSavedNotice = courseSavedNotice,
                                             actions = actions,
-                                            canCreateEvent = !archived && fixedEventUseCases != null && isOwner,
+                                            canCreateEvent = !archived && fixedEventUseCases != null &&
+                                                (isOwner || isSharedProject && "UPDATE" in space.allowedActions.orEmpty()),
                                             onCreateEventClick = { rightSubView = WorkspaceRightSubView.CREATE_EVENT },
                                             onOpenAddCourseMeeting = { rightSubView = WorkspaceRightSubView.COURSE_MEETING },
                                             onOpenImportTimetable = { importingTimetable = true },
@@ -667,7 +677,8 @@ internal fun WorkspaceDetailScaffold(
                                                     } catch (cancelled: CancellationException) {
                                                         throw cancelled
                                                     } catch (failure: Throwable) {
-                                                        shareError = failure.message ?: "开启共享失败，请重试。"
+                                                        sharingPreview = null
+                                                        shareError = (failure.message ?: "开启共享失败。") + " 请返回并重新预览。"
                                                     } finally {
                                                         shareConfirmBusy = false
                                                     }
@@ -1745,6 +1756,7 @@ private fun WorkspaceTaskRowCard(
                 }
             }
 
+            LocalEditLabels.current[task.id]?.let { Text(it, fontSize = 11.sp, color = palette.muted) }
             TaskMetaSignalsRow(
                 signals = scheduleSignals,
                 accentSignals = accentSignals,
@@ -1926,6 +1938,7 @@ private fun WorkspaceKanbanCard(
                 )
             }
 
+            LocalEditLabels.current[task.id]?.let { Text(it, fontSize = 11.sp, color = palette.muted) }
             TaskMetaSignalsRow(
                 signals = scheduleSignals,
                 accentSignals = accentSignals,
@@ -2648,3 +2661,6 @@ private fun formatWorkspaceTaskDeadline(task: Task, completed: Boolean, now: Lon
     }
     return null to false
 }
+
+
+private val LocalEditLabels = androidx.compose.runtime.compositionLocalOf<Map<String, String>> { emptyMap() }

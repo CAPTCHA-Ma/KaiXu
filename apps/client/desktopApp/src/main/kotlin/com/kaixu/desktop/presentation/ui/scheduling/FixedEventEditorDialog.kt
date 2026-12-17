@@ -88,7 +88,7 @@ internal fun FixedEventEditorDialog(
     var workspaceLoad by remember { mutableIntStateOf(0) }
     val workspaces by produceState<Result<List<Workspace>>?>(null, workspaceSource, workspaceLoad) {
         value = try {
-            Result.success(workspaceSource.listWorkspaces(WorkspaceStatus.ACTIVE).filter { it.ownerUserId == workspaceSource.actorId })
+            Result.success(workspaceSource.listWorkspaces(WorkspaceStatus.ACTIVE).filter { it.ownerUserId == workspaceSource.actorId || "UPDATE" in it.allowedActions.orEmpty() })
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
