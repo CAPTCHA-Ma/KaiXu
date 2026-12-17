@@ -220,9 +220,9 @@ internal class SourceRepository(
     }
 
     suspend fun syncSelected(source: Source, filter: MessageFilter, rows: List<LocalMessage>,
-                             titles: Map<String, String>, key: UUID): List<String> {
+                             checked: Map<String, MessageDraft>, key: UUID): List<String> {
         require(secureSources && enabled(source) && !source.isTest && !source.paused && !source.running)
-        val batch = selectedBatch(source, filter, rows, titles)
+        val batch = selectedBatch(source, filter, rows, checked)
         return guarded {
             val result = requireNotNull(ingest)("/sources/${source.id}:ingest", batch, key.toString())
             result.getValue("candidateIds").jsonArray.map { UUID.fromString(it.jsonPrimitive.content).toString() }

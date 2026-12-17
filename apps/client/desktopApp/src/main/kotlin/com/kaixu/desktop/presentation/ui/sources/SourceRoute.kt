@@ -210,7 +210,7 @@ private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source,
                     Note("上次成功  ${source.lastSuccessAt?.display() ?: "暂无记录"}")
                     ui.progress?.let { RetrievalFeedback(it) }
                     source.warnings.forEach { Note(it) }
-                    if (config.local) Note("已选 ${config.memberIds.size} 位成员 · 近 ${config.days} 天 · 仅本机预览")
+                    if (config.local) Note("已选 ${config.memberIds.size} 位成员 · 近 ${config.days} 天 · 本机预览，确认后导入")
                     if (!source.isTest && config.type == SourceType.CANVAS) {
                         if (source.hasCredential == false) Note("请在修改配置中保存个人访问令牌。")
                         if (config.range.isEmpty()) Note("请获取课程列表或手填课程 ID，保存后即可获取。")
@@ -300,7 +300,11 @@ private fun CandidateRow(item: Candidate, detail: Candidate?, onRead: () -> Unit
         if (detail != null) {
             DesktopSubSurface(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), Arrangement.spacedBy(6.dp)) {
-                    val original = remember(detail.text) { candidateText(detail.text) }
+                    val original = remember(detail.sourceType, detail.text, detail.title) {
+                        if (detail.sourceType == "QQ" || detail.sourceType == "WECHAT") {
+                            chatOriginal(detail.text, detail.title)
+                        } else candidateText(detail.text)
+                    }
                     Text(original, Modifier.testTag("candidate-original"), color = colors.ink,
                         fontSize = 14.sp, lineHeight = 20.sp)
                     for (file in detail.attachments) {

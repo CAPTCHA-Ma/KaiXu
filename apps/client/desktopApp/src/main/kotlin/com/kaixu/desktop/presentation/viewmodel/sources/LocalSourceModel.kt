@@ -22,7 +22,7 @@ internal data class LocalState(
     val days: String = "7",
     val filter: MessageFilter? = null,
     val messages: Page<LocalMessage>? = null,
-    val checked: Map<String, String> = emptyMap(),
+    val checked: Map<String, MessageDraft> = emptyMap(),
     val receipts: Map<Pair<String, String>, FileState> = emptyMap(),
     val auto: Boolean = false,
     val confirming: Boolean = false,
@@ -30,6 +30,7 @@ internal data class LocalState(
     val notice: String? = null,
 ) {
     val ready get() = account != null && (source == null || source.config.account == account)
+    val canConfirm get() = saved && !busy && checked.size in 1..200 && checked.values.all { it.valid }
     fun config(name: String) = if (ready && group != null && type != null && selected.isNotEmpty() && validDays)
         SourceConfig(type, account!!, name.trim(), listOf(group.id), selected.sorted(), days.toInt()) else null
     val saved get() = source != null && config(source.config.name)?.let {
@@ -227,14 +228,14 @@ internal class LocalSourceModel(
         if (ui.busy || row !in ui.messages?.items.orEmpty()) return
         if (row.id !in ui.checked && ui.checked.size >= 200) return
         retryKey = null
-        val next = if (row.id in ui.checked) ui.checked - row.id else ui.checked + (row.id to "群消息")
+        val next = if (row.id in ui.checked) ui.checked - row.id else ui.checked + (row.id to row.draft())
         ui = ui.copy(checked = next, confirming = false, notice = null)
     }
 
-    fun title(id: String, value: String) {
-        if (ui.busy || id !in ui.checked) return
+    fun edit(id: String, value: MessageDraft) {
+        if (ui.busy || id !in ui.checked || ui.checked[id] == value) return
         retryKey = null
-        ui = ui.copy(checked = ui.checked + (id to value), confirming = false)
+        ui = ui.copy(checked = ui.checked + (id to value), confirming = false, notice = null)
     }
 
     fun auto(enabled: Boolean) {
@@ -258,19 +259,19 @@ internal class LocalSourceModel(
     }
 
     fun confirm(show: Boolean) {
-        if (!ui.busy) ui = ui.copy(confirming = show && ui.checked.size in 1..200 &&
-            ui.checked.values.all(::validTitle) && repository.secureSources)
+        if (!ui.busy) ui = ui.copy(confirming = show && ui.canConfirm && repository.secureSources)
     }
 
     fun sync() {
         val source = ui.source ?: return
         val filter = ui.filter ?: return
-        if (!ui.confirming || ui.busy || !ui.ready) return
-        val rows = ui.messages?.items.orEmpty().filter { it.id in ui.checked }
-        if (rows.size != ui.checked.size || rows.isEmpty()) return
+        if (!ui.confirming || !ui.canConfirm) return
+        val checked = ui.checked
+        val rows = ui.messages?.items.orEmpty().filter { it.id in checked }
+        if (rows.size != checked.size) return
         val key = retryKey ?: UUID.randomUUID().also { retryKey = it }
         load(sync = true) {
-            val ids = repository.syncSelected(source, filter, rows, ui.checked, key)
+            val ids = repository.syncSelected(source, filter, rows, checked, key)
             retryKey = null
             seen += knownIds()
             val duplicates = ids.count { !seen.add(it) }
