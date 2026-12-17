@@ -36,9 +36,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.*
+import com.kaixu.data.datasource.local.sync.SyncRemote
 import org.jetbrains.skia.Image
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -172,6 +171,47 @@ class WorkspaceScreenTest {
         }
     }
 
+    private suspend fun authorize(account: LocalDataSources, project: WorkspaceEntity) {
+        database.syncDao().merge(project)
+        assertEquals(null, account.workspaces.findWorkspaceById(project.id))
+        val scope = "workspace:" + project.id
+        val remote = object : SyncRemote {
+            override suspend fun verify() = account.actorId
+            override suspend fun receipt(operationId: String): JsonObject = error("unexpected receipt")
+            override suspend fun push(operations: List<JsonObject>): JsonObject = error("unexpected write")
+            override suspend fun scopes(known: List<String>) = buildJsonObject {
+                putJsonArray("scopes") { addJsonObject { put("scopeKey", scope); put("revision", "1") } }
+                putJsonArray("revokedScopeKeys") {}
+            }
+            override suspend fun workspace(id: String) = buildJsonObject {
+                put("id", id)
+                put("ownerUserId", project.ownerUserId)
+                put("name", project.name)
+                put("version", project.serverVersion)
+                put("visibility", "SHARED")
+                put("kind", "PROJECT")
+                put("status", "ACTIVE")
+                put("description", JsonNull)
+                put("archivedAt", JsonNull)
+                put("createdAt", "2026-12-12T00:00:00Z")
+                put("updatedAt", "2026-12-12T00:00:00Z")
+                putJsonObject("courseRelation") { put("state", "PRIVATE"); put("label", "私人课程") }
+                putJsonArray("allowedActions") { add("UPDATE"); add("CREATE_TASK") }
+            }
+            override suspend fun pull(key: String, revision: String, limit: Int, cursor: String?): JsonObject {
+                val record = workspace(project.id)
+                return buildJsonObject {
+                    put("scopeKey", key)
+                    put("revision", revision)
+                    put("nextCursor", JsonNull)
+                    put("complete", true)
+                    putJsonArray("items") { addJsonObject { put("entityType", "WORKSPACE"); put("record", record) } }
+                }
+            }
+        }
+        requireNotNull(account.sync).refreshResources(remote)
+    }
+
     @Test fun memberEditsDescriptionOfLongPrivateProjectWithoutCourseControlsAndKeepsDraftOnAbort() {
         val account = LocalDataSources(database, SpaceContext.account(ACCOUNT_B, 1))
         val long = "远".repeat(101)
@@ -185,7 +225,7 @@ class WorkspaceScreenTest {
             courseRelationState = CourseRelationState.PRIVATE,
         )
         runBlocking {
-            database.syncDao().merge(project)
+            authorize(account, project)
             database.useWriterConnection {
                 it.execSQL("CREATE TRIGGER abort_insert BEFORE INSERT ON sync_outbox BEGIN SELECT RAISE(ABORT,'test'); END")
             }
@@ -199,10 +239,10 @@ class WorkspaceScreenTest {
         }
         clickTag("nav-workspaces")
         awaitText(long)
-        // 目录卡片显示私人课程摘要与多人项目成员栏，已同步状态静默不显示
+        // 目录卡片显示私人课程摘要与多人项目成员栏，已同步状态可见
         awaitText("私人课程")
         compose.onNodeWithTag("workspace-card-members-${project.id}", useUnmergedTree = true).assertExists()
-        compose.onNodeWithTag("sync-${project.id}", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("sync-${project.id}").assertTextContains("已同步")
 
         clickTag("workspace-card-${project.id}")
         awaitTag("workspace-shared-member-bar")
@@ -241,7 +281,7 @@ class WorkspaceScreenTest {
             syncState = SyncState.SYNCED,
             courseRelationState = CourseRelationState.PRIVATE,
         )
-        runBlocking { database.syncDao().merge(project) }
+        runBlocking { authorize(account, project) }
         compose.setContent {
             if (visible.value) {
                 CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {

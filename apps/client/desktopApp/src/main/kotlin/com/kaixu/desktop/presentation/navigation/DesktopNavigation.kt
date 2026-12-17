@@ -60,6 +60,7 @@ fun DesktopNavigation(
     val history = navigator.history
     val navigationScope = rememberCoroutineScope()
     val activeSection = history.current.section
+    LaunchedEffect(accountHost, history.current.destination) { accountHost?.synchronize() }
     var preview by remember { mutableStateOf<Pair<String, DesktopDestination>?>(null) }
     var pendingWorkspaceId by remember { mutableStateOf<String?>(null) }
     var scheduleFocusSeq by remember { mutableLongStateOf(0L) }

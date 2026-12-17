@@ -404,7 +404,7 @@ class AccountSyncTest {
     }
 
     @Test fun unknownCommitCheckedBeforeReplayAndOldReceiptDoesNotConfirmLaterEdit() = runBlocking {
-        seed()
+        seed(project.with("visibility" to JsonPrimitive("PERSONAL"), "ownerUserId" to JsonPrimitive(account)))
         spaces.updateWorkspace(id, "第一次", "初始说明", null)
         val first = dao.outstanding().single()
         remote.reply = { throw IOException() }
@@ -498,6 +498,18 @@ class AccountSyncTest {
         assertNotEquals(remote.sent.first().first().string("operationId"), dao.outstanding().single().operationId)
     }
 
+    @Test fun offlineRestartHidesSharedRowsAndKeepsPersonalPendingInput() = runBlocking {
+        seed()
+        val shared = local.tasks.createTask(Task(title = "成员任务", workspaceId = id))
+        val mine = local.tasks.createTask("私人草稿")
+        reopen()
+        assertNotNull(sync.lastRefresh())
+        assertNull(spaces.findWorkspaceById(id))
+        assertNull(local.tasks.findTaskById(shared.id))
+        assertEquals(mine, local.tasks.listTasks().single())
+        assertEquals(SyncState.PENDING, sync.records().single().state)
+    }
+
     @Test fun noPurgeOnTimeoutAuthFailureForbiddenMissingDirectoryOrBatchRevocation() = runBlocking {
         seed()
         spaces.updateWorkspace(id, "草稿", null, null)
@@ -522,7 +534,8 @@ class AccountSyncTest {
         remote.scopes = emptyMap()
         remote.user = other
         assertEquals(SyncResult.NEED_LOGIN, sync.synchronize(remote))
-        assertNotNull(spaces.findWorkspaceById(id))
+        assertNull(spaces.findWorkspaceById(id))
+        assertNotNull(db.workspaceDao().findById(id))
         remote.user = account
         assertEquals(SyncResult.REVOKED, sync.synchronize(remote))
         assertNull(spaces.findWorkspaceById(id))
@@ -570,12 +583,13 @@ class AccountSyncTest {
         val c = spaces.createWorkspace(COURSE, "本人保留")
         remote.receipt = { throw SyncProblem(403, "MEMBERSHIP_REVOKED", workspaceKey(other)) }
         assertEquals(SyncResult.FORBIDDEN, sync.synchronize(remote))
-        assertNotNull(spaces.findWorkspaceById(id))
+        assertNull(spaces.findWorkspaceById(id))
+        assertNotNull(db.workspaceDao().findById(id))
         remote.receipt = {
             remote.scopes = emptyMap()
             throw SyncProblem(403, "MEMBERSHIP_REVOKED", key)
         }
-        remote.reply = { assertNull(spaces.findWorkspaceById(id)); it.map(::applied) }
+        remote.reply = { assertNull(db.workspaceDao().findById(id)); it.map(::applied) }
         assertEquals(SyncResult.REVOKED, sync.synchronize(remote))
         assertEquals(SyncState.SYNCED, spaces.findWorkspaceById(c.id)?.syncState)
         assertTrue(dao.outstanding().isEmpty())

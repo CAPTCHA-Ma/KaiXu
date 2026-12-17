@@ -51,17 +51,17 @@ internal class AccountWorkspaces(
 
     override suspend fun listWorkspaces(status: WorkspaceStatus?): List<Workspace> = local.writeTransaction {
         val pending = queue.outstanding().filter { it.entityType == "WORKSPACE" }.groupBy { it.entityId }
-        source.listWorkspaces(status).map { sync.present(it, pending[it.id].orEmpty()) }
+        source.listWorkspaces(status).filter(sync::visible).map { sync.present(it, pending[it.id].orEmpty()) }
     }
 
     override suspend fun listProjectsForCourse(courseId: String, status: WorkspaceStatus?): List<Workspace> =
         local.writeTransaction {
             val pending = queue.outstanding().filter { it.entityType == "WORKSPACE" }.groupBy { it.entityId }
-            source.listProjectsForCourse(courseId, status).map { sync.present(it, pending[it.id].orEmpty()) }
+            source.listProjectsForCourse(courseId, status).filter(sync::visible).map { sync.present(it, pending[it.id].orEmpty()) }
         }
 
     override suspend fun findWorkspaceById(id: String): Workspace? = local.writeTransaction {
-        source.findWorkspaceById(id)?.let { value ->
+        source.findWorkspaceById(id)?.takeIf(sync::visible)?.let { value ->
             sync.present(value, queue.outstanding().filter { it.entityId == id && it.entityType == "WORKSPACE" })
         }
     }
@@ -250,6 +250,19 @@ internal class AccountTasks(
     private val sync: AccountSync,
     private val source: TaskDataSource,
 ) : TaskDataSource by source {
+    override suspend fun listTasks() = local.writeTransaction {
+        val ids = sync.visibleIds()
+        source.listTasks().filter { it.workspaceId == null || it.workspaceId in ids }
+    }
+
+    override suspend fun findTaskById(id: String) = local.writeTransaction {
+        source.findTaskById(id)?.takeIf { it.workspaceId == null || it.workspaceId in sync.visibleIds() }
+    }
+
+    override suspend fun listTasksByWorkspace(workspaceId: String) = local.writeTransaction {
+        if (workspaceId in sync.visibleIds()) source.listTasksByWorkspace(workspaceId) else emptyList()
+    }
+
     override val supportsEstimateUpdates = true
 
     private suspend fun writable(id: String?) {
