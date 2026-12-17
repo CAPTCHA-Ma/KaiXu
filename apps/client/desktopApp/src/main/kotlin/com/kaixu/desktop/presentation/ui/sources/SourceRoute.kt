@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kaixu.desktop.presentation.components.*
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.viewmodel.sources.CandidateFileModel
 import com.kaixu.desktop.presentation.viewmodel.sources.RetrievalPhase
 import com.kaixu.desktop.presentation.viewmodel.sources.RetrievalProgress
 import com.kaixu.desktop.presentation.viewmodel.sources.SourceState
@@ -44,7 +45,7 @@ internal fun SourceRoute(repository: SourceRepository?, onLogin: () -> Unit) {
     }
     val model = viewModel<SourceViewModel> { SourceViewModel(repository) }
     val ui by model.state.collectAsStateWithLifecycle()
-    DisposableEffect(model) { onDispose { model.chat.close() } }
+    DisposableEffect(model) { onDispose { model.chat.close(); model.files.close() } }
     Row(Modifier.fillMaxSize().testTag("source-management")) {
         Directory(ui, model)
         Box(Modifier.fillMaxHeight().width(1.dp).background(DesktopSurfaceTokens.HairlineDivider))
@@ -265,7 +266,7 @@ private fun LazyListScope.candidatePreview(ui: SourceState, model: SourceViewMod
         else if (ui.candidates.items.isEmpty()) Note(if (ui.allCandidates) "暂无候选。" else "此来源暂无候选。")
     }
     items(ui.candidates.items, key = { it.id }) { candidate ->
-        CandidateRow(candidate, ui.detail?.takeIf { it.id == candidate.id }) { model.detail(candidate) }
+        CandidateRow(candidate, ui, model.files) { model.detail(candidate) }
     }
     if (ui.candidates.next != null) item {
         DesktopPillButton("加载更多候选", { model.preview(true) }, enabled = enabled)
@@ -279,7 +280,8 @@ private val candidateLabels = mapOf(
 )
 
 @Composable
-private fun CandidateRow(item: Candidate, detail: Candidate?, onRead: () -> Unit) {
+private fun CandidateRow(item: Candidate, ui: SourceState, files: CandidateFileModel, onRead: () -> Unit) {
+    val detail = ui.detail?.takeIf { it.id == item.id }
     val row = detail ?: item
     val colors = currentKaiXuPalette
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(7.dp)) {
@@ -307,10 +309,7 @@ private fun CandidateRow(item: Candidate, detail: Candidate?, onRead: () -> Unit
                     }
                     Text(original, Modifier.testTag("candidate-original"), color = colors.ink,
                         fontSize = 14.sp, lineHeight = 20.sp)
-                    for (file in detail.attachments) {
-                        Note(listOfNotNull("附件  ${file.name}", file.type, file.bytes?.let { "$it 字节" }, file.sourceId)
-                            .joinToString("  ·  "))
-                    }
+                    CandidateAttachments(detail, files, ui)
                     detail.recordId?.let { Note("原始记录  $it") }
                     detail.recordKey?.let { Note("来源键  $it") }
                 }

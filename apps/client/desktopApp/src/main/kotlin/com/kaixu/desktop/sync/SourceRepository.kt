@@ -87,6 +87,7 @@ internal data class Candidate(
     val senderId: String?,
     val senderName: String?,
     val groupId: String?,
+    val sourceMessageId: String? = null,
 )
 
 internal data class Page<T>(val items: List<T>, val next: String? = null)
@@ -96,8 +97,13 @@ internal enum class SourceAction(val path: String) {
 
 /** 只接收展示所需字段。忽略服务端错误正文、凭据、下载地址及任意扩展字段。 */
 internal fun JsonObject.value(name: String) = (get(name) as? JsonPrimitive)?.contentOrNull
-private fun JsonObject.uuid(name: String, alias: String? = null): String =
-    UUID.fromString(requireNotNull(value(name) ?: alias?.let { value(it) })).toString()
+private fun JsonObject.uuid(name: String, alias: String? = null): String {
+    val raw = requireNotNull(value(name) ?: alias?.let { value(it) })
+    return UUID.fromString(raw).toString().also { require(it.equals(raw, ignoreCase = true)) }
+}
+
+private fun JsonObject.identifier(name: String) =
+    (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(::safeIdentifier)
 
 private fun JsonObject.source(): Source {
     val type = SourceType.valueOf(getValue("sourceType").jsonPrimitive.content)
@@ -138,26 +144,32 @@ private fun JsonObject.source(): Source {
 
 internal fun JsonObject.candidate(expectedSource: String?): Candidate {
     val sourceId = if (getValue("sourceId") == JsonNull) null else uuid("sourceId")
+    val sourceType = requireNotNull(value("sourceType"))
     require(expectedSource == null || sourceId == expectedSource)
     val at = value("occurredAt")?.let(OffsetDateTime::parse)
     val date = value("occurredDate")?.let(LocalDate::parse)
     require(at == null || date == null)
     return Candidate(
         id = uuid("candidateId", "id"), version = requireNotNull(value("candidateVersion") ?: value("version")).toLong(),
-        sourceId = sourceId, sourceType = requireNotNull(value("sourceType")),
+        sourceId = sourceId, sourceType = sourceType,
         recordKey = value("sourceRecordKey"), recordId = value("sourceRecordId"), sourceVersion = value("sourceVersion"),
         title = requireNotNull(value("title")), isTest = value("isTest") == "true",
         type = requireNotNull(value("type")), status = requireNotNull(value("status")),
         occurredAt = at, occurredDate = date, text = value("originalText"),
-        senderId = value("senderId"), senderName = value("senderName"), groupId = value("groupId"),
+        senderId = identifier("senderId"), senderName = value("senderName"), groupId = identifier("groupId"),
+        sourceMessageId = identifier("sourceMessageId"),
         attachments = get("attachments")?.jsonArray.orEmpty().map { item ->
             with(item.jsonObject) {
-                Attachment(requireNotNull(value("fileName")), value("contentType"),
-                    value("sizeBytes")?.toLongOrNull(), value("sourceAttachmentId"))
+                val id = identifier("sourceAttachmentId")?.takeIf { sourceType != "CANVAS" || courseId.matches(it) }
+                val bytes = (get("sizeBytes") as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+                Attachment(requireNotNull(value("fileName")), value("contentType")?.takeIf(attachmentMime::matches),
+                    bytes?.takeIf { it >= 0 }, id)
             }
         },
     )
 }
+
+private val attachmentMime = Regex("[\\w.+-]+/[\\w.+-]+")
 
 internal class SourceRepository(
     val allowTest: Boolean,
@@ -165,6 +177,7 @@ internal class SourceRepository(
     val secureSources: Boolean = false,
     private val bridge: LocalBridge? = null,
     private val ingest: (suspend (String, JsonObject, String) -> JsonObject)? = null,
+    internal val canvasDownload: (suspend (String, String, java.io.File) -> Unit)? = null,
     private val send: suspend (String, JsonObject?, String) -> JsonObject,
 ) {
     // 挂载身份和协程都要核对，覆盖同一账号重新登录以及不响应取消的迟到回包。

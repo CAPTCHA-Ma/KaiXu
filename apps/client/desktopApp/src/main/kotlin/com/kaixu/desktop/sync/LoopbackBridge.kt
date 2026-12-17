@@ -121,9 +121,9 @@ internal class LoopbackBridge(
                 it.value("role").orEmpty(), it.value("username").orEmpty(), it.value("remark").orEmpty())
         }
 
-    private fun JsonObjectBuilder.selection(filter: MessageFilter) {
+    private fun JsonObjectBuilder.selection(filter: MessageFilter, members: Set<String> = filter.members) {
         put("groupId", filter.groupId)
-        put("memberIds", JsonArray(filter.members.map(::JsonPrimitive)))
+        put("memberIds", JsonArray(members.map(::JsonPrimitive)))
         put("days", filter.days)
     }
 
@@ -154,7 +154,7 @@ internal class LoopbackBridge(
         val receipt = try {
             call(config.type, "receive") {
                 put("accountId", config.account)
-                selection(filter)
+                selection(filter, setOf(row.senderId))
                 put("messageId", row.id)
                 put("sourceAttachmentId", file.id)
                 put("allowUiDownload", auto && config.type == SourceType.WECHAT)
@@ -169,9 +169,11 @@ internal class LoopbackBridge(
                 else -> throw problem
             }
         }
-        return if (receipt.value("status") == "VERIFIED" && receipt.value("fileName") == file.name &&
-            receipt.value("sizeBytes")?.toLongOrNull() == file.size &&
-            receipt.value("sha256")?.matches(Regex("[a-fA-F0-9]{64}")) == true) FileState.VERIFIED else FileState.INVALID
+        val bytes = (receipt["sizeBytes"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+        val hash = (receipt["sha256"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        return if (receipt.value("status") == "VERIFIED" && receipt["fileName"] == JsonPrimitive(file.name) &&
+            file.size >= 0 && bytes == file.size && hash?.matches(Regex("[a-fA-F0-9]{64}")) == true)
+            FileState.VERIFIED else FileState.INVALID
     }
 }
 
