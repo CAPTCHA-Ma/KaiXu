@@ -67,6 +67,7 @@ internal data class Source(
 }
 
 internal data class Attachment(val name: String, val type: String?, val bytes: Long?, val sourceId: String?)
+internal data class CandidateChange(val field: String, val before: JsonElement?, val after: JsonElement?)
 
 internal data class Candidate(
     val id: String,
@@ -88,6 +89,9 @@ internal data class Candidate(
     val senderName: String?,
     val groupId: String?,
     val sourceMessageId: String? = null,
+    val target: ConfirmedAgenda? = null,
+    val fields: JsonObject = buildJsonObject {},
+    val changes: List<CandidateChange> = emptyList(),
 )
 
 internal data class Page<T>(val items: List<T>, val next: String? = null)
@@ -158,6 +162,16 @@ internal fun JsonObject.candidate(expectedSource: String?): Candidate {
         occurredAt = at, occurredDate = date, text = value("originalText"),
         senderId = identifier("senderId"), senderName = value("senderName"), groupId = identifier("groupId"),
         sourceMessageId = identifier("sourceMessageId"),
+        fields = get("fields")?.jsonObject ?: buildJsonObject {},
+        changes = get("fieldChanges")?.jsonArray.orEmpty().map {
+            val change = it.jsonObject
+            CandidateChange(requireNotNull(change.value("field")), change["before"], change["after"])
+        },
+        target = when {
+            value("targetTaskId") != null -> ConfirmedAgenda(AgendaKind.TASK, uuid("targetTaskId"))
+            value("targetEventId") != null -> ConfirmedAgenda(AgendaKind.EVENT, uuid("targetEventId"))
+            else -> null
+        },
         attachments = get("attachments")?.jsonArray.orEmpty().map { item ->
             with(item.jsonObject) {
                 val id = identifier("sourceAttachmentId")?.takeIf { sourceType != "CANVAS" || courseId.matches(it) }
@@ -307,4 +321,41 @@ internal class SourceRepository(
 
     suspend fun detail(item: Candidate) = request("/candidates/${item.id}").candidate(item.sourceId)
         .also { require(it.id == item.id && it.sourceId == item.sourceId) }
+
+    suspend fun reviewTarget(id: String, sourceId: String) =
+        request("/candidates/${UUID.fromString(id)}").candidate(sourceId).also { require(it.id == id) }
+
+    private suspend fun review(item: Candidate, action: String, body: JsonObject): JsonObject = guarded {
+        require(secureSources)
+        val path = "/candidates/${UUID.fromString(item.id)}$action"
+        val key = UUID.nameUUIDFromBytes("k06:$path:$body".toByteArray())
+        requireNotNull(ingest)(path, body, key.toString())
+    }
+
+    suspend fun accept(item: Candidate, workspaceId: String?, draft: AgendaDraft): ConfirmedAgenda {
+        require(item.type != "FIELD_CHANGE" && item.status in setOf("PENDING", "NEEDS_REVIEW"))
+        val result = review(item, ":accept", buildJsonObject {
+            put("targetType", draft.kind.name)
+            workspaceId?.let { put("workspaceId", UUID.fromString(it).toString()) }
+            put("candidateVersion", item.version)
+            put("fields", draft.fields(review = true))
+        })
+        return ConfirmedAgenda(draft.kind, result.getValue(draft.kind.name.lowercase()).jsonObject.uuid("id"))
+    }
+
+    suspend fun ignore(item: Candidate) = review(item, ":ignore", buildJsonObject {
+        put("candidateVersion", item.version)
+    }).candidate(item.sourceId)
+
+    suspend fun decide(item: Candidate, targetVersion: Long, choices: Map<String, Boolean>): Candidate {
+        require(item.type == "FIELD_CHANGE" && item.target != null && targetVersion > 0)
+        require(choices.isNotEmpty() && choices.keys == item.changes.map { it.field }.toSet())
+        return review(item, "/field-decisions", buildJsonObject {
+            put("candidateVersion", item.version)
+            put("targetVersion", targetVersion)
+            putJsonObject("decisions") {
+                choices.toSortedMap().forEach { (field, accept) -> put(field, if (accept) "ACCEPT" else "REJECT") }
+            }
+        }).candidate(item.sourceId)
+    }
 }

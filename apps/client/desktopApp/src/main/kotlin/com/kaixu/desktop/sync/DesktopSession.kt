@@ -162,7 +162,7 @@ private val keyPattern = Regex(uuidPath)
 
 // 只列出桌面实际调用且服务端按用户、键和负载核对回执的端点。:retrieve 沿用只读对账。
 private val replayRoutes = mapOf(
-    "POST" to Regex("/(?:sources/$uuidPath:ingest|invitations:accept|" +
+    "POST" to Regex("/(?:sources/$uuidPath:ingest|candidates/$uuidPath(?::accept|:ignore|/field-decisions)|invitations:accept|" +
         "workspaces/$uuidPath(?:/invitations|/resources|:confirm-sharing|:leave)|" +
         "resources/$uuidPath/attachments(?::presign|/[1-9][0-9]*:restore))"),
     "PATCH" to Regex("/resources/$uuidPath"),

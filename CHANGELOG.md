@@ -4,7 +4,9 @@
 
 客户端行为、依赖版本或数据库结构发生变化时，在同一个 PR 更新本文件。每条写明日期、涉及范围、改动及原因、升级影响和已完成的验证，并链接到 PR、提交或验收记录。编号只递增，已有编号不改号、不复用。回退或替换时追加条目并引用原编号。数据库升级须同时提交新结构快照、迁移及旧库升级验证。
 
-**下一条编号为 V29。**
+**下一条编号为 V30。**
+
+- **V29 · 2026-12-17 · Windows 群消息 AI 候选业务逻辑**。[#95](https://github.com/CAPTCHA-Ma/KaiXu/issues/95) 支持为指定账号绑定工作区、群组和关注成员，启用后轮询本机桥接并提取候选任务与事件。首页 ViewModel 提供候选流，确认后通过既有来源接口创建正式事项。默认关闭，暂未接入界面。候选按账号存入本机 JSON，沿用 Room v11，无新增依赖。[配置与验证](docs/04-testing/95-chat-inbox.md)
 
 - **V28 · 2026-12-17 · Windows 候选预览**。[#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) 按[变更 #99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99)允许用户逐条核对、修改并二次确认微信和 QQ 正文，候选详情按纯文本显示。可从详情受控下载 Canvas 附件或通过本机桥接接收群文件，保护同名文件。需配套第三轮服务端，沿用 Room v11，无新增客户端依赖或迁移。[Windows 验证](docs/04-testing/windows-candidate-preview/README.md) · [附件专项](docs/04-testing/81-candidate-files/README.md)
 

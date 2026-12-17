@@ -24,6 +24,50 @@ async def selection(register_user, api_client):
     return path, {**h, "Idempotency-Key": str(uuid4())}, batch
 
 
+@pytest.mark.parametrize("kind", ["TASK", "EVENT"])
+async def test_reviewed_chat_agenda_replay_and_workspace_readback(api_client, selection, kind):
+    path, headers, batch = selection
+    workspace = str(uuid4())
+    created = await api_client.post(
+        "/api/v1/workspaces",
+        headers={**headers, "Idempotency-Key": str(uuid4())},
+        json={"id": workspace, "kind": "COURSE", "name": "课堂"},
+    )
+    assert created.status_code == 201, created.text
+    row = batch["records"][0]
+    row.pop("content", None)
+    sent = await api_client.post(path + ":ingest", headers=headers, json=batch)
+    url = INBOX + "/" + sent.json()["candidateIds"][0]
+    pending = (await api_client.get(url, headers=headers)).json()
+    assert pending["type"] == "NEW" and pending["status"] == "PENDING"
+    assert pending["sourceMessageId"] == row["messageId"]
+    assert pending["targetTaskId"] is None and pending["targetEventId"] is None
+    fields = {"title": "核对后的标题", "description": "核对后的内容"}
+    if kind == "TASK":
+        fields["deadlineDate"] = "2031-06-15"
+    else:
+        fields.update(startsAt="2031-06-15T09:00:00+08:00", endsAt="2031-06-15T10:00:00+08:00")
+    review = {
+        "candidateVersion": pending["candidateVersion"],
+        "targetType": kind,
+        "workspaceId": workspace,
+        "fields": fields,
+    }
+    key = {**headers, "Idempotency-Key": str(uuid4())}
+    response = await api_client.post(url + ":accept", headers=key, json=review)
+    assert response.status_code == 200, response.text
+    replay = await api_client.post(url + ":accept", headers=key, json=review)
+    assert replay.json() == response.json()
+    accepted = (await api_client.get(url, headers=headers)).json()
+    target = response.json()[kind.lower()]["id"]
+    assert accepted["status"] == "ACCEPTED" and accepted[f"target{kind.title()}Id"] == target
+    read = await api_client.get(f"/api/v1/{kind.lower()}s/{target}", headers=headers)
+    assert read.status_code == 200, read.text
+    assert read.json()["workspaceId"] == workspace
+    assert read.json()["title"] == fields["title"]
+    assert read.json()["description"] == fields["description"]
+
+
 async def test_login_selection_replay_and_current_auth(api_client, selection, register_user):
     path, h, batch = selection
     c = api_client

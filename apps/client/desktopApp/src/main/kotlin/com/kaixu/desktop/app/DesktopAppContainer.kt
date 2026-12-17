@@ -6,6 +6,9 @@ import com.kaixu.data.datasource.local.sync.SyncResult
 import com.kaixu.desktop.sync.DesktopApi
 import com.kaixu.desktop.sync.DesktopSession
 import com.kaixu.desktop.sync.SourceRepository
+import com.kaixu.desktop.sync.ChatInbox
+import com.kaixu.desktop.sync.ChatSettings
+import com.kaixu.desktop.sync.value
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonPrimitive
@@ -79,6 +82,8 @@ class DesktopSpace internal constructor(val sources: LocalDataSources) : Desktop
     val graph = AppGraph(sources)
     override val viewModelStore = ViewModelStore()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal var chatInbox: ChatInbox? = null
+    internal var invalidChatSettings = false
 
     internal fun invalidate() {
         sources.invalidate()
@@ -169,6 +174,22 @@ class DesktopAppContainer(
     private fun connect(space: DesktopSpace) {
         val sync = space.sources.sync ?: return
         val remote = session?.takeIf { it.account == space.context.accountId } ?: return
+        val settings = try {
+            ChatSettings.configured(remote.account)
+        } catch (_: Exception) {
+            space.invalidChatSettings = true
+            null
+        }
+        if (settings != null) {
+            val inbox = ChatInbox(root.resolve("accounts/${remote.account}/chat-inbox"), settings,
+                remote.sourceRepository { current.value === space && session === remote },
+                workspaceActive = { id ->
+                    val workspace = remote.workspace(id)
+                    workspace.value("id") == id && workspace.value("status") == "ACTIVE"
+                }, refresh = { sync.request() })
+            space.chatInbox = inbox
+            space.scope.launch { inbox.run() }
+        }
         space.scope.launch {
             sync.requests.collect {
                 delay(250)
@@ -201,6 +222,9 @@ class DesktopAppContainer(
     }
 
     fun synchronize() { (current.value as? DesktopSpace)?.sources?.sync?.request() }
+
+    internal fun chatInbox(sources: LocalDataSources): ChatInbox? =
+        (current.value as? DesktopSpace)?.takeIf { it.sources === sources }?.chatInbox
 
     internal fun resourceClient(sources: LocalDataSources): com.kaixu.desktop.sync.ResourceClient? {
         val space = current.value as? DesktopSpace ?: return null

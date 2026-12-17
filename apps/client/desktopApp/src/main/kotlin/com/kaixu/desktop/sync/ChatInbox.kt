@@ -1,0 +1,182 @@
+package com.kaixu.desktop.sync
+
+import java.io.File
+import java.time.OffsetDateTime
+import java.util.UUID
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+internal data class ConfirmedAgenda(val kind: AgendaKind, val id: String)
+internal enum class WatchProblem { ACCESS, BRIDGE, EXTRACTION, STORAGE }
+
+/** Scoped to one verified desktop login. Only confirm() may send a message-derived record to KaiXu. */
+internal class ChatInbox(
+    directory: File,
+    settings: ChatSettings,
+    private val repository: SourceRepository,
+    private val workspaceActive: suspend (String) -> Boolean,
+    private val refresh: () -> Unit,
+    private val clock: () -> OffsetDateTime = { OffsetDateTime.now(shanghai) },
+) {
+    private val extractor = settings.extractor
+    private val stores = settings.watches.associateWith { ChatInboxStore(directory, it) }
+    private val polling = Mutex()
+    private val edits = Mutex()
+    private val home = MutableStateFlow<List<HomeSuggestion>>(emptyList())
+    val suggestions = home.asStateFlow()
+    private val failures = MutableStateFlow<Map<String, WatchProblem>>(emptyMap())
+    val problems = failures.asStateFlow()
+
+    private suspend fun authorized(watch: ChatWatch): MessageFilter = repository.guarded {
+        check(repository.secureSources && workspaceActive(watch.workspaceId))
+        val source = repository.status(watch.sourceId)
+        check(watch.permits(source))
+        MessageFilter(source, watch.groupId, source.config.memberIds.toSet(), source.config.days, clock())
+    }
+
+    private fun publish(watch: ChatWatch, pending: List<HomeSuggestion>) {
+        home.value = (home.value.filterNot { it.watch == watch } + pending).sortedByDescending { it.message.at.toInstant() }
+    }
+
+    suspend fun run() {
+        try {
+            while (currentCoroutineContext().isActive) {
+                poll()
+                delay(60_000)
+            }
+        } finally {
+            home.value = emptyList()
+        }
+    }
+
+    suspend fun poll() = withContext(Dispatchers.IO) {
+        polling.withLock {
+            for ((watch, store) in stores) {
+                var stage = WatchProblem.STORAGE
+                try {
+                    val since = edits.withLock { store.open(clock()) }
+                    stage = WatchProblem.ACCESS
+                    val filter = authorized(watch)
+                    stage = WatchProblem.STORAGE
+                    edits.withLock {
+                        store.prune(filter.from)
+                        publish(watch, store.pending())
+                    }
+                    val failed = scan(store, since, filter) { stage = it }
+                    failures.value = if (failed) failures.value + (watch.sourceId to WatchProblem.EXTRACTION)
+                        else failures.value - watch.sourceId
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (stage != WatchProblem.BRIDGE) edits.withLock { publish(watch, emptyList()) }
+                    failures.value = failures.value + (watch.sourceId to stage)
+                }
+            }
+        }
+    }
+
+    private suspend fun scan(
+        store: ChatInboxStore, since: OffsetDateTime, filter: MessageFilter, stage: (WatchProblem) -> Unit,
+    ): Boolean {
+        val watch = store.watch
+        stage(WatchProblem.BRIDGE)
+        check(repository.local { status(watch.type) } == watch.externalAccount)
+        val restricted = filter.source.copy(config = filter.source.config.copy(memberIds = watch.senders.toList()))
+        val selection = filter.copy(source = restricted, members = watch.senders)
+        var cursor: String? = null
+        var verifiedAt = filter.until
+        val cursors = mutableSetOf<String?>()
+        val retry = mutableSetOf<String>()
+        do {
+            stage(WatchProblem.BRIDGE)
+            check(cursors.add(cursor))
+            val page = repository.local { messages(selection, cursor) }
+            for (row in page.items) {
+                if (!selection.contains(row) || row.at.isBefore(since)) continue
+                val id = digest(listOf(watch.key, row.id))
+                if (id in retry || edits.withLock { store.seen(id) }) continue
+                // Long pages must not extend an old authorization indefinitely.
+                if (clock().isAfter(verifiedAt.plusMinutes(1))) {
+                    stage(WatchProblem.ACCESS)
+                    val renewed = authorized(watch)
+                    check(renewed.days == filter.days)
+                    verifiedAt = renewed.until
+                }
+                val item = try {
+                    repository.guarded { classify(watch, id, row) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    retry += id
+                    continue
+                }
+                stage(WatchProblem.STORAGE)
+                edits.withLock {
+                    if (item == null) store.dismiss(id, row.at)
+                    else {
+                        store.save(item)
+                        publish(watch, store.pending())
+                    }
+                }
+            }
+            cursor = page.next
+        } while (cursor != null)
+        return retry.isNotEmpty()
+    }
+
+    private suspend fun classify(watch: ChatWatch, id: String, row: LocalMessage): HomeSuggestion? {
+        val input = MessageDraft("消息", row.text)
+        if (!input.valid || !safeIdentifier(row.id) || !safeSelectionText(row.id, true) ||
+            !safeIdentifier(row.senderName) || !safeSelectionText(row.senderName)) return null
+        val files = row.files.filter { safeFileName(it.name) && safeSelectionText(it.name) &&
+            safeIdentifier(it.id) && safeSelectionText(it.id, true) && it.size >= 0 }.take(50)
+        if (input.content == null && files.isEmpty()) return null
+        val text = input.content.orEmpty().displayLines()
+        val result = extractor.extract(text, row.at, files.map { it.name }) ?: return null
+        val message = row.copy(text = text, files = files.filterIndexed { i, _ -> i in result.fileIndexes })
+        return HomeSuggestion(id, watch, message, result.draft)
+    }
+
+    private fun pending(id: String) = home.value.single { it.id == id }
+
+    private fun remove(item: HomeSuggestion) {
+        stores.getValue(item.watch).dismiss(item.id, item.message.at)
+        home.value = home.value.filterNot { it.id == item.id }
+    }
+
+    suspend fun ignore(id: String) = withContext(Dispatchers.IO) {
+        edits.withLock { repository.guarded { remove(pending(id)) } }
+    }
+
+    suspend fun confirm(id: String, reviewed: AgendaDraft): ConfirmedAgenda = withContext(Dispatchers.IO) {
+        edits.withLock {
+            val item = pending(id)
+            reviewed.fields(review = true)
+            val filter = authorized(item.watch)
+            val row = item.message
+            require(filter.contains(row) && row.senderId in item.watch.senders)
+            // Only the reviewed title and selected attachment metadata accompany the source locator.
+            val selection = MessageDraft(reviewed.title.trim(), sendBody = false)
+            val candidateId = repository.syncSelected(filter.source, filter, listOf(row),
+                mapOf(row.id to selection), operationKey(id, "ingest:${filter.days}:${selection.title}")).single()
+            val candidate = repository.reviewTarget(candidateId, item.watch.sourceId)
+            require(candidate.sourceMessageId == row.id && candidate.groupId == row.groupId &&
+                candidate.senderId == row.senderId && candidate.sourceType == item.watch.type.name)
+            val result = if (candidate.status == "ACCEPTED") {
+                // A lost acceptance response can be reconciled without issuing a second create.
+                requireNotNull(candidate.target)
+            } else {
+                check(candidate.type == "NEW" && candidate.status == "PENDING")
+                repository.accept(candidate, item.watch.workspaceId, reviewed)
+            }
+            remove(item)
+            refresh()
+            result
+        }
+    }
+
+    private fun operationKey(id: String, action: String) = UUID.nameUUIDFromBytes("k06:$id:$action".toByteArray())
+}
