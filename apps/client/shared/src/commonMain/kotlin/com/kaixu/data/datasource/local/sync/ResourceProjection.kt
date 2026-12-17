@@ -23,11 +23,14 @@ data class ConfirmedResource(
     val hasUnresolvedLinks: Boolean = false,
 )
 
+data class TaskEdit(val actor: String, val at: Long, val version: Long, val deadlineChanged: Boolean)
+
 data class ResourceScope(
     val workspace: Workspace,
     val revision: String,
     val records: Map<String, ConfirmedResource>,
     val taskTitles: Map<String, String>,
+    val taskEdits: Map<String, TaskEdit> = emptyMap(),
 ) {
     val writable: Boolean get() = workspace.status == WorkspaceStatus.ACTIVE &&
         "UPDATE" in workspace.allowedActions.orEmpty()

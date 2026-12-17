@@ -21,6 +21,12 @@ private fun TaskEntity.summary() = listOfNotNull(
     assigneeUserId?.let { "负责人 $it" }, blockedNote,
 ).joinToString(" · ")
 
+private fun com.kaixu.data.datasource.local.entity.FixedEventEntity.summary() = listOfNotNull(
+    if (deletedAt != null) "请求删除" else null, title, description,
+    timestamp(startsAt) + " – " + timestamp(endsAt), repeatWeekdays, repeatUntil,
+    reminderOffsetMinutes?.let { "提前 $it 分钟" },
+).joinToString(" · ")
+
 internal class Reviews(private val local: LocalDataSources, private val db: KaiXuDatabase) {
     private val queue = db.syncDao()
 
@@ -37,6 +43,14 @@ internal class Reviews(private val local: LocalDataSources, private val db: KaiX
                     if (server == null && "missing" !in data) continue
                     add(Comparison("TASK", id, row.summary(), server?.summary() ?: "服务器已无此任务",
                         server?.serverVersion, server != null && op.operationType != "TASK_CREATE", op.operationId, row.localRevision))
+                }
+                "FIXED_EVENT" -> {
+                    val row = queue.event(id) ?: continue
+                    val server = if ("id" in data) data.eventProjection(local.actorId, op.scopeKey).row else null
+                    if (server == null && "missing" !in data) continue
+                    add(Comparison("FIXED_EVENT", id, row.summary(), server?.summary() ?: "服务器已无此事件",
+                        server?.serverVersion, server != null && op.operationType != "FIXED_EVENT_CREATE",
+                        op.operationId, row.localRevision))
                 }
                 "WORKSPACE" -> {
                     val row = local.workspaces.findWorkspaceById(id) ?: continue
@@ -67,6 +81,19 @@ internal class Reviews(private val local: LocalDataSources, private val db: KaiX
         }
         chain.forEach { queue.update(it.copy(status = "SUPERSEDED")) }
         when (review.type) {
+            "FIXED_EVENT" -> {
+                val draft = requireNotNull(queue.event(id))
+                if (review.version == null) queue.removeEvent(id)
+                else {
+                    val server = Json.parseToJsonElement(requireNotNull(op.serverPayloadJson)).jsonObject
+                        .eventProjection(local.actorId, op.scopeKey).row
+                    queue.merge(server.copy(localRevision = draft.localRevision + 1))
+                    if (retry) {
+                        if (draft.deletedAt != null) check(local.fixedEvents.deleteEventById(id))
+                        else check(local.fixedEvents.updateEvent(draft.toDomain()))
+                    }
+                }
+            }
             "WORKSPACE" -> queue.merge(requireNotNull(op.serverRecord()).copy(localRevision = review.revision + 1))
             "TASK" -> {
                 val draft = requireNotNull(queue.task(id))
