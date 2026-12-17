@@ -32,8 +32,7 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             val id = key.validKey().removePrefix("workspace:")
             // The private scope survives project revocation. Never submit orphaned commands
             // referring to tasks that are no longer visible, including pending creates.
-            val removed = queue.scopedTasks(id).mapTo(mutableSetOf()) { it.id }
-            val orphaned = db.workSessionDao().list().filter { it.taskId in removed }.mapTo(mutableSetOf()) { it.id }
+            val orphaned = queue.scopedSessionIds(id).toSet()
             queue.outstanding().filter { it.entityType == "WORK_SESSION" && it.entityId in orphaned }.forEach {
                 queue.update(it.copy(status = "SUPERSEDED", lastErrorCode = "MEMBERSHIP_REVOKED"))
                 queue.session(it.entityId)?.let { row -> queue.merge(row.copy(syncState = SyncState.LOCAL_ONLY)) }
@@ -143,7 +142,14 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             }
             "FIXED_EVENT" -> queue.markEvent(op, next, version)
             "WORK_SESSION" -> queue.session(op.entityId)?.let {
-                queue.merge(it.copy(serverVersion = version ?: it.serverVersion, syncState = next))
+                // 终态拒绝后恢复本机可见性，避免删除草稿把冲突入口一并隐藏。
+                val terminal = if (next == SyncState.SYNCED) null else
+                    queue.sessionChanges(op.entityId).firstOrNull { change -> change.status in terminalErrors }
+                queue.merge(it.copy(
+                    serverVersion = version ?: it.serverVersion,
+                    syncState = if (terminal?.status == "CONFLICT") SyncState.CONFLICT else next,
+                    deletedAt = if (terminal == null) it.deletedAt else null,
+                ))
             }
             "RESOURCE" -> queue.resource(op.entityId)?.let {
                 queue.merge(it.copy(serverVersion = version ?: it.serverVersion, syncState = next))
@@ -242,16 +248,7 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                 if (old.syncState != SyncState.SYNCED) continue
                 require(row.serverVersion!! >= old.serverVersion!!)
             }
-            val missing = row.taskId != null && db.taskDao().findById(row.taskId) == null
-            val detached = if (missing) row.copy(taskId = null, detachedAt = row.updatedAt,
-                detachReason = "TASK_UNAVAILABLE") else row
-            queue.merge(detached.copy(
-                localRevision = old?.localRevision ?: 0, isLocked = old?.isLocked ?: false,
-                focusTargetSeconds = old?.focusTargetSeconds, deletedAt = old?.deletedAt,
-                stageId = old?.stageId?.takeIf { detached.taskId != null },
-                status = if (old?.status == WorkSessionStatus.COMPLETED && row.status == WorkSessionStatus.PLANNED)
-                    old.status else row.status,
-            ))
+            mergeSession(db, row, old)
         }
         eventConflict
     }

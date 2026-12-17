@@ -739,13 +739,11 @@ paths:
       parameters:
         - name: from
           in: query
-          required: true
           schema:
             type: string
             format: date-time
         - name: to
           in: query
-          required: true
           schema:
             type: string
             format: date-time
@@ -754,15 +752,29 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: includeCancelled
+          in: query
+          schema: { type: boolean, default: false }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/WorkSession'
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WorkSession'
+                  nextCursor:
+                    type: [string, 'null']
     post:
       tags: [Scheduling]
       summary: 创建本人工作时段
@@ -774,8 +786,14 @@ paths:
           application/json:
             schema:
               type: object
-              required: [taskId, startsAt, endsAt]
+              required: [id, taskId, startsAt, endsAt]
               properties:
+                id:
+                  type: string
+                  format: uuid
+                isLocked:
+                  type: boolean
+                  default: false
                 taskId:
                   type: string
                   format: uuid
@@ -786,7 +804,7 @@ paths:
                   type: string
                   format: date-time
                 note:
-                  type: string
+                  type: [string, 'null']
                 overlapConfirmed:
                   type: boolean
                   default: false
@@ -803,6 +821,59 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+
+  /work-sessions/{sessionId}:
+    parameters:
+      - name: sessionId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - $ref: '#/components/parameters/IdempotencyKey'
+    patch:
+      tags: [Scheduling]
+      summary: 调整、完成或删除本人工作时段
+      description: 桌面端对应 WORK_SESSION_UPDATE。完成和删除独立提交，不与字段编辑混用。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [baseVersion]
+              minProperties: 2
+              if: { required: [action] }
+              then: { maxProperties: 2 }
+              properties:
+                baseVersion: { type: integer, minimum: 1 }
+                startsAt: { type: string, format: date-time }
+                endsAt: { type: string, format: date-time }
+                note: { type: [string, 'null'] }
+                isLocked: { type: boolean }
+                overlapConfirmed: { type: boolean }
+                action: { type: string, enum: [COMPLETE, REMOVE] }
+      responses:
+        '200':
+          description: 更新后的本人时段
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkSession'
+        '404':
+          description: 时段不可见或已删除
+        '409':
+          description: 版本过期或当前状态不允许修改
+    delete:
+      tags: [Scheduling]
+      summary: 取消本人时段，保留历史
+      description: 对应 WORK_SESSION_DELETE。要删除记录，请使用 PATCH 的 REMOVE 操作。
+      parameters:
+        - name: baseVersion
+          in: query
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '204':
+          description: 已取消
 
   /work-sessions:check-conflicts:
     post:
@@ -1590,10 +1661,17 @@ components:
           type: string
           format: date-time
         note:
-          type: string
-        status:
-          type: string
-          enum: [PLANNED, COMPLETED, CANCELLED]
+          type: [string, 'null']
+        completedAt:
+          type: [string, 'null']
+          format: date-time
+        cancelledAt:
+          type: [string, 'null']
+          format: date-time
+        deletedAt:
+          type: [string, 'null']
+          format: date-time
+          description: 已删除时段在本人快照中保留，普通列表不再返回。
         isLocked:
           type: boolean
         overlapConfirmed:
@@ -1603,6 +1681,12 @@ components:
           format: date-time
         version:
           type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
 
     FixedEvent:
       type: object

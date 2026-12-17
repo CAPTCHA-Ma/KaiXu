@@ -72,6 +72,8 @@ import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.scheduling.SessionManagementDialog
 import com.kaixu.desktop.presentation.ui.scheduling.SessionOperation
 import com.kaixu.desktop.presentation.ui.scheduling.SessionRequest
+import com.kaixu.desktop.presentation.ui.scheduling.SessionSyncLine
+import com.kaixu.desktop.presentation.ui.scheduling.sessionSyncStatus
 import com.kaixu.desktop.presentation.ui.scheduling.dayOf
 import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailContent
@@ -532,6 +534,12 @@ internal fun WorkSessionRecordView(
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    workSessionUseCases.sync?.let { sync ->
+                        val state = sessionSyncStatus(sync, session)
+                        SessionSyncLine(state) {
+                            if (state?.blocked == true) sessionRequest = SessionRequest(session) else sync.request()
+                        }
+                    }
                     RecordEditorialMetricsGrid(
                         items = listOf(
                             RecordMetricItem("日期", RecordTimeFormatter.formatFullDateWithWeekday(sessionDate), RecordMenuIconKind.CALENDAR_LOCATE),

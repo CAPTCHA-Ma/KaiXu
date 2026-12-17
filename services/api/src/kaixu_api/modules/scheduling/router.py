@@ -230,6 +230,7 @@ async def create_work_session(
 ) -> WorkSessionResponse:
     fields = WorkSessionCreateFields.model_construct(
         task_id=req.task_id,
+        is_locked=req.is_locked,
         starts_at=req.starts_at,
         ends_at=req.ends_at,
         note=req.note,
@@ -265,6 +266,8 @@ async def update_work_session(
     idempotency_key: IdempotencyKeyHeader,
 ) -> WorkSessionResponse:
     patch_fields = WorkSessionPatchFields.model_construct(
+        action=req.action,
+        is_locked=req.is_locked,
         _fields_set=req.model_fields_set - {"base_version"},
         starts_at=req.starts_at,
         ends_at=req.ends_at,

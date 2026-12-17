@@ -34,6 +34,8 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
     val requests = wake.receiveAsFlow()
     fun request() { wake.trySend(Unit) }
 
+    internal val sessions = AccountSessionSync(local, db, lock, changes, inFlight, ::request, ::changed)
+
     private fun changed() = revision.update { it + 1 }
 
     internal fun allowed(workspace: Workspace, action: String): Boolean {
@@ -221,6 +223,7 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
             }
             val eventConflict = store.merge(complete)
             complete.firstOrNull { it.key == "me" }?.let {
+                sessions.review(it.sessions, failures)
                 personal.value = it.remaining
                 personalLoaded = true
             }

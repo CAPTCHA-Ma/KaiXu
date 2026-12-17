@@ -15,15 +15,17 @@ internal class AccountSessions(
     private val sync: AccountSync,
     private val source: WorkSessionDataSource,
 ) : WorkSessionDataSource by source {
-    private suspend fun save(id: String, op: String) {
+    private suspend fun save(id: String, op: String, action: String? = null) {
         val row = requireNotNull(db.syncDao().session(id))
         require(row.ownerUserId == local.actorId)
         val payload = buildJsonObject {
-            if (op != "DELETE") {
+            if (action != null) put("action", action)
+            else if (op != "DELETE") {
                 if (op == "CREATE") put("taskId", requireNotNull(row.taskId))
                 put("startsAt", timestamp(row.startsAt))
                 put("endsAt", timestamp(row.endsAt))
                 put("note", row.note)
+                put("isLocked", row.isLocked)
                 put("overlapConfirmed", row.overlapConfirmed)
             }
         }
@@ -34,25 +36,31 @@ internal class AccountSessions(
     override suspend fun createWorkSession(value: WorkSession) = createWorkSessions(listOf(value)).single()
 
     override suspend fun createWorkSessions(values: List<WorkSession>) = local.writeTransaction {
+        require(values.all { it.ownerUserId == local.actorId && it.status == WorkSessionStatus.PLANNED })
         source.createWorkSessions(values).also { rows -> rows.forEach { save(it.id, "CREATE") } }
     }.also { sync.request() }
 
     override suspend fun updateWorkSession(value: WorkSession) = local.writeTransaction {
         val old = source.findWorkSessionById(value.id) ?: return@writeTransaction false
         require(old.taskId == value.taskId) { "账号时段不能更换任务" }
-        require(old.status != WorkSessionStatus.CANCELLED || value.status == old.status)
-        source.updateWorkSession(value).also {
-            if (it && value.status != old.status && value.status == WorkSessionStatus.CANCELLED)
-                save(value.id, "DELETE")
-            else if (it && (old.startsAt != value.startsAt || old.endsAt != value.endsAt ||
-                    old.note != value.note || old.overlapConfirmed != value.overlapConfirmed))
-                save(value.id, "UPDATE")
+        require(old.ownerUserId == local.actorId && value.ownerUserId == local.actorId)
+        val changed = old.startsAt != value.startsAt || old.endsAt != value.endsAt ||
+            old.note != value.note || old.overlapConfirmed != value.overlapConfirmed || old.isLocked != value.isLocked
+        require(old.status == WorkSessionStatus.PLANNED || (!changed && old.status == value.status))
+        source.updateWorkSession(value).also { updated ->
+            if (updated && changed) save(value.id, "UPDATE")
+            if (updated && value.status != old.status) when (value.status) {
+                WorkSessionStatus.COMPLETED -> save(value.id, "UPDATE", "COMPLETE")
+                WorkSessionStatus.CANCELLED -> save(value.id, "DELETE") // 兼容旧协议的取消命令
+                WorkSessionStatus.PLANNED -> error("已结束的时段不能重新开启")
+            }
         }
     }.also { if (it) sync.request() }
 
     override suspend fun deleteWorkSessionById(id: String) = local.writeTransaction {
         val old = source.findWorkSessionById(id) ?: return@writeTransaction false
-        source.deleteWorkSessionById(id).also { if (it && old.status != WorkSessionStatus.CANCELLED) save(id, "DELETE") }
+        require(old.ownerUserId == local.actorId)
+        source.deleteWorkSessionById(id).also { if (it) save(id, "UPDATE", "REMOVE") }
     }.also { if (it) sync.request() }
 }
 

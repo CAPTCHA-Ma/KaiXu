@@ -38,6 +38,7 @@ import com.kaixu.domain.usecase.scheduling.ObserveFixedEventsUseCase
 import com.kaixu.domain.usecase.scheduling.QueryHomeAgendaUseCase
 import com.kaixu.domain.usecase.scheduling.RefreshFixedEventsUseCase
 import com.kaixu.domain.usecase.scheduling.UpdateFixedEventUseCase
+import com.kaixu.domain.repository.WorkSessionSync
 import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
 import com.kaixu.domain.usecase.tasks.TaskUseCases
 
@@ -75,6 +76,7 @@ class AppGraph(
     ownerUserId: String = LOCAL_ACTOR_ID,
     transaction: LocalTransaction = DirectTransaction,
     val localRevision: LocalDataRevision = LocalDataRevisionTracker(),
+    sessionSync: WorkSessionSync? = null,
 ) {
     constructor(
         sources: LocalDataSources,
@@ -85,6 +87,7 @@ class AppGraph(
         fixedEventSource = sources.fixedEvents,
         workspaces = sources.workspaces,
         workSessions = sources.workSessions,
+        sessionSync = sources.sync?.sessions,
         focusSource = sources.focus,
         ownerUserId = ownerUserId,
         transaction = sources.transaction,
@@ -141,7 +144,7 @@ class AppGraph(
         tasks = source,
         workspaces = workspaces,
     )
-    val workSessionUseCases = WorkSessionUseCases(workSessionRepository)
+    val workSessionUseCases = WorkSessionUseCases(workSessionRepository, sync = sessionSync)
     val focusUseCases = FocusUseCases(
         repository = focusRepository,
         workSessionRepository = workSessionRepository.takeIf { workSessions != null },

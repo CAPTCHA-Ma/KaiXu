@@ -30,6 +30,11 @@ interface SyncDao {
     @Query("SELECT * FROM tasks WHERE workspace_id IS :workspaceId")
     suspend fun scopedTasks(workspaceId: String?): List<TaskEntity>
 
+    // 待同步的删除已从日历隐藏，但撤权时仍须一并停止上传。
+    @Query("""SELECT s.id FROM work_sessions s JOIN tasks t ON s.task_id = t.id
+        WHERE t.workspace_id = :workspaceId""")
+    suspend fun scopedSessionIds(workspaceId: String): List<String>
+
     @Query("DELETE FROM sync_outbox WHERE scope_key = :scope")
     suspend fun forgetCommands(scope: String)
 
@@ -63,6 +68,10 @@ interface SyncDao {
 
     @Query("SELECT * FROM work_sessions WHERE id = :id")
     suspend fun session(id: String): WorkSessionEntity?
+
+    @Query("""SELECT * FROM sync_outbox WHERE entity_type = 'WORK_SESSION' AND entity_id = :id
+        AND status NOT IN ('APPLIED','SUPERSEDED') ORDER BY rowid""")
+    suspend fun sessionChanges(id: String): List<SyncOutboxEntity>
 
     @Query("SELECT * FROM resources WHERE id = :id")
     suspend fun resource(id: String): ResourceEntity?

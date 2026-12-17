@@ -23,6 +23,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.kaixu.app.di.AppGraph
 import com.kaixu.core.platform.LocalZone
+import com.kaixu.core.session.SpaceContext
+import com.kaixu.desktop.presentation.ui.scheduling.SessionManagementDialog
+import com.kaixu.desktop.presentation.ui.scheduling.SessionRequest
+import com.kaixu.domain.model.workspaces.SyncState
+import com.kaixu.domain.repository.SessionSyncStatus
+import com.kaixu.domain.repository.SessionVersion
+import com.kaixu.domain.repository.WorkSessionSync
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.kaixu.domain.model.scheduling.FixedEventTarget
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
@@ -996,6 +1004,72 @@ class WorkspaceOverviewScreenTest {
     }
 
     private data class SessionFixture(val task: Task, val first: WorkSession, val next: WorkSession, val last: WorkSession)
+
+    private fun createAccountSlot(): WorkSession = runBlocking {
+        sources = LocalDataSources(database, SpaceContext.account(newLocalId(), 1))
+        val task = sources.tasks.createTask("整理用户访谈，提炼核心需求")
+        val start = Instant.parse("2026-12-18T01:30:00Z").toEpochMilli()
+        sources.workSessions.createWorkSession(WorkSession(newLocalId(), task.id, start, start + 45 * 60_000,
+            sources.actorId, note = "复核访谈记录，标出三条高频反馈"))
+    }
+
+    @Test
+    fun accountSessionLockAndPendingStatusSurviveDismissal() {
+        val session = createAccountSlot()
+        val cases = AppGraph(sources).workSessionUseCases
+        compose.setContent {
+            if (visible.value) SessionManagementDialog(SessionRequest(session), cases,
+                onDismiss = { visible.value = false }) { _, _ -> error("锁定不应关闭管理界面") }
+        }
+        awaitTagText("session-sync-label", "已存本机，待同步")
+        clickTag("session-lock")
+        awaitTagText("session-lock", "已锁定")
+        awaitTagText("session-sync-label", "已存本机，待同步")
+        compose.waitForIdle()
+        screenshot("session-sync-pending", compose.onNodeWithTag("session-manager"))
+        clickTag("session-manage-close")
+        compose.waitForIdle()
+        assertTrue(stored(session)!!.isLocked)
+        assertEquals(2, runBlocking { database.syncDao().sessionChanges(session.id).size })
+    }
+
+    @Test
+    fun accountSessionConflictRequiresExplicitConfirmation() {
+        val local = createAccountSlot()
+        val remote = SessionVersion(local.copy(startsAt = local.startsAt + 3600000, endsAt = local.endsAt + 3600000,
+            isLocked = true, note = "先对照访谈录音，再汇总小组反馈"), 2, false)
+        val status = MutableStateFlow(SessionSyncStatus(SyncState.FAILED))
+        var accepted = false
+        val sync = object : WorkSessionSync {
+            override fun observe(id: String) = status
+            override fun request() { status.value = SessionSyncStatus(SyncState.CONFLICT, true, remote) }
+            override suspend fun acceptServer(expected: WorkSession, reviewed: SessionVersion) {
+                assertEquals(local, expected)
+                assertEquals(remote, reviewed)
+                accepted = true
+            }
+        }
+        val cases = AppGraph(sources.tasks, sources.fixedEvents, workSessions = sources.workSessions,
+            ownerUserId = sources.actorId, transaction = sources.transaction, sessionSync = sync).workSessionUseCases
+        compose.setContent {
+            if (visible.value) SessionManagementDialog(SessionRequest(local), cases, onDismiss = {}) { _, _ ->
+                visible.value = false
+            }
+        }
+        awaitTagText("session-sync-label", "同步失败，本机已保存")
+        clickTag("session-sync-action")
+        awaitTag("session-sync-adopt")
+        compose.waitForIdle()
+        screenshot("session-sync-review", compose.onNodeWithTag("session-manager"))
+        clickTag("session-sync-adopt")
+        awaitTagText("session-sync-adopt", "确认采用")
+        assertTrue(!accepted)
+        click("返回")
+        clickTag("session-sync-adopt")
+        clickTag("session-sync-adopt")
+        compose.waitUntil(5_000) { !visible.value }
+        assertTrue(accepted)
+    }
 
     private fun openSessionProject(): SessionFixture {
         val zone = ZoneId.of("Asia/Shanghai")
