@@ -147,23 +147,9 @@ internal class AccountWorkspaces(
         else enqueue(base, row, "WORKSPACE_UPDATE", row.patch(base, action), target.takeIf { action == RelationAction.SET })
         if (correct) {
             val replacement = queue.outstanding().single { it.entityId == old.id && it.entityType == "WORKSPACE" }
-            replaceDependencies(pending.associate { it.operationId to replacement.operationId }.toMutableMap())
+            queue.replaceDependencies(pending.associate { it.operationId to replacement.operationId }.toMutableMap())
         }
         return true
-    }
-
-    // 显式修正后，沿入队顺序为未执行的后继生成新命令。旧 ID 永不搭配新依赖重放。
-    private suspend fun replaceDependencies(replacements: MutableMap<String, String>) {
-        for (op in queue.outstanding()) {
-            if (op.dependencies.none { it in replacements }) continue
-            check(op.status in setOf("PENDING", "SKIPPED", "RETRYABLE")) { "请先确认依赖操作的回执" }
-            val id = newLocalId()
-            val deps = op.dependencies.map { replacements[it] ?: it }.distinct()
-            queue.update(op.copy(status = "SUPERSEDED"))
-            queue.enqueue(op.copy(operationId = id, status = "PENDING", attempts = 0, lastErrorCode = null,
-                dependsOnJson = JsonArray(deps.map(::JsonPrimitive)).toString()))
-            replacements[op.operationId] = id
-        }
     }
 
     override suspend fun archiveWorkspace(id: String) = changeStatus(id, true)
@@ -289,7 +275,8 @@ internal class AccountTasks(
 
     override suspend fun updateTask(value: Task): Boolean = local.writeTransaction {
         val before = db.taskDao().findById(value.id) ?: return@writeTransaction false
-        require(before.createdBy == value.createdBy && before.workspaceId == value.workspaceId)
+        require(before.createdBy == value.createdBy)
+        require(before.workspaceId == value.workspaceId) { "账号任务不能跨工作区移动，请在目标工作区新建任务。" }
         writable(before.workspaceId)
         require(value.estimatedMinutes == null || value.estimatedMinutes in 1..100000)
         val next = value.toEntity(before)
@@ -315,4 +302,18 @@ internal class AccountTasks(
         row.send("DELETE")
         true
     }.also { if (it) sync.request() }
+}
+
+// 显式修正后，沿入队顺序为未执行的后继生成新命令。旧 ID 永不搭配新依赖重放。
+internal suspend fun com.kaixu.data.datasource.local.dao.SyncDao.replaceDependencies(replacements: MutableMap<String, String?>) {
+    for (op in outstanding()) {
+        if (op.dependencies.none { it in replacements }) continue
+        check(op.status in setOf("PENDING", "SKIPPED", "RETRYABLE")) { "请先确认依赖操作的回执" }
+        val id = newLocalId()
+        val deps = op.dependencies.mapNotNull { if (it in replacements) replacements[it] else it }.distinct()
+        update(op.copy(status = "SUPERSEDED"))
+        enqueue(op.copy(operationId = id, status = "PENDING", attempts = 0, lastErrorCode = null,
+            dependsOnJson = JsonArray(deps.map(::JsonPrimitive)).toString()))
+        replacements[op.operationId] = id
+    }
 }
