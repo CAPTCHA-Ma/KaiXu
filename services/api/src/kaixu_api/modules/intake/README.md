@@ -40,6 +40,8 @@
 }
 ```
 
+- [K12 第三轮契约及确认正文、附件下载样例](../../../../../../contracts/81-local-bridge.md)适用于 #81、#99。仅用户勾选并二次确认的微信与 QQ 正文可入箱。列表和详情的 sourceMessageId 可空，旧定位缺失时不能用散列替代。真实 Canvas 候选的文件通过本人来源的受控端点读取。微信、QQ 原文件仍只由本机桥接核验并保存。
+
 - 列表和详情均含 candidateId（兼容 id）、candidateVersion（兼容 version）、sourceId、sourceRecordKey、sourceType、sourceRecordId、sourceVersion、title、type、status、isTest、attachments 及时间。详情另含 originalText、fields、fieldChanges。原文只作不可信文本展示，不执行 HTML 或加载内嵌资源。
 - occurredAt 是带偏移的发生时刻，occurredDate 是仅日期，最多一项非空。两者均空时由人工核实，禁止用入箱时间 receivedAt 或截止时间替代。附件仅带元数据，来源附件 ID、类型和大小可空。无下载 URL，无自动下载或资料入库。
 - sourceRecordKey 是按用户 ID、来源类型、外部账号 ID、原始记录 ID 计算的 SHA-256，不依赖显示名、内容、版本或抓取时间。账号须稳定区分平台实例。按键和 sourceVersion 去重，同版本重抓沿用原候选，新版本保留同一键和独立候选 ID。手工粘贴无来源标识，键为空。已接受事项沿用现有逐字段审阅流程。
