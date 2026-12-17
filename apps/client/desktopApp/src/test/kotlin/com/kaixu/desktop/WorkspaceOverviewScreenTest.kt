@@ -1013,13 +1013,12 @@ class WorkspaceOverviewScreenTest {
             ownerUserId = newLocalId(), kind = WorkspaceKind.PROJECT, visibility = "SHARED",
             name = "用户研究小组", serverVersion = 2, syncState = SyncState.SYNCED,
         )
-        database.syncDao().merge(project)
         val task = TaskEntity(
             workspaceId = project.id, createdBy = project.ownerUserId, title = "整理访谈记录，提炼核心需求",
             estimatedMinutes = 90, serverVersion = 1, syncState = SyncState.SYNCED,
         )
-        database.syncDao().merge(task)
-        task
+        database.authorizeSharedProject(sources, project, task)
+        requireNotNull(database.syncDao().task(task.id))
     }
 
     @Test
