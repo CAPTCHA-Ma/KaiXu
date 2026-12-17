@@ -75,7 +75,7 @@ def export(env, cache, **file):
                 "groupId": "g",
                 "groupName": "群一",
                 "members": [
-                    {"username": "u1", "nickname": "甲", "remark": "备注"},
+                    {"username": "u1", "nickname": "甲", "remark": "备注", "card": "Lab-甲"},
                     {"username": "u2", "nickname": "乙"},
                 ],
                 "messages": [
@@ -238,9 +238,13 @@ async def test_export_scoped_paging_and_time(local):
             await c.post(WX + action, json=body(**req, limit=1, cursor=r["nextCursor"]))
         ).json()
         assert r["items"][0][key] != second["items"][0][key] and not second["hasMore"]
-    for query in ("甲", "备注", "U1"):
+    for query in ("甲", "备注", "U1", " laB- "):
         r = (await c.post(WX + "members", json=body(**GROUP, query=query))).json()
         assert len(r["items"]) == 1 and r["items"][0]["username"] == "u1"
+        assert r["items"][0]["card"] == "Lab-甲" and r["items"][0]["nickname"] == "甲"
+        assert r["items"][0]["remark"] == "备注"
+    second = (await c.post(WX + "members", json=body(**GROUP, query="U2"))).json()
+    assert second["items"][0]["card"] is None
     for days in (0, 91, True):
         assert (await c.post(WX + "messages", json=body(**SCOPE, days=days))).status_code == 400
     for args, ids in [
@@ -254,6 +258,37 @@ async def test_export_scoped_paging_and_time(local):
         assert SHA not in str(rows)
     for fields in [{"accountId": "a2"}, {"groupId": "missing"}, {"memberIds": ["unknown"]}]:
         assert (await c.post(WX + "messages", json=body(**{**SCOPE, **fields}))).status_code == 403
+
+
+async def test_group_query_before_paging_and_bound_cursor(local):
+    c, env, cache, _ = local
+    c.headers[TOKEN] = env["KAIXU_BRIDGE_TOKEN"]
+    export(env, cache)
+    path = cache.parent / "source.json"
+    data = json.loads(path.read_text("utf8"))
+    data["groups"].extend(
+        [
+            {"groupId": "AB1", "groupName": "Lab"},
+            {"groupId": "lab2", "groupName": "讨论组"},
+        ]
+    )
+    path.write_text(json.dumps(data), encoding="utf8")
+
+    async def groups(query, cursor=None):
+        return await c.post(WX + "groups", json=body(**USER, limit=1, query=query, cursor=cursor))
+
+    query = " laB "
+    first = (await groups(query)).json()
+    assert first["items"] == [{"groupId": "AB1", "groupName": "Lab"}] and first["hasMore"]
+    second = (await groups(query, first["nextCursor"])).json()
+    assert second["items"] == [{"groupId": "lab2", "groupName": "讨论组"}]
+    assert not second["hasMore"] and second["nextCursor"] is None
+    assert (await groups("AB", first["nextCursor"])).status_code == 400
+    assert (await groups("  ")).json()["items"][0]["groupId"] == "g"
+    assert (await groups("x" * 256)).json()["items"] == []
+    for invalid in (None, 1, "x" * 257):
+        assert (await groups(invalid)).status_code == 400
+    assert (await c.post(WX + "messages", json=body(**SCOPE, query="x"))).status_code == 400
 
 
 async def test_unique_atomic_receive(local, monkeypatch):
@@ -396,6 +431,9 @@ async def test_onebot_login_scoping_and_file(local, monkeypatch, caplog):
             assert r.json()["state"] == "SCAN_REQUIRED"
     mode = "ready"
     assert (await c.post(QQ + "status", json=body())).json()["accountId"] == "2"
+    for query in ("gROup", "1"):
+        groups = await c.post(QQ + "groups", json=body(accountId="2", query=query))
+        assert groups.json()["items"] == [{"groupId": "1", "groupName": "group"}]
     member = (
         await c.post(QQ + "members", json=body(accountId="2", groupId="1", query="A"))
     ).json()["items"][0]

@@ -52,15 +52,18 @@ class Command(BaseModel):
     request_id: UUID
 
 
-class Groups(Command):
+class Paged(Command):
     account_id: Id
     cursor: str | None = Field(None, max_length=150)
     limit: int = Field(50, ge=1, le=200, strict=True)
 
 
+class Groups(Paged):
+    query: str = Field("", max_length=256)
+
+
 class Members(Groups):
     group_id: Id
-    query: str = Field("", max_length=256)
 
 
 class Selection(Command):
@@ -81,7 +84,7 @@ class Selection(Command):
         return end - timedelta(days=self.days), end
 
 
-class Messages(Selection, Groups):
+class Messages(Selection, Paged):
     pass
 
 

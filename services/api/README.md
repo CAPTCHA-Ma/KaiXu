@@ -1,6 +1,6 @@
 # KaiXu FastAPI 服务端
 
-已覆盖[设计目录](../../docs/03-design/system-design/03-api-design.md)中的全部 93 个方法和路径（含同步对账/回执、附件内容传输与所有权交接查询，FastAPI 共导出 98 个 OpenAPI 操作），覆盖健康检查、账号与会话、工作区、协作、任务、日程、资料附件、番茄钟、来源候选与离线同步。首轮冻结契约见 [首轮 OpenAPI 契约](../../contracts/openapi-first-integration.yaml)。
+服务端覆盖[设计目录](../../docs/03-design/system-design/03-api-design.md)中的健康检查、账号与会话、工作区、协作、任务、日程、资料附件、番茄钟、来源候选与离线同步。首轮冻结契约见 [首轮 OpenAPI 契约](../../contracts/openapi-first-integration.yaml)。第二轮增量见 [来源删除与桥接搜索](../../contracts/81-local-bridge.md) 和 [附件恢复来源](../../contracts/examples/resource-sync.md#恢复版本来源)。
 
 | 模块 | 已实现 |
 | --- | --- |
@@ -27,10 +27,20 @@ docker compose -f infra/compose.dev.yml --env-file infra/.env up -d
 cd services/api
 uv sync
 uv run alembic upgrade head
-uv run uvicorn kaixu_api.main:app --reload
+uv run --locked python -m kaixu_api --reload
 ```
 
 Swagger UI 位于 `/docs`，服务端导出的 OpenAPI 位于 `/api/v1/openapi.json`。运行 `uv run pytest` 和 `uv run ruff check .` 检查服务端。
+
+服务入口 `python -m kaixu_api` 关闭访问日志，避免记录下载票据。HTTP 连接空闲超时按命令行 `--timeout-keep-alive`、进程环境 `UVICORN_TIMEOUT_KEEP_ALIVE`、默认 65 秒的顺序选取，低于 65 秒拒绝启动。主机和端口可用 `--host`、`--port` 覆盖 KAIXU_HOST 和 KAIXU_PORT。
+
+部署时若直接使用 Uvicorn，须在启动命令显式传参。命令行优先于进程环境。应用加载的 .env 和 ASGI 应用本身不能改写已经建立的 Uvicorn 配置。
+
+```sh
+uv run --locked uvicorn kaixu_api.main:app --host 127.0.0.1 --port 8000 --timeout-keep-alive 65 --no-access-log
+```
+
+空闲窗口不约束正在执行的请求。另查代理空闲超时和客户端连接池。响应丢失时，`:ingest` 和项目邀请仅按原幂等键及原参数重试，邀请重放只返回元数据。凭据 PATCH 无幂等回执，先核对来源状态与版本，避免盲目重发。
 
 ## 联调行为
 
@@ -48,7 +58,7 @@ Swagger UI 位于 `/docs`，服务端导出的 OpenAPI 位于 `/api/v1/openapi.j
 
 ## 在线操作联调
 
-以下路径相对于 `/api/v1`。执行 `uv run alembic upgrade head` 至 `0009_invitation_membership`。可用 `KAIXU_BUILD_VERSION` 设置构建标识。草案、手动粘贴、候选审核和附件恢复使用 UUID 格式的 `Idempotency-Key`，重试同一操作时保持键和载荷一致。
+以下路径相对于 `/api/v1`。执行 `uv run alembic upgrade head` 至当前单头。可用 `KAIXU_BUILD_VERSION` 设置构建标识。草案、手动粘贴、候选审核和附件恢复使用 UUID 格式的 `Idempotency-Key`，重试同一操作时保持键和载荷一致。
 
 - `POST /work-sessions:accept-draft` 接收 `sessions` 数组，每项同创建工作时段。未确认的冲突导致整批回滚。`POST /sync/resolve` 使用 push 格式，解决冲突时发送新的 operationId 和更新后的 baseVersion。
 - `POST /sources:manual-paste` 接收 text 和可选 title。`POST /timetable:import` 接收 csvText，首行为 `recordId,title,startsAt,endsAt`，时间带时区。默认预览，设置 confirm 为 true 后生成候选。相同日历和记录版本重复导入会复用候选。

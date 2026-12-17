@@ -130,6 +130,7 @@ async def upload(client, path, headers, data):
         json={"attachmentId": slot["attachmentId"], "sha256": sha256(data).hexdigest()},
     )
     assert complete.status_code == 200, complete.text
+    assert complete.json()["restoredFromVersionNo"] is None
     return complete.json()
 
 
@@ -242,6 +243,7 @@ async def test_restore_rollback_history_and_revoked_tickets(
         assert a.status_code == b.status_code == 200
         third = a.json()
         assert third == b.json() and third["versionNo"] == 3
+        assert third["restoredFromVersionNo"] == 1
         assert third["attachmentId"] != first["attachmentId"]
         history = (await other.get(path, headers=h)).json()
         assert history["currentAttachmentId"] == third["attachmentId"]
@@ -341,7 +343,22 @@ async def test_preexisting_attachment_row(api_app, api_client, shared):
         await db.commit()
     h = member["headers"]
     item = (await api_client.get(path, headers=h)).json()["items"][0]
+    assert item["restoredFromVersionNo"] is None
     assert item["isCurrent"] and datetime.fromisoformat(item["createdAt"]) == timestamp
     assert item["uploadedByDisplayName"] == "所有者"
     assert (await api_client.get(await ticket(api_client, h, item), headers=h)).content == data
-    assert (await api_client.post(path + "/1:restore", headers=keyed(h))).json()["versionNo"] == 2
+    key = keyed(h)
+    second = (await api_client.post(path + "/1:restore", headers=key)).json()
+    assert second["versionNo"] == 2 and second["restoredFromVersionNo"] == 1
+    third = (await api_client.post(path + "/2:restore", headers=keyed(h))).json()
+    assert third["versionNo"] == 3 and third["restoredFromVersionNo"] == 2
+    replay = (await api_client.post(path + "/1:restore", headers=key)).json()
+    assert replay == {**second, "isCurrent": False}
+    wrong = await api_client.post(path + "/2:restore", headers=key)
+    assert wrong.status_code == 409 and wrong.json()["code"] == "OPERATION_ID_REUSED"
+    assert (await api_client.get(path, headers=h)).json()["items"] == [
+        third,
+        replay,
+        {**item, "isCurrent": False},
+    ]
+    assert (await api_client.get(await ticket(api_client, h, third), headers=h)).content == data

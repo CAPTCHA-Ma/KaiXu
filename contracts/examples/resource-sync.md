@@ -43,3 +43,18 @@
 拒绝时原内容、版本和引用保留。仅返回调用方当前可读的有效任务标识。解除所有引用后用新的操作 ID 删除，成功返回 resourceId 与 unlinkedTaskCount 为 0。回执重放再次校验权限。
 
 在 `services/api` 运行 `uv run --locked pytest -q tests/test_resources.py` 可复现双账号场景。
+
+## 恢复版本来源
+
+按 [#80 第二轮定稿](https://github.com/CAPTCHA-Ma/KaiXu/issues/80#issuecomment-7793236226)，`GET /resources/{resourceId}/attachments` 的 `items[]`、`POST /resources/{resourceId}/attachments/{versionNo}:restore` 及 `:complete` 返回的附件视图增加 `restoredFromVersionNo`（整数或 null）。仅显示用户直接选中的版本号，普通上传和迁移前的版本为 null，兼容旧服务器时缺失按 null 处理。恢复仍须 Idempotency-Key，同键同参复用同一新版本，按最新指针计算 isCurrent。#82 的任务引用保护保持不变。
+
+以下节选按版本降序返回的字段。v3 由 v1 恢复，v4 再从 v3 恢复。
+
+```json
+[
+  {"versionNo":4,"restoredFromVersionNo":3,"isCurrent":true},
+  {"versionNo":3,"restoredFromVersionNo":1,"isCurrent":false},
+  {"versionNo":2,"restoredFromVersionNo":null,"isCurrent":false},
+  {"versionNo":1,"restoredFromVersionNo":null,"isCurrent":false}
+]
+```

@@ -70,7 +70,13 @@ class WeChat:
 
     async def members(self, gid):
         return [
-            member(m["username"], m.get("nickname"), username=m["username"], remark=m.get("remark"))
+            member(
+                m["username"],
+                m.get("nickname"),
+                username=m["username"],
+                remark=m.get("remark"),
+                card=m.get("card"),
+            )
             for m in self.group(gid)["members"]
         ]
 

@@ -13,6 +13,7 @@ if __name__ == "__main__":
         create_bridge(),
         host="127.0.0.1",
         port=17881,
+        timeout_keep_alive=65,
         proxy_headers=False,
         access_log=False,
         log_level="error",

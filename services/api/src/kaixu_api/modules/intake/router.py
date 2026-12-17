@@ -4,8 +4,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Query, Request
-from sqlalchemy import delete, select
+from fastapi import APIRouter, BackgroundTasks, Query, Request, Response
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -150,6 +150,32 @@ async def create_source(req: SourceCreate, request: Request, actor: Actor, db: D
 @router.get("/sources/{sourceId}/status", operation_id="getSourceStatus", summary="查询检索状态")
 async def source_status(sourceId: UUID, actor: Actor, db: Database):
     return await source_view(db, await owned(db, Source, actor.user_id, sourceId))
+
+
+@router.delete(
+    "/sources/{sourceId}",
+    operation_id="deleteSource",
+    summary="删除本人来源、凭据和当前检索，保留候选及已确认事项",
+    status_code=204,
+    response_class=Response,
+)
+async def delete_source(sourceId: UUID, actor: Actor, db: Database) -> Response:
+    # 与入箱和检索提交共用来源行锁。任务由该行的 (id, job_id) 标识，
+    # 删除后旧任务的活动检查及成功、失败写回均不再匹配。
+    row = await owned(db, Source, actor.user_id, sourceId, lock=True)
+    try:
+        await db.execute(
+            update(Candidate)
+            .where(Candidate.user_id == actor.user_id, Candidate.source_connection_id == row.id)
+            # 仅断开连接，候选内容与审核版本不变。
+            .values(source_connection_id=None, updated_at=Candidate.updated_at)
+        )
+        await db.execute(delete(Credential).where(Credential.source_connection_id == row.id))
+        await db.delete(row)
+        await db.commit()
+    except (IntegrityError, StaleDataError) as exc:
+        raise conflict("VERSION_CONFLICT", "来源已变化，请刷新后重试。") from exc
+    return Response(status_code=204)
 
 
 async def editable_source(db: Database, actor: Actor, identifier: UUID) -> Source:
@@ -454,6 +480,10 @@ async def detail(candidateId: UUID, actor: Actor, db: Database):
 async def review(db: Database, actor: Actor, identifier: UUID, key: UUID, req: Review):
     receipt = await reserve(db, actor.user_id, key, f"{type(req).__name__}:{identifier}", req)
     if receipt.result is not None:
+        if "sourceId" in receipt.result:
+            # 忽略和逐字段确认的旧回执可能仍指向已删除的来源。
+            current = await owned(db, Candidate, actor.user_id, identifier)
+            return {**receipt.result, "sourceId": current.source_connection_id}
         return receipt.result
     row = await owned(db, Candidate, actor.user_id, identifier, lock=True)
     try:

@@ -27,7 +27,9 @@ async def run():
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         await engine.dispose()
-        config = uvicorn.Config(app, host="127.0.0.1", port=58181, access_log=False)
+        config = uvicorn.Config(
+            app, host="127.0.0.1", port=58181, access_log=False, timeout_keep_alive=65
+        )
         await uvicorn.Server(config).serve()
 
 

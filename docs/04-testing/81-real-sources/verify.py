@@ -114,7 +114,9 @@ async def run(root):
             # Bind first. Never send the desktop test to a pre-existing service.
             sock = socket.socket()
             sock.bind(("127.0.0.1", port))
-            server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning"))
+            server = uvicorn.Server(
+                uvicorn.Config(app, access_log=False, log_level="warning", timeout_keep_alive=65)
+            )
             servers.append(server)
             tasks.append(asyncio.create_task(server.serve(sockets=[sock])))
         async with asyncio.timeout(30):

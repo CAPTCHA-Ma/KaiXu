@@ -452,7 +452,7 @@
 | --- | --- | --- | --- | --- |
 | `id` | uuid | 否 | app UUIDv7 | 主键 |
 | `user_id` | uuid | 否 | — | FK `app_user.id`，`ON DELETE CASCADE` |
-| `source_connection_id` | uuid | 是 | null | FK `source_connection.id`；手工粘贴为 null |
+| `source_connection_id` | uuid | 是 | null | FK `source_connection.id`；手工粘贴或已删除来源为 null，删除连接前同事务解除关联 |
 | `source_type` | source_type | 否 | — | `CANVAS` / `WECHAT` / `QQ` / `TIMETABLE` / `MANUAL` |
 | `external_account_id` | text | 否 | `''` | 外部账号标识 |
 | `external_record_id` | text | 是 | null | 来源记录稳定 ID；手工粘贴可为 null |
@@ -1066,7 +1066,7 @@
 
 | 能力 | 回加方式 |
 | --- | --- |
-| 附件版本 | 新增 `resource_attachment`；`resource.current_attachment_id`；`resource.kind` 增加 `ATTACHMENT` |
+| 附件版本 | `resource_attachment`、`resource.current_attachment_id`、`ATTACHMENT`。0014 新增可空整数 `restored_from_version_no`，记录用户直接选择的旧版编号 |
 | 重复事件 | `fixed_event` 增加 `recurrence_rule`、`recurrence_until`、`series_id`、`is_exception` |
 | 规则排程锁定 | `work_session` 增加 `is_locked`；可新增 `scheduling_draft` 临时表 |
 | 提醒/通知 | 新增 `reminder`；可选 `outbox_event` |
