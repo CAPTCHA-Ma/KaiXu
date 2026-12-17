@@ -1228,14 +1228,14 @@ internal fun WorkspaceSyncBadge(
     syncState: SyncState,
     modifier: Modifier = Modifier,
 ) {
-    if (syncState == SyncState.LOCAL_ONLY || syncState == SyncState.SYNCED) return
     val palette = currentKaiXuPalette
     val label = when (syncState) {
         SyncState.PENDING -> "待同步"
         SyncState.SYNCING -> "同步中"
         SyncState.CONFLICT -> "版本冲突"
         SyncState.FAILED -> "同步失败"
-        SyncState.LOCAL_ONLY, SyncState.SYNCED -> return
+        SyncState.LOCAL_ONLY -> "仅本机"
+        SyncState.SYNCED -> "已同步"
     }
     val isError = syncState == SyncState.CONFLICT || syncState == SyncState.FAILED
     val bg = if (isError) palette.liveTint else palette.primarySoft
