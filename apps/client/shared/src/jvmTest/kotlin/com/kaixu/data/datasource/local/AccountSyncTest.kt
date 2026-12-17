@@ -791,8 +791,21 @@ class AccountSyncTest {
         assertTrue(dao.outstanding().filter { it.entityType == "WORK_SESSION" }.all { it.scopeKey == "me" })
         reopen()
         val restored = AppGraph(local).workSessionUseCases
-        assertTrue(restored.getDetail(second.id)!!.canEdit)
-        assertTrue(restored.findById(second.id)!!.isLocked)
+        // 重启只恢复私人时段，关联的共享任务要等本次挂载重新核验成员权限。
+        val offline = assertNotNull(restored.getDetail(second.id))
+        assertTrue(offline.session.isLocked)
+        assertNull(offline.task)
+        assertNull(offline.workspace)
+        assertFalse(offline.canEdit)
+        assertFalse(offline.canStartFocus)
+        assertFailsWith<IllegalArgumentException> { AppGraph(local).focusUseCases.start(second.id, start) }
+
+        // 只刷新授权快照，保留未上传的草稿，继续验证撤权时的清理。
+        sync.refreshResources(remote)
+        val authorized = assertNotNull(restored.getDetail(second.id))
+        assertEquals(task.id, authorized.task?.id)
+        assertTrue(authorized.canEdit)
+        assertTrue(authorized.canStartFocus)
         val timer = AppGraph(local).focusUseCases.start(second.id, start)
         remote.lost = listOf(key)
         remote.scopes = emptyMap()
