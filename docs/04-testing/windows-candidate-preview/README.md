@@ -2,6 +2,8 @@
 
 2026-12-17 · CNnx686 · K12 · [#81 第三轮验收](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7796925569) · [变更 #99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99)
 
+**最终回归通过。** [PR #107](https://github.com/CAPTCHA-Ma/KaiXu/pull/107) 合入主线修复后，Windows 共享模块 265 项通过，桌面 225 项通过、4 项按环境开关跳过。隔离 API 与桥接联调单独通过。下文保留首次失败记录，文末列出修复和复跑证据。
+
 从 [master 638c7eb](https://github.com/CAPTCHA-Ma/KaiXu/commit/638c7ebce262219ca775e69e210c1f5761857825) 建立 `feat/81-99-candidate-preview`。按 #99 指定的 K12 / #81 批次交付，未另设 GitHub Milestone。核对[固定契约 7e98a68](https://github.com/CAPTCHA-Ma/KaiXu/blob/7e98a684463816ac699db44d7c731646db4dc835/contracts/81-local-bridge.md)及[合成样例](https://github.com/CAPTCHA-Ma/KaiXu/blob/7e98a684463816ac699db44d7c731646db4dc835/contracts/examples/81-candidate-files.json)。
 
 ## 微信与 QQ
@@ -87,3 +89,15 @@ Pop-Location
 ## 综合 PR
 
 [PR #107](https://github.com/CAPTCHA-Ma/KaiXu/pull/107) 合入 `a2dfd23` 时，在 `DesktopSession.kt` 同时保留下载接口和注册参数，AI 台账保留两条独立记录。[首次推送](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50005707980)和 [PR 检查](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50006032398)均在共享模块 265 项中失败 1 项。报告标明 `AccountSyncTest.kt:794` 在重新打开本地库后检查编辑权限失败。[主线同次构建](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50003048231)命中同一测试。这三次 CI 均未进入桌面测试。
+
+### 主线修复与全量复跑
+
+在 [#109](https://github.com/CAPTCHA-Ma/KaiXu/pull/109) 合入前，用 `git merge-tree --write-tree` 组合 `c3c43b6` 与 `2cb4760`，归档其中的 `apps/client` 和 `contracts`，在独立目录启动测试。确认 #109 已合入 [master e21f4b6](https://github.com/CAPTCHA-Ma/KaiXu/commit/e21f4b673934d912d264149e4811d780a8c379c2) 后正常合入综合分支。[合入提交 d1f4fcf](https://github.com/CAPTCHA-Ma/KaiXu/commit/d1f4fcf108253be542c5e454d39e2b4e95398b2c) 的完整 Git 树与归档来源相同，均为 `cb7dbdacf39ec8827634e625b6482d18181bff18`。主线相较 `a2dfd23` 仅更新四个测试文件，API、契约和客户端运行代码无变化。
+
+在归档的 `apps/client` 目录关闭可选联调开关，使用临时截图目录执行。
+
+```powershell
+.\gradlew.bat --offline --max-workers=1 --build-cache --continue --console=plain -PdesktopOnly=true "-PjbrHome=$env:JBR_HOME" :shared:jvmTest :desktopApp:test
+```
+
+Windows XML 报告显示共享模块 265/265 通过，桌面 229 项中 225 项通过、4 项按开关跳过、0 失败。原先失败的共享权限断言和两个成员排期界面用例均通过。跳过的资源版本两项及 `SourceLiveTest` 未另跑，`fixedBackendAndBridge` 已在上文两轮隔离联调执行。对应提交的 [push 检查](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50027262454)与 [pull_request 检查](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50027277933)均通过。
