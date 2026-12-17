@@ -9,6 +9,17 @@ import com.kaixu.data.datasource.local.entity.*
 
 @Dao
 interface SyncDao {
+    @Upsert suspend fun merge(row: PersonalEstimateEntity)
+
+    @Query("SELECT * FROM personal_estimates WHERE owner_id = :owner AND task_id = :id")
+    suspend fun estimate(owner: String, id: String): PersonalEstimateEntity?
+
+    @Query("SELECT * FROM personal_estimates WHERE owner_id = :owner AND task_id IN (:ids)")
+    suspend fun estimates(owner: String, ids: List<String>): List<PersonalEstimateEntity>
+
+    @Query("DELETE FROM personal_estimates WHERE task_id = :id")
+    suspend fun forgetEstimate(id: String)
+
     @Insert suspend fun enqueue(row: SyncOutboxEntity)
     @Update suspend fun update(row: SyncOutboxEntity): Int
     @Upsert suspend fun merge(row: WorkspaceEntity)

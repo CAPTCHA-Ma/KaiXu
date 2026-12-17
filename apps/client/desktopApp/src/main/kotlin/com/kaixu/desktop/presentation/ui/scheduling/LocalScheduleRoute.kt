@@ -431,7 +431,7 @@ internal fun LocalScheduleRoute(
         onScheduleTask = { task ->
             editor.leave {
                 selectedBlockKey = null
-                val duration = task.estimatedMinutes?.takeIf { it > 0 } ?: 60
+                val duration = task.unplannedMinutes?.takeIf { it > 0 } ?: 60
                 val startMin = 19 * 60
                 val endMin = (startMin + duration).coerceAtMost(23 * 60 + 45)
                 openEditorWith(

@@ -73,7 +73,6 @@ internal data class PreviewAiSuggestion(
 
 internal data class TaskExtensionState(
     val stages: List<PreviewTaskStage>,
-    val personalRemainingMinutes: Int,
     val assignee: PreviewCollaborator,
 ) {
     fun toggleStage(stageId: String): TaskExtensionState {
@@ -86,7 +85,7 @@ internal data class TaskExtensionState(
             }
             stage.copy(status = next)
         }
-        return copy(stages = updated, personalRemainingMinutes = updated.remainingMinutes())
+        return copy(stages = updated)
     }
 
     // 临时建议只更新预览数据。重复采纳不会新增同一阶段。
@@ -95,10 +94,7 @@ internal data class TaskExtensionState(
         val nextStages = if ("ai-stage" in chosen && stages.none { it.id == stageId }) {
             stages + PreviewTaskStage(stageId, "边界联调与同行评审", 25, TaskStatus.TODO)
         } else stages
-        return copy(
-            stages = nextStages,
-            personalRemainingMinutes = if ("ai-estimate" in chosen) nextStages.remainingMinutes() else personalRemainingMinutes,
-        )
+        return copy(stages = nextStages)
     }
 }
 
@@ -147,14 +143,13 @@ internal class RecordExtensionStore private constructor(private val revision: Lo
     private val eventProgress = mutableStateMapOf<Pair<String, String>, Set<String>>()
     private val sessionStates = mutableStateMapOf<String, SessionExtensionState>()
 
-    fun taskStateFor(task: Task, focusedMinutes: Int = 0): TaskExtensionState {
+    fun taskStateFor(task: Task): TaskExtensionState {
         return taskStates[task.id] ?: run {
             val totalEst = task.estimatedMinutes ?: 120
             val s1 = (totalEst * .25f).toInt().coerceAtLeast(20)
             val s2 = (totalEst * .45f).toInt().coerceAtLeast(35)
             val s3 = (totalEst - s1 - s2).coerceAtLeast(25)
             val doneAll = task.status == TaskStatus.COMPLETED
-            val defaultRemaining = if (doneAll) 0 else (totalEst - focusedMinutes).coerceAtLeast(0)
             val initialAssignee = Collaborators.firstOrNull { it.id == task.assigneeUserId } ?: Collaborators.first()
             TaskExtensionState(
                 stages = listOf(
@@ -177,7 +172,6 @@ internal class RecordExtensionStore private constructor(private val revision: Lo
                         status = if (doneAll) TaskStatus.COMPLETED else TaskStatus.TODO,
                     ),
                 ),
-                personalRemainingMinutes = defaultRemaining,
                 assignee = initialAssignee,
             )
         }

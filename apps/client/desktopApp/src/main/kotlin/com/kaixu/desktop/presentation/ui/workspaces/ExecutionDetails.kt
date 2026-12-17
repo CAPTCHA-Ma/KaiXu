@@ -441,7 +441,7 @@ private fun WorkBreakdown(
                     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)) {
                         Text("任务", Modifier.weight(1f), color = palette.muted, style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold))
                         if (expanded) {
-                            for (column in listOf("预估", "完成", "已排")) {
+                            for (column in listOf("还需", "完成", "已排")) {
                                 Text(column, Modifier.width(60.dp), textAlign = TextAlign.End, color = palette.muted, style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold))
                             }
                         }
@@ -539,7 +539,7 @@ private fun PlanRow(
             if (!expanded) {
                 Text(
                     text = listOfNotNull(
-                        work.estimateMinutes?.let { "预估 $it 分" },
+                        work.requiredMinutes?.let { "还需 $it 分" },
                         "完成 ${work.completedMinutes} 分",
                         remaining?.let { "已排 ${work.scheduledMinutes} 分" },
                     ).joinToString(" · "),
@@ -549,7 +549,7 @@ private fun PlanRow(
             }
         }
         if (expanded) {
-            listOf(work.estimateMinutes?.toLong(), work.completedMinutes, work.scheduledMinutes).forEach { colVal ->
+            listOf(work.requiredMinutes?.toLong(), work.completedMinutes, work.scheduledMinutes).forEach { colVal ->
                 Text(
                     text = colVal?.toString() ?: "—",
                     modifier = Modifier.width(60.dp),

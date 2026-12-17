@@ -64,6 +64,9 @@ import com.kaixu.desktop.presentation.ui.scheduling.SessionManagementDialog
 import com.kaixu.desktop.presentation.ui.scheduling.SessionOperation
 import com.kaixu.desktop.presentation.ui.scheduling.SessionRequest
 import com.kaixu.desktop.presentation.ui.scheduling.WorkSessionPlannerDialog
+import com.kaixu.desktop.presentation.ui.scheduling.PersonalEstimateEditor
+import com.kaixu.desktop.presentation.ui.scheduling.PersonalEstimateButton
+import com.kaixu.domain.usecase.scheduling.SessionWorkload
 import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailContent
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailViewModel
@@ -105,6 +108,7 @@ private data class TaskEditFormState(
     val estimatedMinutesText: String,
     val blockedNote: String,
     val remaining: String,
+    val original: Task,
     val assignee: PreviewCollaborator,
     val stages: List<PreviewTaskStage>,
     val links: RecordLinks,
@@ -132,7 +136,8 @@ private data class TaskEditFormState(
                 deadlineClock = clock,
                 estimatedMinutesText = task.estimatedMinutes?.toString().orEmpty(),
                 blockedNote = task.blockedNote.orEmpty(),
-                remaining = extras.personalRemainingMinutes.toString(),
+                remaining = task.personalEstimate.minutes?.toString().orEmpty(),
+                original = task,
                 assignee = extras.assignee,
                 stages = extras.stages,
                 links = RecordLinks(workspaceIds = ids),
@@ -176,8 +181,14 @@ internal fun TaskRecordView(
     val today = remember(nowMillis) { RecordZone.localDateOf(nowMillis) }
     val isCompleted = task.status == TaskStatus.COMPLETED
 
-    val focusedMins = (sessions.totalFocusDuration.totalMillis / 60_000L).toInt()
-    val extState = extensions.taskStateFor(task, focusedMinutes = focusedMins)
+    val work = workSessionUseCases.workload(task, sessions.items.map { it.session }, nowMillis, RecordZone)
+    val extState = extensions.taskStateFor(task)
+    var editingPersonal by remember(task.id) { mutableStateOf(false) }
+    if (editingPersonal) PersonalEstimateEditor(task, work, workSessionUseCases,
+        onClose = { editingPersonal = false }, onSaved = {
+            editingPersonal = false
+            viewModel.refresh()
+        })
     fun currentDraft() = TaskEditFormState.from(task, today, extState, content.linkedResourceIds)
     val editor = remember(task.id) { RecordEditState(currentDraft()) }
     var form by editor.draft
@@ -244,8 +255,8 @@ internal fun TaskRecordView(
             v
         }
         val remaining = form.remaining.toIntOrNull()
-        if (remaining == null || remaining < 0) {
-            onToast("剩余估时需为非负整数")
+        if (form.remaining.isNotEmpty() && (remaining == null || remaining !in 0..100_000)) {
+            onToast("剩余估时应在 0 至 100000 分钟之间")
             return
         }
         if (form.stages.any { it.name.isBlank() || it.estimatedMinutes <= 0 }) {
@@ -268,13 +279,13 @@ internal fun TaskRecordView(
             val outcome = viewModel.saveTaskDraft(
                 draft, form.status, form.originalIds, links.workspaceIds,
                 links.custom.map { RecordDetailViewModel.NewResource(it.name, it.urlOrPreview, it.isLink) },
+                personalChange = if (remaining != form.original.personalEstimate.minutes) form.original to remaining else null,
             )
             when (outcome) {
                 is RecordActionOutcome.Success -> {
                     extensions.updateTaskState(task.id, extState) {
                         it.copy(
                             stages = form.stages.map { stage -> stage.copy(name = stage.name.trim()) },
-                            personalRemainingMinutes = remaining,
                             assignee = form.assignee,
                         )
                     }
@@ -587,7 +598,9 @@ internal fun TaskRecordView(
                         ),
                         RecordMetricItem(
                             label = "个人剩余估时",
-                            value = if (isCompleted) "0 分钟" else RecordTimeFormatter.formatDurationMinutes(extState.personalRemainingMinutes),
+                            value = if (isCompleted) "0 分钟" else work.requiredMinutes?.let {
+                                RecordTimeFormatter.formatDurationMinutes(it)
+                            } ?: "未设置",
                             icon = RecordMenuIconKind.CLOCK,
                             valueColor = palette.primary,
                             tag = "task-remaining-metric",
@@ -633,7 +646,8 @@ internal fun TaskRecordView(
                     TaskRightView.LIST -> TaskSessionsListPanel(
                         task = task,
                         sessions = sessions,
-                        personalRemainingMinutes = if (isCompleted) 0 else extState.personalRemainingMinutes,
+                        work = work,
+                        onPersonal = { editingPersonal = true },
                         canEdit = detail.canEdit,
                         busy = busy || editing,
                         showCancelled = showCancelled,
@@ -741,9 +755,21 @@ internal fun TaskRecordView(
                     enabled = aiItems.any { it.selected },
                     onClick = {
                         val chosen = aiItems.filter { it.selected }.map { it.id }.toSet()
-                        extensions.updateTaskState(task.id, extState) { it.adoptSuggestions(task.id, chosen) }
-                        aiModalOpen = false
-                        onToast("已采纳 ${chosen.size} 项 AI 规划建议")
+                        val next = extState.adoptSuggestions(task.id, chosen)
+                        scope.launch {
+                            try {
+                                if ("ai-estimate" in chosen) {
+                                    workSessionUseCases.savePersonalEstimate(task, next.stages.remainingMinutes())
+                                }
+                                extensions.updateTaskState(task.id, extState) { next }
+                                aiModalOpen = false
+                                onToast("已采纳 ${chosen.size} 项 AI 规划建议")
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                onToast((failure as? IllegalArgumentException)?.message ?: "估时未保存，请重试")
+                            }
+                        }
                     },
                     modifier = Modifier.testTag("task-ai-adopt-confirm"),
                 )
@@ -1080,7 +1106,8 @@ private fun TaskInlineAttributesEditor(
 private fun TaskSessionsListPanel(
     task: Task,
     sessions: com.kaixu.domain.model.scheduling.TaskWorkSessionsSnapshot,
-    personalRemainingMinutes: Int,
+    work: SessionWorkload,
+    onPersonal: () -> Unit,
     canEdit: Boolean,
     busy: Boolean,
     showCancelled: Boolean,
@@ -1161,21 +1188,29 @@ private fun TaskSessionsListPanel(
                 )
                 Box(Modifier.width(1.dp).fillMaxHeight().background(DesktopSurfaceTokens.HairlineDivider))
                 RecordSummaryCell(
-                    label = "剩余估时",
-                    value = "${personalRemainingMinutes}m",
+                    label = "待排工时",
+                    value = if (task.status == TaskStatus.COMPLETED) "0m" else work.remainingMinutes?.let { "${it}m" } ?: "—",
                     color = palette.primary,
                     modifier = Modifier.weight(1f),
                 )
             }
-            val denominatorMinutes = task.estimatedMinutes?.takeIf { it > 0 }
-                ?: ((sessions.totalPlannedMillis / 60_000L).toInt() + personalRemainingMinutes).takeIf { it > 0 }
+            val denominatorMinutes = work.requiredMinutes?.takeIf { it > 0 && sessions.canScheduleMore }
             if (denominatorMinutes != null) {
-                val ratio = sessions.totalPlannedMillis.toFloat() / (denominatorMinutes * 60_000f)
+                val ratio = (work.scheduledMinutes.toFloat() / denominatorMinutes).coerceIn(0f, 1f)
                 RecordProgressBar(
                     progress = ratio,
                     color = palette.sessionAccent,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
+            }
+            if (sessions.canScheduleMore) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PersonalEstimateButton(task, work, !busy, "personal-open", onPersonal)
+                    if (work.scheduledMinutes != sessions.totalPlannedMillis / 60_000L) {
+                        Spacer(Modifier.width(10.dp))
+                        Text("计入排期 ${work.scheduledMinutes} 分钟", color = palette.muted, fontSize = 12.sp)
+                    }
+                }
             }
             DesktopHairlineDivider()
         }
@@ -1520,9 +1555,7 @@ private fun TaskExtrasEditor(
     onChange: (TaskEditFormState) -> Unit,
 ) {
     fun updateStages(stages: List<PreviewTaskStage>) {
-        val delta = stages.remainingMinutes() - form.stages.remainingMinutes()
-        val remaining = form.remaining.toIntOrNull()?.let { (it + delta).coerceAtLeast(0).toString() }
-        onChange(form.copy(stages = stages, remaining = remaining ?: form.remaining))
+        onChange(form.copy(stages = stages))
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         RecordSectionTitle("负责人")
@@ -1536,6 +1569,7 @@ private fun TaskExtrasEditor(
         if (!completed) {
             RecordCompactInput(
                 label = "个人剩余估时（分钟）",
+                placeholder = "留空自动估算，填 0 表示无需再排",
                 value = form.remaining,
                 onValueChange = { onChange(form.copy(remaining = it.filter(Char::isDigit))) },
                 enabled = enabled,

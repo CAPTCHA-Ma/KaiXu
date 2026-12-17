@@ -140,7 +140,10 @@ class TaskRepository:
                     updated_at=now,
                 )
             )
-        return affected_users
+        owners = await self._session.scalars(
+            select(TaskUserState.user_id).where(TaskUserState.task_id == task_id)
+        )
+        return affected_users.union(owners)
 
     # ------------------------------------------------------------------ 本人任务状态
 
@@ -179,6 +182,10 @@ class TaskRepository:
             .where(
                 TaskUserState.user_id == user_id,
                 Task.deleted_at.is_(None),
+                or_(
+                    and_(Task.workspace_id.is_(None), Task.created_by == user_id),
+                    Task.workspace_id.in_(select(Workspace.id).where(readable_by(user_id))),
+                ),
             )
         )
         if after_task_id is not None:

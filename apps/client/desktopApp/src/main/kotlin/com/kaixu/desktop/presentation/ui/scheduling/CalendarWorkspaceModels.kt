@@ -170,6 +170,7 @@ internal data class CalendarTaskCardModel(
     val activeSessionCount: Int = 0,
     val isScheduled: Boolean = false,
     val canPlan: Boolean = canEdit,
+    val unplannedMinutes: Int? = null,
 ) {
     val isCompleted: Boolean get() = status == TaskStatus.COMPLETED
 }
@@ -306,6 +307,7 @@ internal fun TaskListItem.toUiModel(): CalendarTaskCardModel {
         workspaceName = workspaceName,
         canEdit = canEdit,
         canPlan = canPlan,
+        unplannedMinutes = unplannedMinutes,
         priority = task.priority,
         status = task.status,
         deadlineDate = dlDate,

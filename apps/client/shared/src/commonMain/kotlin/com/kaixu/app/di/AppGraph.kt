@@ -144,7 +144,11 @@ class AppGraph(
         tasks = source,
         workspaces = workspaces,
     )
-    val workSessionUseCases = WorkSessionUseCases(workSessionRepository, sync = sessionSync)
+    val workSessionUseCases = WorkSessionUseCases(workSessionRepository, sync = sessionSync,
+        savePersonal = { task, minutes, acceptRemote ->
+            source.savePersonalEstimate(task, minutes, acceptRemote)
+            localRevision.notifyChanged()
+        })
     val focusUseCases = FocusUseCases(
         repository = focusRepository,
         workSessionRepository = workSessionRepository.takeIf { workSessions != null },

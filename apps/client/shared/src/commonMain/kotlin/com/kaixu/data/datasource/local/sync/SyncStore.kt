@@ -43,6 +43,8 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
     private suspend fun removeTasks(tasks: List<TaskEntity>, reason: String) {
         if (tasks.isEmpty()) return
         val ids = tasks.mapTo(mutableSetOf()) { it.id }
+        queue.outstanding().filter { it.entityType == "TASK_USER_STATE" && it.entityId in ids }
+            .forEach { queue.update(it.copy(status = "SUPERSEDED", lastErrorCode = reason)) }
         // 先停止引用失效任务的私人命令（包括本地已隐藏的记录），再脱链和中断计时。
         val changes = queue.outstanding().filter { it.entityType == "WORK_SESSION" }.groupBy { it.entityId }
         for ((id, commands) in changes) {
@@ -52,6 +54,7 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             queue.merge(row.copy(syncState = SyncState.LOCAL_ONLY))
         }
         for (row in tasks) {
+            queue.forgetEstimate(row.id)
             if (row.deletedAt == null) db.taskDao().deleteById(row.id)
             queue.removeTask(row.id)
         }
@@ -141,6 +144,17 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
         }
         val next = if (latest || state != SyncState.SYNCED) state else SyncState.PENDING
         when (op.entityType) {
+            "TASK_USER_STATE" -> queue.estimate(local.actorId, op.entityId)?.let {
+                val blocked = queue.outstanding().firstOrNull { item ->
+                    item.entityType == op.entityType && item.entityId == op.entityId && item.status in terminalErrors
+                }
+                val status = when (blocked?.status) {
+                    "CONFLICT" -> SyncState.CONFLICT
+                    null -> next
+                    else -> SyncState.FAILED
+                }
+                queue.merge(it.copy(version = version ?: it.version, state = status))
+            }
             "TASK" -> queue.task(op.entityId)?.let {
                 queue.merge(it.copy(serverVersion = version ?: it.serverVersion, syncState = next))
             }
@@ -244,6 +258,24 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                 refused.forEach { queue.update(it.copy(status = "SUPERSEDED")) }
             }
             queue.advance(SyncScopeStateEntity(snapshot.key, snapshot.revision))
+        }
+        // me 可能先于项目快照到达，等任务全部落库后再合并。冲突时同时保留两份供本人选择。
+        snapshots.firstOrNull { it.key == "me" }?.let { snapshot ->
+            val failed = queue.outstanding().filter {
+                it.entityType == "TASK_USER_STATE" && it.status in terminalErrors
+            }.map { it.entityId }
+            for (id in snapshot.remaining.keys + failed) {
+                if (db.taskDao().findById(id) == null) continue
+                val remote = snapshot.remaining[id] ?: RemoteEstimate(null, 0)
+                val old = queue.estimate(local.actorId, id)
+                if (old != null && old.state != SyncState.SYNCED) {
+                    if (id in failed) queue.merge(old.copy(remoteMinutes = remote.minutes, remoteVersion = remote.version))
+                    continue
+                }
+                if (remote.version <= (old?.version ?: 0)) continue
+                queue.merge(PersonalEstimateEntity(local.actorId, id, remote.minutes,
+                    (old?.revision ?: 0) + 1, SyncState.SYNCED, remote.version))
+            }
         }
         // me may arrive before the project that owns a referenced task.
         for (row in snapshots.flatMap { it.sessions }) {

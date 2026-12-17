@@ -44,10 +44,13 @@ internal fun EstimateEditor(
     val invalid = input.isNotEmpty() && minutes == null
     val reserved = planner.remainingDrafts
     val other = data.workload(reserved)
-    val available = minutes?.let { it - other.coveredMinutes }
+    val personal = data.task.personalEstimate.minutes
+    val available = minutes?.takeIf { personal == null }?.let { it - other.coveredMinutes }
     val adjusted = available?.takeIf { it > 0 && it != planner.active.minutes?.toLong() }
         ?.let { planner.active.resize(it.toString()) }
-    val trimmed = remember(data, planner.parts, minutes) { minutes?.let { planner.trimPreview(data, it) } }
+    val trimmed = remember(data, planner.parts, minutes) {
+        minutes?.takeIf { personal == null }?.let { planner.trimPreview(data, it) }
+    }
     val next = when {
         !resize -> planner.parts
         trimmed != null -> trimmed
@@ -60,30 +63,32 @@ internal fun EstimateEditor(
     val delta = minutes?.let { it - projection.coveredMinutes }
     val label = when {
         invalid -> "请输入正整数，或清空预估"
+        personal != null -> "个人剩余仍为 $personal 分钟"
         delta == null -> "清除后将暂停工时补齐"
         delta > 0 -> "还需安排 $delta 分钟"
         delta < 0 -> "超出预估 ${-delta} 分钟"
         else -> "已覆盖全部预估"
     }
-    RecordModalShell("调整任务总预估", "已完成的记录会保留。保存前可以撤销本次调整。", onDismiss = onClose, fullScreen = fullScreen) {
+    RecordModalShell(
+        title = "任务总预估", onDismiss = onClose, fullScreen = fullScreen,
+        modifier = Modifier.widthIn(max = 424.dp),
+        headerAction = {
+            DesktopPillButton("清空", { input = "" }, Modifier.testTag("estimate-clear"),
+                DesktopPillTone.GHOST, enabled = input.isNotEmpty())
+        },
+    ) {
         Column(Modifier.fillMaxWidth().testTag("estimate-editor"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(Modifier.fillMaxWidth().background(DesktopSurfaceTokens.SubCardBg, RoundedCornerShape(12.dp))
-                .padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                NumberControl("总预估 · 分钟", input, "estimate-input", true, Modifier.weight(1f), duration = true,
-                    onInput = { input = it }, onStep = { input = ((minutes ?: 0) + it).coerceIn(1, 999999).toString() })
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("原预估", color = palette.muted, fontSize = 12.sp)
-                    Text(current?.let { "$it 分钟" } ?: "未设置", color = palette.ink, fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold)
-                }
+            EstimateMinutesPicker(input, "任务总预估", "estimate", 1..999_999, listOf(30, 60, 90, 120, 180)) {
+                input = it
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                for (amount in listOf(30, 60, 90, 120, 180)) {
-                    DesktopPillButton(amount.toString(), { input = amount.toString() }, Modifier.testTag("estimate-$amount"),
-                        if (minutes == amount) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY,
-                        padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center) {
+                if (!invalid && minutes != null && personal == null) {
+                    Text("已计入 ${projection.coveredMinutes} 分钟  ·  ", color = palette.muted, fontSize = 13.sp)
                 }
-                DesktopPillButton("清空", { input = "" }, Modifier.testTag("estimate-clear"), DesktopPillTone.GHOST)
+                Text(label, Modifier.testTag("estimate-impact"),
+                    color = if (invalid || (personal == null && delta != null && delta < 0)) palette.liveAccent else palette.primary,
+                    fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
             if (adjusted != null || trimmed != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -94,12 +99,6 @@ internal fun EstimateEditor(
                         Modifier.weight(1.4f).testTag("estimate-resize"),
                         if (resize) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY)
                 }
-            }
-            DesktopHairlineDivider()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, Modifier.weight(1f).testTag("estimate-impact"), color = if (invalid) palette.liveAccent else palette.ink,
-                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text("计入 ${projection.coveredMinutes} 分钟", color = palette.muted, fontSize = 13.sp)
             }
             val preview = part.slot?.let {
                 RecordTimeFormatter.formatDateTimeCompact(it.startsAt) + " – " + RecordTimeFormatter.formatClock(it.endsAt) +
@@ -114,9 +113,12 @@ internal fun EstimateEditor(
                 Text(change + "，可撤销。", Modifier.testTag("estimate-trim"), fontSize = 13.sp, color = palette.muted)
             }
             val prefix = if (trimming) "保留至第 ${next.size} 段" else "第 ${planner.index + 1} 段"
-            Text("$prefix   $preview" + (warning?.let { "  ·  $it" } ?: ""),
+            if (resize || warning != null) Text("$prefix   $preview" + (warning?.let { "  ·  $it" } ?: ""),
                 fontSize = 13.sp, color = if (warning != null) palette.liveAccent else palette.muted)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            DesktopHairlineDivider()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(current?.let { "原预估 $it 分钟" } ?: "原预估未设置", Modifier.weight(1f),
+                    fontSize = 12.sp, color = palette.muted)
                 DesktopPillButton("返回", onClose, Modifier.testTag("estimate-close"), DesktopPillTone.GHOST)
                 DesktopPillButton("应用到草稿", {
                     planner.reviseEstimate(minutes, next)

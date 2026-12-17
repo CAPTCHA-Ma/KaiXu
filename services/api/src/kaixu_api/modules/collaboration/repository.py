@@ -15,7 +15,7 @@ from kaixu_api.modules.collaboration.models import (
 from kaixu_api.modules.identity.models import AppUser
 from kaixu_api.modules.resources.models import Resource
 from kaixu_api.modules.scheduling.models import FixedEvent, WorkSession
-from kaixu_api.modules.tasks.models import Task
+from kaixu_api.modules.tasks.models import Task, TaskUserState
 
 
 class CollaborationRepository:
@@ -166,6 +166,19 @@ class CollaborationRepository:
         )
         result = await self.db.execute(stmt)
         return int(result.rowcount or 0)
+
+    async def has_personal_estimates(self, project: UUID, user: UUID) -> bool:
+        row = await self.db.scalar(
+            select(TaskUserState.task_id)
+            .join(Task, Task.id == TaskUserState.task_id)
+            .where(
+                Task.workspace_id == project,
+                Task.deleted_at.is_(None),
+                TaskUserState.user_id == user,
+            )
+            .limit(1)
+        )
+        return row is not None
 
     async def detach_member_work_sessions(
         self,

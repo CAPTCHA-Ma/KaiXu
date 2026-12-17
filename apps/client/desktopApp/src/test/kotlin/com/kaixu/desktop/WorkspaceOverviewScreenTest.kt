@@ -1007,19 +1007,114 @@ class WorkspaceOverviewScreenTest {
 
     private data class SessionFixture(val task: Task, val first: WorkSession, val next: WorkSession, val last: WorkSession)
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun personalEstimateExplainsGapKeepsDraftAndRecomputesAfterReset() {
+        val day = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
+        val task = openPlanner("整理访谈记录，提炼核心需求", 180, day)
+        compose.onNodeWithTag("plan-start").performTextReplacement("1000")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("45")
+        compose.onNodeWithTag("plan-note").performTextReplacement("核对录音和访谈笔记")
+        clickTag("plan-save")
+        gone("plan-dialog")
+        awaitTagText("overview-task-${task.id}", "待排 135 分钟")
+        clickTag("overview-task-${task.id}", scroll = true)
+        awaitTag("personal-open")
+        clickTag("personal-open")
+        compose.onNodeWithTag("personal-auto").assertIsOn()
+        compose.onNodeWithTag("personal-input").performTextReplacement("100001")
+        compose.onNodeWithTag("personal-save").assertIsNotEnabled()
+        compose.onNodeWithTag("personal-input").performTextReplacement("45")
+        awaitTagText("personal-gap", "已排满")
+        compose.onNodeWithTag("personal-input").performKeyInput { pressKey(Key.DirectionUp) }
+        awaitTagText("personal-gap", "还需安排 1 分钟")
+        compose.onNodeWithTag("personal-input").performKeyInput { pressKey(Key.DirectionDown) }
+        clickTag("personal-input-up")
+        awaitTagText("personal-gap", "还需安排 5 分钟")
+        clickTag("personal-auto")
+        compose.onNodeWithTag("personal-input").assertTextContains("180")
+        clickTag("personal-auto")
+        compose.onNodeWithTag("personal-input").assertTextContains("50")
+        clickTag("personal-120")
+        compose.onNodeWithTag("personal-auto").assertIsOff()
+        awaitTagText("personal-gap", "还需安排 75 分钟")
+        screenshot("personal-estimate", compose.onNodeWithTag("personal-editor"))
+        clickTag("personal-save")
+        gone("personal-editor")
+        awaitTagText("personal-open", "还需 120 分钟  ·  手动")
+        clickTag("task-plan-batch")
+        awaitTag("plan-duration")
+        compose.onNodeWithTag("plan-duration").assertTextContains("75")
+        clickTag("plan-day-$day")
+        compose.onNodeWithTag("plan-start").performTextReplacement("1500")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("30")
+        compose.onNodeWithTag("plan-note").performTextReplacement("整理三条高频反馈")
+        awaitTagText("plan-budget", "还可安排 45 分钟")
+        screenshot("personal-plan", compose.onNodeWithTag("plan-dialog"))
+        clickTag("plan-personal-open")
+        awaitTagText("personal-gap", "还需安排 45 分钟")
+        screenshot("personal-draft", compose.onNodeWithTag("personal-editor"))
+        clickTag("personal-0")
+        awaitTagText("personal-gap", "超出预估 75 分钟")
+        clickTag("personal-save")
+        awaitTagText("plan-budget", "超出预估 75 分钟")
+        compose.onNodeWithTag("plan-note").assertTextContains("整理三条高频反馈")
+        clickTag("plan-personal-open")
+        clickTag("personal-auto")
+        awaitTagText("personal-gap", "还需安排 105 分钟")
+        screenshot("personal-auto", compose.onNodeWithTag("personal-editor"))
+        clickTag("personal-save")
+        awaitTagText("plan-budget", "还可安排 105 分钟")
+        assertEquals(1, runBlocking { sources.workSessions.listWorkSessionsByTask(task.id).size })
+        assertEquals(180, runBlocking { sources.tasks.findTaskById(task.id)?.estimatedMinutes })
+    }
+
     private fun sharedTask(): TaskEntity = runBlocking {
         sources = LocalDataSources(database, SpaceContext.account(newLocalId(), 1))
         val project = WorkspaceEntity(
             ownerUserId = newLocalId(), kind = WorkspaceKind.PROJECT, visibility = "SHARED",
             name = "用户研究小组", serverVersion = 2, syncState = SyncState.SYNCED,
         )
-        database.syncDao().merge(project)
+        database.authorizeTestProject(sources, project)
         val task = TaskEntity(
             workspaceId = project.id, createdBy = project.ownerUserId, title = "整理访谈记录，提炼核心需求",
             estimatedMinutes = 90, serverVersion = 1, syncState = SyncState.SYNCED,
         )
         database.syncDao().merge(task)
         task
+    }
+
+    @Test
+    fun personalEstimateConflictRequiresExplicitChoiceAndKeepsPublicEstimate() {
+        val task = sharedTask()
+        val dao = database.syncDao()
+        runBlocking {
+            dao.merge(com.kaixu.data.datasource.local.entity.PersonalEstimateEntity(
+                sources.actorId, task.id, 35, 2, SyncState.CONFLICT, version = 1,
+                remoteMinutes = 55, remoteVersion = 2,
+            ))
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${task.workspaceId}")
+        clickTag("workspace-card-${task.workspaceId}")
+        awaitTag("overview-plan-${task.id}")
+        clickTag("overview-plan-${task.id}", scroll = true)
+        awaitTagText("plan-personal-open", "还需 35 分钟  ·  核对估时")
+        clickTag("plan-personal-open")
+        awaitTag("personal-remote")
+        awaitTagText("personal-remote-value", "账号估时已更新为 55 分钟")
+        screenshot("personal-conflict", compose.onNodeWithTag("personal-editor"))
+        clickTag("personal-close")
+        gone("personal-editor")
+        assertEquals(35, runBlocking { dao.estimate(sources.actorId, task.id)?.minutes })
+        awaitTag("plan-personal-open")
+        clickTag("plan-personal-open")
+        awaitTag("personal-remote")
+        clickTag("personal-remote")
+        awaitTagText("plan-personal-open", "还需 55 分钟  ·  手动")
+        compose.onNodeWithTag("plan-duration").assertTextContains("55")
+        assertEquals(task, runBlocking { dao.task(task.id) })
     }
 
     @Test
