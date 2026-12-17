@@ -20,7 +20,7 @@ Canvas 调用 KaiXu 登录会话的受控下载端点。用户选择保存路径
 
 ## 合成环境与范围
 
-Windows 11，JDK 21，JBR 21.0.9。桌面测试使用临时数据目录、动态回环端口、合成账号与消息。未接触既有桥接、真实账号、群聊、缓存文件或生产服务。未验证授权实盘、真实网络、真实平台文件及后续 K06 收件箱操作。自动化结果和合成截图仅反映客户端行为。
+Windows 11，JDK 21，JBR 21.0.9。桌面测试使用临时数据目录、动态回环端口、合成账号与消息。未接触既有桥接、真实账号、群聊、缓存文件或生产服务。未验证授权实盘、真实网络、真实平台文件及后续 K06 收件箱操作。下表使用回环替身，文末单列真实 API 和桥接搭配合成上游的测试。
 
 | 检查 | 复核点 |
 | --- | --- |
@@ -46,6 +46,9 @@ $env:KAIXU_DISCOVERY_EVIDENCE = Join-Path (Get-Location) 'desktopApp/build/repor
 - 复查[后端 ccda9c9 的校验规则](https://github.com/CAPTCHA-Ma/KaiXu/blob/ccda9c9709b826329022204d2a53594293cc3c02/services/api/src/kaixu_api/modules/intake/privacy.py)，追加百分号和 HTML 实体编码检查。仅解码用于检查，正常文本保持字面值。扩展测试首次执行中断，未使用上次遗留结果计数。
 - 合入附件后首次执行上方命令共 58 项，55 项通过、2 项跳过。新增硬链接用例使用错误的合成认证头，未到达文件发布步骤。已让测试服务使用本轮生成的凭据构造请求，并核对失败后不存在最终文件或暂存文件。随后同步 [master a12e4d2](https://github.com/CAPTCHA-Ma/KaiXu/commit/a12e4d2d44797ea4498d10f682579121a2b62f7b)，保留 #96 在侧栏等候候选刷新完成的修复。
 
+- 在 [4a64603](https://github.com/CAPTCHA-Ma/KaiXu/commit/4a646033d4f15673d94ab4325aebecebe5eb58c0) 上重新运行专项，58 项中 56 项通过、2 项按环境开关跳过，0 失败。通过项含正文 6 项、附件 14 项、桌面写请求 3 项和来源 33 项。`SourceLiveTest` 未启用，`SourceSidebarTest.fixedBackendAndBridge` 在下方隔离环境单独执行。
+- 在 `4a64603` 上去掉上述 `--tests` 限定，执行完整 `:desktopApp:test`。229 项中 223 项通过，4 项按开关跳过（上述两项及资源版本的两个独立联调用例），2 项超时。失败为 `WorkspaceOverviewScreenTest.kt` 第 1031、1046 行的成员日历排期与只读任务私人排期用例。[#109 首次 PR 测试](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50021306006)和[分支测试](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50021293447)也出现相同超时。此时综合分支与主线的共享模块和该测试文件无差异。
+
 ## 固定后端联调
 
 从仓库根目录执行。[后端 PR #103](https://github.com/CAPTCHA-Ma/KaiXu/pull/103) 的 [5bde2a5](https://github.com/CAPTCHA-Ma/KaiXu/commit/5bde2a5f2cfa9edbcddb80469a0b026583baf4dc) 与合入后的 [master a2dfd23](https://github.com/CAPTCHA-Ma/KaiXu/commit/a2dfd2313672b198aba169a8c76415e4a7984571) 在 `services/api` 只有排程服务与其测试两处差异。来源、桥接、迁移及 `contracts` 完全一致。主线含 #104 的登录与注册调整。
@@ -67,3 +70,20 @@ Pop-Location
 ```
 
 在 `5bde2a5` 归档中执行 `test_local_batch.py`、`test_canvas_files.py` 和 `test_local_bridge.py`，共 32 项通过。QQ 测试只使用合成 OneBot 单页群历史，未排除上游短页造成的漏读，也未验证真实设备。
+
+[桌面 0c58f69](https://github.com/CAPTCHA-Ma/KaiXu/commit/0c58f69c75d08f6b1e40d8e7975fdfc9f027533f) 配对 `5bde2a5` 运行 [verify.py](../81-real-sources/verify.py)，`SourceSidebarTest.fixedBackendAndBridge` 通过。通过桌面侧栏进入来源管理，执行以下检查。
+
+- 微信与 QQ 各选一条带文件的合成消息，二次确认后重复导入，核对已知重复计数从 0 变为 1。回读唯一的候选，核对 U+2028、发送者、群、`sourceMessageId` 与附件大小。
+- 从 Canvas 详情下载含签名查询的示例链接所指文件，校验保存内容。再次点击时保留已有文件。上游模拟器核对元数据请求携带授权，文件字节请求不携带授权。
+- 从 QQ 详情接收时首次模拟接收目录不支持硬链接，核对失败提示后重试成功。微信与 QQ 均核对同名阻止和 9 字节的实际文件内容。输出目录只有两个预期文件，无残留临时文件。Canvas 另存的硬链接错误由独立测试注入。未操作原生文件选择器或真实不支持硬链接的磁盘。
+
+合入主线后的[桌面 4a64603](https://github.com/CAPTCHA-Ma/KaiXu/commit/4a646033d4f15673d94ab4325aebecebe5eb58c0) 配对 `a2dfd23` 重新准备独立数据库和临时文件，实际执行 `0015_scrub_source_content`，上述侧栏测试 1 项通过。脚本再次确认两份接收文件内容匹配，模拟硬链接失败后未留下多余文件。
+
+| 桌面与后端 | 脱敏界面证据 |
+| --- | --- |
+| `0c58f69` 与 `5bde2a5` | [QQ 接收回执](pr103-fixed-qq.png) · [微信接收回执](pr103-fixed-wechat.png) |
+| `4a64603` 与 `a2dfd23` | [Canvas 保存](fixed-canvas.png) · [QQ 候选](fixed-qq.png) · [微信候选](fixed-wechat.png) |
+
+## 综合 PR
+
+[PR #107](https://github.com/CAPTCHA-Ma/KaiXu/pull/107) 合入 `a2dfd23` 时，在 `DesktopSession.kt` 同时保留下载接口和注册参数，AI 台账保留两条独立记录。[首次推送](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50005707980)和 [PR 检查](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50006032398)均在共享模块 265 项中失败 1 项。报告标明 `AccountSyncTest.kt:794` 在重新打开本地库后检查编辑权限失败。[主线同次构建](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50003048231)命中同一测试。这三次 CI 均未进入桌面测试。

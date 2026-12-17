@@ -1,6 +1,6 @@
 # AI 使用报告 · Windows 候选预览
 
-2026-12-17 · CNnx686 · K12 · [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [#99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99) · [Windows 综合 PR](https://github.com/CAPTCHA-Ma/KaiXu/pulls?q=is%3Apr+head%3Afeat%2F81-99-candidate-preview)
+2026-12-17 · CNnx686 · K12 · [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [#99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99) · [Windows 综合 PR #107](https://github.com/CAPTCHA-Ma/KaiXu/pull/107)
 
 ## 工具与采用范围
 
@@ -11,5 +11,7 @@ Codex 在 Orca 中通过 Git 与 GitHub CLI 核对第三轮验收和变更范围
 ## 核验与待办
 
 产品范围与批次见 [#99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99)。AI 对照契约区分标题的 UTF-16 单元与正文的 Unicode 码点，将正文换行统一为 U+2028 后再确认，并将群消息详情与 Canvas 富文本分开处理。实际运行范围、结果与未验项见[Windows 验证记录](../04-testing/windows-candidate-preview/README.md)。
+
+Windows 综合专项 56 项通过、2 项按开关跳过。两次分别配对 #103 固定提交和合入后的主线服务端，均以隔离数据库执行 0015，按真实桌面路径验证确认、回读、下载、接收与文件冲突。AI 复核 CI 报告并比对主线，记录共享任务权限用例的失败位置。未将回环替身或合成上游记为真实设备验证。
 
 本报告未代填人工审查结论。待非作者核对逐条授权、取消和重试、账号隔离、附件访问权限与文件保存边界，真实平台行为须另行授权验证。
