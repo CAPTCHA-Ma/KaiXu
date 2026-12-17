@@ -154,7 +154,7 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
             val type = item.jsonObject.string("entityType")
             val id = record.uuid(if (type == "TASK_USER_STATE") "taskId" else "id")
             require(identities.add(type to id))
-            if (type == "TASK") records[type to id] = record
+            if (type == "TASK" || type == "FIXED_EVENT") records[type to id] = record
             when (type) {
                 "WORKSPACE" -> {
                     require(workspace == null && workspaceKey(record.uuid("id")) == key)

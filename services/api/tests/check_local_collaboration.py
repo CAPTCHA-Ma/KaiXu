@@ -160,6 +160,40 @@ async def collaboration_flow(client):
     assert (await b.call("GET", p)) == joined
     assert len((await b.call("GET", "/tasks", params={"workspaceId": project}))["items"]) == 2
     assert (await b.call("GET", "/tasks/" + task_ids[0]))["id"] == task_ids[0]
+    event_id = str(uuid4())
+
+    async def command(actor, kind, entity, payload, version=None):
+        op = {
+            "operationId": str(uuid4()),
+            "type": kind,
+            "entityId": entity,
+            "payload": payload,
+        }
+        if version is not None:
+            op["baseVersion"] = version
+        reply = await actor.call("POST", "/sync/push", body={"operations": [op]})
+        return reply["results"][0]["status"]
+
+    event = {
+        "workspaceId": project,
+        "title": "讨论",
+        "startsAt": "2027-03-01T10:00:00+08:00",
+        "endsAt": "2027-03-01T11:00:00+08:00",
+    }
+    assert await command(b, "FIXED_EVENT_CREATE", event_id, event) == "APPLIED"
+    patch = {"endsAt": "2027-03-01T11:30:00+08:00"}
+    assert await command(a, "FIXED_EVENT_UPDATE", event_id, patch, 1) == "APPLIED"
+    assert await command(b, "FIXED_EVENT_UPDATE", event_id, patch, 1) == "CONFLICT"
+    deadline = {"deadlineDate": "2027-03-02"}
+    assert await command(b, "TASK_UPDATE", task_ids[0], deadline, 1) == "APPLIED"
+    snapshot = await a.call(
+        "GET", "/sync/pull", params={"scopeKey": scope, "revision": await a.revision(scope)}
+    )
+    records = {item["record"]["id"]: item["record"] for item in snapshot["items"]}
+    assert records[task_ids[0]]["lastModifiedBy"] == b.id
+    assert records[task_ids[0]]["deadlineDate"] == deadline["deadlineDate"]
+    assert records[event_id]["version"] == 2
+    assert await command(b, "FIXED_EVENT_DELETE", event_id, {}, 2) == "APPLIED"
     member = await b.membership(project)
     operation = {
         "operationId": str(uuid4()),

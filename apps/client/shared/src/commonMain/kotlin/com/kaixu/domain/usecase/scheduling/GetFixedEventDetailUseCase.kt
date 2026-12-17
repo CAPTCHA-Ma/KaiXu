@@ -40,7 +40,7 @@ class GetFixedEventDetailUseCase(
             initialDraft = event.toDraft(),
             workspace = workspace,
             workspaceArchived = workspace?.status == WorkspaceStatus.ARCHIVED,
-            isSharedReadOnly = event.createdBy != repository.ownerUserId,
+            isSharedReadOnly = !editable && event.createdBy != repository.ownerUserId,
             canEdit = editable,
             canDelete = editable,
             supportsScopeSelection = false,
@@ -106,8 +106,8 @@ class GetFixedEventDetailUseCase(
             ),
             workspace = workspace,
             workspaceArchived = archived,
-            isSharedReadOnly = record.createdBy != repository.ownerUserId ||
-                series.createdBy != repository.ownerUserId,
+            isSharedReadOnly = !editable && (record.createdBy != repository.ownerUserId ||
+                series.createdBy != repository.ownerUserId),
             canEdit = editable,
             canDelete = editable,
             supportsScopeSelection = true,

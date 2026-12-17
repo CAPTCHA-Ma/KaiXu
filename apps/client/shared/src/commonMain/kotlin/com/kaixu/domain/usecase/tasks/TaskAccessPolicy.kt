@@ -26,9 +26,11 @@ internal fun canEditTask(
 ): Boolean =
     if (task.workspaceId == null) task.createdBy == ownerUserId
     else workspace != null && workspace.id == task.workspaceId &&
-        workspace.ownerUserId == ownerUserId && workspace.status == WorkspaceStatus.ACTIVE &&
+        workspace.status == WorkspaceStatus.ACTIVE &&
+        (workspace.visibility == "SHARED" && "CREATE_TASK" in workspace.allowedActions.orEmpty() ||
+        workspace.ownerUserId == ownerUserId &&
         (task.createdBy == ownerUserId ||
-            task.createdBy == UNKNOWN_TASK_AUTHOR && "CREATE_TASK" in workspace.allowedActions.orEmpty())
+            task.createdBy == UNKNOWN_TASK_AUTHOR && "CREATE_TASK" in workspace.allowedActions.orEmpty()))
 
 // Workspace snapshots omit the original author. Never infer authorship from the current account.
 internal const val UNKNOWN_TASK_AUTHOR = "00000000-0000-0000-0000-000000000000"

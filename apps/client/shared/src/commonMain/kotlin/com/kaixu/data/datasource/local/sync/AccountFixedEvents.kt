@@ -32,17 +32,19 @@ internal class AccountEvents(
     override suspend fun findEventById(id: String) = visible { listOfNotNull(source.findEventById(id)) }.singleOrNull()
     override suspend fun listEventsByWorkspace(workspaceId: String) = visible { source.listEventsByWorkspace(workspaceId) }
     override suspend fun listEventsInRange(ownerId: String, start: Long, end: Long) =
-        visible { source.listEventsInRange(ownerId, start, end) }
+        if (ownerId != local.actorId) emptyList()
+        else listEvents().filter { it.startsAt < end && it.endsAt > start }
     override suspend fun listOverridesIncludingDeleted() = visible { source.listOverridesIncludingDeleted() }
 
     private suspend fun <T> write(block: suspend () -> T) =
         local.writeTransaction(block).also { sync.request() }
 
     private suspend fun writable(row: FixedEventEntity) {
-        require(row.createdBy == local.actorId) { "只能操作本人创建的事件。" }
+        if (row.workspaceId == null) require(row.createdBy == local.actorId) { "只能操作本人创建的事件。" }
         row.workspaceId?.let { id ->
-            val space = db.workspaceDao().findById(id)
-            require(space != null && space.ownerUserId == local.actorId && space.status == WorkspaceStatus.ACTIVE) {
+            val space = local.workspaces.findWorkspaceById(id)
+            require(space != null && space.status == WorkspaceStatus.ACTIVE && sync.allowed(space, "UPDATE") &&
+                (space.visibility == "SHARED" || row.createdBy == local.actorId)) {
                 "所属工作区已归档或不可用。"
             }
         }

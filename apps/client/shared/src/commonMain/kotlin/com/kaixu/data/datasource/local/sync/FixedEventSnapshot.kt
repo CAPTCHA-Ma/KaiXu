@@ -53,7 +53,7 @@ internal fun validateEventSeries(events: Map<String, EventProjection>) {
         val id = row.seriesId ?: continue
         val parent = requireNotNull(events[id]).row
         val date = requireNotNull(row.originalDate)
-        require(parent.workspaceId == row.workspaceId && parent.createdBy == row.createdBy)
+        require(parent.workspaceId == row.workspaceId && (row.workspaceId != null || parent.createdBy == row.createdBy))
         require(date in ShanghaiTime.localDateOf(parent.startsAt)..requireNotNull(parent.repeatUntil))
         require(ShanghaiTime.isoWeekday(date).toString() in requireNotNull(parent.repeatWeekdays).split(','))
         require(seen.add(id to date))

@@ -261,6 +261,25 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
                     }
                 }
             }
+            // 只比较已确认的两个版本，避免把本地草稿当成成员改期。
+            val edits = local.writeTransaction {
+                complete.filter { it.space?.row?.visibility == "SHARED" }.associate { snapshot ->
+                    val id = requireNotNull(snapshot.space).row.id
+                    id to snapshot.tasks.mapNotNull { task ->
+                        val data = snapshot.records["TASK" to task.id] ?: return@mapNotNull null
+                        if (data["lastModifiedBy"] == null || data["lastModifiedBy"] == JsonNull) return@mapNotNull null
+                        val actor = data.uuid("lastModifiedBy")
+                        val previous = db.syncDao().task(task.id)
+                        val version = requireNotNull(task.serverVersion)
+                        val changedDeadline = actor != account && previous?.syncState == SyncState.SYNCED &&
+                            (previous.serverVersion ?: 0) < version &&
+                            (previous.deadlineDate != task.deadlineDate || previous.deadlineAt != task.deadlineAt)
+                        val prior = resources.value[id]?.taskEdits?.get(task.id)
+                        task.id to TaskEdit(actor, task.updatedAt, version, changedDeadline ||
+                            (prior?.version == version && prior.deadlineChanged))
+                    }.toMap()
+                }
+            }
             val eventConflict = store.merge(complete)
             complete.firstOrNull { it.key == "me" }?.let {
                 sessions.review(it.sessions, failures)
@@ -271,7 +290,10 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
             // 仅在 Room 连同 revision 原子提交后发布同一批次的任务名、引用及当前指针。
             val refused = failures.filter { it.operationType == "RESOURCE_DELETE" &&
                 it.lastErrorCode == "RESOURCE_IN_USE" }.mapTo(mutableSetOf()) { it.entityId }
-            val updated = complete.filter { it.space != null }.map { it.resourceScope(refused) }
+            val updated = complete.filter { it.space != null }.map {
+                val view = it.resourceScope(refused)
+                view.copy(taskEdits = edits[view.workspace.id].orEmpty())
+            }
             resources.update { before ->
                 before.filter { (id, view) -> scopes[workspaceKey(id)] == view.revision } +
                     updated.associateBy { it.workspace.id }
@@ -308,6 +330,25 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
             resources.value = emptyMap()
             throw error
         }
+    }
+
+    data class Inventory(val version: Long, val revision: String, val tasks: List<String>,
+        val events: List<String>, val resources: List<String>, val files: List<String>)
+
+    suspend fun inventory(remote: SyncRemote, id: String) = resourceRequest(remote, id) {
+        val key = workspaceKey(id)
+        check(store.outstanding().none { it.scopeKey == key }) { "请先同步所有项目修改。" }
+        val revision = requireNotNull(reconcile(remote)[key])
+        val snapshot = remote.snapshot(account, key, revision, 100)
+        val row = requireNotNull(snapshot.space).row
+        require(row.ownerUserId == account && row.visibility == "PERSONAL" &&
+            row.kind == WorkspaceKind.PROJECT && row.status == WorkspaceStatus.ACTIVE)
+        Inventory(requireNotNull(row.serverVersion), revision, snapshot.tasks.map { it.title },
+            snapshot.events.map { (event) ->
+                event.title + " · " + timestamp(event.startsAt) + " – " + timestamp(event.endsAt) +
+                    (event.repeatUntil?.let { " · 重复至 $it" } ?: "") + if (event.deletedAt != null) "（取消）" else ""
+            }, snapshot.resources.map { it.row.name },
+            snapshot.resources.filter { it.row.kind == com.kaixu.domain.model.resources.ResourceKind.FILE }.map { it.row.id })
     }
 
     suspend fun refreshResources(remote: SyncRemote) = resourceRequest(remote, null) {
