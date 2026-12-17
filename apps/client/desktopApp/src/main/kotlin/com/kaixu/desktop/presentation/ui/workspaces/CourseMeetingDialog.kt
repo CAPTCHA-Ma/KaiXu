@@ -62,6 +62,7 @@ import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
 import com.kaixu.desktop.presentation.ui.records.RecordTimeInput
 import com.kaixu.desktop.presentation.ui.records.RecordWeekdayGrid
 import com.kaixu.desktop.presentation.ui.records.RecordZone
+import com.kaixu.desktop.presentation.ui.records.RepeatUntilInput
 import com.kaixu.domain.model.scheduling.FixedEventDraft
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.usecase.scheduling.FixedEventConfirmation
@@ -85,17 +86,18 @@ private data class LessonForm(
     val end: String = "09:40",
     val weekly: Boolean = false,
     val days: Set<Int> = emptySet(),
-    val until: String = "",
+    val until: RepeatUntilInput = RepeatUntilInput(),
 ) {
     fun draft(courseId: String): FixedEventDraft {
         val (from, to) = RecordTimeInput(date, start, end).validated { throw IllegalArgumentException(it) }
         if (weekly) {
+            until.rangeError(RecordZone.localDateOf(from))?.let { throw IllegalArgumentException(it) }
             require(CalendarDate.isoWeekday(date) in days) { "重复星期须包含首次上课当天。" }
-            require(CalendarDate.isValidDate(until) && CalendarDate.daysBetween(date, until) in 0..3659) {
+            require(CalendarDate.isValidDate(until.text) && CalendarDate.daysBetween(date, until.text) in 0..3659) {
                 "请检查末次日期，须从首日算起且在十年内。"
             }
         }
-        return FixedEventDraft(name, from, to, notes, courseId, days.takeIf { weekly }, until.takeIf { weekly })
+        return FixedEventDraft(name, from, to, notes, courseId, days.takeIf { weekly }, until.text.takeIf { weekly })
     }
 
     fun repeating(value: Boolean): LessonForm {
@@ -103,7 +105,7 @@ private data class LessonForm(
         return copy(
             weekly = value,
             days = days.ifEmpty { setOf(first.dayOfWeek.value) },
-            until = until.ifBlank { first.plusWeeks(15).toString() },
+            until = if (until.text.isBlank()) RepeatUntilInput(first.plusWeeks(15).toString()) else until,
         )
     }
 }
@@ -208,7 +210,7 @@ internal fun WorkspaceCourseMeetingSubPanel(
                 ) {
                     LessonFields(form, !busy) {
                         form = it
-                        error = null
+                        error = if (it.weekly) it.until.rangeError(it.date) else null
                     }
                     if (!error.isNullOrBlank()) {
                         WorkspaceAlertBanner(message = error.orEmpty(), isError = true)
@@ -486,7 +488,7 @@ private fun LessonFields(
     ) { date ->
         val auto = data.weekly && CalendarDate.isValidDate(data.date) && data.days == setOf(CalendarDate.isoWeekday(data.date))
         val next = if (auto && CalendarDate.isValidDate(date)) setOf(CalendarDate.isoWeekday(date)) else data.days
-        change(data.copy(date = date, days = next))
+        change(data.copy(date = date, days = next, until = data.until.onStartChanged(data.date, date, data.weekly)))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         RecordCompactInput(
@@ -528,11 +530,11 @@ private fun LessonFields(
         )
         DateField(
             label = "重复至（含当天）",
-            value = data.until,
+            value = data.until.text,
             tag = "lesson-until",
             enabled = enabled,
         ) {
-            change(data.copy(until = it))
+            change(data.copy(until = RepeatUntilInput(it)))
         }
     }
     RecordCompactInput(

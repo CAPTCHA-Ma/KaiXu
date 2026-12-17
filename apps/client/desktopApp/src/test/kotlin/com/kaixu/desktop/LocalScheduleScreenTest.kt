@@ -688,6 +688,85 @@ class LocalScheduleScreenTest {
     }
 
     @Test
+    fun drawerRepeatRangeFollowsOnlyLaterStartsAndRejectsManualReversal() {
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-create")
+        clickTag("schedule-create")
+        compose.onNodeWithTag("schedule-editor-title").performTextReplacement("读书会")
+        val start = compose.onNodeWithTag("schedule-editor-date")
+        val until = compose.onNodeWithTag("schedule-editor-repeat-until")
+        start.performTextReplacement("2027-12-27")
+        clickTag("schedule-editor-repeat-true")
+        until.performTextReplacement("2027-12-29")
+        start.performTextReplacement("2027-12-28")
+        until.assertTextEquals("2027-12-29")
+        clickTag("schedule-editor-repeat-false")
+        start.performTextReplacement("2027-12-30")
+        clickTag("schedule-editor-repeat-true")
+        until.assertTextEquals("2027-12-29")
+        start.performTextReplacement("2027-12-31")
+        until.assertTextEquals("2028-01-31")
+        start.performTextReplacement("2028-01-31")
+        until.assertTextEquals("2028-01-31")
+        until.performTextReplacement("2028-01-30")
+        clickTag("schedule-editor-save")
+        compose.onNodeWithTag("schedule-editor-error").assertTextEquals("重复结束日期不能早于开始日期")
+        until.assertTextEquals("2028-01-30")
+        assertTrue(runBlocking { sources.fixedEvents.listEvents().isEmpty() })
+        until.performScrollTo()
+        screenshot("repeat-invalid")
+        start.performTextReplacement("2028-01-")
+        until.assertTextEquals("2028-01-30")
+        start.performTextReplacement("2028-01-31")
+        until.assertTextEquals("2028-02-29")
+        compose.onNodeWithTag("schedule-editor-error").assertDoesNotExist()
+        screenshot("repeat-adjusted")
+        clickTag("schedule-editor-save")
+        awaitTag("schedule-drawer-task-list")
+        val saved = runBlocking { sources.fixedEvents.listEvents().single() }
+        assertEquals("2028-02-29", saved.repeatUntil)
+        assertEquals(setOf(1), saved.repeatWeekdays)
+    }
+
+    @Test
+    fun occurrenceRepeatRangeStillAllowsMovingOnlyThisOccurrencePastSeriesEnd() {
+        val today = LocalDate.now(zone)
+        val series = runBlocking {
+            sources.fixedEvents.createEvent(FixedEvent(
+                newLocalId(), "小组讨论", at(9), at(10),
+                repeatWeekdays = setOf(today.dayOfWeek.value), repeatUntil = today.plusWeeks(1).toString(),
+            ))
+        }
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-entry-${series.id}")
+        clickTag("schedule-entry-${series.id}")
+        openOccurrenceRecord()
+        clickTag("edit-record")
+        awaitTag("event-edit-date")
+        val moved = today.plusWeeks(2)
+        compose.onNodeWithTag("event-edit-date").performTextReplacement(moved.toString())
+        val until = compose.onNodeWithTag("event-edit-repeat-until")
+        until.assertTextEquals(moved.plusMonths(1).toString())
+        until.performTextReplacement(moved.minusDays(1).toString())
+        clickTag("event-edit-save")
+        compose.onNodeWithText("重复结束日期不能早于开始日期").assertExists()
+        compose.onNodeWithTag("event-scope-future").assertDoesNotExist()
+        clickTag("event-edit-cancel")
+        clickTag("edit-record")
+        awaitTag("event-edit-date")
+        compose.onNodeWithTag("event-edit-date").performTextReplacement(moved.toString())
+        clickTag("event-edit-save")
+        awaitTag("event-scope-this")
+        clickTag("event-scope-this")
+        compose.waitUntil(8_000) { runBlocking { sources.fixedEvents.listOverridesIncludingDeleted().isNotEmpty() } }
+        val override = runBlocking { sources.fixedEvents.listOverridesIncludingDeleted().single() }
+        assertEquals(moved.atTime(9, 0).atZone(zone).toInstant().toEpochMilli(), override.startsAt)
+        assertEquals(series, runBlocking { sources.fixedEvents.findEventById(series.id) })
+    }
+
+    @Test
     fun drawerCreatesRecurringEventTaskAndSessionThroughUseCases() {
         val today = LocalDate.now(zone)
         val until = today.plusWeeks(3).toString()

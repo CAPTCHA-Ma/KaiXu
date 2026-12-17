@@ -83,7 +83,7 @@ private data class EventEditFormState(
     val workspaceId: String?,
     val repeatEnabled: Boolean,
     val repeatDays: Set<Int>,
-    val repeatUntil: String,
+    val repeatUntil: RepeatUntilInput,
     val reminderOffsetMinutes: Int?,
 ) {
     companion object {
@@ -98,7 +98,7 @@ private data class EventEditFormState(
                 workspaceId = draft.workspaceId,
                 repeatEnabled = days.isNotEmpty(),
                 repeatDays = days,
-                repeatUntil = draft.repeatUntil.orEmpty(),
+                repeatUntil = RepeatUntilInput(draft.repeatUntil.orEmpty()),
                 reminderOffsetMinutes = draft.reminderOffsetMinutes,
             )
         }
@@ -226,8 +226,12 @@ internal fun FixedEventRecordView(
             return
         }
         val weekdays = if (form.repeatEnabled) form.repeatDays.takeIf { it.isNotEmpty() } else null
-        val until = if (form.repeatEnabled) form.repeatUntil.trim().takeIf { it.isNotEmpty() } else null
+        val until = if (form.repeatEnabled) form.repeatUntil.text.trim().takeIf { it.isNotEmpty() } else null
         if (form.repeatEnabled) {
+            form.repeatUntil.rangeError(RecordZone.localDateOf(start), detail)?.let {
+                editor.error = it
+                return
+            }
             if (weekdays == null) {
                 editor.error = "请至少选择一个重复星期"
                 return
@@ -591,8 +595,9 @@ internal fun FixedEventRecordView(
                             RecordSectionTitle(title = "时间")
 
                             RecordTimeRangeEditor(form.time, "event-edit", !busy) {
-                                form = form.copy(time = it)
-                                editor.error = null
+                                val until = form.repeatUntil.onStartChanged(form.time.date, it.date, form.repeatEnabled)
+                                form = form.copy(time = it, repeatUntil = until)
+                                editor.error = if (form.repeatEnabled) until.rangeError(it.date, detail) else null
                             }
 
                             DesktopHairlineDivider()
@@ -638,10 +643,10 @@ internal fun FixedEventRecordView(
                                     )
                                     RecordCompactInput(
                                         label = "重复截止日期（YYYY-MM-DD）",
-                                        value = form.repeatUntil,
+                                        value = form.repeatUntil.text,
                                         onValueChange = {
-                                            form = form.copy(repeatUntil = it)
-                                            editor.error = null
+                                            form = form.copy(repeatUntil = RepeatUntilInput(it))
+                                            editor.error = form.repeatUntil.rangeError(form.time.date, detail)
                                         },
                                         placeholder = "2026-12-31",
                                         enabled = !busy,
@@ -822,7 +827,7 @@ internal fun FixedEventRecordView(
         RecordEventScopeModal(
             date = event.originalDate ?: occurrenceDate,
             ruleChanged = req is EventScopeRequest.Save &&
-                (req.draft.repeatWeekdays != repeatDays || req.draft.repeatUntil != repeatUntil),
+                (req.draft.repeatWeekdays != repeatDays || form.repeatUntil.changedByUser(repeatUntil)),
             busy = busy,
             isDelete = req is EventScopeRequest.Delete,
             onDismiss = { scopePrompt = null },
