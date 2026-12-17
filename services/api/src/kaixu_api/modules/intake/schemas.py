@@ -8,6 +8,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     SecretStr,
     StringConstraints,
     field_validator,
@@ -65,6 +66,8 @@ class AttachmentMetadata(Input):
 
 
 class SourceRecord(Input):
+    # 仅由已确认的本机批次设置。通用 HTTPS 适配器不得提供本机接收定位。
+    _source_message_id: str | None = PrivateAttr(default=None)
     group_id: str | None = Field(default=None, max_length=256)
     sender_id: str | None = Field(default=None, max_length=256)
     sender_name: str | None = Field(default=None, max_length=256)
@@ -91,6 +94,45 @@ class SourceRecord(Input):
         if self.fields.workspace_id is not None:
             raise ValueError("目标工作区由用户选择。")
         return self
+
+
+class CandidateSummary(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel)
+    id: UUID
+    candidate_id: UUID
+    candidate_version: int
+    is_test: bool
+    source_id: UUID | None
+    source_type: str
+    source_record_id: str | None
+    source_record_key: str | None
+    group_id: str | None
+    sender_id: str | None
+    sender_name: str | None
+    source_message_id: str | None
+    occurred_at: str | None
+    occurred_date: str | None
+    received_at: AwareDatetime
+    attachments: list[AttachmentMetadata]
+    source_version: str
+    type: CandidateType
+    status: CandidateStatus
+    title: str
+    version: int
+    target_task_id: UUID | None
+    target_event_id: UUID | None
+
+
+class CandidateDetail(CandidateSummary):
+    original_text: str
+    fields: dict
+    field_changes: list[dict]
+
+
+class CandidatePage(BaseModel):
+    items: list[CandidateSummary]
+    hasMore: bool
+    nextCursor: str | None
 
 
 class Timetable(Input):

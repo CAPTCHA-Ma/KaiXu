@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Path, Query, Request, Response
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
@@ -15,6 +15,7 @@ from kaixu_api.core.online import Actor, Database, OperationKey, conflict, finis
 from kaixu_api.core.pagination import decode_cursor, encode_cursor, invalid_cursor, to_shanghai
 from kaixu_api.core.rate_limit import get_rate_limiter
 from kaixu_api.jobs.canvas import selected_courses
+from kaixu_api.jobs.canvas_html import ID
 from kaixu_api.jobs.retrieve import (
     ERROR_MESSAGES,
     endpoint,
@@ -23,11 +24,15 @@ from kaixu_api.jobs.retrieve import (
     save_secret,
 )
 from kaixu_api.jobs.simulator import is_simulated
-from kaixu_api.modules.intake.local_batch import read_batch
+from kaixu_api.modules.intake.canvas_files import download
+from kaixu_api.modules.intake.local_batch import batch_schema, read_batch
 from kaixu_api.modules.intake.models import Candidate, Credential, Source
+from kaixu_api.modules.intake.privacy import scrub
 from kaixu_api.modules.intake.schemas import (
     Acceptance,
     CancelRetrieval,
+    CandidateDetail,
+    CandidatePage,
     CandidateStatus,
     CandidateType,
     Decisions,
@@ -241,9 +246,38 @@ async def courses(sourceId: UUID, request: Request, actor: Actor, db: Database):
     return {"items": items}
 
 
+@router.get(
+    "/sources/{sourceId}/files/{fileId}",
+    operation_id="downloadCanvasFile",
+    summary="受控下载本人已选课程的候选附件（最大 20 MiB）",
+    response_class=Response,
+    responses={
+        **problem_responses(413),
+        200: {
+            "content": {
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}
+            },
+            "headers": {
+                "Content-Disposition": {"schema": {"type": "string"}},
+                "Content-Length": {"schema": {"type": "integer", "maximum": 20971520}},
+            },
+        },
+    },
+)
+async def canvas_file(
+    sourceId: UUID,
+    fileId: Annotated[str, Path(pattern=f"^{ID}$")],
+    request: Request,
+    actor: Actor,
+    db: Database,
+):
+    return await download(request, db, actor.user_id, sourceId, fileId)
+
+
 @router.post(
     "/sources/{sourceId}:ingest",
     operation_id="ingestLocalSelection",
+    openapi_extra=batch_schema(),
     responses=problem_responses(413, 422),
 )
 async def ingest_local(
@@ -254,7 +288,12 @@ async def ingest_local(
     if row.status == "PAUSED":
         raise conflict("SOURCE_PAUSED", "请先恢复来源。")
     batch.authorize(row)
-    receipt = await reserve(db, actor.user_id, key, f"ingest:{sourceId}", batch)
+    # 保留既有无正文请求的摘要格式，重试旧请求仍可取得原回执。
+    payload = batch.model_dump(mode="json", by_alias=True)
+    for item in payload["records"]:
+        if item["content"] is None:
+            del item["content"]
+    receipt = await reserve(db, actor.user_id, key, f"ingest:{sourceId}", payload)
     if receipt.result is not None:
         return receipt.result
     try:
@@ -432,7 +471,12 @@ async def timetable(req: Timetable, actor: Actor, db: Database):
     return {"confirmed": True, "items": [project(row) for row in rows]}
 
 
-@router.get("/candidates", operation_id="listCandidates", summary="筛选和分页查询本人候选")
+@router.get(
+    "/candidates",
+    operation_id="listCandidates",
+    summary="筛选和分页查询本人候选",
+    response_model=CandidatePage,
+)
 async def candidates(
     actor: Actor,
     db: Database,
@@ -472,7 +516,12 @@ async def candidates(
     }
 
 
-@router.get("/candidates/{candidateId}", operation_id="getCandidate", summary="查看原文和字段差异")
+@router.get(
+    "/candidates/{candidateId}",
+    operation_id="getCandidate",
+    summary="查看原文和字段差异",
+    response_model=CandidateDetail,
+)
 async def detail(candidateId: UUID, actor: Actor, db: Database):
     return project(await owned(db, Candidate, actor.user_id, candidateId))
 
@@ -483,7 +532,14 @@ async def review(db: Database, actor: Actor, identifier: UUID, key: UUID, req: R
         if "sourceId" in receipt.result:
             # 忽略和逐字段确认的旧回执可能仍指向已删除的来源。
             current = await owned(db, Candidate, actor.user_id, identifier)
-            return {**receipt.result, "sourceId": current.source_connection_id}
+            result = {**receipt.result, "sourceId": current.source_connection_id}
+            if current.source_type in ("CANVAS", "QQ", "WECHAT"):
+                view = project(current)
+                result.update(
+                    sourceMessageId=view["sourceMessageId"], attachments=view["attachments"]
+                )
+                return scrub(result)
+            return result
         return receipt.result
     row = await owned(db, Candidate, actor.user_id, identifier, lock=True)
     try:

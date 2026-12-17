@@ -1,0 +1,149 @@
+{
+  "ingest": {
+    "sourceType": "WECHAT",
+    "externalAccountId": "example",
+    "groupId": "g1",
+    "days": 7,
+    "confirmed": true,
+    "records": [
+      {
+        "messageId": "m1",
+        "senderId": "u1",
+        "senderName": "示例成员",
+        "occurredAt": "2026-12-17T12:00:00+08:00",
+        "title": "提交说明",
+        "content": "提交说明\u2028请查阅练习。",
+        "attachments": [
+          {
+            "sourceAttachmentId": "f1",
+            "fileName": "练习.txt",
+            "sizeBytes": 3,
+            "contentType": null
+          }
+        ]
+      }
+    ]
+  },
+  "canvasDetail": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "candidateId": "00000000-0000-4000-8000-000000000001",
+    "candidateVersion": 1,
+    "isTest": false,
+    "sourceId": "00000000-0000-4000-8000-000000000003",
+    "sourceType": "CANVAS",
+    "sourceRecordId": "course:101:assignment:11",
+    "sourceRecordKey": "1111111111111111111111111111111111111111111111111111111111111111",
+    "groupId": null,
+    "senderId": null,
+    "senderName": null,
+    "sourceMessageId": null,
+    "occurredAt": "2026-12-17T12:00:00+08:00",
+    "occurredDate": null,
+    "receivedAt": "2026-12-17T12:01:00+08:00",
+    "attachments": [
+      {
+        "sourceAttachmentId": "42",
+        "fileName": "example.txt",
+        "sizeBytes": 3,
+        "contentType": "text/plain"
+      }
+    ],
+    "sourceVersion": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "type": "NEW",
+    "status": "PENDING",
+    "title": "示例作业",
+    "version": 1,
+    "targetTaskId": null,
+    "targetEventId": null,
+    "originalText": "<p>example.txt</p>",
+    "fields": {
+      "title": "示例作业",
+      "deadlineAt": null
+    },
+    "fieldChanges": []
+  },
+  "wechatDetail": {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "candidateId": "00000000-0000-4000-8000-000000000002",
+    "candidateVersion": 1,
+    "isTest": false,
+    "sourceId": "00000000-0000-4000-8000-000000000004",
+    "sourceType": "WECHAT",
+    "sourceRecordId": "message:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "sourceRecordKey": "2222222222222222222222222222222222222222222222222222222222222222",
+    "groupId": "g1",
+    "senderId": "u1",
+    "senderName": "示例成员",
+    "sourceMessageId": "m1",
+    "occurredAt": "2026-12-17T12:00:00+08:00",
+    "occurredDate": null,
+    "receivedAt": "2026-12-17T12:01:00+08:00",
+    "attachments": [
+      {
+        "sourceAttachmentId": "f1",
+        "fileName": "练习.txt",
+        "sizeBytes": 3,
+        "contentType": null
+      }
+    ],
+    "sourceVersion": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "type": "NEW",
+    "status": "PENDING",
+    "title": "提交说明",
+    "version": 1,
+    "targetTaskId": null,
+    "targetEventId": null,
+    "originalText": "提交说明\u2028请查阅练习。",
+    "fields": {
+      "title": "提交说明"
+    },
+    "fieldChanges": []
+  },
+  "canvasDownload": {
+    "path": "/api/v1/sources/00000000-0000-4000-8000-000000000003/files/42",
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": "3",
+      "Content-Disposition": "attachment; filename*=UTF-8''example.txt",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff"
+    },
+    "bodyBase64": "YWJj",
+    "failure": {
+      "type": "https://kaixu.example/errors/not-found",
+      "title": "Not found",
+      "status": 404,
+      "code": "NOT_FOUND",
+      "detail": "记录不存在或无权访问。",
+      "instance": "/api/v1/sources/00000000-0000-4000-8000-000000000003/files/42",
+      "requestId": "req_example"
+    }
+  },
+  "receive": {
+    "path": "/v1/WECHAT/receive",
+    "request": {
+      "requestId": "00000000-0000-4000-8000-000000000005",
+      "accountId": "example",
+      "groupId": "g1",
+      "memberIds": [
+        "u1"
+      ],
+      "days": 7,
+      "messageId": "m1",
+      "sourceAttachmentId": "f1",
+      "allowUiDownload": false
+    },
+    "response": {
+      "status": "VERIFIED",
+      "fileName": "练习.txt",
+      "sizeBytes": 3,
+      "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    },
+    "failureStatus": 409,
+    "failure": {
+      "code": "FILE_EXISTS",
+      "detail": "目标中已有同名文件，未覆盖。"
+    }
+  }
+}

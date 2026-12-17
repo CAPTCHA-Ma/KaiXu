@@ -141,3 +141,139 @@ async def test_batch_limits_are_inclusive_and_atomic(api_client, selection):
     assert not (await c.get(path + "/status", headers=h)).json()["lastSuccessAt"]
     r = await c.post(url, headers=h, content=exact)
     assert r.status_code == 200 and len(set(r.json()["candidateIds"])) == 200
+
+
+async def test_confirmed_text_is_private_and_versioned(api_client, selection, register_user):
+    path, h, batch = selection
+    url = path + ":ingest"
+    record = batch["records"][0]
+    record["content"] = "😀" * 4000
+    first = await api_client.post(url, headers=h, json=batch)
+    assert first.status_code == 200
+    assert (await api_client.post(url, headers=h, json=batch)).json() == first.json()
+    (identifier,) = first.json()["candidateIds"]
+    detail = INBOX + "/" + identifier
+    other = (await register_user("foreign@example.com"))["headers"]
+    assert (await api_client.get(detail, headers=other)).status_code == 404
+    assert not (await api_client.get(INBOX, headers=other)).json()["items"]
+    one = (await api_client.get(detail, headers=h)).json()
+    assert one["originalText"] == record["content"]
+    assert one["sourceMessageId"] == record["messageId"] and one["title"] == record["title"]
+    assert one["fields"] == {"title": record["title"]}
+    record["content"] = " 第一行\u2028附件 https://example.com/link?token=private-test "
+    assert (await api_client.post(url, headers=h, json=batch)).json()[
+        "code"
+    ] == "OPERATION_ID_REUSED"
+    fresh = {**h, "Idempotency-Key": str(uuid4())}
+    second = await api_client.post(url, headers=fresh, json=batch)
+    (next_id,) = second.json()["candidateIds"]
+    assert next_id != identifier
+    two = (await api_client.get(INBOX + "/" + next_id, headers=h)).json()
+    assert two["sourceRecordKey"] == one["sourceRecordKey"]
+    assert two["sourceVersion"] != one["sourceVersion"]
+    assert two["originalText"] == " 第一行\u2028附件 https://example.com/link "
+    assert "private-test" not in str(two)
+    for row in (await api_client.get(INBOX, headers=h)).json()["items"]:
+        assert "originalText" not in row
+        for key in ("senderName", "groupId", "senderId", "sourceMessageId", "attachments"):
+            assert row[key] == one[key]
+
+
+async def test_empty_content_legacy_digest_and_invalid_batch(api_client, selection):
+    path, h, batch = selection
+    record = batch["records"][0]
+    url = path + ":ingest"
+    for content in (
+        "😀" * 4001,
+        " " * 4001,
+        "\0",
+        "\t",
+        "\r\n",
+        "text\x7f",
+        "\x85",
+        3,
+        {},
+        r"位置 C:\private-test\a",
+        "D:/private-test",
+        r"\\server\share",
+        "file:///home/a",
+        "/etc/private-test",
+        "参见：/home/name/doc",
+        "%43%3A%5Cprivate-test",
+        "<b>test</b>",
+    ):
+        data = {**batch, "records": [record, dict(record, messageId="m2", content=content)]}
+        rejected = await api_client.post(url, headers=h, json=data)
+        assert rejected.status_code == 422, repr(content)[:24]
+        assert "private-test" not in rejected.text
+    for change in ({"messageId": "../x"}, {"title": "D:/x"}, {"senderName": r"\\server\a"}):
+        data = {**batch, "records": [{**record, **change}]}
+        assert (await api_client.post(url, headers=h, json=data)).status_code == 422
+    assert not (await api_client.get(INBOX, headers=h)).json()["items"]
+    res = await api_client.post(url, headers=h, json=batch)
+    assert res.status_code == 200
+    for value in (None, "", " \u3000 "):
+        record["content"] = value
+        fresh = h if value is None else {**h, "Idempotency-Key": str(uuid4())}
+        assert (await api_client.post(url, headers=fresh, json=batch)).json() == res.json()
+    item = (await api_client.get(INBOX + "/" + res.json()["candidateIds"][0], headers=h)).json()
+    assert item["originalText"] == record["title"]
+
+
+async def test_legacy_locator_requires_original_identity(api_client, api_app, selection):
+    from uuid import UUID
+
+    from kaixu_api.modules.intake.models import Candidate
+
+    path, h, batch = selection
+    response = await api_client.post(path + ":ingest", headers=h, json=batch)
+    (identifier,) = response.json()["candidateIds"]
+    url = INBOX + "/" + identifier
+    for previous, expected in ((None, None), ("wrong", None), ("m1", "m1")):
+        async with api_app.state.db.session_factory().begin() as db:
+            row = await db.get(Candidate, UUID(identifier))
+            meta = row.fields["_kaixu_intake"].copy()
+            meta.pop("sourceMessageId", None)
+            meta["messageId"] = previous
+            row.fields = {**row.fields, "_kaixu_intake": meta}
+        detail = (await api_client.get(url, headers=h)).json()
+        assert detail["sourceMessageId"] == expected and detail["title"]
+
+
+async def test_wechat_contract_and_openapi(api_client, api_app, register_user):
+    fixture = json.loads(EXAMPLES.with_name("81-candidate-files.json").read_text("utf-8"))
+    h = (await register_user("wechat@example.com"))["headers"]
+    batch = fixture["ingest"]
+    batch["records"][0]["occurredAt"] = (datetime.now(UTC) - timedelta(seconds=30)).isoformat()
+    source = {
+        "sourceType": "WECHAT",
+        "externalAccountId": "example",
+        "displayName": "demo",
+        "scope": {"groupIds": ["g1"], "memberIds": ["u1"]},
+    }
+    path = SOURCES + "/" + (await api_client.post(SOURCES, headers=h, json=source)).json()["id"]
+    result = await api_client.post(
+        path + ":ingest", headers={**h, "Idempotency-Key": str(uuid4())}, json=batch
+    )
+    (identifier,) = result.json()["candidateIds"]
+    row = (await api_client.get(INBOX + "/" + identifier, headers=h)).json()
+    for key in (
+        "originalText",
+        "title",
+        "senderId",
+        "groupId",
+        "senderName",
+        "sourceMessageId",
+        "attachments",
+    ):
+        assert row[key] == fixture["wechatDetail"][key]
+    assert (await api_client.get(path + "/files/42", headers=h)).status_code == 404
+    doc = api_app.openapi()
+    schema = doc["paths"][SOURCES + "/{sourceId}:ingest"]["post"]
+    assert "422" in schema["responses"]
+    fields = schema["requestBody"]["content"]["application/json"]["schema"]["properties"]
+    assert fields["confirmed"]["const"] is True
+    assert fields["records"]["items"]["properties"]["content"]["anyOf"][0]["maxLength"] == 4000
+    assert "sourceMessageId" in doc["components"]["schemas"]["CandidateSummary"]["properties"]
+    route = doc["paths"][SOURCES + "/{sourceId}/files/{fileId}"]["get"]
+    assert set(route["responses"]["200"]["content"]) == {"application/octet-stream"}
