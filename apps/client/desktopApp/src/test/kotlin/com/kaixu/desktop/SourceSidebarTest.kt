@@ -41,6 +41,15 @@ class SourceSidebarTest {
     }
 
     private fun click(text: String) = tap(hasText(text))
+
+    private fun openCandidateOriginal() {
+        // 获取结束先发布状态，再异步刷新候选。旧行仍可见，加载提示消失时会改变按钮位置。
+        waitFor(hasText("刷新候选") and isEnabled())
+        compose.onNodeWithText("查看原文").performScrollTo()
+        compose.waitForIdle()
+        click("查看原文")
+    }
+
     private fun tag(name: String) = compose.onNodeWithTag(name)
     private fun input(name: String, value: String) {
         waitFor(hasTestTag(name))
@@ -114,8 +123,9 @@ class SourceSidebarTest {
                 shown("08:30:02")
                 check(stub.canvasRequests == 2)
                 shown("第八周实验安排")
-                compose.onNodeWithText("查看原文").performScrollTo().performClick()
+                openCandidateOriginal()
                 waitFor(hasTestTag("candidate-original"))
+                check(stub.detailRequests == 1)
                 val body = tag("candidate-original").fetchSemanticsNode().config[SemanticsProperties.Text].single()
                 check("实验课 & 答疑" in body.text && "阅读说明文档" in body.text && "school.invalid" in body.text)
                 check("PRIVATE" !in body.text && "<" !in body.text && "verifier" !in body.text)
@@ -142,7 +152,7 @@ class SourceSidebarTest {
 
                 fun openOriginal(input: String, visible: String): String {
                     stub.original = input
-                    compose.onNodeWithText("查看原文").performScrollTo().performClick()
+                    openCandidateOriginal()
                     waitFor(hasTestTag("candidate-original") and hasText(visible, substring = true))
                     val config = tag("candidate-original").fetchSemanticsNode().config
                     check(SemanticsActions.OnClick !in config)
