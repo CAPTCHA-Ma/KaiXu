@@ -3,23 +3,18 @@
 import asyncio
 import hashlib
 import json
-import re
 from collections.abc import Awaitable, Callable
 
 import httpx
 
+from kaixu_api.jobs.canvas_html import canvas_body, canvas_id
+from kaixu_api.modules.intake.privacy import SENSITIVE, redact
 from kaixu_api.modules.intake.schemas import SourceRecord
 
 CANVAS_CONCURRENCY = 4
 
 
-def canvas_id(value: object) -> str:
-    if not re.fullmatch("[1-9][0-9]{0,19}", str(value)):
-        raise ValueError("invalid Canvas id")
-    return str(value)
-
-
-def map_record(course: str, kind: str, row: dict) -> SourceRecord:
+def map_record(course: str, kind: str, row: dict, origin: str) -> SourceRecord:
     identifier = canvas_id(row.get("id"))
     if kind == "course" and identifier != course:
         raise ValueError("unexpected course")
@@ -30,21 +25,16 @@ def map_record(course: str, kind: str, row: dict) -> SourceRecord:
     title = row.get("name" if kind in ("course", "assignment") else "title")
     if not isinstance(title, str) or not title.strip():
         raise ValueError("missing title")
+    title = redact(title)
     # TaskCreateFields 的标题上限是 120 个 UTF-16 单元。原文另行保留。
     fields = {"title": title.strip().encode("utf-16-le")[:240].decode("utf-16-le", "ignore")}
     if kind in ("assignment", "quiz"):
         fields["deadlineAt"] = row.get("due_at")
     body = row.get("message" if kind == "announcement" else "description")
-    attachments = []
-    for item in row.get("attachments") or []:
-        attachments.append(
-            {
-                "sourceAttachmentId": canvas_id(item["id"]) if item.get("id") else None,
-                "fileName": item.get("display_name") or item.get("filename"),
-                "contentType": item.get("content-type") or item.get("content_type"),
-                "sizeBytes": item.get("size"),
-            }
-        )
+    if kind == "course":
+        body, attachments = redact(body or title), []
+    else:
+        body, attachments = canvas_body(course, origin, body or "", row.get("attachments") or [])
     # URL、访问参数、调用时刻不参与版本，避免同一附件重复入箱。
     payload = {
         "fields": fields,
@@ -105,7 +95,7 @@ class CanvasReader:
                 or url.userinfo
                 or url.raw_path.split(b"?")[0] != first.raw_path.split(b"?")[0]
                 or url.fragment
-                or any(k.lower().split("[")[0] == "access_token" for k in url.params)
+                or any(SENSITIVE.search(k.split("[")[0] + "=") for k in url.params)
                 or any(url.params.get_list(k) != [v] for k, v in filters.items())
             ):
                 raise ValueError("unsafe Canvas pagination link")
@@ -146,7 +136,7 @@ async def discover_courses(client, origin, headers, active):
         name = row.get("name")
         if not isinstance(name, str) or not name.strip():
             raise ValueError("missing course name")
-        items.append({"id": canvas_id(row["id"]), "name": name.strip()})
+        items.append({"id": canvas_id(row["id"]), "name": redact(name.strip())})
     return items
 
 
@@ -174,7 +164,7 @@ async def fetch_canvas(
         read = reader.read
         path = f"courses/{course}"
         info = (await read(path, single=True))[0]
-        result = [map_record(course, "course", info)]
+        result = [map_record(course, "course", info, origin)]
         assignments = await read(path + "/assignments")
         quizzes = await read(path + "/quizzes", optional="quizzes")
         announcements = await read(
@@ -188,9 +178,9 @@ async def fetch_canvas(
         for row in assignments:
             if str(row.get("quiz_id")) in quiz_ids or str(row.get("id")) in linked:
                 continue
-            result.append(map_record(course, "assignment", row))
-        result.extend(map_record(course, "quiz", item) for item in quizzes)
-        result.extend(map_record(course, "announcement", item) for item in announcements)
+            result.append(map_record(course, "assignment", row, origin))
+        result.extend(map_record(course, "quiz", item, origin) for item in quizzes)
+        result.extend(map_record(course, "announcement", item, origin) for item in announcements)
         return result
 
     async def worker():

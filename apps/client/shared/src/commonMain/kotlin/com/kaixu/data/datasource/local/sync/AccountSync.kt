@@ -14,7 +14,7 @@ import kotlinx.serialization.json.*
 enum class SyncResult { COMPLETE, NEED_LOGIN, UNAVAILABLE, FORBIDDEN, REVIEW, EVENT_CONFLICT, REVOKED }
 
 /** 一次挂载一个串行调度器。失败、退出、进程中止均不依赖内存来判定命令是否已发送。 */
-class AccountSync internal constructor(private val local: LocalDataSources, db: KaiXuDatabase) {
+class AccountSync internal constructor(private val local: LocalDataSources, private val db: KaiXuDatabase) {
     private val account = requireNotNull(local.context.accountId)
     private val store = SyncStore(local, db)
     private val lock = Mutex()
@@ -38,7 +38,43 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
 
     private fun changed() = revision.update { it + 1 }
 
+    suspend fun lastRefresh() = local.writeTransaction { db.syncDao().states().maxOfOrNull { it.updatedAt } }
+
+    internal fun visible(space: Workspace) = space.visibility == "PERSONAL" || space.id in resources.value
+
+    internal suspend fun visibleIds() = db.workspaceDao().list(null)
+        .filter { it.visibility == "PERSONAL" || it.id in resources.value }.mapTo(mutableSetOf()) { it.id }
+
+    data class Record(val kind: String, val id: String, val title: String, val state: SyncState)
+
+    suspend fun records() = local.writeTransaction {
+        val changes = db.syncDao().outstanding().groupBy { it.entityType to it.entityId }
+        val spaces = local.workspaces.listWorkspaces(null)
+        val ids = spaces.mapTo(mutableSetOf()) { it.id }
+        val tasks = db.taskDao().list().filter { it.workspaceId == null || it.workspaceId in ids }
+        buildList {
+            spaces.forEach { add(Record("工作区", it.id, it.name, it.syncState)) }
+            for (row in tasks + changes.keys.filter { it.first == "TASK" }
+                .mapNotNull { db.syncDao().task(it.second)?.takeIf { t -> t.deletedAt != null &&
+                    (t.workspaceId == null || t.workspaceId in ids) } }) {
+                val ops = changes["TASK" to row.id].orEmpty()
+                add(Record("任务", row.id, (if (row.deletedAt != null) "删除 · " else "") + row.title,
+                    recordState(row.syncState, ops)))
+            }
+        }.sortedBy { it.state == SyncState.SYNCED }
+    }
+
+    private fun recordState(saved: SyncState, work: List<SyncOutboxEntity>): SyncState = when {
+        work.any { it.status == "CONFLICT" } -> SyncState.CONFLICT
+        work.any { it.status == "REJECTED" } -> SyncState.FAILED
+        work.any { it.operationId in inFlight.value } -> SyncState.SYNCING
+        work.any { it.lastErrorCode != null } -> SyncState.FAILED
+        work.isNotEmpty() -> SyncState.PENDING
+        else -> saved
+    }
+
     internal fun allowed(workspace: Workspace, action: String): Boolean {
+        if (!visible(workspace)) return false
         val projected = permissions.value[workspace.id]
         if (projected?.first == workspace.status && action !in projected.second) return false
         // 离线新建、刚归档/恢复或重开时按 #41 的角色和业务状态判断。
@@ -54,13 +90,7 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
 
     internal fun present(row: Workspace, work: List<SyncOutboxEntity>): Workspace {
         val issue = work.firstOrNull { it.status in terminalErrors } ?: work.firstOrNull { it.lastErrorCode != null }
-        val state = when {
-            issue?.status == "CONFLICT" -> SyncState.CONFLICT
-            issue?.status == "REJECTED" -> SyncState.FAILED
-            work.any { it.operationId in inFlight.value && it.localRevision == row.localRevision } -> SyncState.SYNCING
-            issue != null -> SyncState.FAILED
-            else -> row.syncState
-        }
+        val state = recordState(row.syncState, work)
         val actions = setOf("UPDATE", "ARCHIVE", "RESTORE", "CREATE_TASK").filterTo(mutableSetOf()) { allowed(row, it) }
         val detail = issue?.let {
             val server = it.serverRecord()
@@ -242,6 +272,10 @@ class AccountSync internal constructor(private val local: LocalDataSources, db: 
             }
             permissions.update { before ->
                 before + complete.mapNotNull { it.space }.associate { it.row.id to (it.row.status to it.actions) }
+            }
+            // 未变化的个人快照也已向服务器核对过版本。
+            if ("me" in scopes && complete.none { it.key == "me" }) local.writeTransaction {
+                db.syncDao().advance(com.kaixu.data.datasource.local.entity.SyncScopeStateEntity("me", scopes.getValue("me")))
             }
             return eventConflict
         }

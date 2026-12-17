@@ -171,7 +171,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for path in schema["paths"].values():
             for operation in path.values():
                 responses = operation.get("responses", {})
-                if "400" in responses:
+                if "400" in responses and "application/json" in responses.get("422", {}).get(
+                    "content", {}
+                ):
                     # FastAPI generates 422 by default; the validation handler returns 400.
                     responses.pop("422", None)
         return schema

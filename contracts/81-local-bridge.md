@@ -2,6 +2,29 @@
 
 Refs #81 · [范围](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767352303) · [五项细则](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767561659) · [合成请求响应](examples/81-local-bridge.json)
 
+## [第三轮验收](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7796925569) · [变更 #99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99)
+
+[可直接读取的合成 JSON](examples/81-candidate-files.json) 含两份候选详情、入箱、下载字节与本机接收。示例时间随测试时钟调整。以下规则适用于 K12 第三轮。
+
+### 确认正文
+
+只在用户主动勾选、核对标题和正文并显式二次确认后调用 `:ingest`。批次 `confirmed` 必须为 JSON 布尔 true。每条 records 可带 `content`。标题默认取首行摘要或附件名，仍可编辑，最多 120 个 UTF-16 单元。未选消息、附件原字节、路径和本机凭据均留在本机。
+
+1. 缺省或 null 直接回退 title。字符串按**输入原值**计数，最多 4000 个 Unicode 码点，补充平面字符算一个。先拒超长、控制字符（Unicode Cc，含 CR、LF、TAB、DEL、C1，含首尾）和本机绝对路径（盘符、UNC、根路径、file URI 等），再判断空串或全空白回退。桌面端可将换行统一成 U+2028 行分隔符后展示给用户核对。无效批次 422 VALIDATION_FAILED，整批不入箱。
+2. 按纯文本核对与展示，剥离链接敏感参数，禁止传标记、密钥或凭据。非空正文经脱敏写入 originalText，参与版本和幂等校验。同键改正文 409 OPERATION_ID_REUSED，新键变更正文会生成同一 sourceRecordKey 的新版本。
+3. 本人候选列表和详情均含可空字符串 groupId、senderId、senderName、sourceMessageId 以及 attachments 数组。仅详情另有 originalText、fields、fieldChanges。sourceMessageId 等于写入时的 messageId，历史只使用可验证的原消息标识，缺失返回 null。不得将 sourceRecordId 的散列当作 messageId。历史缺定位、来源已删除（sourceId 为 null）、已撤权、暂停、测试来源或范围不符时仍可查看，禁用相应下载。
+
+### Canvas 文件
+
+GET `/api/v1/sources/{sourceId}/files/{fileId}` 只带 KaiXu 登录头。fileId 取附件 sourceAttachmentId（1–20 位正整数字符串，无前导零）。按本人、当前有效 Canvas 连接、选课、该课程作业/测验/公告候选附件和上游实时权限核验。附件只含 sourceAttachmentId、fileName、sizeBytes 和 contentType，后两者未知时可空。候选类型和大小仅供展示，名称仅作建议。
+
+- 200 二进制流，统一 application/octet-stream、Content-Disposition attachment（UTF-8 filename*）、nosniff、no-store。上游媒体类型缺失或变化不影响保存，不按其打开或渲染。以上游本次元数据或响应声明为准，已知长度返回 Content-Length，未知时客户端仍逐块计数。单文件最大 20971520 字节，等值允许。已知大小冲突、短读、超限、超时或断连均须放弃临时文件，禁止覆盖。流开始后失败会中断传输，不能依赖第二份 JSON。
+- 开流前按 Problem.code 处理。400 VALIDATION_FAILED 参数无效，401 UNAUTHENTICATED 登录失效，404 NOT_FOUND 非本人、已删除、无匹配选课/附件或上游不存在，409 SOURCE_REVOKED / SOURCE_PAUSED / JOB_CHANGED 需刷新来源，413 SOURCE_LIMIT_EXCEEDED 文件过大，503 SOURCE_NOT_CONFIGURED / SOURCE_AUTH_FAILED / SOURCE_UNAVAILABLE / INVALID_SOURCE_DATA 分别对应服务未配、上游失权、暂不可用和上游数据或目的地不可信。禁止跟随重定向或请求上游链接。
+
+### 微信与 QQ 文件
+
+刷新本人来源和本机 status，核对平台、accountId、groupId、senderId、days 与 occurredAt。沿用下文 receive，memberIds 仅传该发送者，messageId 取 sourceMessageId。过窗需用户重新选择并验证当前授权时间窗，禁止自动扩大范围。候选 ID 没有授权效力。桥接每次重新查找原消息及附件。候选和 messages 的 status 均不能证明已接收。只有本机 receive 返回 VERIFIED、大小和 SHA-256 才能确认本次校验成功。409 FILE_EXISTS 表示本机已有同名文件，未核验内容，提示核对，禁止覆盖或推断同一文件。大小或必要摘要缺失/不符为 FILE_INVALID，媒体类型可空。其他错误见下文，另有 403 SOURCE_SCOPE_MISMATCH 需重新选择账号、群或成员。
+
 ## [第二轮联调定稿](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7793235214)
 
 - 登录后 `DELETE /api/v1/sources/{sourceId}`，UUID 路径，无请求体，无需幂等键。本人任何状态（含已撤权）成功返回 **204 空响应**。未登录 401，他人、已删除或不存在统一 404 NOT_FOUND。删除连接、凭据及当前检索，迟到结果失效。客户端同时取消本机操作、丢弃迟到响应并刷新来源。
@@ -18,7 +41,7 @@ Refs #81 · [范围](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-
 
 - POST /sources 和 PATCH /sources/{sourceId} 沿用原字段，Canvas credential 仅写，省略保留。所有来源视图增加 hasCredential 布尔和 warnings 数组（最近成功拉取的降级计数，空为 []）。允许先存 PAT 和空 scope.courseIds。GET /sources/{sourceId}/courses 一次返回合并去重的 {items:[{id,name}]}，均字符串。仅本人未撤权正式 Canvas；失权 503 SOURCE_AUTH_FAILED。选课或手填后 PATCH scope.courseIds 为 1–20 个不同正整数字符串。空选课 :retrieve 返回 409 COURSE_SELECTION_REQUIRED。沿用 jobId 与 :cancel。
 - 本机来源 POST /sources 使用 sourceType QQ 或 WECHAT，externalAccountId 取桥接 accountId，scope 为 {"groupIds":["g1"],"memberIds":["u1","u2"],"days":["7"]}，一次保存一个群，切群时 PATCH 整个 scope。days 省略默认 7。禁止传本机凭据。本机获取不调用 :retrieve。
-- POST /sources/{sourceId}:ingest 必带 Idempotency-Key（新操作用新 UUID，重试原样重发）。用户预览后显式勾选并确认，传 confirmed:true、sourceType、externalAccountId、groupId、days（整数默认 7）、records（1–200，UTF-8 JSON ≤2097152 字节）。只传勾选项的 messageId、senderId、senderName、occurredAt、用户核对的 title（1–120 UTF-16 单元，默认建议“群消息”）、attachments（仅 sourceAttachmentId/fileName/sizeBytes/contentType，最多 50 个）。禁止原文、路径、链接、文件字节或额外字段；禁止自动复制正文为标题。返回 200 {candidateIds:[...]}，按原顺序。GET /candidates 沿用 sourceId 筛选；列表与详情增加可空 groupId、senderId、senderName，originalText 仅为确认标题。
+- POST /sources/{sourceId}:ingest 必带 Idempotency-Key（新操作用新 UUID，重试原样重发）。用户预览后显式勾选并二次确认，传 confirmed:true、sourceType、externalAccountId、groupId、days（整数默认 7）、records（1–200，UTF-8 JSON ≤2097152 字节）。只传勾选项的 messageId、senderId、senderName、occurredAt、用户核对的 title、可选 content 和 attachments（仅 sourceAttachmentId/fileName/sizeBytes/contentType，最多 50 个）。返回 200 {candidateIds:[...]}，按原顺序。GET /candidates 沿用 sourceId 筛选。
 - 每次含重放校验本人、来源、账号、已保存群/成员和天数范围。非本人 404，撤权/暂停 409 SOURCE_REVOKED/SOURCE_PAUSED，越权 403 SOURCE_SCOPE_MISMATCH，异参复用键 409 OPERATION_ID_REUSED，批量超限 413 SOURCE_LIMIT_EXCEEDED，全批原子。新键同版本复用候选。入箱提交后无法通过本机取消撤销，断网按原键重试。
 
 ## Windows 本机
@@ -31,7 +54,7 @@ Refs #81 · [范围](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-
 | login（仅 QQ） | 无，仅用户点击后调用 | {state:"INTERACTIVE",loginUrl:"http://127.0.0.1:6099/webui/qq_login"}；端口取用户配置 KAIXU_NAPCAT_WEBUI_PORT，未配返回 SOURCE_NOT_CONFIGURED。桌面校验回环、固定路径、无参数后打开系统浏览器。用户在 NapCat 自己的授权页查看与刷新二维码，扫码后重新调用 status。禁止自动打开、转发登录参数、轮询提取二维码或以页面已打开推断登录成功 |
 | groups | accountId，可选 query 字符串 | items 中有 groupId、groupName |
 | members | accountId、groupId，可选 query 字符串 | items 中有 memberId、nickname、card、role、username、remark，后四项可空 |
-| messages | accountId、groupId、memberIds（1–200 个不同字符串）、days（整数默认 7，1–90） | items 中有 messageId、senderId、senderName、occurredAt、text（仅本机）、attachments |
+| messages | accountId、groupId、memberIds（1–200 个不同字符串）、days（整数默认 7，1–90） | items 中有 messageId、senderId、senderName、occurredAt、text（本机预览，勾选并二次确认后可提交 content）、attachments |
 | receive | 同 messages，另带 messageId、sourceAttachmentId、allowUiDownload（布尔默认 false） | {status:"VERIFIED",fileName,sizeBytes,sha256}，保存在本机配置接收目录，禁止传路径 |
 | cancel | requestId 直接使用待取消操作的 ID | {cancelled:true}，已结束为 false |
 

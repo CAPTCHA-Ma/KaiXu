@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from kaixu_api.core.config import Settings
 from kaixu_api.core.errors import AppError, service_unavailable
 from kaixu_api.jobs.canvas import CANVAS_CONCURRENCY, CanvasLimit, discover_courses, fetch_canvas
+from kaixu_api.jobs.canvas_http import private_canvas_request
 from kaixu_api.jobs.qq import group_records
 from kaixu_api.jobs.simulator import is_simulated, simulate
 from kaixu_api.modules.intake.models import Credential, Source
@@ -112,7 +113,8 @@ async def list_canvas_courses(settings, source, credential, active):
     try:
         headers = credential_headers(settings, source, credential)
         async with asyncio.timeout(60), httpx.AsyncClient(timeout=15, trust_env=False) as client:
-            return await discover_courses(client, origin, headers, active)
+            with private_canvas_request():
+                return await discover_courses(client, origin, headers, active)
     except CanvasLimit:
         raise unavailable("SOURCE_LIMIT_EXCEEDED") from None
     except PermissionError:
@@ -155,7 +157,8 @@ async def fetch_records(
         timeout=15, follow_redirects=False, trust_env=False, limits=limits
     ) as client:
         if canvas:
-            records = await fetch_canvas(client, url, source.scope, headers, active, warnings)
+            with private_canvas_request():
+                records = await fetch_canvas(client, url, source.scope, headers, active, warnings)
         else:
             if not await active():
                 raise InterruptedError
