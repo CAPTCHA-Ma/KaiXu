@@ -23,6 +23,18 @@ internal class AccountEvents(
 ) : FixedEventDataSource by source, AccountSeriesWriter {
     private val queue = db.syncDao()
 
+    private suspend fun visible(load: suspend () -> List<FixedEvent>) = local.writeTransaction {
+        val ids = sync.visibleIds()
+        load().filter { it.workspaceId == null || it.workspaceId in ids }
+    }
+
+    override suspend fun listEvents() = visible { source.listEvents() }
+    override suspend fun findEventById(id: String) = visible { listOfNotNull(source.findEventById(id)) }.singleOrNull()
+    override suspend fun listEventsByWorkspace(workspaceId: String) = visible { source.listEventsByWorkspace(workspaceId) }
+    override suspend fun listEventsInRange(ownerId: String, start: Long, end: Long) =
+        visible { source.listEventsInRange(ownerId, start, end) }
+    override suspend fun listOverridesIncludingDeleted() = visible { source.listOverridesIncludingDeleted() }
+
     private suspend fun <T> write(block: suspend () -> T) =
         local.writeTransaction(block).also { sync.request() }
 

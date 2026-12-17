@@ -134,8 +134,9 @@ internal class DesktopApi(
             }
         }
 
-    suspend fun login(email: String, password: String): DesktopSession {
-        val response = send("/auth/login", buildJsonObject {
+    suspend fun login(email: String, password: String, displayName: String? = null): DesktopSession {
+        val response = send(if (displayName == null) "/auth/login" else "/auth/register", buildJsonObject {
+            displayName?.let { put("displayName", it.trim()) }
             put("email", email.trim())
             put("password", password)
             put("deviceId", deviceId())

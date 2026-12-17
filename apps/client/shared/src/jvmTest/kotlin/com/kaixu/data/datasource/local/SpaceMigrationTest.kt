@@ -129,11 +129,14 @@ class SpaceMigrationTest {
                         """)
                         writer.execSQL("INSERT INTO sync_scope_state VALUES ('me','90071992547409930001',2)")
                     }
-                    assertEquals(2, source.listWorkspaces(null).count { it.name == "同名" })
+                    assertEquals(1, source.listWorkspaces(null).count { it.name == "同名" })
+                    assertEquals(2, db.workspaceDao().list(null).count { it.name == "同名" })
                     val other = source.createWorkspace(PROJECT, "其他")
                     assertFailsWith<IllegalArgumentException> { source.updateWorkspace(other.id, "同名", null, null) }
-                    assertTrue(source.updateWorkspace("shared", "同名", "普通修改", null))
-                    val saved = requireNotNull(source.findWorkspaceById("shared"))
+                    assertNull(source.findWorkspaceById("shared"))
+                    assertFailsWith<IllegalArgumentException> { source.updateWorkspace("shared", "同名", "普通修改", null) }
+                    assertTrue(db.workspaceDao().edit("shared", "同名", "普通修改", null, owner))
+                    val saved = requireNotNull(db.workspaceDao().findById("shared"))
                     assertNull(saved.linkedCourseId)
                     assertEquals(CourseRelationState.PRIVATE, saved.courseRelationState)
                     assertEquals(owner, db.workspaceDao().findById("shared")?.updatedBy)

@@ -109,30 +109,42 @@ class DesktopAppContainer(
     private val account = MutableStateFlow(AccountStatus())
     val accountStatus = account.asStateFlow()
 
-    fun login(email: String, password: String) {
+    private val resumeFile = root.resolve("last-verified-account")
+
+    fun login(email: String, password: String, displayName: String? = null) {
         val space = current.value as? DesktopSpace ?: return
         if (account.value.signingIn) return
         account.value = account.value.copy(signingIn = true, error = null)
         space.scope.launch {
             try {
-                val confirmed = (api ?: DesktopApi()).login(email, password)
+                val confirmed = (api ?: DesktopApi()).login(email, password, displayName)
                 publishIfCurrent(space) {
                     val previous = session
+                    resumeFile.writeText(confirmed.account)
                     session = confirmed
                     switchTo(confirmed.account)
                     if (previous != null) revokeSession(previous)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                val message = when {
+                    (error as? SyncProblem)?.code == "EMAIL_ALREADY_REGISTERED" -> "邮箱已注册，请切换到登录或更换邮箱。"
+                    displayName != null -> "注册未确认，请检查输入和网络，或尝试登录。"
+                    else -> "登录失败，请检查账号和服务连接。"
+                }
                 publishIfCurrent(space) {
-                    account.value = account.value.copy(signingIn = false, error = "登录失败，请检查账号和服务连接。")
+                    account.value = account.value.copy(signingIn = false, error = message)
                 }
             }
         }
     }
 
     fun logout() {
+        if (resumeFile.exists() && !resumeFile.delete()) {
+            account.value = account.value.copy(error = "无法清除本机登录标记，请检查目录权限后重试退出。")
+            return
+        }
         val previous = session
         session = null
         switchTo(null)
@@ -425,7 +437,12 @@ class DesktopAppContainer(
         }
     }
 
-    init { switchTo(null) }
+    init {
+        // 仅恢复未退出的个人缓存。网络请求仍需重新登录。
+        val cached = runCatching { SpaceContext.account(resumeFile.readText(), 0).accountId }.getOrNull()
+        switchTo(cached)
+        if (cached != null) account.value = AccountStatus(result = SyncResult.NEED_LOGIN)
+    }
 
     private val events = viewModelScope.launch { sessionEvents.collect { session = null; switchTo(it) } }
 
