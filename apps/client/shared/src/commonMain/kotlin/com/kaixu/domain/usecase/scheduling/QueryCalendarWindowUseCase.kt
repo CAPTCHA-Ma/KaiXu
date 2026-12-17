@@ -127,7 +127,7 @@ class QueryCalendarWindowUseCase(
 
         val deadlines = allTasks
             .asSequence()
-            .filter { it.createdBy == ownerId || it.assigneeUserId == ownerId }
+            .filter { it.createdBy == ownerId || it.assigneeUserId == ownerId || it.workspaceId in accessibleWorkspaceIds }
             .filter { it.status != TaskStatus.COMPLETED }
             .filter { query.workspaceFilter.matches(it.workspaceId) }
             .mapNotNull { task ->
@@ -156,11 +156,7 @@ class QueryCalendarWindowUseCase(
 
                 val (date, sortMillis) = matched
                 val workspace = task.workspaceId?.let(workspacesById::get)
-                val editable = task.createdBy == ownerId &&
-                    (
-                        task.workspaceId == null ||
-                            (workspace != null && workspace.ownerUserId == ownerId && workspace.status == WorkspaceStatus.ACTIVE)
-                        )
+                val editable = com.kaixu.domain.usecase.tasks.canEditTask(task, ownerId, workspace)
                 CalendarDeadlineItem(
                     key = task.id,
                     taskId = task.id,
@@ -221,7 +217,7 @@ class QueryCalendarWindowUseCase(
                 occurrence.workspaceId == null ||
                     (workspace != null && workspace.ownerUserId == ownerId && workspace.status == WorkspaceStatus.ACTIVE)
                 )
-        if (!ownAndActive) return false
+        if (!ownAndActive && !(workspace?.sharedWriter() == true && workspace.eventWriter(ownerId))) return false
         val parentSeries = occurrence.seriesId?.let(eventsById::get) ?: return true
         val parentWorkspace = parentSeries.workspaceId?.let(workspacesById::get)
         return canEditFixedEvent(parentSeries, ownerId, parentWorkspace)

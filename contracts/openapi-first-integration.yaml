@@ -752,6 +752,7 @@ components:
             workspaceId: {$ref: '#/components/schemas/NullableUuid'}
             status: {$ref: '#/components/schemas/TaskStatus'}
             priority: {$ref: '#/components/schemas/TaskPriority'}
+            lastModifiedBy: {$ref: '#/components/schemas/NullableUuid'}
             version: {$ref: '#/components/schemas/Version'}
             createdAt: {type: string, format: date-time}
             updatedAt: {type: string, format: date-time}

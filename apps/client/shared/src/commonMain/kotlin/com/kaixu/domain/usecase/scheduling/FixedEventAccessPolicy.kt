@@ -13,30 +13,24 @@ internal fun isVisibleFixedEvent(
     event.createdBy == ownerUserId ||
         (event.workspaceId != null && event.workspaceId in accessibleWorkspaceIds)
 
-internal fun canEditFixedEvent(
-    event: FixedEvent,
-    ownerUserId: String,
-    workspace: Workspace?,
-): Boolean =
-    event.createdBy == ownerUserId &&
-        (
-            event.workspaceId == null ||
-                (workspace != null && workspace.ownerUserId == ownerUserId && workspace.status == WorkspaceStatus.ACTIVE)
-            )
+internal fun Workspace.sharedWriter() =
+    visibility == "SHARED" && "UPDATE" in allowedActions.orEmpty()
+
+internal fun Workspace.eventWriter(user: String) =
+    status == WorkspaceStatus.ACTIVE && (sharedWriter() || ownerUserId == user && visibility == "PERSONAL")
+
+internal fun canEditFixedEvent(event: FixedEvent, ownerUserId: String, workspace: Workspace?): Boolean =
+    if (event.workspaceId == null) event.createdBy == ownerUserId
+    else workspace != null && workspace.id == event.workspaceId && workspace.eventWriter(ownerUserId) &&
+        (event.createdBy == ownerUserId || workspace.sharedWriter())
 
 internal suspend fun FixedEventWriteScope.requireEditableEvent(event: FixedEvent) {
-    require(event.createdBy == ownerUserId) { "只能操作本人创建的固定事件" }
-    val workspaceId = event.workspaceId ?: return
-    val workspace = findWorkspaceById(workspaceId)
-    require(workspace != null && workspace.ownerUserId == ownerUserId && workspace.status == WorkspaceStatus.ACTIVE) {
-        "所属工作区已归档或不可用，事件只读"
+    require(canEditFixedEvent(event, ownerUserId, event.workspaceId?.let { findWorkspaceById(it) })) {
+        "事件只读，请检查所属工作区与成员权限。"
     }
 }
 
 internal suspend fun FixedEventWriteScope.requireActiveTargetWorkspace(workspaceId: String?) {
     if (workspaceId == null) return
-    val workspace = findWorkspaceById(workspaceId)
-    require(workspace != null && workspace.ownerUserId == ownerUserId && workspace.status == WorkspaceStatus.ACTIVE) {
-        "只能关联本人进行中的工作区"
-    }
+    require(findWorkspaceById(workspaceId)?.eventWriter(ownerUserId) == true) { "请选择有编辑权限的活动工作区。" }
 }

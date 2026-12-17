@@ -193,6 +193,12 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                 }
             }
             val workspaceId = snapshot.space?.row?.id
+            // 仅完整快照可以证明记录已删除。保留本机输入，另存用户将确认的服务器版本。
+            for (op in ops.filter { it.entityType in setOf("TASK", "FIXED_EVENT") && it.status in terminalErrors }) {
+                val record = snapshot.records[op.entityType to op.entityId]
+                    ?: buildJsonObject { put("missing", true) }
+                queue.update(op.copy(serverPayloadJson = record.toString()))
+            }
             val received = snapshot.tasks.mapTo(mutableSetOf()) { it.id }
             val unconfirmed = ops.filter { it.entityType == "TASK" }.mapTo(mutableSetOf()) { it.entityId }
             queue.scopedTasks(workspaceId).filter {
