@@ -3,6 +3,9 @@ package com.kaixu.desktop.sync
 import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.data.datasource.local.sync.SyncRemote
+import java.io.EOFException
+import java.io.IOException
+import java.net.SocketException
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -10,10 +13,12 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.UUID
-import java.io.IOException
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
 /** 只允许 HTTPS 或本机回环开发服务。禁跟随重定向，不记录请求、Problem 或凭据。 */
@@ -36,7 +41,7 @@ internal class DesktopApi(
             URI(root).host in setOf("127.0.0.1", "[::1]", "localhost")
     private val client by lazy { newClient() }
 
-    private fun newClient(): HttpClient {
+    private fun newClient(write: Boolean = false): HttpClient {
         val uri = URI(root)
         require(uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null)
         require(uri.scheme == "https" || uri.scheme == "http" && uri.host in setOf("127.0.0.1", "[::1]", "localhost"))
@@ -44,7 +49,7 @@ internal class DesktopApi(
             .connectTimeout(Duration.ofSeconds(5))
             .followRedirects(HttpClient.Redirect.NEVER)
             // 回环 Uvicorn 不接受 h2c 升级。首个 POST 升级会让服务端收到空的 JSON 正文。
-            .apply { if (uri.scheme == "http") version(HttpClient.Version.HTTP_1_1) }
+            .apply { if (write || uri.scheme == "http") version(HttpClient.Version.HTTP_1_1) }
             .build()
     }
 
@@ -55,7 +60,7 @@ internal class DesktopApi(
         method: String? = null,
         idempotencyKey: String? = null,
     ): JsonObject =
-        runInterruptible(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             val request = HttpRequest.newBuilder(URI(root + path)).timeout(Duration.ofSeconds(15))
                 .header("Accept", "application/json, application/problem+json")
             if (bearer != null) request.header("Authorization", "Bearer $bearer")
@@ -72,16 +77,26 @@ internal class DesktopApi(
                 request.method(resolvedMethod, HttpRequest.BodyPublishers.noBody())
             }
             val handler = HttpResponse.BodyHandlers.ofString(Charsets.UTF_8)
-            // :retrieve 没有幂等回执。只让这次提交使用新连接，避免复用空闲连接，也不在 EOF 后重发。
-            val response = if (resolvedMethod == "POST" && path.startsWith("/sources/") && path.endsWith(":retrieve")) {
-                newClient().use { it.send(request.build(), handler) }
-            } else client.send(request.build(), handler)
+            val built = request.build()
+            val response = if (resolvedMethod in setOf("POST", "PATCH", "DELETE")) {
+                // 每次写入独占连接。重连复用已构造的请求，正文、凭据和幂等键均不变。
+                suspend fun write() = runInterruptible {
+                    newClient(write = true).use { it.send(built, handler) }
+                }
+                try {
+                    write()
+                } catch (error: IOException) {
+                    if (!supportsReplay(resolvedMethod, path, idempotencyKey) || !error.lostBeforeResponse()) throw error
+                    ensureActive()
+                    write()
+                }
+            } else runInterruptible { client.send(built, handler) }
             val status = response.statusCode()
             if (status !in 200..299) {
                 val problem = runCatching { Json.parseToJsonElement(response.body()).jsonObject }.getOrNull()
                 throw problem.asProblem(status)
             }
-            if (path == "/auth/logout") {
+            if (path == "/auth/logout" || resolvedMethod == "DELETE" && path.matches(sourcePath)) {
                 check(status == 204)
                 buildJsonObject {}
             } else if (status == 204 || response.body().isBlank()) {
@@ -127,6 +142,30 @@ internal class DesktopApi(
         })
         return DesktopSession(this, response).also { it.verify() }
     }
+}
+
+private const val uuidPath = "[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}"
+private val sourcePath = Regex("/sources/$uuidPath")
+private val keyPattern = Regex(uuidPath)
+
+// 只列出桌面实际调用且服务端按用户、键和负载核对回执的端点。:retrieve 沿用只读对账。
+private val replayRoutes = mapOf(
+    "POST" to Regex("/(?:sources/$uuidPath:ingest|invitations:accept|" +
+        "workspaces/$uuidPath(?:/invitations|/resources|:confirm-sharing|:leave)|" +
+        "resources/$uuidPath/attachments(?::presign|/[1-9][0-9]*:restore))"),
+    "PATCH" to Regex("/resources/$uuidPath"),
+    "DELETE" to Regex("/(?:workspaces/$uuidPath/(?:members|invitations)/$uuidPath|resources/$uuidPath)"),
+)
+
+private fun supportsReplay(method: String, path: String, key: String?) =
+    key != null && key.matches(keyPattern) && replayRoutes[method]?.matches(path.substringBefore('?')) == true
+
+private fun IOException.lostBeforeResponse(): Boolean {
+    val chain = generateSequence<Throwable>(this) { it.cause }.toList()
+    // JBR 21 报告解析器尚未收到任何字节。部分状态行、已收响应头后断流、TLS 错误都不重发。
+    return chain.none { it is SSLException } &&
+        chain.any { it.message == "HTTP/1.1 header parser received no bytes" } &&
+        chain.any { it is EOFException || it is SocketException && it.message == "Connection reset" }
 }
 
 private fun JsonObject?.asProblem(status: Int) = SyncProblem(status,

@@ -107,8 +107,10 @@ internal class LoopbackBridge(
         return Page(response.getValue("items").jsonArray.map { read(it.jsonObject) }, next)
     }
 
-    override suspend fun groups(type: SourceType, account: String, cursor: String?) =
-        page(type, account, "groups", cursor) { Group(it.required("groupId"), it.required("groupName")) }
+    override suspend fun groups(type: SourceType, account: String, cursor: String?, query: String) =
+        page(type, account, "groups", cursor, {
+            if (query.isNotEmpty()) put("query", query)
+        }) { Group(it.required("groupId"), it.required("groupName")) }
 
     override suspend fun members(type: SourceType, account: String, groupId: String, query: String, cursor: String?) =
         page(type, account, "members", cursor, {

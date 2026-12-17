@@ -7,7 +7,9 @@ import java.time.ZoneId
 import kotlinx.serialization.json.*
 
 internal data class Course(val id: String, val name: String)
-internal data class Group(val id: String, val name: String)
+internal data class Group(val id: String, val name: String) {
+    fun matches(query: String) = id.contains(query, ignoreCase = true) || name.contains(query, ignoreCase = true)
+}
 internal data class GroupMember(val id: String, val nickname: String, val card: String, val role: String,
     val username: String, val remark: String) {
     fun matches(query: String) = listOf(id, nickname, card, username, remark).any { it.contains(query.trim(), ignoreCase = true) }
@@ -66,7 +68,7 @@ internal enum class FileState(val label: String) {
 internal interface LocalBridge {
     suspend fun status(type: SourceType): String
     suspend fun login(): URI
-    suspend fun groups(type: SourceType, account: String, cursor: String?): Page<Group>
+    suspend fun groups(type: SourceType, account: String, cursor: String?, query: String = ""): Page<Group>
     suspend fun members(type: SourceType, account: String, groupId: String, query: String, cursor: String?): Page<GroupMember>
     suspend fun messages(filter: MessageFilter, cursor: String?): Page<LocalMessage>
     suspend fun receive(filter: MessageFilter, row: LocalMessage, file: LocalFile, auto: Boolean): FileState

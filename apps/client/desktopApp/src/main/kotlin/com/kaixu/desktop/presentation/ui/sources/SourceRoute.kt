@@ -4,9 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -53,9 +55,16 @@ internal fun SourceRoute(repository: SourceRepository?, onLogin: () -> Unit) {
                 selected != null -> key(selected.id) {
                     SourcePanel(ui, model, selected, repository.enabled(selected))
                 }
+                ui.allCandidates -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    candidatePreview(ui, model)
+                }
                 else -> Column(Modifier.align(Alignment.Center), Arrangement.spacedBy(10.dp)) {
-                    Heading(if (ui.listing) "正在读取来源…" else "连接你的第一个来源")
-                    Note("选择已授权的账号与范围，获取后可在此预览候选。")
+                    Heading(when {
+                        ui.listing -> "正在读取来源…"
+                        ui.sources.items.isNotEmpty() -> "选择一个来源"
+                        else -> "连接新的来源"
+                    })
+                    Note(ui.notice ?: "选择已授权的账号与范围，获取后可在此预览候选。")
                 }
             }
         }
@@ -101,6 +110,8 @@ private fun Directory(ui: SourceState, model: SourceViewModel) {
         }
         DesktopPillButton("＋  连接来源", { model.edit(true) }, Modifier.fillMaxWidth(), DesktopPillTone.PRIMARY,
             enabled = enabled)
+        DesktopPillButton("全部候选", model::showAllCandidates, Modifier.fillMaxWidth(),
+            if (ui.allCandidates) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY, enabled = enabled)
         ui.listError?.let { Note(it, warning = true) }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(ui.sources.items, key = { it.id }) { source ->
@@ -126,6 +137,29 @@ private fun Directory(ui: SourceState, model: SourceViewModel) {
 }
 
 private fun OffsetDateTime.display() = format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss xxx"))
+
+@Composable
+internal fun DeleteSourceButton(source: Source, model: SourceViewModel, enabled: Boolean) {
+    var confirming by remember(source.id) { mutableStateOf(false) }
+    DesktopPillButton("删除来源", { confirming = true }, tone = DesktopPillTone.DANGER, enabled = enabled)
+    if (confirming) AlertDialog(
+        onDismissRequest = { confirming = false },
+        title = { Heading("确认删除来源？") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${source.config.name}  ·  ${source.config.type.label}  ·  ${source.config.account}")
+                Text("将停止获取，删除连接和已保存的凭据。此操作无法撤销。已导入的候选和已有任务会保留。")
+            }
+        },
+        confirmButton = {
+            DesktopPillButton("确认删除", {
+                confirming = false
+                model.delete(source)
+            }, tone = DesktopPillTone.DANGER, enabled = enabled)
+        },
+        dismissButton = { DesktopPillButton("取消", { confirming = false }) },
+    )
+}
 
 @Composable
 private fun RetrievalFeedback(progress: RetrievalProgress) {
@@ -209,26 +243,32 @@ private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source,
                             model.act(source, if (source.paused) SourceAction.RESUME else SourceAction.PAUSE)
                         }, enabled = canAct && enabled)
                         DesktopPillButton("刷新状态", model::refresh, tone = DesktopPillTone.GHOST, enabled = canAct)
+                        DeleteSourceButton(source, model, canAct)
                     }
                 }
             }
         }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Heading("候选预览", Modifier.weight(1f))
-                DesktopPillButton("刷新候选", { model.preview() }, tone = DesktopPillTone.GHOST, enabled = !ui.previewLoading)
-            }
-            Note("仅供核对，确认与入库请在收件箱中完成。")
-            if (ui.previewLoading) Note("正在读取…")
-            else if (ui.previewError != null) Note(ui.previewError, true)
-            else if (ui.candidates.items.isEmpty()) Note("此来源暂无候选。")
+        candidatePreview(ui, model)
+    }
+}
+
+private fun LazyListScope.candidatePreview(ui: SourceState, model: SourceViewModel) {
+    val enabled = !ui.previewLoading && !ui.busy
+    item {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Heading(if (ui.allCandidates) "全部候选预览" else "候选预览", Modifier.weight(1f))
+            DesktopPillButton("刷新候选", { model.preview() }, tone = DesktopPillTone.GHOST, enabled = enabled)
         }
-        items(ui.candidates.items, key = { it.id }) { candidate ->
-            CandidateRow(candidate, ui.detail?.takeIf { it.id == candidate.id }) { model.detail(candidate) }
-        }
-        if (ui.candidates.next != null) item {
-            DesktopPillButton("加载更多候选", { model.preview(true) }, enabled = !ui.previewLoading)
-        }
+        Note("仅供核对，确认与入库请在收件箱中完成。")
+        if (ui.previewLoading) Note("正在读取…")
+        else if (ui.previewError != null) Note(ui.previewError, true)
+        else if (ui.candidates.items.isEmpty()) Note(if (ui.allCandidates) "暂无候选。" else "此来源暂无候选。")
+    }
+    items(ui.candidates.items, key = { it.id }) { candidate ->
+        CandidateRow(candidate, ui.detail?.takeIf { it.id == candidate.id }) { model.detail(candidate) }
+    }
+    if (ui.candidates.next != null) item {
+        DesktopPillButton("加载更多候选", { model.preview(true) }, enabled = enabled)
     }
 }
 
@@ -246,6 +286,7 @@ private fun CandidateRow(item: Candidate, detail: Candidate?, onRead: () -> Unit
         DesktopHairlineDivider()
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(row.title, Modifier.weight(1f), color = colors.ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            if (row.sourceId == null) Note("来源已删除")
             if (row.isTest) DemoLabel()
             DesktopPillButton(if (row.senderId == null) "查看原文" else "查看详情", onRead, tone = DesktopPillTone.SOFT)
         }

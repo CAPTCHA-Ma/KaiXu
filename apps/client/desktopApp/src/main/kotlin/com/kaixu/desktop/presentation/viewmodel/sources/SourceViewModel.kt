@@ -70,6 +70,7 @@ internal data class RetrievalProgress(
 internal data class SourceState(
     val sources: Page<Source> = Page(emptyList()),
     val selected: Source? = null,
+    val allCandidates: Boolean = false,
     val listing: Boolean = false,
     val listError: String? = null,
     val busy: Boolean = false,
@@ -115,7 +116,7 @@ internal class SourceViewModel(
 
     init { list() }
 
-    fun list(more: Boolean = false) {
+    fun list(more: Boolean = false, autoSelect: Boolean = true) {
         if (ui.busy || ui.editing) return
         if (!more) chat.close()
         val cursor = if (more) ui.sources.next ?: return else null
@@ -126,7 +127,7 @@ internal class SourceViewModel(
                 val result = repository.sources(cursor)
                 val rows = if (more) (ui.sources.items + result.items).distinctBy { it.id } else result.items
                 ui = ui.copy(sources = Page(rows, result.next), listing = false)
-                if (!more) {
+                if (!more && autoSelect && !ui.allCandidates) {
                     val id = ui.selected?.id
                     select(rows.firstOrNull { it.id == id } ?: rows.firstOrNull())
                 }
@@ -156,7 +157,43 @@ internal class SourceViewModel(
     fun edit(create: Boolean) {
         if (ui.busy || ui.listing) return
         chat.close()
+        if (ui.allCandidates) {
+            previewJob?.cancel()
+            ui = SourceState(sources = ui.sources)
+        }
         ui = ui.copy(editing = true, creating = create, notice = null, courses = null)
+    }
+
+    fun showAllCandidates() {
+        if (ui.busy || ui.editing || ui.listing) return
+        select(null)
+        ui = ui.copy(allCandidates = true)
+        preview()
+    }
+
+    fun delete(source: Source) {
+        if (ui.busy || ui.listing || ui.creating || source.id != ui.selected?.id) return
+        chat.close()
+        statusJob?.cancel()
+        previewJob?.cancel()
+        ui = ui.copy(busy = true, previewLoading = false, notice = null)
+        statusJob = viewModelScope.launch {
+            try {
+                repository.delete(source)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val notice = if (failure is SyncProblem) failure.safeMessage()
+                    else "未能确认删除结果，请刷新来源列表核对。"
+                ui = ui.copy(busy = false, notice = notice)
+                watch(ui.selected)
+                return@launch
+            }
+            // 204 已确认。即使刷新失败，也不能用旧列表重新选中已删除的连接。
+            ui = SourceState(sources = Page(ui.sources.items.filterNot { it.id == source.id }),
+                notice = "来源已删除。已导入的候选和已有任务均保留。")
+            list(autoSelect = false)
+        }
     }
 
     fun closeEditor() {
@@ -316,7 +353,8 @@ internal class SourceViewModel(
     }
 
     fun preview(more: Boolean = false) {
-        val id = ui.selected?.id ?: return
+        if (ui.busy || ui.selected == null && !ui.allCandidates) return
+        val id = ui.selected?.id
         val cursor = if (more) ui.candidates.next ?: return else null
         loadPreview {
             val page = repository.candidates(id, cursor)
@@ -326,7 +364,7 @@ internal class SourceViewModel(
     }
 
     fun detail(item: Candidate) {
-        if (item.sourceId != ui.selected?.id) return
+        if (ui.busy || item !in ui.candidates.items || !ui.allCandidates && item.sourceId != ui.selected?.id) return
         loadPreview {
             val result = repository.detail(item)
             ui = ui.copy(detail = result)

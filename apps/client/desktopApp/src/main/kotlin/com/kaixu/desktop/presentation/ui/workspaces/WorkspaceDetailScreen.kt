@@ -593,6 +593,9 @@ internal fun WorkspaceDetailScaffold(
                                                     try {
                                                         val issued = host.issueProjectInvitation(space.id)
                                                         latestIssuedInvite = issued
+                                                        if (issued.issuedToken.isNullOrBlank()) {
+                                                            collabError = "邀请已创建，但未收到一次性邀请码。请先撤销该邀请，再重新生成。"
+                                                        }
                                                         val (m, inv) = host.loadProjectCollaboration(space.id, includeInvitations = true)
                                                         members = m
                                                         invitations = inv

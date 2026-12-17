@@ -48,12 +48,13 @@ class SourceSidebarTest {
         compose.waitForIdle()
     }
 
-    private fun capture(name: String, anchor: SemanticsMatcher) {
+    private fun capture(name: String, anchor: SemanticsMatcher, dialog: Boolean = false) {
         val dir = System.getenv("KAIXU_DISCOVERY_EVIDENCE")?.let { File(it) } ?: return
         dir.mkdirs()
-        compose.onAllNodes(anchor).onFirst().performScrollTo()
+        if (!dialog) compose.onAllNodes(anchor).onFirst().performScrollTo()
         compose.waitForIdle()
-        Image.makeFromBitmap(compose.onRoot().captureToImage().asSkiaBitmap()).use { image ->
+        val root = if (dialog) compose.onNode(isDialog()) else compose.onRoot()
+        Image.makeFromBitmap(root.captureToImage().asSkiaBitmap()).use { image ->
             dir.resolve("$name.png").writeBytes(requireNotNull(image.encodeToData()).bytes)
         }
     }
@@ -90,6 +91,42 @@ class SourceSidebarTest {
             }
             runBlocking { host.shutdown() }
             root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelDenyThenDeleteFromEditorAndReadDetachedHistory() {
+        SourceFixture().use { stub ->
+            stub.savedCourses()
+            stub.canvasRequests = 1
+            withHost(stub.api, "example@example.test", UUID.randomUUID().toString()) {
+                shown("第八周实验安排")
+                click("删除来源")
+                shown("确认删除来源？")
+                capture("confirm-delete", hasText("确认删除"), dialog = true)
+                click("取消")
+                check(stub.deletes == 0)
+                stub.denyDelete = true
+                click("删除来源")
+                click("确认删除")
+                shown("当前账号没有操作权限")
+                shown("第八周实验安排")
+                check(stub.deletes == 1 && !stub.deleted)
+                stub.denyDelete = false
+                click("修改配置")
+                click("删除来源")
+                click("确认删除")
+                shown("来源已删除。已导入的候选和已有任务均保留。")
+                check(stub.deletes == 2 && stub.deleted)
+                compose.onNodeWithText("课程公告").assertDoesNotExist()
+                click("全部候选")
+                shown("第八周实验安排")
+                shown("来源已删除")
+                click("查看原文")
+                waitFor(hasTestTag("candidate-original"))
+                capture("history", hasTestTag("candidate-original"))
+                check(stub.detailRequests == 1)
+            }
         }
     }
 
@@ -210,8 +247,8 @@ class SourceSidebarTest {
                 shown("校验通过")
                 repeat(2) { attempt ->
                     tap(hasTestTag("message-m1"))
-                    click("同步所选（1）")
-                    click("确认同步")
+                    click("导入所选到候选箱（1）")
+                    click("确认导入")
                     shown("已知重复 $attempt 条")
                 }
                 click("返回候选")
@@ -299,20 +336,20 @@ class SourceSidebarTest {
                 click("接收文件")
                 shown("校验通过")
                 tap(hasTestTag("message-m1"))
-                capture("files", hasText("同步所选（1）"))
-                click("同步所选（1）")
-                shown("确认同步以下 1 条")
+                capture("files", hasText("导入所选到候选箱（1）"))
+                click("导入所选到候选箱（1）")
+                shown("确认导入以下 1 条")
                 check(stub.synced == 0)
                 stub.failOnce = true
-                click("确认同步")
+                click("确认导入")
                 shown("来源暂时无法连接")
-                click("同步所选（1）")
-                click("确认同步")
+                click("导入所选到候选箱（1）")
+                click("确认导入")
                 shown("已知重复 0 条")
                 check(stub.synced == 1)
                 tap(hasTestTag("message-m1"))
-                click("同步所选（1）")
-                click("确认同步")
+                click("导入所选到候选箱（1）")
+                click("确认导入")
                 shown("已知重复 1 条")
                 check(stub.synced == 2)
                 click("返回候选")
@@ -336,7 +373,20 @@ class SourceSidebarTest {
                 input("source-name", "作业群")
                 click("刷新本机状态")
                 shown("已授权的微信导出已就绪")
+                input("group-query", "实验")
+                click("搜索群")
+                shown("实验小组  ·  g2")
+                compose.onNodeWithText("课程讨论  ·  g1").assertDoesNotExist()
+                click("清空")
+                shown("课程讨论  ·  g1")
+                input("group-query", "G1")
+                click("搜索群")
                 click("课程讨论  ·  g1")
+                input("member-query", "助教")
+                click("搜索")
+                shown("示例甲  ·  助教")
+                tag("member-u2").assertDoesNotExist()
+                capture("group-search", hasTestTag("member-u1"))
                 tap(hasTestTag("member-u1"))
                 click("保存群与成员范围")
                 shown("范围已保存")
@@ -347,7 +397,13 @@ class SourceSidebarTest {
                 click("接收文件")
                 shown("校验通过")
                 check(stub.lastAuto)
-                capture("wechat", hasText("同步所选（0）"))
+                tap(hasTestTag("message-m1"))
+                shown("原始聊天留在本机")
+                capture("wechat", hasText("导入所选到候选箱（1）"))
+                click("导入所选到候选箱（1）")
+                click("确认导入")
+                shown("已导入 1 条")
+                check(stub.synced == 3)
                 compose.runOnIdle { host.logout() }
                 tap(hasTestTag("nav-sources"))
                 shown("前往设置登录")
