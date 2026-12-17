@@ -75,6 +75,10 @@ internal class SourceFixture : AutoCloseable {
     @Volatile var empty = false
     @Volatile var slow = false
     @Volatile var loginCount = 0
+    @Volatile var loginReply = """{"state":"INTERACTIVE","loginUrl":"http://127.0.0.1:6099/webui/qq_login"}"""
+    @Volatile var statusReply: Pair<Int, String>? = null
+    @Volatile var holdStatus = false
+    val statusRequests = CopyOnWriteArrayList<String>()
     @Volatile var userReady = false
     @Volatile var writes = 0
     @Volatile var fileError: String? = null
@@ -117,15 +121,23 @@ internal class SourceFixture : AutoCloseable {
         val platform = path.split('/')[2]
         when (path.substringAfterLast('/')) {
             "status" -> {
+                check(data.keys == setOf("requestId"))
+                statusRequests += platform
+                if (holdStatus) {
+                    originalId = id
+                    delayed.countDown()
+                    release.await(15, TimeUnit.SECONDS)
+                }
                 val issue = error
+                statusReply?.let { (status, json) -> return x.respond(json, status) }
                 if (issue != null) x.respond("""{"code":"$issue","detail":"untrusted"}""", 503)
                 else if (!userReady) x.respond("""{"code":"SOURCE_AUTH_FAILED","state":"SCAN_REQUIRED"}""", 401)
                 else x.respond("""{"state":"READY","platform":"$platform","accountId":"demo"}""")
             }
             "login" -> {
-                check(platform == "QQ")
+                check(platform == "QQ" && data.keys == setOf("requestId"))
                 loginCount++
-                x.respond("""{"state":"INTERACTIVE","loginUrl":"http://127.0.0.1:6099/webui/qq_login"}""")
+                x.respond(loginReply)
             }
             "groups" -> {
                 check(data.value("accountId") == "demo")

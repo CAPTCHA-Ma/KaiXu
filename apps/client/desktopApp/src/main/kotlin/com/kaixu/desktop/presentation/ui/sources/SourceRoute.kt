@@ -34,7 +34,7 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun SourceRoute(repository: SourceRepository?, onLogin: () -> Unit) {
+internal fun SourceRoute(repository: SourceRepository?, active: Boolean = true, onLogin: () -> Unit) {
     if (repository == null) {
         Column(Modifier.fillMaxSize(), Arrangement.spacedBy(14.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
             Heading("来源管理")
@@ -45,7 +45,8 @@ internal fun SourceRoute(repository: SourceRepository?, onLogin: () -> Unit) {
     }
     val model = viewModel<SourceViewModel> { SourceViewModel(repository) }
     val ui by model.state.collectAsStateWithLifecycle()
-    DisposableEffect(model) { onDispose { model.chat.close(); model.files.close() } }
+    // 切走时立即停止本机请求，不等导航退出动画结束，也不因浏览器获得焦点而中断。
+    if (active) DisposableEffect(model) { onDispose { model.chat.close(); model.files.close() } }
     Row(Modifier.fillMaxSize().testTag("source-management")) {
         Directory(ui, model)
         Box(Modifier.fillMaxHeight().width(1.dp).background(DesktopSurfaceTokens.HairlineDivider))

@@ -19,7 +19,12 @@ import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.viewmodel.sources.*
 import com.kaixu.desktop.sync.*
 import java.awt.Desktop
+import java.net.URI
 import java.time.format.DateTimeFormatter
+
+internal val LocalQqLoginBrowser = staticCompositionLocalOf<(URI) -> Unit> {
+    { page -> Desktop.getDesktop().browse(page) }
+}
 
 @Composable
 internal fun LocalSourceEditor(type: SourceType, name: String, ui: SourceState, model: SourceViewModel) {
@@ -28,21 +33,36 @@ internal fun LocalSourceEditor(type: SourceType, name: String, ui: SourceState, 
     val previous = ui.selected?.takeUnless { ui.creating }
     val ready = view.ready && view.type == type
     val idle = !ui.busy && !view.busy
+    val browse = LocalQqLoginBrowser.current
     DesktopSubSurface(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), Arrangement.spacedBy(8.dp)) {
-            Note(when {
-                !ready && type == SourceType.WECHAT -> "请在本机桥接配置已授权的微信导出，完成后刷新状态。"
-                !ready -> "请检查本机只读桥接与 QQ 登录状态。"
-                type == SourceType.WECHAT -> "已授权的微信导出已就绪 · ${view.account} · 未检测客户端进程"
-                else -> "QQ 已登录 · ${view.account}"
-            })
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DesktopPillButton("刷新本机状态", { chat.open(type, previous) }, enabled = idle)
-                if (type == SourceType.QQ && !ready && view.type == type) {
-                    DesktopPillButton("打开扫码授权页", { chat.login { Desktop.getDesktop().browse(it) } },
-                        enabled = idle)
+            when {
+                !ready && type == SourceType.WECHAT -> Note("请在本机桥接配置已授权的微信导出，完成后刷新状态。")
+                view.waiting -> {
+                    Heading("等待手机 QQ 扫码")
+                    Note("请在系统浏览器中用手机 QQ 扫码并确认。每 2 秒检查一次，最多等待 120 秒。")
                 }
-                if (view.busy) DesktopPillButton("取消操作", chat::cancel, tone = DesktopPillTone.DANGER)
+                !ready -> {
+                    Heading("连接 QQ 前的准备")
+                    Note("1. 在本机手动启动已获授权的 NapCat。")
+                    Note("2. 退出电脑端同一账号的 QQ，保持手机 QQ 在线。")
+                    Note("3. 点击「打开扫码授权页」，用手机 QQ 扫描浏览器中的二维码并确认。")
+                }
+                type == SourceType.WECHAT -> Note("已授权的微信导出已就绪 · ${view.account} · 未检测客户端进程")
+                else -> Note("QQ 已登录 · ${view.account}")
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (view.waiting) {
+                    DesktopPillButton("立即刷新状态", chat::refreshScan, enabled = idle)
+                    DesktopPillButton("取消等待", chat::cancel, tone = DesktopPillTone.DANGER)
+                } else {
+                    if (type == SourceType.QQ && !ready) {
+                        DesktopPillButton("打开扫码授权页", { chat.login(previous, browse) },
+                            enabled = idle, tone = DesktopPillTone.PRIMARY)
+                    }
+                    DesktopPillButton("刷新本机状态", { chat.open(type, previous) }, enabled = idle)
+                    if (view.busy) DesktopPillButton("取消操作", chat::cancel, tone = DesktopPillTone.DANGER)
+                }
             }
             view.notice?.let { Note(it, true) }
             ui.notice?.takeUnless { it == view.notice || !view.saved && it == "范围已保存。" }?.let { Note(it) }
