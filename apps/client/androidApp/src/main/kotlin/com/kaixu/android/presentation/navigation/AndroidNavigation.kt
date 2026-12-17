@@ -14,13 +14,12 @@ import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.android.presentation.ui.scheduling.ScheduleDayRoute
 import com.kaixu.android.presentation.ui.workspaces.WorkspaceRoute
 import com.kaixu.android.presentation.viewmodel.WorkspaceViewModel
-import com.kaixu.android.data.SignIn
 
 /** 导航层决定显示哪个页面，并为各导航条目取得页面 ViewModel。 */
 @Composable
 internal fun AndroidNavigation(
     graph: AppGraph,
-    auth: SignIn,
+    online: WorkspaceViewModel,
     modifier: Modifier = Modifier,
     sources: LocalDataSources? = null,
 ) {
@@ -52,10 +51,7 @@ internal fun AndroidNavigation(
                 },
             )
         }
-        composable(AndroidDestination.ONLINE) { entry ->
-            val online = viewModel<WorkspaceViewModel>(viewModelStoreOwner = entry) {
-                WorkspaceViewModel(auth)
-            }
+        composable(AndroidDestination.ONLINE) {
             WorkspaceRoute(online, onClose = { navController.popBackStack() })
         }
         if (sources != null) {
