@@ -27,6 +27,7 @@ val configuredJbrHome = providers.gradleProperty("jbrHome")
     }
 
 dependencies {
+    implementation("net.java.dev.jna:jna-platform:5.17.0")
     implementation(libs.jbr.api)
     implementation(libs.jsoup)
     implementation(project(":shared"))

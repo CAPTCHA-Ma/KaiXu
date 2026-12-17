@@ -75,7 +75,7 @@ class HomeViewModel(
     private val mutableState = MutableStateFlow(HomeUiState(now = clock()))
     val uiState = mutableState.asStateFlow()
     // Separate from the official agenda: unreviewed items must never affect time slots or reminders.
-    internal var candidateInbox: ChatInbox? = null
+    internal var candidateInbox: kotlinx.coroutines.flow.StateFlow<ChatInbox?>? = null
 
     private val reloadTrigger = MutableStateFlow(
         HomeReloadRequest(today = zone.localDateOf(mutableState.value.now), token = 0L),

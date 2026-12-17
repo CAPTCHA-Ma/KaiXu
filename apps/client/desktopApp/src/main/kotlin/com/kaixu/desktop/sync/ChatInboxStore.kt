@@ -35,13 +35,7 @@ internal class ChatSettings(val watches: List<ChatWatch>, val extractor: ChatExt
         fun configured(account: String, env: (String) -> String? = System::getenv): ChatSettings? {
             if (env("KAIXU_AI_ENABLED") != "true" || env("KAIXU_AI_ACCOUNT") != account) return null
             val key = requireNotNull(env("KAIXU_AI_API_KEY")?.takeIf(String::isNotBlank))
-            val watches = Json.parseToJsonElement(requireNotNull(env("KAIXU_AI_WATCHES"))).jsonArray.map {
-                val obj = it.jsonObject
-                fun string(field: String) = requireNotNull(obj.value(field))
-                ChatWatch(string("workspaceId"), string("sourceId"), SourceType.valueOf(string("sourceType")),
-                    string("externalAccountId"), string("groupId"),
-                    obj.getValue("memberIds").jsonArray.map { id -> id.jsonPrimitive.content }.toSet())
-            }
+            val watches = parseWatches(Json.parseToJsonElement(requireNotNull(env("KAIXU_AI_WATCHES"))).jsonArray)
             require(watches.isNotEmpty() && watches.distinctBy { it.sourceId }.size == watches.size)
             val extractor = ChatCompletions(URI(requireNotNull(env("KAIXU_AI_ENDPOINT"))),
                 requireNotNull(env("KAIXU_AI_MODEL")), key)

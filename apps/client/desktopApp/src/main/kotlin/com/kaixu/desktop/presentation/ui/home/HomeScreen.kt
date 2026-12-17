@@ -49,6 +49,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaixu.desktop.presentation.components.DesktopPanelSurface
+import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.theme.DesktopChromeColors
 import com.kaixu.desktop.presentation.theme.KaiXuThemeStore
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
@@ -129,6 +130,7 @@ fun HomeScreen(
     onOpenSchedule: (() -> Unit)? = null,
     onRefresh: () -> Unit = {},
     onQuickCreate: (suspend (HomeQuickCreateRequest, FixedEventConfirmation?) -> HomeQuickCreateOutcome)? = null,
+    candidates: (@Composable () -> Unit)? = null,
 ) {
     val focusManager = LocalFocusManager.current
     val today = state.agenda?.window?.today ?: ShanghaiTime.localDateOf(state.now)
@@ -193,6 +195,10 @@ fun HomeScreen(
         Modifier.fillMaxSize().background(DesktopChromeColors.Color0).testTag("home-screen"),
     ) {
         val isSplit = maxWidth >= HomeAgendaStyle.SplitThreshold
+        var expanded by remember(isSplit) { mutableStateOf(false) }
+        val compact: (@Composable () -> Unit)? = if (isSplit || candidates == null) null else {
+            { DesktopPillButton("候选事项", { expanded = true }, Modifier.testTag("compact-candidates")) }
+        }
         val splitProgress by animateFloatAsState(
             targetValue = if (isSplit) 1f else 0f,
             animationSpec = spring(dampingRatio = .82f, stiffness = 240f),
@@ -286,6 +292,7 @@ fun HomeScreen(
                         activeWorkspaces = state.activeWorkspaces,
                         onQuickCreate = onQuickCreate,
                         modifier = Modifier.fillMaxWidth(),
+                        trailing = compact,
                     )
                 }
             }
@@ -298,8 +305,8 @@ fun HomeScreen(
             HomePanelSurface(
                 modifier = Modifier
                     .width(rightPanelWidth)
-                    .fillMaxHeight()
-                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight(.50f)
+                    .align(Alignment.TopEnd)
                     .graphicsLayer {
                         alpha = rightAlpha
                         scaleY = rightScaleY
@@ -307,7 +314,23 @@ fun HomeScreen(
                         transformOrigin = TransformOrigin(1f, .5f)
                     }
                     .testTag("home-secondary-pane"),
-            ) {}
+            ) {
+                if (rightPanelWidth >= 185.dp) {
+                    if (candidates != null) candidates()
+                    else CandidatePanel(emptyList(), emptyMap(), "暂无待确认的事项") {}
+                }
+            }
+        }
+        if (compact != null && reservedEdgeHeight < 48.dp) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(8.dp)) { compact() }
+        }
+        if (expanded && candidates != null) {
+            androidx.compose.ui.window.Dialog(onDismissRequest = { expanded = false }) {
+                DesktopPanelSurface(Modifier.width(400.dp).height(360.dp)) {
+                    candidates()
+                    DesktopPillButton("关闭", { expanded = false }, Modifier.align(Alignment.TopEnd).padding(12.dp))
+                }
+            }
         }
     }
 }

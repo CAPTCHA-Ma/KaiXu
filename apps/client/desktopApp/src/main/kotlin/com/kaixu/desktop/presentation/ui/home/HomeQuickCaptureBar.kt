@@ -142,6 +142,7 @@ internal fun HomeQuickCaptureBar(
     activeWorkspaces: List<Workspace>,
     onQuickCreate: (suspend (HomeQuickCreateRequest, FixedEventConfirmation?) -> HomeQuickCreateOutcome)?,
     modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -263,6 +264,9 @@ internal fun HomeQuickCaptureBar(
             label = "capture-capsule-alpha",
         )
         val capsuleShape = RoundedCornerShape(capsuleHeight / 2)
+        if (trailing != null && !isExpanded && expandFraction < .05f) {
+            Box(Modifier.align(Alignment.CenterEnd)) { trailing() }
+        }
         val outerBorder = Brush.verticalGradient(
             listOf(
                 if (popover != QuickCapturePopover.NONE || titleFocused) {
