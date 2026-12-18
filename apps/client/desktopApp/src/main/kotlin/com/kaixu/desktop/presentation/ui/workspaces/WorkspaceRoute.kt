@@ -63,6 +63,7 @@ fun WorkspaceRoute(
     openFeedId: String? = null,
     onFeedOpened: () -> Unit = {},
     onOpenSources: (() -> Unit)? = null,
+    onImportedCalendar: ((String, String) -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val feeds = LocalWorkspaceFeeds.current
@@ -160,7 +161,7 @@ fun WorkspaceRoute(
                 WorkspaceRootPage.Directory -> {
                     WorkspaceDirectoryPanel(
                         sources = sources,
-                        onCalendar = onOpenScheduleForWorkspace,
+                        onCalendar = onImportedCalendar,
                         state = state,
                         vm = viewModel,
                         gridState = gridState,

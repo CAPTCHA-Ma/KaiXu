@@ -194,6 +194,11 @@ fun DesktopNavigation(
                         accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,
                         onOpenRecord = if (sources != null) openRecord else null,
                         onOpenScheduleForWorkspace = if (sources != null) locateWorkspaceInSchedule else null,
+                        onImportedCalendar = { workspaceId, date ->
+                            scheduleFocusSeq += 1L
+                            scheduleFocusDate = scheduleFocusSeq to date
+                            locateWorkspaceInSchedule(workspaceId)
+                        },
                         onOpenSettings = { navigator.open(DesktopDestination.Settings) },
                         resourcesContent = sources?.let { localSources ->
                             { space, summary, refreshSignal, openAll ->

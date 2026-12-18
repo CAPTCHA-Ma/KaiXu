@@ -57,12 +57,24 @@ fun main(args: Array<String>) = runBlocking {
         val space = graph.workspaceUseCases!!.create(WorkspaceKind.PROJECT, "Project", courseId = course.id,
             details = WorkspaceDetails(phase = ProjectPhase.REVIEW, start = "2026-09-01"))
         val rows = CourseTimetableCsv.parse("""
-            recordId,title,startsAt,endsAt,courseCode
-            one,Systems,2026-09-01T08:00:00+08:00,2026-09-01T09:00:00+08:00,CS01
-            two,Design,2026-09-01T10:00:00+08:00,2026-09-01T11:00:00+08:00,DS02
+            recordId,courseName,title,startsAt,endsAt,courseCode,term
+            one,Systems,Model,2026-09-01T08:00:00+08:00,2026-09-01T09:00:00+08:00,CS01,
+            two,Design,Sketch,2026-09-01T10:00:00+08:00,2026-09-01T11:00:00+08:00,,Fall
+            three,Design,Sketch,2026-09-01T10:00:00+08:00,2026-09-01T11:00:00+08:00,,Fall
+            four,Design,Lab,2027-03-01T10:00:00+08:00,2027-03-01T11:00:00+08:00,,Spring
+            five,Design,Optional,2027-03-08T10:00:00+08:00,2027-03-08T11:00:00+08:00,,Spring
         """.trimIndent())
+        val clash = rows.first().draft
+        a.fixedEvents.createEvent(FixedEvent(id(), "Existing", clash.startsAt, clash.endsAt, workspaceId = course.id))
         val plan = a.reviewCourses(rows)
-        a.importCourses(plan, plan.group(rows), emptySet(), false)
+        val groups = plan.group(rows)
+        val preview = plan.check(groups, emptySet())
+        check(preview.first().clash != null && preview[2].blocked == "重复")
+        check(runCatching { a.importCourses(plan, groups, emptySet(), false) }.exceptionOrNull() is IllegalArgumentException)
+        check(plan == a.reviewCourses(rows))
+        val importedCourses = a.importCourses(plan, groups, setOf("five"), true)
+        check(importedCourses.size == 3 && importedCourses.first().id == course.id)
+        val targets = importedCourses.associate { it.details.term to it.id }
         val personal = a.tasks.createTask("Private")
         val task = graph.taskUseCases.create(Task(title = "Original", workspaceId = space.id, estimatedMinutes = 30))
         val start = 1_900_000_000_000L
@@ -79,7 +91,19 @@ fun main(args: Array<String>) = runBlocking {
         sync(b, second)
         val spaces = AppGraph(b).workspaceUseCases!!
         val replay = b.reviewCourses(rows)
-        check(replay.check(replay.group(rows), emptySet()).all { it.blocked == "重复" })
+        for (snapshot in listOf(a.reviewCourses(rows), replay)) {
+            val mapped = snapshot.group(rows.reversed())
+            check(mapped.size == 3 && mapped.all { it.target == targets.getValue(it.header.details.term) })
+            val again = snapshot.check(mapped, emptySet())
+            check(again.count { it.blocked == "重复" } == 4 && again.single { it.selected }.row.recordId == "five")
+            check(snapshot.events.none { it.title == "Optional" })
+            check(snapshot.events.single { it.title == "Sketch" }.workspaceId == targets["Fall"])
+            check(snapshot.events.single { it.title == "Lab" }.workspaceId == targets["Spring"])
+        }
+        check(runCatching { b.importCourses(replay, replay.group(rows), setOf("five"), false) }
+            .exceptionOrNull() is IllegalArgumentException)
+        check(replay == b.reviewCourses(rows))
+        println("PASS mixed timetable, conflict refusal, selection, offline reopen, two terms and duplicate replay")
         val received = spaces.directory().single { it.id == course.id }
         check(received.details == course.details)
         check(spaces.directory().single { it.id == space.id }.details == space.details)

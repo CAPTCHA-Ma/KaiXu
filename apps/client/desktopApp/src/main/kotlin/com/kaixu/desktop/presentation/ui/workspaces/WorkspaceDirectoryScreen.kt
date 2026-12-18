@@ -95,7 +95,7 @@ internal enum class WorkspaceSortOption(val label: String) {
 @Composable
 internal fun WorkspaceDirectoryPanel(
     sources: com.kaixu.data.datasource.local.LocalDataSources? = null,
-    onCalendar: ((String) -> Unit)? = null,
+    onCalendar: ((String, String) -> Unit)? = null,
     state: WorkspaceUiState,
     vm: WorkspaceViewModel,
     gridState: LazyGridState,
