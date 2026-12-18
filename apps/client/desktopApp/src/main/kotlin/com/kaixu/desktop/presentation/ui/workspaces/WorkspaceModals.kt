@@ -352,9 +352,7 @@ internal fun WorkspaceCreateScreen(
                             testTag = "workspace-description",
                         )
 
-                        if (!accountSpace) {
-                            WorkspaceFields(draft.kind, draft.details, !state.isSaving, vm::onDraftDetailsChanged)
-                        }
+                        WorkspaceFields(draft.kind, draft.details, !state.isSaving, vm::onDraftDetailsChanged)
 
                         WorkspaceCourseInlineSelector(
                             state = state,
@@ -465,9 +463,7 @@ internal fun WorkspaceInlineEditFields(
             testTag = "workspace-description",
         )
 
-        if (!accountSpace) {
-            WorkspaceFields(draft.kind, draft.details, !state.isSaving, vm::onDraftDetailsChanged)
-        }
+        WorkspaceFields(draft.kind, draft.details, !state.isSaving, vm::onDraftDetailsChanged)
 
         WorkspaceCourseInlineSelector(
             state = state,

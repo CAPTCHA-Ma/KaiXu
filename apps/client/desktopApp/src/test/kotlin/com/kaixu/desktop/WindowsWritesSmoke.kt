@@ -17,6 +17,8 @@ import com.kaixu.domain.model.tasks.FutureSessionPolicy
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.workspaces.WorkspaceKind
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
+import com.kaixu.domain.model.workspaces.ProjectPhase
 import com.kaixu.domain.repository.SessionField
 import java.nio.file.Files
 import java.util.UUID
@@ -47,7 +49,10 @@ fun main(args: Array<String>) = runBlocking {
     val b = open("peer.db")
     try {
         val graph = AppGraph(a)
-        val space = graph.workspaceUseCases!!.create(WorkspaceKind.PROJECT, "Project")
+        val course = graph.workspaceUseCases!!.create(WorkspaceKind.COURSE, "Systems",
+            details = WorkspaceDetails(code = "CS01", teacher = "Lin", credits = "3.5"))
+        val space = graph.workspaceUseCases!!.create(WorkspaceKind.PROJECT, "Project", courseId = course.id,
+            details = WorkspaceDetails(phase = ProjectPhase.REVIEW, start = "2026-09-01"))
         val personal = a.tasks.createTask("Private")
         val task = graph.taskUseCases.create(Task(title = "Original", workspaceId = space.id, estimatedMinutes = 30))
         val start = 1_900_000_000_000L
@@ -62,6 +67,17 @@ fun main(args: Array<String>) = runBlocking {
         a = open("primary.db")
         sync(a, first)
         sync(b, second)
+        val spaces = AppGraph(b).workspaceUseCases!!
+        val received = spaces.directory().single { it.id == course.id }
+        check(received.details == course.details)
+        check(spaces.directory().single { it.id == space.id }.details == space.details)
+        spaces.edit(received, received.name, null, details = received.details.copy(teacher = null, term = "Fall"))
+        spaces.archive(course.id)
+        spaces.restore(course.id)
+        sync(b, second)
+        sync(a, first)
+        check(a.workspaces.findWorkspaceById(course.id)?.details == course.details.copy(teacher = null, term = "Fall"))
+        check(a.workspaces.findWorkspaceById(space.id)?.linkedCourseId == course.id)
         val peer = AppGraph(b).taskUseCases
         val copy = requireNotNull(peer.findById(task.id))
         check(copy.estimatedMinutes == 30 && b.tasks.listTasks().size == 2)

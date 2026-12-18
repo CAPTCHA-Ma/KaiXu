@@ -617,9 +617,26 @@ components:
         expiresIn: {type: integer, minimum: 1, description: accessToken 过期前的秒数}
     WorkspaceKind: {type: string, enum: [COURSE, PROJECT]}
     WorkspaceStatus: {type: string, enum: [ACTIVE, ARCHIVED]}
+    WorkspaceDetails:
+      type: [object, 'null']
+      description: 课程或项目档案。更新时仅发送变化字段，明确传 null 清空对应字段。
+      additionalProperties: false
+      properties:
+        code: {type: [string, 'null'], maxLength: 100}
+        teacher: {type: [string, 'null'], maxLength: 100}
+        credits: {type: [string, 'null'], maxLength: 100}
+        term: {type: [string, 'null'], maxLength: 100}
+        classroom: {type: [string, 'null'], maxLength: 100}
+        assessment: {enum: [EXAM, COURSEWORK, OTHER, null]}
+        lead: {type: [string, 'null'], maxLength: 100}
+        phase: {enum: [PLANNING, DEVELOPING, REVIEW, DELIVERED, null]}
+        deliverable: {type: [string, 'null'], maxLength: 240}
+        start: {type: [string, 'null'], format: date}
+        deadline: {type: [string, 'null'], format: date}
     WorkspaceFields:
       type: object
       properties:
+        details: {$ref: '#/components/schemas/WorkspaceDetails'}
         name: {type: string, minLength: 1, maxLength: 120}
         description: {type: [string, 'null']}
     WorkspaceCreateFields:
@@ -658,6 +675,7 @@ components:
           anyOf:
             - required: [name]
             - required: [description]
+            - required: [details]
             - required: [courseRelation]
           properties:
             courseRelation: {$ref: '#/components/schemas/CourseRelationWrite'}
@@ -697,6 +715,7 @@ components:
         id: {$ref: '#/components/schemas/Uuid'}
         ownerUserId: {$ref: '#/components/schemas/Uuid'}
         kind: {$ref: '#/components/schemas/WorkspaceKind'}
+        details: {$ref: '#/components/schemas/WorkspaceDetails'}
         name: {type: string}
         description: {type: [string, 'null']}
         status: {$ref: '#/components/schemas/WorkspaceStatus'}
