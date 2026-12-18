@@ -823,3 +823,46 @@ async def test_shared_task_details_round_trip(api_client, register_user) -> None
     )
     assert invalid.status_code == 400
     assert invalid.json()["code"] == "VALIDATION_FAILED"
+
+
+async def test_task_sync_removes_only_deleted_stage_dependencies(api_client, register_user) -> None:
+    owner, member, project = await _setup_shared_project(api_client, register_user, "stage-sync")
+    task_id = str(uuid4())
+    url = f"{BASE}/tasks/{task_id}"
+    created = await api_client.post(
+        f"{BASE}/tasks",
+        json={"id": task_id, "workspaceId": project, "title": "交付复核"},
+        headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
+    )
+    assert created.status_code == 201, created.text
+    ids = []
+    for version, name in enumerate(["调研", "设计", "实现", "复核"], 1):
+        stage = await api_client.post(
+            url + "/stages",
+            json={"baseVersion": version, "name": name, "dependsOn": ids},
+            headers=owner["headers"],
+        )
+        assert stage.status_code == 201, stage.text
+        ids.append(stage.json()["stage"]["id"])
+
+    # 桌面端只回传保留阶段的可编辑字段。删除调研、实现，复核仍应依赖设计。
+    command = {
+        "operationId": str(uuid4()),
+        "type": "TASK_UPDATE",
+        "entityId": task_id,
+        "baseVersion": 5,
+        "payload": {
+            "stages": [
+                {"id": ids[1], "name": "设计", "status": "COMPLETED"},
+                {"id": ids[3], "name": "复核", "status": "TODO"},
+            ]
+        },
+    }
+    response = await api_client.post(
+        f"{BASE}/sync/push", json={"operations": [command]}, headers=member["headers"]
+    )
+    assert response.json()["results"][0]["status"] == "APPLIED", response.text
+    saved = await api_client.get(url + "/stages", headers=owner["headers"])
+    items = saved.json()["items"]
+    assert [item["id"] for item in items] == [ids[1], ids[3]]
+    assert [item["dependsOn"] for item in items] == [[], [ids[1]]]

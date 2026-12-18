@@ -50,7 +50,7 @@ from kaixu_api.modules.tasks.schemas import (
     TaskStageUpdateRequest,
     TaskStatus,
 )
-from kaixu_api.modules.tasks.stages import validate_stages_dag
+from kaixu_api.modules.tasks.stages import remove_deleted_dependencies, validate_stages_dag
 from kaixu_api.modules.workspaces import policy as ws_policy
 from kaixu_api.modules.workspaces.models import Workspace
 from kaixu_api.modules.workspaces.repository import WorkspaceRepository
@@ -546,6 +546,8 @@ class TaskService:
             elif not row.get("completedAt"):
                 row["completedAt"] = datetime.now(UTC).isoformat()
             result.append(row)
+        deleted_ids = previous.keys() - {str(edit.id) for edit in edits}
+        remove_deleted_dependencies(result, deleted_ids)
         validate_stages_dag(result)
         return result
 
@@ -671,15 +673,12 @@ class TaskService:
                 title="Not found",
                 detail="目标任务阶段不存在。",
             )
-        target_str = str(stage_id)
+        remove_deleted_dependencies(remaining, {str(stage_id)})
         for idx, item in enumerate(
             sorted(remaining, key=lambda s: (int(s.get("sortOrder", 0)), str(s["id"]))),
             start=1,
         ):
             item["sortOrder"] = idx
-            item["dependsOn"] = [
-                str(dep) for dep in (item.get("dependsOn") or []) if str(dep) != target_str
-            ]
 
         task.stages = remaining
         task.version += 1
