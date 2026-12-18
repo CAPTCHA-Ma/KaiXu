@@ -2,6 +2,15 @@
 
 Refs #81 · [范围](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767352303) · [五项细则](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767561659) · [合成请求响应](examples/81-local-bridge.json)
 
+## QQ 群历史和附件 · [产品定稿](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7808591046) · [变更 #110](https://github.com/CAPTCHA-Ma/KaiXu/issues/110)
+
+沿用 Windows 回环鉴权与原有请求、响应字段。`get_msg` 和 `get_file` 仅供桥接内部访问本机已授权的 OneBot v11 服务。桌面不能指定上游动作、下载 URL、原始文件 ID 或路径。配置见[本机说明](../services/api/src/kaixu_api/local_bridge/README.md#qq)，验收见[合成回归](../services/api/tests/test_qq_bridge.py)。
+
+1. `POST /v1/QQ/messages` 与 `receive` 都重新核对当前账号、群、成员和本次上海时间闭区间。每次上游请求最多取 100 条，20 条等短页仍继续。取时间最早的记录，同秒优先按数字序号定位，用其 `message_seq`，缺省时用 `message_id`，作为下一次 `message_seq`。空页或最早时间**严格早于**起点时结束。按消息 ID 去重，保留首次展示信息。游标重复或翻到第 100 页仍未结束时返回 503 SOURCE_BLOCKED，避免将部分历史当作完整结果。桌面签名分页仍在筛选、去重之后执行。
+2. `POST /v1/QQ/receive` 只接收在上述结果内唯一匹配 `messageId` 与 `sourceAttachmentId` 的附件。配置 `KAIXU_QQ_FILE_CACHE_DIR` 时优先走受控缓存。先用 `get_msg` 核对群、消息、原发送者、时刻和唯一附件的 ID、名称及长度，再将上游文件 ID 交给 `get_file`。只读其 `file` 指向的普通文件，拒绝 UNC、网络盘、链接、联接、目录和解析越界。校验失败不会改用其他路径。未配置时保留 `get_group_file_url` 与精确主机白名单 HTTPS 下载。旧 `KAIXU_QQ_CACHE` 按名称查找仍要求独立 SHA-256。
+3. 消息文件段必须有合法文件名和已知的非负整数长度，允许零字节。历史、复查消息及文件定位结果给出的 SHA-256 和 MD5 都必须格式正确、彼此一致且逐项匹配实算值。无上游摘要仅允许上述受控目录或白名单 HTTPS，必须按流核对精确长度。`AVAILABLE` 代表可尝试接收，缺少必要条件的附件显示 `UNVERIFIED`。`VERIFIED` 表示来源限制、长度和所有已提供的摘要均通过。返回的 `sha256` 是本机实算的内容指纹，无上游摘要时无法独立证明内容未被等长替换。
+4. 越界、非法文件名、大小或摘要缺失且不满足上述条件、大小或摘要不符均返回 409 FILE_INVALID。选择已变化时按下文权限及匹配错误处理。接收目录中同名或并发抢先创建均返回 409 FILE_EXISTS。发布前复查账号，同卷硬链接排他创建，失败或取消清理临时文件。原始文件及校验材料留在本机。
+
 ## [第三轮验收](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7796925569) · [变更 #99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99)
 
 [可直接读取的合成 JSON](examples/81-candidate-files.json) 含两份候选详情、入箱、下载字节与本机接收。示例时间随测试时钟调整。以下规则适用于 K12 第三轮。

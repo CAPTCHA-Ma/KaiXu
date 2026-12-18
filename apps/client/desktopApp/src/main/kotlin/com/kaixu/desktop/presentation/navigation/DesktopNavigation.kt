@@ -142,7 +142,9 @@ fun DesktopNavigation(
             }
             composable(DesktopDestination.SOURCES) {
                 val repository = remember(accountHost, sources) { accountHost?.sourceRepository(sources) }
-                SourceRoute(repository) { navigator.open(DesktopDestination.Settings) }
+                SourceRoute(repository, active = history.current.destination == DesktopDestination.Sources) {
+                    navigator.open(DesktopDestination.Settings)
+                }
             }
             composable(DesktopDestination.SETTINGS) {
                 // 纯说明页没有业务状态，不需要空壳 ViewModel。

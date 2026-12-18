@@ -447,13 +447,29 @@ class TaskService:
         base_version: int | None = None,
     ) -> TaskUserState:
         task = await self._ensure_task_readable_or_revoked(user_id, task_id)
-        if task.workspace_id is not None:
-            await self._workspaces.ensure_write_access(
-                user_id,
-                task.workspace_id,
-                ws_policy.ACTION_UPDATE,
-                for_update=False,
-            )
+        workspace_id = task.workspace_id
+        ws = role = None
+        if workspace_id is not None:
+            ws, role = await self._workspaces.find_readable(user_id, workspace_id, for_update=True)
+            if ws is None:
+                raise policy.not_found()
+            if ws.status == "ARCHIVED":
+                raise AppError(
+                    status_code=409,
+                    code="WORKSPACE_ARCHIVED",
+                    title="Workspace archived",
+                    detail="归档后不能修改个人剩余估时。",
+                )
+        # 与删除和完成任务采用相同锁序，也串行化个人估时的首次写入。
+        task = await self._repo.get(task_id, for_update=True)
+        if (
+            task is None
+            or task.workspace_id != workspace_id
+            or not policy.can_read(task, user_id, workspace=ws, member_role=role)
+        ):
+            raise policy.not_found()
+        if task.status == "COMPLETED":
+            raise policy.invalid_state("已完成任务不能修改个人剩余估时。")
 
         now = datetime.now(UTC)
         state = await self._repo.get_user_state(task.id, user_id, for_update=True)

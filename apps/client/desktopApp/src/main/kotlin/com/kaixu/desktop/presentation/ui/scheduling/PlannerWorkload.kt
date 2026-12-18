@@ -30,7 +30,7 @@ internal fun PlannerWorkload(
     val palette = currentKaiXuPalette
     val total = slots.sumOf { it.minutes }
     val work = remember(data, slots) { data.workload(slots) }
-    val estimate = work.estimateMinutes
+    val estimate = work.planningTarget
     val left = work.remainingMinutes
     val deadline = data.deadlineMillis
     val expired = deadline != null && deadline <= data.nowMillis
@@ -55,10 +55,11 @@ internal fun PlannerWorkload(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("$total 分钟", Modifier.weight(1f).testTag("plan-total"), color = palette.ink,
                 fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            if (estimate != null) Text("已覆盖 ${work.coveredMinutes} / $estimate", fontSize = 12.sp, color = palette.muted)
+            if (estimate != null) Text((if (work.personalMinutes == null) "已覆盖" else "个人计划") +
+                " ${work.coveredMinutes} / $estimate", fontSize = 12.sp, color = palette.muted)
         }
         val detail = listOfNotNull(
-            work.completedMinutes.takeIf { it > 0 }?.let { "已完成 $it" },
+            work.completedMinutes.takeIf { it > 0 && work.personalMinutes == null }?.let { "已完成 $it" },
             work.scheduledMinutes.takeIf { it > 0 }?.let { "已排 $it" },
             work.draftMinutes.takeIf { work.savedMinutes > 0 || it != total }?.let { "本次计入 $it" },
         )

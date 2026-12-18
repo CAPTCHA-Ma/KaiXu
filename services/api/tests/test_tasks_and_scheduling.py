@@ -677,3 +677,76 @@ async def test_member_planning_checks_task_state_membership_and_detached_history
     assert removed.status_code == 200
     assert (await api_client.get(url, headers=owner["headers"])).json()["items"] == [theirs.json()]
     assert (await api_client.get(url, headers=guest["headers"])).json()["items"] == [peer.json()]
+
+
+async def test_personal_estimate_sync_versions_privacy_and_reset(api_client, register_user):
+    owner, member, project = await _setup_shared_project(api_client, register_user, "budget")
+    task_id = str(uuid4())
+    created = await api_client.post(
+        f"{BASE}/tasks",
+        json={"id": task_id, "workspaceId": project, "title": "整理访谈", "estimatedMinutes": 180},
+        headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
+    )
+    assert created.status_code == 201
+    url = f"{BASE}/tasks/{task_id}"
+
+    async def push(minutes, version=None, op=None):
+        command = {
+            "operationId": op or str(uuid4()),
+            "type": "TASK_USER_STATE_CREATE" if version is None else "TASK_USER_STATE_UPDATE",
+            "entityId": task_id,
+            "payload": {"remainingMinutes": minutes},
+        }
+        if version is not None:
+            command["baseVersion"] = version
+        response = await api_client.post(
+            f"{BASE}/sync/push", json={"operations": [command]}, headers=member["headers"]
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["results"][0]
+
+    op = str(uuid4())
+    assert (await push(90, op=op))["entityVersion"] == 1
+    assert (await push(90, op=op))["entityVersion"] == 1
+    assert (await push(40))["status"] == "CONFLICT"
+    assert (await push(0, 1))["entityVersion"] == 2
+    assert (await push(30, 1))["status"] == "CONFLICT"
+    assert (await push(-1, 2))["status"] == "REJECTED"
+    for user, minutes in [(owner, None), (member, 0)]:
+        state = await api_client.get(url + "/my-state", headers=user["headers"])
+        assert state.json()["remainingMinutes"] == minutes
+        public = (await api_client.get(url, headers=user["headers"])).json()
+        assert public["estimatedMinutes"] == 180 and public["version"] == 1
+        assert "remainingMinutes" not in public
+    assert (await push(None, 2))["entityVersion"] == 3
+    reset = await api_client.get(url + "/my-state", headers=member["headers"])
+    assert reset.json()["remainingMinutes"] is None
+    assert (await push(55, 3))["entityVersion"] == 4
+
+    async def personal_snapshot():
+        scopes = await api_client.post(
+            f"{BASE}/sync/scopes", json={"knownScopeKeys": ["me"]}, headers=member["headers"]
+        )
+        revision = next(s["revision"] for s in scopes.json()["scopes"] if s["scopeKey"] == "me")
+        page = await api_client.get(
+            f"{BASE}/sync/pull",
+            params={"scopeKey": "me", "revision": revision, "limit": 50},
+            headers=member["headers"],
+        )
+        return revision, page.json()["items"]
+
+    before, states = await personal_snapshot()
+    assert states[0]["record"]["remainingMinutes"] == 55
+    project_url = f"{BASE}/workspaces/{project}"
+    members = await api_client.get(project_url + "/members", headers=owner["headers"])
+    membership = next(
+        m["membershipId"] for m in members.json()["items"] if m["userId"] == member["user"]["id"]
+    )
+    left = await api_client.post(
+        project_url + ":leave",
+        params={"membershipId": membership},
+        headers={**member["headers"], "Idempotency-Key": str(uuid4())},
+    )
+    assert left.status_code == 204
+    after, states = await personal_snapshot()
+    assert after != before and states == []

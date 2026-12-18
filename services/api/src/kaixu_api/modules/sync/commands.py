@@ -51,13 +51,14 @@ from kaixu_api.modules.sync.schemas import (
     SyncOperationType,
 )
 from kaixu_api.modules.sync.scopes import parse_workspace_scope, workspace_scope_key
-from kaixu_api.modules.tasks.models import Task
+from kaixu_api.modules.tasks.models import Task, TaskUserState
 from kaixu_api.modules.tasks.repository import TaskRepository
 from kaixu_api.modules.tasks.schemas import (
     TaskCompleteFields,
     TaskCompleteResponse,
     TaskCompleteSessionsSummary,
     TaskCreateFields,
+    TaskMyStateFields,
     TaskPatchFields,
     TaskResponse,
 )
@@ -90,6 +91,8 @@ _ENTITY_TYPE_BY_OP: dict[SyncOperationType, str] = {
     "WORK_SESSION_CREATE": "WORK_SESSION",
     "WORK_SESSION_UPDATE": "WORK_SESSION",
     "WORK_SESSION_DELETE": "WORK_SESSION",
+    "TASK_USER_STATE_CREATE": "TASK_USER_STATE",
+    "TASK_USER_STATE_UPDATE": "TASK_USER_STATE",
     "RESOURCE_CREATE": "RESOURCE",
     "RESOURCE_UPDATE": "RESOURCE",
     "RESOURCE_DELETE": "RESOURCE",
@@ -134,6 +137,8 @@ _PAYLOAD_MODEL_BY_OP: dict[SyncOperationType, type[BaseModel]] = {
     "WORK_SESSION_CREATE": WorkSessionCreateFields,
     "WORK_SESSION_UPDATE": WorkSessionPatchFields,
     "WORK_SESSION_DELETE": EmptyPayload,
+    "TASK_USER_STATE_CREATE": TaskMyStateFields,
+    "TASK_USER_STATE_UPDATE": TaskMyStateFields,
     "RESOURCE_CREATE": ResourceCreateFields,
     "RESOURCE_UPDATE": ResourcePatchFields,
     "RESOURCE_DELETE": EmptyPayload,
@@ -344,7 +349,7 @@ class CommandExecutor:
     async def _resolve_receipt_workspace_id(self, entry: OperationLog) -> UUID | None:
         if entry.entity_type == "WORKSPACE":
             return entry.entity_id
-        if entry.entity_type == "TASK":
+        if entry.entity_type in ("TASK", "TASK_USER_STATE"):
             task = await self._task_repo.get(entry.entity_id)
             if task is not None:
                 return task.workspace_id
@@ -620,6 +625,9 @@ class CommandExecutor:
                     result_doc["record"] = TaskResponse.from_model(entity).model_dump(mode="json")
                 if sessions_summary is not None:
                     result_doc["sessions"] = sessions_summary.model_dump(by_alias=True, mode="json")
+            elif isinstance(entity, TaskUserState):
+                # 只确认本人版本，分钟数只从 me 快照回读。
+                pass
             elif isinstance(entity, FixedEvent):
                 if op_type != "FIXED_EVENT_DELETE":
                     result_doc["record"] = FixedEventResponse.from_model(entity).model_dump(
@@ -741,6 +749,7 @@ class CommandExecutor:
     ) -> (
         Workspace
         | Task
+        | TaskUserState
         | FixedEvent
         | WorkSession
         | Resource
@@ -826,6 +835,14 @@ class CommandExecutor:
                 user_id=user_id,
                 event_id=entity_id,
                 base_version=base_version,
+            )
+        if op_type in ("TASK_USER_STATE_CREATE", "TASK_USER_STATE_UPDATE"):
+            assert isinstance(payload_model, TaskMyStateFields)
+            return await self._task_service.upsert_my_state_in_tx(
+                user_id=user_id,
+                task_id=entity_id,
+                remaining_minutes=payload_model.remaining_minutes,
+                base_version=base_version if base_version is not None else 0,
             )
         if op_type == "WORK_SESSION_CREATE":
             assert isinstance(payload_model, WorkSessionCreateFields)

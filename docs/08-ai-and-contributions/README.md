@@ -2,6 +2,8 @@
 
 | 日期 | 关联事项 | 工具与用途 | 核验记录 |
 | --- | --- | --- | --- |
+| 2026-12-17 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [#112](https://github.com/CAPTCHA-Ma/KaiXu/issues/112) · [Windows QQ 授权 PR](https://github.com/CAPTCHA-Ma/KaiXu/pulls?q=is%3Apr+head%3Afeat%2F112-qq-auth-status-polling) | Codex，扫码引导、限定等待时间、合成回环与虚拟时间回归 | [AI 使用报告](112-qq-auth.md) · [验证与截图](../04-testing/112-qq-auth/README.md)。待非作者复核和真实授权环境验收。 |
+| 2026-12-17 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [#110](https://github.com/CAPTCHA-Ma/KaiXu/issues/110) · [QQ 后端 PR](https://github.com/CAPTCHA-Ma/KaiXu/pulls?q=is%3Apr+head%3Afeat%2F110-qq-onebot) | Codex，OneBot 短页续读、受控缓存、摘要校验与合成回归 | [AI 使用报告与验证记录](110-qq-onebot.md)。非作者复验和真实授权环境验收待完成。 |
 | 2026-12-17 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [#99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99) · [Windows 综合 PR #107](https://github.com/CAPTCHA-Ma/KaiXu/pull/107) | Codex，Windows 候选正文、附件操作及合成验证 | [综合 AI 使用报告](windows-candidate-preview.md) · [附件报告](81-candidate-files.md) · [验证记录](../04-testing/windows-candidate-preview/README.md)。待非作者人工复核。 |
 | 2026-12-17 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [#99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99) · [PR #103](https://github.com/CAPTCHA-Ma/KaiXu/pull/103) | Codex，Canvas 受控附件、确认正文、定位字段、脱敏迁移与回归 | [AI 使用报告](81-confirmed-files.md) · [验证与追溯](../04-testing/81-confirmed-files.md)。待非作者复核和真实授权联调。 |
 | 2026-12-16 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [#80](https://github.com/CAPTCHA-Ma/KaiXu/issues/80) · [PR #97](https://github.com/CAPTCHA-Ma/KaiXu/pull/97) | Codex，来源删除、桥接筛选、QQ 调研结论、附件恢复来源及写连接回归 | [AI 使用报告](81-80-round-two.md) · [验证记录](../04-testing/81-80-round-two.md)。待非作者人工核验和桌面实盘。 |

@@ -26,7 +26,7 @@ class LocalDataSources(
         sync?.let { AccountWorkspaces(this, database, it, source) } ?: source
     }
     val tasks: TaskDataSource = RoomTaskDataSource(database.taskDao(), access, actorId).let { source ->
-        sync?.let { AccountTasks(this, database, it, source) } ?: source
+        PersonalEstimates(this, database, sync?.let { AccountTasks(this, database, it, source) } ?: source)
     }
     val resources: ResourceDataSource = RoomResourceDataSource(database.resourceDao(), access).let { source ->
         sync?.let { AccountResources(this, database, it, source) } ?: source

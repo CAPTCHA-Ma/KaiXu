@@ -69,6 +69,7 @@ internal fun WorkSessionPlannerDialog(
     var onlyEstimate by remember { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
     var editingEstimate by remember { mutableStateOf(false) }
+    var editingPersonal by remember { mutableStateOf(false) }
     var allocationRequest by remember { mutableStateOf<AllocationRequest?>(null) }
     var confirmation by remember { mutableStateOf<WorkSessionConfirmation?>(null) }
     val revision by useCases.revision.collectAsState()
@@ -182,6 +183,15 @@ internal fun WorkSessionPlannerDialog(
         )
         data != null && data.task.estimatedMinutes != planner.originalEstimate ->
             EstimateReview(planner, data, fullScreen = fullScreen, onClose = ::close)
+        editingPersonal && data != null -> PersonalEstimateEditor(
+            data.task, data.workload(if (planner.keepsDraftOnRefresh) planner.parts.mapNotNull { it.slot } else emptyList()),
+            useCases, fullScreen,
+            onClose = { editingPersonal = false },
+            onSaved = {
+                editingPersonal = false
+                retry++
+            },
+        )
         editingEstimate && data != null -> {
             val current = data.copy(task = data.task.copy(estimatedMinutes = planner.estimate))
             EstimateEditor(planner, current, fullScreen = fullScreen) { editingEstimate = false }
@@ -211,6 +221,7 @@ internal fun WorkSessionPlannerDialog(
                         onClose = ::close,
                         onSubmit = ::submit,
                         onOpenEstimate = { editingEstimate = true },
+                        onOpenPersonal = { editingPersonal = true },
                         onOpenAllocation = { allocationRequest = it },
                         refresh = if (revision != loadedRevision) ({ retry++ }) else null,
                     ) { onlyEstimate = true }
@@ -261,6 +272,7 @@ private fun PlannerContent(
     onClose: () -> Unit,
     onSubmit: () -> Unit,
     onOpenEstimate: () -> Unit,
+    onOpenPersonal: () -> Unit,
     onOpenAllocation: (AllocationRequest) -> Unit,
     refresh: (() -> Unit)?,
     onEstimateOnly: () -> Unit,
@@ -288,6 +300,8 @@ private fun PlannerContent(
                     color = if (deadline?.isOverdue == true) palette.liveAccent else palette.muted)
             }
             EstimateButton(data, planner.estimateChanged, !saving, onOpenEstimate)
+            if (planner.original == null) PersonalEstimateButton(data.task, data.workload(),
+                !saving && !planner.estimateChanged, "plan-personal-open", onOpenPersonal)
         }
         DesktopHairlineDivider()
         val bodyMod = if (fullScreen) {

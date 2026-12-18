@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import com.kaixu.desktop.presentation.ui.home.*
 import com.kaixu.desktop.presentation.ui.settings.AiSettings
+import com.kaixu.desktop.presentation.ui.sources.LocalQqLoginBrowser
 import com.kaixu.desktop.presentation.ui.workspaces.CourseGroupDialog
 import com.kaixu.desktop.sync.*
 import java.io.File
@@ -109,15 +110,22 @@ class ChatUiTest {
     @Test fun bindOneGroupSelectMemberAndRemoveAfterReload() {
         val prefs = ChatPreferences(temp.root, workspace)
         SourceFixture().use { fixture ->
-            fixture.userReady = true
             val repo = runBlocking { fixture.api.login("example@example.com", "synthetic").sourceRepository { true } }
             val visible = mutableStateOf(true)
             val owner = TestHostOwner()
             compose.setContent {
-                CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
+                CompositionLocalProvider(
+                    androidx.lifecycle.compose.LocalLifecycleOwner provides owner,
+                    LocalQqLoginBrowser provides { page -> check(page.host == "127.0.0.1") },
+                ) {
                     if (visible.value) CourseGroupDialog(workspace, "操作系统", prefs, repo) { visible.value = false }
                 }
             }
+            val login = hasText("打开扫码授权页") and isEnabled()
+            compose.waitUntil(8_000) { compose.onAllNodes(login).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(login).performSemanticsAction(SemanticsActions.OnClick) { it() }
+            compose.waitUntil(8_000) { compose.onAllNodesWithText("取消等待").fetchSemanticsNodes().isNotEmpty() }
+            fixture.userReady = true
             val group = hasText("课程讨论", substring = true)
             compose.waitUntil(8_000) { compose.onAllNodes(group).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(group).performSemanticsAction(SemanticsActions.OnClick) { it() }

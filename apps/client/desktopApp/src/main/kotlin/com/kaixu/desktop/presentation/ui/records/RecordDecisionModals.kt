@@ -64,6 +64,7 @@ internal fun RecordModalShell(
     dismissEnabled: Boolean = true,
     modifier: Modifier = Modifier,
     fullScreen: Boolean = false,
+    headerAction: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val enterAnim = remember { Animatable(0f) }
@@ -92,7 +93,7 @@ internal fun RecordModalShell(
                     color = Color.White,
                     shadowElevation = 0.dp,
                 ) {
-                    RecordModalCardBody(title = title, subtitle = subtitle, content = content)
+                    RecordModalCardBody(title, subtitle, headerAction, content)
                 }
             }
         }
@@ -113,7 +114,7 @@ internal fun RecordModalShell(
                 color = Color.White,
                 shadowElevation = 18.dp,
             ) {
-                RecordModalCardBody(title = title, subtitle = subtitle, content = content)
+                RecordModalCardBody(title, subtitle, headerAction, content)
             }
         }
     }
@@ -123,6 +124,7 @@ internal fun RecordModalShell(
 private fun RecordModalCardBody(
     title: String,
     subtitle: String?,
+    headerAction: (@Composable () -> Unit)?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = currentKaiXuPalette
@@ -135,11 +137,15 @@ private fun RecordModalCardBody(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = title,
-                style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold),
-                color = palette.ink,
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    modifier = Modifier.weight(1f),
+                    style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                    color = palette.ink,
+                )
+                headerAction?.invoke()
+            }
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,

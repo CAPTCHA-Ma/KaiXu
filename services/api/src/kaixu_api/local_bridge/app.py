@@ -104,8 +104,11 @@ async def run(env, platform, action, cmd, secret):
                     if len(matches) != 1:
                         raise Failure("FILE_AMBIGUOUS", 409)
                     return await receive(env, platform, provider, cmd, matches[0], check_account)
+                trusted_qq = platform == "QQ" and provider.trusted_files
                 for row in rows:
-                    row["attachments"] = [public_file(a, platform) for a in row["attachments"]]
+                    row["attachments"] = [
+                        public_file(a, platform, trusted_qq=trusted_qq) for a in row["attachments"]
+                    ]
                 rows.sort(key=lambda r: (r["occurredAt"], r["messageId"]), reverse=True)
         await check_account()
         return page(platform, cmd, rows, secret)

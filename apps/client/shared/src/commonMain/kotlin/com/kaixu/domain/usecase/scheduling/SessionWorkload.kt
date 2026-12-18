@@ -24,11 +24,15 @@ data class SessionWorkload(
     val draftMinutes: Long,
     val elapsedMinutes: Long,
     val lateMinutes: Long,
+    val personalMinutes: Int? = null,
 ) {
-    val savedMinutes get() = completedMinutes + scheduledMinutes
+    /** 手动估时已经扣除了历史工作量。自动模式才根据任务总预估扣除已完成时段。 */
+    val requiredMinutes get() = personalMinutes ?: estimateMinutes?.let { (it - completedMinutes).coerceAtLeast(0).toInt() }
+    val planningTarget get() = personalMinutes ?: estimateMinutes
+    val savedMinutes get() = (if (personalMinutes == null) completedMinutes else 0L) + scheduledMinutes
     val coveredMinutes get() = savedMinutes + draftMinutes
-    val excessMinutes get() = estimateMinutes?.let { (coveredMinutes - it).coerceAtLeast(0) } ?: 0L
-    val remainingMinutes get() = estimateMinutes?.let { (it - coveredMinutes).coerceAtLeast(0).toInt() }
+    val excessMinutes get() = planningTarget?.let { (coveredMinutes - it).coerceAtLeast(0) } ?: 0L
+    val remainingMinutes get() = planningTarget?.let { (it - coveredMinutes).coerceAtLeast(0).toInt() }
 }
 
 internal fun List<WorkSession>.forPlanning(taskId: String, ownerId: String) = filter {
@@ -37,7 +41,8 @@ internal fun List<WorkSession>.forPlanning(taskId: String, ownerId: String) = fi
 
 /** 概览与排期面板共用一套工时规则，概览只使用已经保存的本人时段。 */
 fun Task.planningWorkload(sessions: List<WorkSession>, ownerId: String, now: Long, zone: LocalZone) =
-    sessionWorkload(estimatedMinutes, sessions.forPlanning(id, ownerId), emptyList(), now, deadline.cutoff(zone))
+    sessionWorkload(estimatedMinutes, sessions.forPlanning(id, ownerId), emptyList(), now, deadline.cutoff(zone),
+        personalEstimate.minutes)
 
 /** 合并同一任务的重叠区间，在整段求和后再换算成分钟。 */
 private fun List<WorkSessionSlot>.coveredMinutes(): Long = coveredMillis() / MINUTE
@@ -67,6 +72,7 @@ internal fun sessionWorkload(
     drafts: List<WorkSessionSlot>,
     now: Long,
     cutoff: Long?,
+    personal: Int? = null,
 ): SessionWorkload {
     val done = mutableListOf<WorkSessionSlot>()
     val pending = mutableListOf<WorkSessionSlot>()
@@ -84,6 +90,7 @@ internal fun sessionWorkload(
     val booked = saved.coveredMinutes()
     return SessionWorkload(
         estimateMinutes = estimate?.takeIf { it > 0 },
+        personalMinutes = personal,
         completedMinutes = completed,
         scheduledMinutes = booked - completed,
         draftMinutes = covered.coveredMinutes() - booked,
