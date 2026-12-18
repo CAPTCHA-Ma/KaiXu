@@ -338,6 +338,12 @@ class WorkspaceDetailsScreenTest {
         assertEquals(1, runBlocking { sources.workspaces.listWorkspaces().size })
         preview()
         tag("lesson-a").performClick()
+        compose.onNodeWithText("导入 3 次课").assertIsDisplayed()
+        tag("lesson-b").performClick()
+        tag("lesson-c").assertIsEnabled().assertIsOff()
+        compose.onNodeWithText("导入 2 次课").assertIsDisplayed()
+        tag("lesson-c").performClick()
+        compose.onNodeWithText("导入 3 次课").assertIsDisplayed()
         tag("import-confirm").performClick()
         compose.waitUntil(8000) { compose.onAllNodesWithText("已导入 3 次课").fetchSemanticsNodes().isNotEmpty() }
         runBlocking {
@@ -349,6 +355,30 @@ class WorkspaceDetailsScreenTest {
             val moved = CourseTimetableCsv.parse(semester.replace("用例分析", "课程调整"))
             assertTrue(result.check(result.group(moved), emptySet()).any { it.blocked?.startsWith("来源已变") == true })
         }
+    }
+
+    @Test fun deletedSourcesRemainDeletedAndAlternativesCanBeSelected() = runBlocking {
+        val local = LocalDataSources(database, SpaceContext.account("38c14f52-e1c7-4577-8963-de334f6db5b1", 1))
+        val rows = CourseTimetableCsv.parse(semester.replace("c,系统分析与设计,CS301,秋季,林老师,理科楼 A302",
+            "c,系统分析与设计,CS301,秋季,林老师,理科楼 B202"))
+        val before = local.reviewCourses(rows)
+        val groups = before.group(rows)
+        assertTrue(before.check(groups, emptySet())[2].blocked!!.contains("改选"))
+        val preview = before.check(groups, emptySet())
+        val omitted = before.omit(preview[1], preview)
+        assertFalse(before.check(groups, omitted)[2].selected)
+        assertTrue(before.check(groups, omitted - "c")[2].selected)
+        local.importCourses(before, groups, setOf("b", "c", "d", "e"), false)
+        val id = local.fixedEvents.listEvents().single().id
+        assertTrue(local.fixedEvents.deleteEventById(id))
+        val next = local.reviewCourses(rows)
+        val matched = next.group(rows)
+        assertTrue(next.check(matched, emptySet()).first().blocked!!.contains("已删除"))
+        val pending = database.syncDao().outstanding().size
+        local.importCourses(next, matched, setOf("b"), false)
+        assertEquals(3, local.fixedEvents.listEvents().size)
+        assertNull(local.fixedEvents.findEventById(id))
+        assertEquals(pending + 5, database.syncDao().outstanding().size)
     }
 
     @Test fun ambiguousAndArchivedCoursesNeedExplicitSelection() = runBlocking {

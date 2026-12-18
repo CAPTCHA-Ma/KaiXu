@@ -23,7 +23,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.*
 
-private val dateTime = DateTimeFormatter.ofPattern("MM/dd   HH:mm").withZone(ZoneId.of("Asia/Shanghai"))
+private val dateTime = DateTimeFormatter.ofPattern("yyyy/MM/dd   HH:mm").withZone(ZoneId.of("Asia/Shanghai"))
 private fun stamp(time: Long) = dateTime.format(Instant.ofEpochMilli(time))
 
 @Composable
@@ -88,6 +88,7 @@ internal fun CourseImportPanel(
             }
             error?.let { Text(it, color = p.liveAccent, fontSize = 13.sp) }
             if (saved.isNotEmpty()) {
+                if (sources.sync != null) Text("已保存到本机，已加入账号同步队列。", color = p.muted, fontSize = 13.sp)
                 LazyColumn {
                     items(saved) { course ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
@@ -142,7 +143,7 @@ internal fun CourseImportPanel(
                     }
                     Column(Modifier.weight(1f)) {
                         val info = group.header.details
-                        Text(listOfNotNull(info.code, info.term, info.teacher, info.classroom).joinToString("   ·   ").ifBlank { group.header.name },
+                        Text(listOfNotNull(info.code, info.term, info.teacher).joinToString("   ·   ").ifBlank { group.header.name },
                             color = p.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                             var menu by remember(index) { mutableStateOf(false) }
@@ -172,7 +173,8 @@ internal fun CourseImportPanel(
                             val ids = group.rows.map { it.recordId }
                             val all = ids.none { it in excluded }
                             DesktopPillButton(if (all) "全不选" else "全选", {
-                                excluded = if (all) excluded + ids else excluded - ids.toSet()
+                                excluded = if (all) excluded + rows.flatMap { current.omit(it, reviews) }
+                                    else excluded - ids.toSet()
                             }, enabled = !busy)
                         }
                         key(index) {
@@ -182,10 +184,10 @@ internal fun CourseImportPanel(
                                     val d = row.draft
                                     val enabled = !busy && item.blocked == null
                                     fun toggle() {
-                                        excluded = if (item.selected) excluded + row.recordId else excluded - row.recordId
+                                        excluded = if (item.selected) excluded + current.omit(item, reviews) else excluded - row.recordId
                                     }
                                     val end = stamp(d.endsAt)
-                                    val until = if (stamp(d.startsAt).take(5) == end.take(5)) end.takeLast(5) else end
+                                    val until = if (stamp(d.startsAt).take(10) == end.take(10)) end.takeLast(5) else end
                                     Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { toggle() }.padding(vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
                                         Checkbox(item.selected, { toggle() }, Modifier.testTag("lesson-${row.recordId}"), enabled = enabled,

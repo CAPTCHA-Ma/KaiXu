@@ -52,6 +52,10 @@ internal object CourseTimetableCsv {
             )
             FixedEventForm.errorOrNull(draft, RecordZone)?.let { throw IllegalArgumentException("$label · $it") }
             fun field(key: String) = row[key]?.trim()?.ifBlank { null }
+            if (courseId != null && listOf("courseName", "courseCode", "code", "term", "teacher", "classroom", "location")
+                    .any { field(it) != null }) {
+                throw IllegalArgumentException("这份课表带有课程资料，请从工作区目录的「导入课表」核对课程和学期。")
+            }
             val name = field("courseName") ?: draft.title
             require(courseId != null || name.length <= 100) { "$label · 课程名最多 100 个字符，请填写 courseName。" }
             val details = try {

@@ -26,6 +26,14 @@ class CourseTimetableCsvTest {
             .message!!.contains("第 5 行"))
     }
 
+    @Test fun sameTitleAcrossTermsNeedsDirectoryReview() {
+        val csv = "$header,term\n$row,秋季\n2,系统分析,$start,$end,春季"
+        assertTrue(assertThrows(IllegalArgumentException::class.java) {
+            CourseTimetableCsv.parse(csv, "course")
+        }.message!!.contains("工作区目录"))
+        assertEquals(2, CourseTimetableCsv.parse(csv).map { it.course.details.term }.distinct().size)
+    }
+
     @Test fun brokenOrAmbiguousFilesFailAsAWhole() {
         listOf(
             "", header, "$header\n$row\n$row", "$header\n$row\n2,漏列",

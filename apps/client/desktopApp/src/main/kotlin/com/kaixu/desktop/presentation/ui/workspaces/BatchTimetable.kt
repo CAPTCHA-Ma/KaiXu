@@ -19,6 +19,7 @@ internal const val SKIP_COURSE = "skip"
 internal data class CourseReview(
     val courses: List<Workspace>, val events: List<FixedEvent>,
     val meetings: List<ScheduleOccurrence>, val sessions: List<WorkSession>,
+    val deleted: Set<String>,
 ) {
     fun group(rows: List<TimetableRow>): List<CourseGroup> {
         val names = courses.mapTo(mutableSetOf()) { it.name }
@@ -63,24 +64,41 @@ internal data class CourseReview(
         }
     }
 
+    // Deselecting a meeting must never opt the user into another row for the same time.
+    fun omit(entry: MeetingReview, reviews: List<MeetingReview>): Set<String> = reviews.filter {
+        val sameTarget = if (entry.group.target == NEW_COURSE) it.group == entry.group
+            else it.group.target == entry.group.target
+        val left = it.row.draft
+        val right = entry.row.draft
+        sameTarget && left.title == right.title && left.startsAt == right.startsAt && left.endsAt == right.endsAt
+    }.mapTo(mutableSetOf()) { it.row.recordId }
+
     fun check(groups: List<CourseGroup>, excluded: Set<String>): List<MeetingReview> {
-        val seen = mutableSetOf<List<Any>>()
+        val seen = mutableMapOf<List<Any>, TimetableRow>()
+        val byId = events.associateBy { it.id }
         val rows = groups.flatMap { group -> group.rows.map { group to it } }
         val preliminary = rows.map { (group, row) ->
             val target = group.target
             val d = row.draft
-            val source = events.find { it.id == lessonId(target.orEmpty(), row.recordId) }
+            val id = lessonId(target.orEmpty(), row.recordId)
+            val source = byId[id]
             val same = meetings.any { it.workspaceId == target && it.title == d.title &&
                 it.startsAt == d.startsAt && it.endsAt == d.endsAt }
             val key = listOf(if (target == NEW_COURSE) group.newName else target.orEmpty(), d.title, d.startsAt, d.endsAt)
             val blocked = when {
                 target == null -> "待选课程"
                 target == SKIP_COURSE -> "已跳过"
+                id in deleted -> "已删除，保留删除状态"
                 source != null && (source.title != d.title || source.startsAt != d.startsAt ||
                     source.endsAt != d.endsAt || source.description != row.lessonNote()) -> "来源已变，保留原课次"
-                same || source != null || !seen.add(key) -> "重复"
+                same || source != null -> "重复"
+                row.recordId in excluded -> null
+                key in seen && seen.getValue(key).lessonNote() != row.lessonNote() ->
+                    "地点或备注不同，取消第 ${seen.getValue(key).line} 行可改选"
+                key in seen -> "重复"
                 else -> null
             }
+            if (blocked == null && row.recordId !in excluded) seen[key] = row
             MeetingReview(group, row, blocked, blocked == null && row.recordId !in excluded)
         }
         return preliminary.map { entry ->
@@ -124,6 +142,7 @@ internal suspend fun LocalDataSources.reviewCourses(rows: List<TimetableRow>): C
         Recurrence.expand(events, fixedEvents.listOverridesIncludingDeleted(), from, until, RecordZone),
         workSessions.listWorkSessionsInRange(actorId, from, until)
             .filter { it.status != WorkSessionStatus.CANCELLED }.sortedBy { it.id },
+        deletedEventIds(),
     )
 }
 
