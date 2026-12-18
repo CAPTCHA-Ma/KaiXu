@@ -13,10 +13,12 @@ internal interface WorkspaceFeeds {
     suspend fun refresh(workspaceId: String, days: Int? = null)
     suspend fun resume(workspaceId: String, sourceId: String)
     suspend fun frequencies(wechatMinutes: Int, canvasMinutes: Int)
-    fun mark(workspaceId: String, entryId: String, action: FeedMark)
+    fun mark(workspaceId: String, entryId: String, action: FeedMark, version: String? = null)
 
     /** Recheck access at the point of use. Only a confirmed resource copy may upload bytes. */
-    suspend fun attachment(workspaceId: String, entryId: String, fileId: String, saveToWorkspace: Boolean)
+    suspend fun attachment(
+        workspaceId: String, entryId: String, fileId: String, saveToWorkspace: Boolean, version: String? = null,
+    )
 }
 
 internal val LocalWorkspaceFeeds = staticCompositionLocalOf<WorkspaceFeeds?> { null }

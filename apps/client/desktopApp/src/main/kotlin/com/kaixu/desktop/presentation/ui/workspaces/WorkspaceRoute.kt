@@ -59,8 +59,22 @@ fun WorkspaceRoute(
     onOpenRecord: ((LocalRecordTarget) -> Unit)? = null,
     onOpenScheduleForWorkspace: ((String) -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
+    openFeedId: String? = null,
+    onFeedOpened: () -> Unit = {},
+    onOpenSources: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val feeds = LocalWorkspaceFeeds.current
+    val visibleFeeds = feeds?.state?.collectAsStateWithLifecycle()?.value?.workspaces.orEmpty()
+    LaunchedEffect(openFeedId, state.allWorkspaces, state.isLoading, openFeedId in visibleFeeds) {
+        val target = openFeedId ?: return@LaunchedEffect
+        if (feeds?.state?.value?.workspaces?.containsKey(target) != true) {
+            onFeedOpened()
+        } else if (state.allWorkspaces.any { it.id == target }) {
+            if (state.draft == null && !state.isSaving) viewModel.openWorkspace(target)
+            else onFeedOpened()
+        } else if (!state.isLoading) onFeedOpened()
+    }
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
     var directoryViewMode by rememberSaveable { mutableStateOf(WorkspaceDirectoryViewMode.GRID) }
@@ -122,6 +136,9 @@ fun WorkspaceRoute(
                     if (selected != null) {
                         WorkspaceDetailScaffold(
                             space = selected,
+                            openFeed = openFeedId == selected.id && state.selectedId == selected.id,
+                            onFeedOpened = onFeedOpened,
+                            onOpenSources = onOpenSources,
                             state = state,
                             vm = viewModel,
                             overviewViewModel = overviewViewModel,
@@ -152,6 +169,7 @@ fun WorkspaceRoute(
                         accountSpace = accountSpace,
                         accountHost = accountHost,
                         actorId = sources?.actorId,
+                        feeds = visibleFeeds,
                         cachedMembersByWorkspace = cachedMembers,
                         onJoinedWorkspace = { joinedId ->
                             pendingJoinedWorkspaceId = joinedId
