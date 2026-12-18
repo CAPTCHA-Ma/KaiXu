@@ -161,7 +161,8 @@ async def canvas(api_app, api_client, register_user, monkeypatch):
             assert req.headers["Authorization"] == "Bearer " + token
             if req.url.path in pages:
                 return httpx.Response(200, json=pages[req.url.path])
-            assert req.url.path == COURSE + f"/files/{file['id']}"
+            # 请求 ID 来自候选，故意让模拟响应能够返回不一致的元数据 ID。
+            assert req.url.path == COURSE + f"/files/{state.get('requested_id', 42)}"
             return httpx.Response(
                 state.get("status", 200), json=file, headers={"Set-Cookie": "x=test"}
             )
@@ -471,6 +472,7 @@ def test_file_identity_and_stable_version_fields():
 
 async def test_only_standalone_record_authorizes_file(api_client, canvas, register_user, caplog):
     h, path, meta = canvas["headers"], canvas["path"], canvas["metadata"]
+    canvas["requested_id"] = 51
     meta.update(id=51, url=SIGNED.replace("42", "51"), course_id=7)
     canvas["pages"][COURSE + "/files"] = [meta, meta]
     c = api_client
