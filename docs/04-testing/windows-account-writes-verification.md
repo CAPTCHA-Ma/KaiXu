@@ -36,7 +36,7 @@ Gradle 依赖已缓存时，两条测试命令都可以追加 `--offline`。此�
 | --- | --- | --- |
 | [#76](https://github.com/CAPTCHA-Ma/KaiXu/issues/76) 1–2、10 | 离线写入、重启、丢失回执和重放，双端回读不重复，旧库保留原行 | verifyWindowsWrites、AccountSyncTest、test_private_session_state_upgrade_preserves_old_rows |
 | #76 3–5、9 | 所有者和成员给同一任务分别排期，成员调整个人估时并锁定，双方仅看到自己的安排、备注和估时 | WindowsWritesSmoke.verifyMemberPlanning、verifyPersonalEstimate |
-| #76 6–8 | 撤销冲突确认、截止变化、完成后保留或取消、撤权与脱链，失败时回滚 | WorkspaceOverviewScreenTest、AccountSyncTest、verifyCompletion、verifySessionResolution；session-merge-preview.png |
+| #76 6–8 | 撤销冲突确认、截止变化、完成后保留或取消、撤权与脱链，失败时回滚 | WorkspaceOverviewScreenTest、AccountSyncTest、verifyCompletion、verifySessionResolution；session-merge-selection.png、session-merge-deadline.png |
 | [#77](https://github.com/CAPTCHA-Ma/KaiXu/issues/77) 1–5、10–11 | 工作区或日历打开周计划，4 个任务共 615 分钟，避开重复课和例会。锁定后重算、撤销或退出，确认前不写入 | WeeklyPlanTest、bothWeeklyEntriesExitWithoutWrites；week-plan.png、week-compact.png |
 | #77 6–8 | 均衡重算，按天或按任务核对移动与移除。每日结束改为 11 点，检查缺口、阶段顺序与锁定原因，撤销还原 | WeeklyPlanTest；week-short.png、week-diff.png |
 | #77 9 | 确认过期草案或注入失败，检查回滚、防重复及跨端移动、移除 | failureAfterMovementAndInsertRollsBackBoth、repeatableCapacityAndStaleReview、verifyWeeklyDraft、test_devices_and_draft |
