@@ -1,0 +1,895 @@
+{
+  "canvas": {
+    "retrieve202": {
+      "id": "01900000-0000-7000-8000-000000000120",
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "CANVAS",
+      "externalAccountId": "demo",
+      "displayName": "Canvas",
+      "scope": {
+        "courseIds": [
+          "7"
+        ]
+      },
+      "status": "CONNECTED",
+      "jobStatus": "RUNNING",
+      "updatedAt": "2026-12-18T16:00:00+08:00",
+      "retryable": false,
+      "lastErrorMessage": null,
+      "lastSuccessAt": null,
+      "lastErrorCode": null,
+      "jobId": "01900000-0000-7000-8000-000000000121",
+      "version": 2,
+      "retryAfterSeconds": null,
+      "canvasObservation": null
+    },
+    "success200": {
+      "id": "01900000-0000-7000-8000-000000000120",
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "CANVAS",
+      "externalAccountId": "demo",
+      "displayName": "Canvas",
+      "scope": {
+        "courseIds": [
+          "7"
+        ]
+      },
+      "status": "CONNECTED",
+      "jobStatus": "IDLE",
+      "updatedAt": "2026-12-18T16:00:00+08:00",
+      "retryable": false,
+      "lastErrorMessage": null,
+      "lastSuccessAt": "2026-12-18T16:00:00+08:00",
+      "lastErrorCode": null,
+      "jobId": null,
+      "version": 3,
+      "retryAfterSeconds": null,
+      "canvasObservation": {
+        "jobId": "01900000-0000-7000-8000-000000000121",
+        "candidateIds": [
+          "01900000-0000-7000-8000-000000000006",
+          "01900000-0000-7000-8000-000000000008",
+          "01900000-0000-7000-8000-000000000009",
+          "01900000-0000-7000-8000-000000000007",
+          "01900000-0000-7000-8000-000000000010"
+        ]
+      }
+    },
+    "optionalWarnings": [
+      {
+        "resource": "files",
+        "status": 403,
+        "count": 1
+      },
+      {
+        "resource": "files",
+        "status": 404,
+        "count": 1
+      }
+    ],
+    "rateLimited200": {
+      "id": "01900000-0000-7000-8000-000000000120",
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "CANVAS",
+      "externalAccountId": "demo",
+      "displayName": "Canvas",
+      "scope": {
+        "courseIds": [
+          "7"
+        ]
+      },
+      "status": "ERROR",
+      "jobStatus": "FAILED",
+      "updatedAt": "2026-12-18T16:00:00+08:00",
+      "retryable": true,
+      "lastErrorMessage": "来源请求过于频繁，请稍后重试。",
+      "lastSuccessAt": null,
+      "lastErrorCode": "SOURCE_RATE_LIMITED",
+      "jobId": null,
+      "version": 3,
+      "retryAfterSeconds": 45,
+      "canvasObservation": null
+    },
+    "rateLimitedNoHeader200": {
+      "id": "01900000-0000-7000-8000-000000000120",
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "CANVAS",
+      "externalAccountId": "demo",
+      "displayName": "Canvas",
+      "scope": {
+        "courseIds": [
+          "7"
+        ]
+      },
+      "status": "ERROR",
+      "jobStatus": "FAILED",
+      "updatedAt": "2026-12-18T16:00:00+08:00",
+      "retryable": true,
+      "lastErrorMessage": "来源请求过于频繁，请稍后重试。",
+      "lastSuccessAt": null,
+      "lastErrorCode": "SOURCE_RATE_LIMITED",
+      "jobId": null,
+      "version": 3,
+      "retryAfterSeconds": null,
+      "canvasObservation": null
+    },
+    "unavailable200": {
+      "id": "01900000-0000-7000-8000-000000000120",
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "CANVAS",
+      "externalAccountId": "demo",
+      "displayName": "Canvas",
+      "scope": {
+        "courseIds": [
+          "7"
+        ]
+      },
+      "status": "ERROR",
+      "jobStatus": "FAILED",
+      "updatedAt": "2026-12-18T16:00:00+08:00",
+      "retryable": true,
+      "lastErrorMessage": "来源暂时不可用，请稍后重试。",
+      "lastSuccessAt": null,
+      "lastErrorCode": "SOURCE_UNAVAILABLE",
+      "jobId": null,
+      "version": 3,
+      "retryAfterSeconds": null,
+      "canvasObservation": null
+    },
+    "authFailed200": {
+      "id": "01900000-0000-7000-8000-000000000120",
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "CANVAS",
+      "externalAccountId": "demo",
+      "displayName": "Canvas",
+      "scope": {
+        "courseIds": [
+          "7"
+        ]
+      },
+      "status": "ERROR",
+      "jobStatus": "FAILED",
+      "updatedAt": "2026-12-18T16:00:00+08:00",
+      "retryable": true,
+      "lastErrorMessage": "来源授权缺失或已失效，请核对权限并重新授权后重试。",
+      "lastSuccessAt": null,
+      "lastErrorCode": "SOURCE_AUTH_FAILED",
+      "jobId": null,
+      "version": 3,
+      "retryAfterSeconds": null,
+      "canvasObservation": null
+    },
+    "syncQuota": {
+      "status": 429,
+      "headers": {
+        "Retry-After": "12"
+      },
+      "code": "RATE_LIMITED"
+    },
+    "candidatePage": {
+      "items": [
+        {
+          "id": "01900000-0000-7000-8000-000000000010",
+          "candidateId": "01900000-0000-7000-8000-000000000010",
+          "candidateVersion": 1,
+          "sourceId": "01900000-0000-7000-8000-000000000120",
+          "sourceType": "CANVAS",
+          "sourceRecordId": "course:7:file:42",
+          "sourceRecordKey": "488ce90795a7ac78e655c3e9c475e9d028a0ac7002f848ec23dc078e6e4111c6",
+          "sourceVersion": "22ef8ba4c57acf3a1c13d59b493d3dcad8488fd47b91e6a93c0961595f71f41c",
+          "isTest": false,
+          "type": "NEW",
+          "status": "PENDING",
+          "title": "讲义.pdf",
+          "version": 1,
+          "occurredAt": "2026-12-18T16:00:00+08:00",
+          "occurredDate": null,
+          "receivedAt": "2026-12-18T16:00:00+08:00",
+          "attachments": [
+            {
+              "sourceAttachmentId": "42",
+              "fileName": "讲义.pdf",
+              "contentType": "application/pdf",
+              "sizeBytes": 4
+            }
+          ],
+          "groupId": null,
+          "senderId": null,
+          "senderName": null,
+          "sourceMessageId": null,
+          "targetTaskId": null,
+          "targetEventId": null
+        },
+        {
+          "id": "01900000-0000-7000-8000-000000000009",
+          "candidateId": "01900000-0000-7000-8000-000000000009",
+          "candidateVersion": 1,
+          "sourceId": "01900000-0000-7000-8000-000000000120",
+          "sourceType": "CANVAS",
+          "sourceRecordId": "course:7:quiz:9",
+          "sourceRecordKey": "96dbe2baca609e70c39f69ee6be8c98cc82177e786a6f5bd4b0dffdc7cbb6a7b",
+          "sourceVersion": "4b263eb781f7af0741e08dc67e486c5a9fc8fb45727c84c22168402bac2ef663",
+          "isTest": false,
+          "type": "NEW",
+          "status": "PENDING",
+          "title": "测验",
+          "version": 1,
+          "occurredAt": "2026-12-18T16:00:00+08:00",
+          "occurredDate": null,
+          "receivedAt": "2026-12-18T16:00:00+08:00",
+          "attachments": [],
+          "groupId": null,
+          "senderId": null,
+          "senderName": null,
+          "sourceMessageId": null,
+          "targetTaskId": null,
+          "targetEventId": null
+        },
+        {
+          "id": "01900000-0000-7000-8000-000000000008",
+          "candidateId": "01900000-0000-7000-8000-000000000008",
+          "candidateVersion": 1,
+          "sourceId": "01900000-0000-7000-8000-000000000120",
+          "sourceType": "CANVAS",
+          "sourceRecordId": "course:7:assignment:8",
+          "sourceRecordKey": "36b661bf13bce5d5803d1702e5ff22df82ea56583c99f5c3c56771f74193ab3e",
+          "sourceVersion": "66e07f567b2df2f560dc05a746ef29c223d6b65761d15831d5bd2f5bf0e73d8b",
+          "isTest": false,
+          "type": "NEW",
+          "status": "PENDING",
+          "title": "实验",
+          "version": 1,
+          "occurredAt": "2026-12-18T16:00:00+08:00",
+          "occurredDate": null,
+          "receivedAt": "2026-12-18T16:00:00+08:00",
+          "attachments": [],
+          "groupId": null,
+          "senderId": null,
+          "senderName": null,
+          "sourceMessageId": null,
+          "targetTaskId": null,
+          "targetEventId": null
+        },
+        {
+          "id": "01900000-0000-7000-8000-000000000007",
+          "candidateId": "01900000-0000-7000-8000-000000000007",
+          "candidateVersion": 1,
+          "sourceId": "01900000-0000-7000-8000-000000000120",
+          "sourceType": "CANVAS",
+          "sourceRecordId": "course:7:announcement:7",
+          "sourceRecordKey": "2b66da47ffee2ee6d0e14793cda99ef70bc61bc9dfee1c5a97ada47fbb7e051b",
+          "sourceVersion": "3787ba0c8d71a279812fd4fea29bb9c625532054f718580d6a39b2c4a3ed29ec",
+          "isTest": false,
+          "type": "NEW",
+          "status": "PENDING",
+          "title": "公告",
+          "version": 1,
+          "occurredAt": "2026-12-18T16:00:00+08:00",
+          "occurredDate": null,
+          "receivedAt": "2026-12-18T16:00:00+08:00",
+          "attachments": [],
+          "groupId": null,
+          "senderId": null,
+          "senderName": null,
+          "sourceMessageId": null,
+          "targetTaskId": null,
+          "targetEventId": null
+        }
+      ],
+      "hasMore": false,
+      "nextCursor": null
+    },
+    "details": [
+      {
+        "id": "01900000-0000-7000-8000-000000000010",
+        "candidateId": "01900000-0000-7000-8000-000000000010",
+        "candidateVersion": 1,
+        "sourceId": "01900000-0000-7000-8000-000000000120",
+        "sourceType": "CANVAS",
+        "sourceRecordId": "course:7:file:42",
+        "sourceRecordKey": "488ce90795a7ac78e655c3e9c475e9d028a0ac7002f848ec23dc078e6e4111c6",
+        "sourceVersion": "22ef8ba4c57acf3a1c13d59b493d3dcad8488fd47b91e6a93c0961595f71f41c",
+        "isTest": false,
+        "type": "NEW",
+        "status": "PENDING",
+        "title": "讲义.pdf",
+        "version": 1,
+        "occurredAt": "2026-12-18T16:00:00+08:00",
+        "occurredDate": null,
+        "receivedAt": "2026-12-18T16:00:00+08:00",
+        "attachments": [
+          {
+            "sourceAttachmentId": "42",
+            "fileName": "讲义.pdf",
+            "contentType": "application/pdf",
+            "sizeBytes": 4
+          }
+        ],
+        "groupId": null,
+        "senderId": null,
+        "senderName": null,
+        "sourceMessageId": null,
+        "targetTaskId": null,
+        "targetEventId": null,
+        "fields": {
+          "title": "讲义.pdf"
+        },
+        "originalText": "讲义.pdf",
+        "fieldChanges": []
+      },
+      {
+        "id": "01900000-0000-7000-8000-000000000009",
+        "candidateId": "01900000-0000-7000-8000-000000000009",
+        "candidateVersion": 1,
+        "sourceId": "01900000-0000-7000-8000-000000000120",
+        "sourceType": "CANVAS",
+        "sourceRecordId": "course:7:quiz:9",
+        "sourceRecordKey": "96dbe2baca609e70c39f69ee6be8c98cc82177e786a6f5bd4b0dffdc7cbb6a7b",
+        "sourceVersion": "4b263eb781f7af0741e08dc67e486c5a9fc8fb45727c84c22168402bac2ef663",
+        "isTest": false,
+        "type": "NEW",
+        "status": "PENDING",
+        "title": "测验",
+        "version": 1,
+        "occurredAt": "2026-12-18T16:00:00+08:00",
+        "occurredDate": null,
+        "receivedAt": "2026-12-18T16:00:00+08:00",
+        "attachments": [],
+        "groupId": null,
+        "senderId": null,
+        "senderName": null,
+        "sourceMessageId": null,
+        "targetTaskId": null,
+        "targetEventId": null,
+        "fields": {
+          "title": "测验",
+          "deadlineAt": "2026-12-20T16:00:00+08:00"
+        },
+        "originalText": "测验",
+        "fieldChanges": []
+      },
+      {
+        "id": "01900000-0000-7000-8000-000000000008",
+        "candidateId": "01900000-0000-7000-8000-000000000008",
+        "candidateVersion": 1,
+        "sourceId": "01900000-0000-7000-8000-000000000120",
+        "sourceType": "CANVAS",
+        "sourceRecordId": "course:7:assignment:8",
+        "sourceRecordKey": "36b661bf13bce5d5803d1702e5ff22df82ea56583c99f5c3c56771f74193ab3e",
+        "sourceVersion": "66e07f567b2df2f560dc05a746ef29c223d6b65761d15831d5bd2f5bf0e73d8b",
+        "isTest": false,
+        "type": "NEW",
+        "status": "PENDING",
+        "title": "实验",
+        "version": 1,
+        "occurredAt": "2026-12-18T16:00:00+08:00",
+        "occurredDate": null,
+        "receivedAt": "2026-12-18T16:00:00+08:00",
+        "attachments": [],
+        "groupId": null,
+        "senderId": null,
+        "senderName": null,
+        "sourceMessageId": null,
+        "targetTaskId": null,
+        "targetEventId": null,
+        "fields": {
+          "title": "实验",
+          "deadlineAt": "2026-12-20T16:00:00+08:00"
+        },
+        "originalText": "实验",
+        "fieldChanges": []
+      },
+      {
+        "id": "01900000-0000-7000-8000-000000000007",
+        "candidateId": "01900000-0000-7000-8000-000000000007",
+        "candidateVersion": 1,
+        "sourceId": "01900000-0000-7000-8000-000000000120",
+        "sourceType": "CANVAS",
+        "sourceRecordId": "course:7:announcement:7",
+        "sourceRecordKey": "2b66da47ffee2ee6d0e14793cda99ef70bc61bc9dfee1c5a97ada47fbb7e051b",
+        "sourceVersion": "3787ba0c8d71a279812fd4fea29bb9c625532054f718580d6a39b2c4a3ed29ec",
+        "isTest": false,
+        "type": "NEW",
+        "status": "PENDING",
+        "title": "公告",
+        "version": 1,
+        "occurredAt": "2026-12-18T16:00:00+08:00",
+        "occurredDate": null,
+        "receivedAt": "2026-12-18T16:00:00+08:00",
+        "attachments": [],
+        "groupId": null,
+        "senderId": null,
+        "senderName": null,
+        "sourceMessageId": null,
+        "targetTaskId": null,
+        "targetEventId": null,
+        "fields": {
+          "title": "公告"
+        },
+        "originalText": "公告",
+        "fieldChanges": []
+      }
+    ],
+    "fileVersions": [
+      {
+        "input": {
+          "id": 42,
+          "display_name": "讲义.pdf",
+          "size": 4,
+          "updated_at": "2026-12-18T16:00:00+08:00",
+          "content-type": "application/pdf"
+        },
+        "canonical": "[\"42\",\"讲义.pdf\",4,\"2026-12-18T16:00:00+08:00\",null,\"application/pdf\"]",
+        "sourceVersion": "22ef8ba4c57acf3a1c13d59b493d3dcad8488fd47b91e6a93c0961595f71f41c"
+      },
+      {
+        "input": {
+          "id": 42,
+          "display_name": "讲义.pdf",
+          "size": 4,
+          "updated_at": "2026-12-18T16:00:00+08:00",
+          "content-type": "application/pdf",
+          "url": "https://example.invalid/temporary"
+        },
+        "canonical": "[\"42\",\"讲义.pdf\",4,\"2026-12-18T16:00:00+08:00\",null,\"application/pdf\"]",
+        "sourceVersion": "22ef8ba4c57acf3a1c13d59b493d3dcad8488fd47b91e6a93c0961595f71f41c"
+      },
+      {
+        "input": {
+          "id": 42,
+          "display_name": "讲义.pdf",
+          "size": 4,
+          "updated_at": "2026-12-18T16:00:00+08:00",
+          "content-type": "application/pdf",
+          "modified_at": "2026-12-18T17:00:00+08:00"
+        },
+        "canonical": "[\"42\",\"讲义.pdf\",4,\"2026-12-18T16:00:00+08:00\",\"2026-12-18T17:00:00+08:00\",\"application/pdf\"]",
+        "sourceVersion": "032920e872e98b5fc353cf1d26e00390dac510c587efde41d37c4e956bceae72"
+      }
+    ],
+    "ignoreKeys": [
+      "course:7",
+      "course:70:file:42",
+      "course:7:file:042",
+      "course:7:file:42:extra"
+    ],
+    "downloadDenied": {
+      "status": 404,
+      "code": "NOT_FOUND"
+    },
+    "legacyStatus200": {
+      "id": "01900000-0000-7000-8000-000000000120",
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "CANVAS",
+      "externalAccountId": "demo",
+      "displayName": "Canvas",
+      "scope": {
+        "courseIds": [
+          "7"
+        ]
+      },
+      "status": "CONNECTED",
+      "jobStatus": "IDLE",
+      "updatedAt": "2026-12-18T16:00:00+08:00",
+      "retryable": false,
+      "lastErrorMessage": null,
+      "lastSuccessAt": "2026-12-18T16:00:00+08:00",
+      "lastErrorCode": null,
+      "jobId": null,
+      "version": 3
+    },
+    "fileObservationSequence": [
+      {
+        "queuedJobId": "01900000-0000-7000-8000-000000000121",
+        "jobStatus": "IDLE",
+        "lastErrorCode": null,
+        "canvasObservation": {
+          "jobId": "01900000-0000-7000-8000-000000000121",
+          "candidateIds": [
+            "01900000-0000-7000-8000-000000000006",
+            "01900000-0000-7000-8000-000000000008",
+            "01900000-0000-7000-8000-000000000009",
+            "01900000-0000-7000-8000-000000000007",
+            "01900000-0000-7000-8000-000000000010"
+          ]
+        },
+        "expected": "initial",
+        "fileCandidateId": "01900000-0000-7000-8000-000000000010",
+        "sourceVersion": "22ef8ba4c57acf3a1c13d59b493d3dcad8488fd47b91e6a93c0961595f71f41c"
+      },
+      {
+        "queuedJobId": "01900000-0000-7000-8000-000000000122",
+        "jobStatus": "IDLE",
+        "lastErrorCode": null,
+        "canvasObservation": {
+          "jobId": "01900000-0000-7000-8000-000000000122",
+          "candidateIds": [
+            "01900000-0000-7000-8000-000000000006",
+            "01900000-0000-7000-8000-000000000008",
+            "01900000-0000-7000-8000-000000000009",
+            "01900000-0000-7000-8000-000000000007",
+            "01900000-0000-7000-8000-000000000011"
+          ]
+        },
+        "expected": "updated",
+        "fileCandidateId": "01900000-0000-7000-8000-000000000011",
+        "sourceVersion": "032920e872e98b5fc353cf1d26e00390dac510c587efde41d37c4e956bceae72"
+      },
+      {
+        "queuedJobId": "01900000-0000-7000-8000-000000000123",
+        "jobStatus": "FAILED",
+        "lastErrorCode": "SOURCE_UNAVAILABLE",
+        "canvasObservation": {
+          "jobId": "01900000-0000-7000-8000-000000000122",
+          "candidateIds": [
+            "01900000-0000-7000-8000-000000000006",
+            "01900000-0000-7000-8000-000000000008",
+            "01900000-0000-7000-8000-000000000009",
+            "01900000-0000-7000-8000-000000000007",
+            "01900000-0000-7000-8000-000000000011"
+          ]
+        },
+        "expected": "retain"
+      },
+      {
+        "queuedJobId": "01900000-0000-7000-8000-000000000124",
+        "jobStatus": "IDLE",
+        "lastErrorCode": null,
+        "canvasObservation": {
+          "jobId": "01900000-0000-7000-8000-000000000124",
+          "candidateIds": [
+            "01900000-0000-7000-8000-000000000006",
+            "01900000-0000-7000-8000-000000000008",
+            "01900000-0000-7000-8000-000000000009",
+            "01900000-0000-7000-8000-000000000007",
+            "01900000-0000-7000-8000-000000000010"
+          ]
+        },
+        "expected": "updated",
+        "fileCandidateId": "01900000-0000-7000-8000-000000000010",
+        "sourceVersion": "22ef8ba4c57acf3a1c13d59b493d3dcad8488fd47b91e6a93c0961595f71f41c"
+      },
+      {
+        "queuedJobId": "01900000-0000-7000-8000-000000000125",
+        "jobStatus": "IDLE",
+        "lastErrorCode": null,
+        "canvasObservation": {
+          "jobId": "01900000-0000-7000-8000-000000000125",
+          "candidateIds": [
+            "01900000-0000-7000-8000-000000000006",
+            "01900000-0000-7000-8000-000000000008",
+            "01900000-0000-7000-8000-000000000009",
+            "01900000-0000-7000-8000-000000000007",
+            "01900000-0000-7000-8000-000000000010"
+          ]
+        },
+        "expected": "unchanged",
+        "fileCandidateId": "01900000-0000-7000-8000-000000000010",
+        "sourceVersion": "22ef8ba4c57acf3a1c13d59b493d3dcad8488fd47b91e6a93c0961595f71f41c"
+      }
+    ],
+    "revisedFileDetail": {
+      "id": "01900000-0000-7000-8000-000000000011",
+      "candidateId": "01900000-0000-7000-8000-000000000011",
+      "candidateVersion": 1,
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "sourceType": "CANVAS",
+      "sourceRecordId": "course:7:file:42",
+      "sourceRecordKey": "488ce90795a7ac78e655c3e9c475e9d028a0ac7002f848ec23dc078e6e4111c6",
+      "sourceVersion": "032920e872e98b5fc353cf1d26e00390dac510c587efde41d37c4e956bceae72",
+      "isTest": false,
+      "type": "NEW",
+      "status": "PENDING",
+      "title": "讲义.pdf",
+      "version": 1,
+      "occurredAt": "2026-12-18T16:00:00+08:00",
+      "occurredDate": null,
+      "receivedAt": "2026-12-18T17:01:00+08:00",
+      "attachments": [
+        {
+          "sourceAttachmentId": "42",
+          "fileName": "讲义.pdf",
+          "contentType": "application/pdf",
+          "sizeBytes": 4
+        }
+      ],
+      "groupId": null,
+      "senderId": null,
+      "senderName": null,
+      "sourceMessageId": null,
+      "targetTaskId": null,
+      "targetEventId": null,
+      "fields": {
+        "title": "讲义.pdf"
+      },
+      "originalText": "讲义.pdf",
+      "fieldChanges": []
+    },
+    "emptySuccess200": {
+      "id": "01900000-0000-7000-8000-000000000120",
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "CANVAS",
+      "externalAccountId": "demo",
+      "displayName": "Canvas",
+      "scope": {
+        "courseIds": [
+          "7"
+        ]
+      },
+      "status": "CONNECTED",
+      "jobStatus": "IDLE",
+      "updatedAt": "2026-12-18T16:00:00+08:00",
+      "retryable": false,
+      "lastErrorMessage": null,
+      "lastSuccessAt": "2026-12-18T16:00:00+08:00",
+      "lastErrorCode": null,
+      "jobId": null,
+      "version": 3,
+      "retryAfterSeconds": null,
+      "canvasObservation": {
+        "jobId": "01900000-0000-7000-8000-000000000121",
+        "candidateIds": []
+      }
+    },
+    "unobserved200": {
+      "id": "01900000-0000-7000-8000-000000000120",
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "CANVAS",
+      "externalAccountId": "demo",
+      "displayName": "Canvas",
+      "scope": {
+        "courseIds": [
+          "7"
+        ]
+      },
+      "status": "CONNECTED",
+      "jobStatus": "IDLE",
+      "updatedAt": "2026-12-18T16:00:00+08:00",
+      "retryable": false,
+      "lastErrorMessage": null,
+      "lastSuccessAt": null,
+      "lastErrorCode": null,
+      "jobId": null,
+      "version": 2,
+      "retryAfterSeconds": null,
+      "canvasObservation": null
+    },
+    "nextRetrieve202": {
+      "id": "01900000-0000-7000-8000-000000000120",
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "CANVAS",
+      "externalAccountId": "demo",
+      "displayName": "Canvas",
+      "scope": {
+        "courseIds": [
+          "7"
+        ]
+      },
+      "status": "CONNECTED",
+      "jobStatus": "RUNNING",
+      "updatedAt": "2026-12-18T16:00:00+08:00",
+      "retryable": false,
+      "lastErrorMessage": null,
+      "lastSuccessAt": "2026-12-18T16:00:00+08:00",
+      "lastErrorCode": null,
+      "jobId": "01900000-0000-7000-8000-000000000122",
+      "version": 2,
+      "retryAfterSeconds": null,
+      "canvasObservation": {
+        "jobId": "01900000-0000-7000-8000-000000000121",
+        "candidateIds": [
+          "01900000-0000-7000-8000-000000000006",
+          "01900000-0000-7000-8000-000000000008",
+          "01900000-0000-7000-8000-000000000009",
+          "01900000-0000-7000-8000-000000000007",
+          "01900000-0000-7000-8000-000000000010"
+        ]
+      }
+    }
+  },
+  "wechat": {
+    "statusRequest": {
+      "requestId": "01900000-0000-7000-8000-000000000201"
+    },
+    "legacy200": {
+      "accountId": "a",
+      "platform": "WECHAT",
+      "state": "READY"
+    },
+    "sameSizeExports": [
+      {
+        "utf8NoNewline": "{\"format\":\"kaixu-wechat-v1\",\"accountId\":\"a\",\"groups\":[{\"groupId\":\"g\",\"groupName\":\"Lab\",\"members\":[{\"username\":\"u1\"},{\"username\":\"u2\"}],\"messages\":[{\"messageId\":\"m1\",\"senderId\":\"u1\",\"senderName\":\"甲\",\"text\":\"甲\",\"occurredAt\":\"2026-12-18T16:00:00+08:00\"}]}]}",
+        "status200": {
+          "accountId": "a",
+          "platform": "WECHAT",
+          "state": "READY",
+          "snapshotVersion": "74cc80a0e887f6e14af3191a6e8e20f8ce0e65ccfc4c8724c808b877731110e3"
+        }
+      },
+      {
+        "utf8NoNewline": "{\"format\":\"kaixu-wechat-v1\",\"accountId\":\"a\",\"groups\":[{\"groupId\":\"g\",\"groupName\":\"Lab\",\"members\":[{\"username\":\"u1\"},{\"username\":\"u2\"}],\"messages\":[{\"messageId\":\"m1\",\"senderId\":\"u1\",\"senderName\":\"甲\",\"text\":\"乙\",\"occurredAt\":\"2026-12-18T16:00:00+08:00\"}]}]}",
+        "status200": {
+          "accountId": "a",
+          "platform": "WECHAT",
+          "state": "READY",
+          "snapshotVersion": "28f2ca55a981483ea4a19a1a69535843658cdb57d4b5d26198ac63a84d8a828e"
+        }
+      }
+    ],
+    "selected": {
+      "requestId": "01900000-0000-7000-8000-000000000202",
+      "accountId": "a",
+      "groupId": "g",
+      "days": 7,
+      "limit": 50,
+      "memberIds": [
+        "u1"
+      ]
+    },
+    "all": {
+      "requestId": "01900000-0000-7000-8000-000000000203",
+      "accountId": "a",
+      "groupId": "g",
+      "days": 7,
+      "limit": 50,
+      "allMembers": true
+    },
+    "invalid400": [
+      {
+        "requestId": "01900000-0000-7000-8000-000000000202",
+        "accountId": "a",
+        "groupId": "g",
+        "days": 7,
+        "limit": 50
+      },
+      {
+        "requestId": "01900000-0000-7000-8000-000000000202",
+        "accountId": "a",
+        "groupId": "g",
+        "days": 7,
+        "limit": 50,
+        "memberIds": []
+      },
+      {
+        "requestId": "01900000-0000-7000-8000-000000000202",
+        "accountId": "a",
+        "groupId": "g",
+        "days": 7,
+        "limit": 50,
+        "allMembers": true,
+        "memberIds": [
+          "u1"
+        ]
+      },
+      {
+        "requestId": "01900000-0000-7000-8000-000000000202",
+        "accountId": "a",
+        "groupId": "g",
+        "days": 7,
+        "limit": 50,
+        "allMembers": "true"
+      },
+      {
+        "requestId": "01900000-0000-7000-8000-000000000203",
+        "accountId": "a",
+        "groupId": "g",
+        "days": 7,
+        "limit": 50,
+        "allMembers": false
+      },
+      {
+        "requestId": "01900000-0000-7000-8000-000000000202",
+        "accountId": "a",
+        "groupId": "g",
+        "days": 7,
+        "limit": 50,
+        "memberIds": [
+          "u1"
+        ],
+        "allMembers": false
+      }
+    ],
+    "mismatch403": {
+      "requestId": "01900000-0000-7000-8000-000000000202",
+      "accountId": "a",
+      "groupId": "g",
+      "days": 7,
+      "limit": 50,
+      "memberIds": [
+        "unknown"
+      ]
+    },
+    "errors": [
+      {
+        "status": 401,
+        "code": "SOURCE_AUTH_FAILED"
+      },
+      {
+        "status": 503,
+        "code": "SOURCE_BLOCKED"
+      }
+    ],
+    "confirmedIngestDenied": {
+      "savedScope": {
+        "groupIds": [
+          "20001"
+        ],
+        "memberIds": [
+          "30001"
+        ],
+        "days": [
+          "7"
+        ]
+      },
+      "request": {
+        "sourceType": "WECHAT",
+        "externalAccountId": "10001",
+        "groupId": "20002",
+        "days": 7,
+        "confirmed": true,
+        "records": [
+          {
+            "messageId": "m1",
+            "senderId": "30001",
+            "senderName": "示例成员",
+            "occurredAt": "2026-12-16T08:00:00+08:00",
+            "title": "群消息",
+            "attachments": [
+              {
+                "sourceAttachmentId": "f1",
+                "fileName": "练习.pdf",
+                "sizeBytes": 123,
+                "contentType": null
+              }
+            ]
+          }
+        ]
+      },
+      "status": 403,
+      "code": "SOURCE_SCOPE_MISMATCH"
+    }
+  },
+  "desktopCases": [
+    {
+      "event": "switch-account",
+      "lateResponse": "discard",
+      "oldUnreadVisible": false
+    },
+    {
+      "event": "workspace-access-revoked",
+      "lateResponse": "discard",
+      "otherBindings": "independent",
+      "oldUnreadVisible": false
+    }
+  ]
+}

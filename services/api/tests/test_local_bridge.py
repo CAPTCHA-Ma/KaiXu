@@ -365,27 +365,21 @@ async def test_cancel_during_file_copy(local, monkeypatch, change):
     assert (await work).json()["code"] == "CANCELLED" and not list(output.iterdir())
 
 
-async def test_user_initiated_download_rechecks_digest(local, monkeypatch):
+async def test_legacy_flag_never_invokes_ui(local, monkeypatch):
     c, env, cache, out = local
     c.headers[TOKEN] = env["KAIXU_BRIDGE_TOKEN"]
+    env["KAIXU_WECHAT_VISIBLE_PID"] = "123"
     export(env, cache)
-    clicks = []
-
-    async def download(env, item, root):
-        clicks.append(item["fileName"])
-        candidate = root / item["fileName"]
-        candidate.write_bytes(b"bad!")
-        return [candidate]
-
-    monkeypatch.setattr(files, "visible_download", download)
-    assert (await c.post(WX + "receive", json=body(**FILE))).json()["code"] == "FILE_MISSING"
-    assert not clicks
+    calls = []
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", lambda *args, **kw: calls.append(args))
     response = await c.post(WX + "receive", json=body(**FILE, allowUiDownload=True))
-    assert response.json()["code"] == "FILE_INVALID"
-    assert clicks == ["demo.txt"] and not list(out.iterdir())
+    assert response.json()["code"] == "SOURCE_BLOCKED" and not calls
+    (cache / "demo.txt").write_bytes(b"bad!")
+    invalid = await c.post(WX + "receive", json=body(**FILE, allowUiDownload=True))
+    assert invalid.json()["code"] == "FILE_INVALID" and not calls and not list(out.iterdir())
     (cache / "demo.txt").write_bytes(DATA)
     result = await c.post(WX + "receive", json=body(**FILE, allowUiDownload=True))
-    assert result.json()["sha256"] == SHA and clicks == ["demo.txt"]
+    assert result.json()["sha256"] == SHA and not calls
 
 
 async def test_replaced_export_cannot_publish(local, monkeypatch):
@@ -408,3 +402,126 @@ async def test_replaced_export_cannot_publish(local, monkeypatch):
     r = await c.post(WX + "receive", json=body(**FILE))
     assert r.status_code == 403 and r.json()["code"] == "SOURCE_SCOPE_MISMATCH"
     assert not list(output.iterdir())
+
+
+async def test_status_content_cache_atomic_swap_and_errors(local, monkeypatch, caplog):
+    import os
+    from pathlib import Path
+
+    from kaixu_api.local_bridge import providers
+
+    source = Path(__file__).parents[3] / "contracts/examples/120-workspace-source-feeds.json"
+    examples = json.loads(source.read_text("utf8"))["wechat"]
+    a, b = examples["sameSizeExports"]
+    c, env, cache, _ = local
+    c.headers[TOKEN] = env["KAIXU_BRIDGE_TOKEN"]
+    path = cache.parent / "private-snapshot.json"
+    env["KAIXU_WECHAT_EXPORT"] = str(path)
+    calls = []
+    original = providers.read_export
+
+    def counted(path):
+        calls.append(path)
+        return original(path)
+
+    monkeypatch.setattr(providers, "read_export", counted)
+
+    async def status(expected=None, *, code=200, client=c):
+        r = await client.post(WX + "status", json=body())
+        assert r.status_code == code and r.headers["cache-control"] == "no-store"
+        assert path.name not in r.text and str(path) not in caplog.text
+        assert env["KAIXU_BRIDGE_TOKEN"] not in r.text + caplog.text
+        if code == 200:
+            assert r.json() == expected
+        else:
+            assert r.json()["code"] == expected
+            assert not {"state", "accountId", "snapshotVersion"} & r.json().keys()
+
+    def replace(content):
+        tmp = cache.parent / "replace.tmp"
+        tmp.write_bytes(content.encode())
+        os.utime(tmp, ns=(1800000000000000000,) * 2)
+        tmp.replace(path)
+
+    replace(a["utf8NoNewline"])
+    first = path.stat()
+    await asyncio.gather(*(status(a["status200"]) for _ in range(8)))
+    assert len(calls) == 1
+    replace(b["utf8NoNewline"])
+    assert path.stat().st_mtime_ns == first.st_mtime_ns and path.stat().st_size == first.st_size
+    assert a["status200"]["snapshotVersion"] != b["status200"]["snapshotVersion"]
+    await status(b["status200"])
+    replace(b["utf8NoNewline"])
+    await status(b["status200"])
+    assert len(calls) == 3
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_bridge(env)), base_url=BASE, headers=c.headers
+    ) as isolated:
+        await status(b["status200"], client=isolated)
+    assert len(calls) == 4
+    await status(b["status200"])
+    assert len(calls) == 4
+    env["KAIXU_WECHAT_EXPORT"] = str(cache.parent / "missing")
+    await status("SOURCE_BLOCKED", code=503)
+    env["KAIXU_WECHAT_EXPORT"] = str(path)
+    await status(b["status200"])
+    assert len(calls) == 5
+    replace('{"loggedIn":false}')
+    await status("SOURCE_AUTH_FAILED", code=401)
+    replace("{")
+    await status("SOURCE_BLOCKED", code=503)
+    replace(json.dumps({"format": "kaixu-wechat-v1", "groups": [], "accountId": str(path)}))
+    await status("SOURCE_BLOCKED", code=503)
+    path.unlink()
+    await status("SOURCE_BLOCKED", code=503)
+
+    def race(path):
+        result = original(path)
+        replace('{"loggedIn":false}')
+        return result
+
+    replace(a["utf8NoNewline"])
+    monkeypatch.setattr(providers, "read_export", race)
+    await status("SOURCE_BLOCKED", code=503)
+    await status("SOURCE_AUTH_FAILED", code=401)
+
+
+async def test_all_members_explicit_scope_and_cursor(local):
+    from pathlib import Path
+
+    c, env, cache, _ = local
+    c.headers[TOKEN] = env["KAIXU_BRIDGE_TOKEN"]
+    export(env, cache)
+    sample = Path(__file__).parents[3] / "contracts/examples/120-workspace-source-feeds.json"
+    examples = json.loads(sample.read_text("utf8"))["wechat"]
+    for invalid in examples["invalid400"]:
+        r = await c.post(WX + "messages", json=invalid)
+        assert r.status_code == 400 and r.json()["code"] == "VALIDATION_FAILED"
+    assert (await c.post(WX + "messages", json=examples["mismatch403"])).status_code == 403
+    selected = (await c.post(WX + "messages", json=examples["selected"])).json()
+    assert [v["senderId"] for v in selected["items"]] == ["u1"]
+    path = Path(env["KAIXU_WECHAT_EXPORT"])
+    data = json.loads(path.read_bytes())
+    group = data["groups"][0]
+    group["members"].extend({"username": f"u{i}"} for i in range(3, 202))
+    for sender in ("u201", "unknown"):
+        group["messages"].append(dict(group["messages"][0], senderId=sender, messageId=sender))
+    path.write_text(json.dumps(data), "utf8")
+    roster = [v["username"] for v in group["members"]]
+    for count, code in ((200, 200), (201, 400)):
+        request = body(**GROUP, memberIds=roster[:count])
+        assert (await c.post(WX + "messages", json=request)).status_code == code
+    full = (await c.post(WX + "messages", json=examples["all"])).json()
+    assert {r["senderId"] for r in full["items"]} == {"u1", "u2", "u201"}
+    scope = dict(**GROUP, allMembers=True, limit=1)
+    page = (await c.post(WX + "messages", json=body(**scope))).json()
+    cursor = page["nextCursor"]
+    assert page["hasMore"] and cursor
+    request = body(**scope, cursor=cursor)
+    second = (await c.post(WX + "messages", json=request)).json()
+    assert second["items"] == full["items"][1:2]
+    for changed in (dict(**SCOPE, limit=1), dict(scope, limit=2), dict(scope, days=8)):
+        r = await c.post(WX + "messages", json=body(**changed, cursor=cursor))
+        assert r.status_code == 400 and r.json()["code"] == "VALIDATION_FAILED"
+    r = await c.post(WX + "receive", json=body(**FILE, allMembers=True))
+    assert r.status_code == 400

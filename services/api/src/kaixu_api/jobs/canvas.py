@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 
 import httpx
 
@@ -14,12 +15,67 @@ from kaixu_api.modules.intake.schemas import SourceRecord
 CANVAS_CONCURRENCY = 4
 
 
+def check_course(course: str, row: dict):
+    # 课程限定的 API 可省略上下文，但显式返回的每个字段都须一致。
+    if (
+        str(row.get("course_id", course)) != course
+        or str(row.get("context_id", course)) != course
+        or row.get("context_type", "Course") != "Course"
+        or row.get("context_code", f"course_{course}") != f"course_{course}"
+    ):
+        raise ValueError("unexpected course context")
+
+
+def visible_file(row: dict) -> bool:
+    permissions = row.get("permissions", {})
+    flags = ("locked", "hidden", "locked_for_user", "hidden_for_user", "deleted")
+    return (
+        all(row.get(flag, False) is False for flag in flags)
+        and row.get("can_download", True) is True
+        and isinstance(permissions, dict)
+        and permissions.get("download", True) is True
+        and row.get("workflow_state") not in ("deleted", "pending_upload", "errored")
+    )
+
+
+def file_record(course: str, row: dict, origin: str) -> SourceRecord:
+    identifier = canvas_id(row["id"])
+    _, (attachment,) = canvas_body(course, origin, "", [row])
+    title = attachment["fileName"]
+    updated = row.get("updated_at") or None
+    modified = row.get("modified_at") or None
+    for stamp in (updated, modified):
+        if stamp is not None and datetime.fromisoformat(stamp).tzinfo is None:
+            raise ValueError("invalid Canvas file timestamp")
+    # 固定契约中的顺序，绝不散列整个 File 或时效性 URL。
+    fields = [
+        identifier,
+        title,
+        attachment["sizeBytes"],
+        updated,
+        modified,
+        attachment["contentType"],
+    ]
+    canonical = json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode()
+    return SourceRecord(
+        recordId=f"course:{course}:file:{identifier}",
+        version=hashlib.sha256(canonical).hexdigest(),
+        fields={"title": title.encode("utf-16-le")[:240].decode("utf-16-le", "ignore")},
+        originalText=title,
+        occurredAt=updated or modified or row.get("created_at"),
+        attachments=[attachment],
+    )
+
+
 def map_record(course: str, kind: str, row: dict, origin: str) -> SourceRecord:
     identifier = canvas_id(row.get("id"))
     if kind == "course" and identifier != course:
         raise ValueError("unexpected course")
-    if row.get("course_id") is not None and canvas_id(row["course_id"]) != course:
-        raise ValueError("unexpected course")
+    check_course(course, row)
+    if kind == "file":
+        if not visible_file(row):
+            raise ValueError("unavailable file")
+        return file_record(course, row, origin)
     if kind == "announcement" and row.get("context_code") != f"course_{course}":
         raise ValueError("unexpected announcement scope")
     title = row.get("name" if kind in ("course", "assignment") else "title")
@@ -82,7 +138,9 @@ class CanvasReader:
         self.remaining -= size
         self.count += count
 
-    async def read(self, path: str, *, single=False, filters=None, optional=None) -> list[dict]:
+    async def read(
+        self, path: str, *, single=False, filters=None, optional=None, course=None
+    ) -> list[dict]:
         filters = filters or {}
         params = {"per_page": "100", **filters} if not single else {}
         first = httpx.URL(self.origin + "/api/v1/" + path, params=params)
@@ -103,7 +161,10 @@ class CanvasReader:
             async with self.client.stream(
                 "GET", url, headers=self.headers, follow_redirects=False
             ) as response:
-                if optional in ("quizzes", "announcements") and response.status_code in (403, 404):
+                if optional in ("quizzes", "announcements", "files") and response.status_code in (
+                    403,
+                    404,
+                ):
                     key = optional, response.status_code
                     self.skipped[key] = self.skipped.get(key, 0) + 1
                     return []
@@ -119,7 +180,13 @@ class CanvasReader:
                     raise ValueError("invalid Canvas page")
                 self.charge(count=len(page))
                 for item in page:
-                    rows.setdefault(canvas_id(item.get("id")), item)
+                    identifier = canvas_id(item.get("id"))
+                    if course is not None:
+                        check_course(course, item)
+                    # 分页交界处可能重复，任一页拒绝可见性时不发布该文件。
+                    if optional == "files" and not visible_file(item):
+                        rows[identifier] = item
+                    rows.setdefault(identifier, item)
                 link = response.links.get("next")
                 if single or not link:
                     return list(rows.values())
@@ -165,13 +232,15 @@ async def fetch_canvas(
         path = f"courses/{course}"
         info = (await read(path, single=True))[0]
         result = [map_record(course, "course", info, origin)]
-        assignments = await read(path + "/assignments")
-        quizzes = await read(path + "/quizzes", optional="quizzes")
+        assignments = await read(path + "/assignments", course=course)
+        quizzes = await read(path + "/quizzes", optional="quizzes", course=course)
         announcements = await read(
             "announcements",
             filters={"context_codes[]": f"course_{course}"},
             optional="announcements",
+            course=course,
         )
+        files = await read(path + "/files", optional="files", course=course)
         # Canvas 的计分测验还会出现在作业列表里。优先使用测验对象。
         quiz_ids = {canvas_id(row.get("id")) for row in quizzes}
         linked = {canvas_id(row["assignment_id"]) for row in quizzes if row.get("assignment_id")}
@@ -181,6 +250,9 @@ async def fetch_canvas(
             result.append(map_record(course, "assignment", row, origin))
         result.extend(map_record(course, "quiz", item, origin) for item in quizzes)
         result.extend(map_record(course, "announcement", item, origin) for item in announcements)
+        result.extend(
+            map_record(course, "file", item, origin) for item in files if visible_file(item)
+        )
         return result
 
     async def worker():

@@ -5,7 +5,7 @@ import base64
 import os
 import re
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import httpx
@@ -18,13 +18,19 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from kaixu_api.core.config import Settings
 from kaixu_api.core.errors import AppError, service_unavailable
 from kaixu_api.jobs.canvas import CANVAS_CONCURRENCY, CanvasLimit, discover_courses, fetch_canvas
-from kaixu_api.jobs.canvas_http import private_canvas_request
+from kaixu_api.jobs.canvas_http import (
+    RATE_MESSAGE,
+    private_canvas_request,
+    rate_limited,
+    retry_seconds,
+)
 from kaixu_api.jobs.simulator import is_simulated, simulate
 from kaixu_api.modules.intake.models import Credential, Source
 from kaixu_api.modules.intake.schemas import ACTIVE_SOURCE_TYPES, SourceRecord
 from kaixu_api.modules.intake.service import ingest
 
 ERROR_MESSAGES = {
+    "SOURCE_RATE_LIMITED": RATE_MESSAGE,
     "SOURCE_NOT_CONFIGURED": "来源尚未配置，请联系管理员配置适配器后重试。",
     "SOURCE_BLOCKED": "尚无已授权的群消息接口，请联系管理员核实平台授权。",
     "SOURCE_AUTH_FAILED": "来源授权缺失或已失效，请核对权限并重新授权后重试。",
@@ -121,6 +127,8 @@ async def list_canvas_courses(settings, source, credential, active):
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in (401, 403):
             raise unavailable("SOURCE_AUTH_FAILED") from None
+        if exc.response.status_code == 429:
+            raise rate_limited(exc.response) from None
         raise unavailable("SOURCE_UNAVAILABLE") from None
     except (TimeoutError, httpx.HTTPError):
         raise unavailable("SOURCE_UNAVAILABLE") from None
@@ -186,6 +194,7 @@ async def retrieve(
             return await session.scalar(query.with_only_columns(Source.id)) is not None
 
     error = "RETRIEVAL_FAILED"
+    retry_at = None
     try:
         async with factory() as db:
             source = await db.scalar(query)
@@ -201,7 +210,7 @@ async def retrieve(
             source = await db.scalar(query.with_for_update())
             if source is None:
                 return
-            await ingest(
+            candidates = await ingest(
                 db,
                 source.user_id,
                 source.source_type,
@@ -209,6 +218,19 @@ async def retrieve(
                 records,
                 source_id,
             )
+            # 同一事务记录最后一次成功观察，复用历史 A 也能区分 A → B → A。
+            if (
+                source.source_type == "CANVAS"
+                and settings.canvas_base_url
+                and not is_simulated(source.external_account_id)
+            ):
+                source.canvas_observation = {
+                    "jobId": str(job_id),
+                    "candidateIds": [str(item.id) for item in candidates],
+                }
+            else:
+                source.canvas_observation = None
+            source.retry_after_at = None
             source.warnings = warnings
             source.last_success_at = datetime.now(UTC)
             source.last_error_code = None
@@ -226,6 +248,10 @@ async def retrieve(
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in (401, 403):
             error = "SOURCE_AUTH_FAILED"
+        elif exc.response.status_code == 429:
+            error = "SOURCE_RATE_LIMITED"
+            if seconds := retry_seconds(exc.response):
+                retry_at = datetime.now(UTC) + timedelta(seconds=seconds)
         else:
             error = "SOURCE_UNAVAILABLE"
     except (TimeoutError, httpx.HTTPError):
@@ -238,5 +264,6 @@ async def retrieve(
         if source:
             source.status = "ERROR"
             source.last_error_code = error
+            source.retry_after_at = retry_at
             source.job_id = None
             source.queued_at = None

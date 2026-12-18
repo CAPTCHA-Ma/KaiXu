@@ -119,54 +119,6 @@ async def verify(chunks, stream, item, checks):
     return hashes["sha256"].hexdigest()
 
 
-async def visible_download(env, item, root):
-    # 只对用户已指定的前台微信进程、唯一且可见的下载按钮调用 Invoke。
-    # UI 缺少可核实的文件元数据时不进行任何操作。
-    if os.name != "nt" or not env.get("KAIXU_WECHAT_VISIBLE_PID", "").isdigit():
-        raise Failure()
-    system = Path(os.environ["SystemRoot"])
-    program = system / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    script = Path(__file__).with_name("receive.ps1")
-    if not script.is_file():
-        raise Failure()
-    child_env = {
-        "SystemRoot": str(system),
-        "WINDIR": str(system),
-        "TEMP": tempfile.gettempdir(),
-        "TMP": tempfile.gettempdir(),
-        "KX_PID": env["KAIXU_WECHAT_VISIBLE_PID"],
-        "KX_NAME": item["fileName"],
-        "KX_SIZE": str(item["sizeBytes"]),
-    }
-    process = await asyncio.create_subprocess_exec(
-        str(program),
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        str(script),
-        env=child_env,
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
-        creationflags=0x08000000,
-    )
-    try:
-        code = await asyncio.wait_for(process.wait(), timeout=10)
-    finally:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
-    if code == 2:
-        raise Failure("FILE_AMBIGUOUS", 409)
-    if code:
-        raise Failure()
-    for _ in range(30):
-        await asyncio.sleep(1)
-        paths = await asyncio.to_thread(matching_names, root, item["fileName"])
-        if any(p.stat().st_size == item["sizeBytes"] for p in paths):
-            return paths
-    raise Failure("FILE_MISSING", 409)
-
-
 async def receive(env, cmd, item, check_account):
     if item.get("expired"):
         raise Failure("FILE_EXPIRED", 409)
@@ -183,9 +135,6 @@ async def receive(env, cmd, item, check_account):
     if location:
         root = local_path(location)
         paths = await asyncio.to_thread(matching_names, root, name)
-        if not paths and cmd.allow_ui_download:
-            await check_account()
-            paths = await visible_download(env, item, root)
     if not paths:
         if cmd.allow_ui_download:
             raise Failure()

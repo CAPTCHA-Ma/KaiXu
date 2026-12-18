@@ -321,3 +321,23 @@ async def test_wechat_contract_and_openapi(api_client, api_app, register_user):
     assert "sourceMessageId" in doc["components"]["schemas"]["CandidateSummary"]["properties"]
     route = doc["paths"][SOURCES + "/{sourceId}/files/{fileId}"]["get"]
     assert set(route["responses"]["200"]["content"]) == {"application/octet-stream"}
+
+
+async def test_new_local_binding_cannot_expand_confirmed_ingest(api_client, selection):
+    path, headers, batch = selection
+    case = EXAMPLES.with_name("120-workspace-source-feeds.json")
+    sample = json.loads(case.read_text("utf8"))["wechat"]["confirmedIngestDenied"]
+    saved = (await api_client.get(path + "/status", headers=headers)).json()
+    assert saved["scope"] == sample["savedScope"]
+    request = sample["request"]
+    request["records"][0]["occurredAt"] = batch["records"][0]["occurredAt"]
+    other = dict(batch["records"][0], senderId="30002")
+    for denied in (request, dict(batch, days=8), dict(batch, records=[other])):
+        response = await api_client.post(path + ":ingest", headers=headers, json=denied)
+        assert response.status_code == sample["status"]
+        assert response.json()["code"] == sample["code"]
+    invalid = await api_client.post(
+        path + ":ingest", headers=headers, json=dict(batch, allMembers=True)
+    )
+    assert invalid.status_code == 422
+    assert (await api_client.get(INBOX, headers=headers)).json()["items"] == []

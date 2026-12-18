@@ -1,5 +1,6 @@
 """来源授权、导入、候选审核接口。"""
 
+import math
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
@@ -12,7 +13,13 @@ from sqlalchemy.orm.exc import StaleDataError
 from kaixu_api.core.errors import AppError, problem_responses
 from kaixu_api.core.ids import generate_uuid7
 from kaixu_api.core.online import Actor, Database, OperationKey, conflict, finish, reserve
-from kaixu_api.core.pagination import decode_cursor, encode_cursor, invalid_cursor, to_shanghai
+from kaixu_api.core.pagination import (
+    as_utc,
+    decode_cursor,
+    encode_cursor,
+    invalid_cursor,
+    to_shanghai,
+)
 from kaixu_api.core.rate_limit import get_rate_limiter
 from kaixu_api.jobs.canvas import selected_courses
 from kaixu_api.jobs.canvas_html import ID
@@ -70,11 +77,16 @@ async def source_view(db: Database, row: Source, saved=None):
     active = row.source_type in ACTIVE_SOURCE_TYPES
     job_id = row.job_id if active else None
     error = row.last_error_code
+    remaining = 0
+    if error == "SOURCE_RATE_LIMITED" and row.retry_after_at:
+        remaining = math.ceil((as_utc(row.retry_after_at) - datetime.now(UTC)).total_seconds())
     return {
         "id": row.id,
         "sourceId": row.id,
         "hasCredential": saved,
         "warnings": row.warnings or [],
+        "retryAfterSeconds": remaining if remaining > 0 else None,
+        "canvasObservation": row.canvas_observation,
         "isTest": is_simulated(row.external_account_id),
         "sourceType": row.source_type,
         "externalAccountId": row.external_account_id,
@@ -220,6 +232,8 @@ async def patch_source(
         req.scope if req.scope is not None else row.scope,
         req.credential,
     )
+    if req.credential or (req.scope is not None and req.scope != row.scope):
+        row.canvas_observation = None
     if req.display_name is not None:
         row.display_name = req.display_name
     if req.scope is not None:
@@ -236,7 +250,7 @@ async def patch_source(
 @router.get(
     "/sources/{sourceId}/courses",
     operation_id="listActiveCourses",
-    responses=problem_responses(422),
+    responses=problem_responses(422, 429),
 )
 async def courses(sourceId: UUID, request: Request, actor: Actor, db: Database):
     row = await owned(db, Source, actor.user_id, sourceId)
@@ -272,7 +286,7 @@ async def courses(sourceId: UUID, request: Request, actor: Actor, db: Database):
     summary="受控下载本人已选课程的候选附件（最大 20 MiB）",
     response_class=Response,
     responses={
-        **problem_responses(413),
+        **problem_responses(413, 429),
         200: {
             "content": {
                 "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}
@@ -338,6 +352,7 @@ async def change_status(db: Database, actor: Actor, identifier: UUID, status: st
     if row.status == "REVOKED":
         raise conflict("SOURCE_REVOKED", "来源授权已撤销。")
     if status == "REVOKED":
+        row.canvas_observation = None
         await db.execute(delete(Credential).where(Credential.source_connection_id == identifier))
         row.revoked_at = datetime.now(UTC)
     row.job_id = None
@@ -407,7 +422,7 @@ def active_job(row: Source, now: datetime) -> bool:
 @router.post(
     "/sources/{sourceId}:retrieve",
     operation_id="retrieveSource",
-    responses=problem_responses(422),
+    responses=problem_responses(422, 429),
     status_code=202,
     summary="异步检索来源",
 )
@@ -448,6 +463,7 @@ async def queue_retrieval(
         raise
     row.job_id = generate_uuid7()
     row.queued_at = now
+    row.retry_after_at = None
     row.status = "CONNECTED"
     row.last_error_code = None
     try:

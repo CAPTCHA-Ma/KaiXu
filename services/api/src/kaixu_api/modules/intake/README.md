@@ -2,6 +2,8 @@
 
 [变更 #115](https://github.com/CAPTCHA-Ma/KaiXu/issues/115) 后，历史 QQ 来源仅支持本人读取和删除。K06 仍能读取原候选，删除连接后 sourceId 为空，sourceType、稳定标识与目标保留。请按类型禁用附件下载，见[删除前后响应](../../../../../../contracts/examples/115-retired-source.json)。
 
+工作区来源动态批次先执行 uv run --locked alembic upgrade head 至 0016。原生 Canvas 按[动态增量契约](../../../../../../contracts/120-workspace-source-feeds.md)核对 canvasObservation 的任务及候选集合。上游 429 为 SOURCE_RATE_LIMITED，等待提示取 retryAfterSeconds。改选课、改凭据或撤权后旧集合失效。
+
 阶段二以[接口与边界表](../../../../../../contracts/81-local-bridge.md)为准，参阅[本机启动与授权导出说明](../../local_bridge/README.md)与[架构决策](../../../../../../docs/adr/ADR-081-local-bridge.md)。下文为首轮联调记录。部署前先执行 `uv run --locked alembic upgrade head`，确认 0012_source_warnings。配置 `KAIXU_CANVAS_BASE_URL=https://canvas.tongji.edu.cn` 作为唯一纯 HTTPS 源站，不能同时配置通用 CANVAS 网关。使用独立的 KAIXU_CREDENTIAL_MASTER_KEY（Base64 编码的 32 字节主密钥），仅向登录 API 传递本人授权的 Canvas PAT。
 
 本轮归属 K12/P1，GitHub Milestone 和日期未设。以 [产品定稿](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7762354249) 为准。[K06 讨论](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7762301019) 中的发送者、群名与撤回标记仍待确认。仅实现服务端输出，用户在 K06 确认时再选择目标工作区。

@@ -22,7 +22,7 @@ from .protocol import (
     page,
     unique_rows,
 )
-from .providers import WeChat
+from .providers import StatusCache, WeChat
 
 
 def guard(request, secret):
@@ -51,11 +51,11 @@ def matching(rows, query, keys):
     return [row for row in rows if any(query in (row[k] or "").casefold() for k in keys)]
 
 
-async def run(env, action, cmd, secret):
+async def run(env, action, cmd, secret, cache):
+    if action == "status":
+        return await asyncio.to_thread(cache.status, env)
     provider = WeChat(env)
     account = await provider.account()
-    if action == "status":
-        return {"platform": "WECHAT", "accountId": account, "state": "READY"}
 
     async def check_account():
         if await provider.account() != cmd.account_id:
@@ -75,9 +75,13 @@ async def run(env, action, cmd, secret):
                 members, cmd.query, ("nickname", "memberId", "card", "remark", "username")
             )
         else:
-            if not set(cmd.member_ids) <= {m["memberId"] for m in members}:
+            roster = {m["memberId"] for m in members}
+            selected = set(cmd.member_ids)
+            if not selected <= roster:
                 raise mismatch()
-            rows = unique_rows(await provider.messages(cmd, *cmd.window()), "messageId")
+            if not isinstance(cmd, Receive) and cmd.all_members:
+                selected = roster
+            rows = unique_rows(await provider.messages(cmd, selected, *cmd.window()), "messageId")
             if isinstance(cmd, Receive):
                 matches = [
                     a
@@ -105,6 +109,7 @@ def create_bridge(env=None):
         raise RuntimeError("请在本机生成独立的随机桥接令牌。")
     secret = token.encode()
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False)
+    cache = StatusCache()
     running: dict[UUID, tuple[Command, asyncio.Task]] = {}
 
     async def dispatch(action, cmd):
@@ -126,7 +131,7 @@ def create_bridge(env=None):
                 and cmd.group_id != prior.group_id
             ):
                 task.cancel()
-        task = asyncio.create_task(run(env, action, cmd, secret))
+        task = asyncio.create_task(run(env, action, cmd, secret, cache))
         running[key] = (cmd, task)
         try:
             async with asyncio.timeout(120):
