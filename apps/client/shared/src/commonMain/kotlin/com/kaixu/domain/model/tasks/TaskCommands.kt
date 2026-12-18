@@ -11,7 +11,11 @@ data class TaskDraft(
     val deadline: TaskDeadline = TaskDeadline.None,
     val estimatedMinutes: Int? = null,
     val blockedNote: String? = null,
+    // 省略详情时保留原值，显式传入空负责人表示取消分配。
+    val details: TaskDetails? = null,
 )
+
+data class TaskDetails(val assigneeUserId: String?, val stages: List<TaskStage>)
 
 fun Task.toDraft(): TaskDraft = TaskDraft(
     title = title,
@@ -21,6 +25,7 @@ fun Task.toDraft(): TaskDraft = TaskDraft(
     deadline = deadline,
     estimatedMinutes = estimatedMinutes,
     blockedNote = blockedNote,
+    details = TaskDetails(assigneeUserId, stages),
 )
 
 /** 完成任务时对操作者本人未来计划中（PLANNED）工作时段的处理策略。 */

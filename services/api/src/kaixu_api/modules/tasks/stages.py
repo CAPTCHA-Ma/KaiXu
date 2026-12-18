@@ -8,6 +8,16 @@ from typing import Any
 from kaixu_api.core.errors import AppError
 
 
+def remove_deleted_dependencies(stages: list[dict[str, Any]], deleted_ids: set[str]) -> None:
+    """仅清理本次删除的阶段引用，其他无效依赖仍交给 DAG 校验。"""
+    if not deleted_ids:
+        return
+    for stage in stages:
+        stage["dependsOn"] = [
+            str(dep) for dep in (stage.get("dependsOn") or []) if str(dep) not in deleted_ids
+        ]
+
+
 def validate_stages_dag(stages: list[dict[str, Any]]) -> None:
     """校验任务阶段列表：ID 唯一、依赖均指向同任务内其他阶段、无自依赖且无环。"""
     ids: list[str] = []

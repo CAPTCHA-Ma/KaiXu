@@ -1125,14 +1125,14 @@ class WorkspaceOverviewScreenTest {
         awaitTag(plan)
         clickTag(plan)
         awaitTag("plan-start")
-        compose.onNodeWithTag("estimate-open").assertDoesNotExist()
+        compose.onNodeWithTag("estimate-open").assertIsEnabled()
         clickTag("plan-dismiss")
         clickTag("schedule-task-schedule-${task.id}")
         awaitTag("schedule-editor-save")
     }
 
     @Test
-    fun memberPlansTwoPrivateSlotsInWorkspaceAndReopensThemInReadOnlyTask() {
+    fun memberPlansTwoPrivateSlotsInWorkspaceAndReopensThemInSharedTask() {
         val task = sharedTask()
         val day = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
         startApp()
@@ -1143,7 +1143,7 @@ class WorkspaceOverviewScreenTest {
         compose.onNodeWithTag("overview-toggle-task-${task.id}").assertDoesNotExist()
         clickTag("overview-plan-${task.id}", scroll = true)
         awaitTag("plan-start")
-        compose.onNodeWithTag("estimate-open").assertDoesNotExist()
+        compose.onNodeWithTag("estimate-open").assertIsEnabled()
         clickTag("plan-day-$day")
         compose.onNodeWithTag("plan-start").performTextReplacement("1000")
         compose.onNodeWithTag("plan-duration").performTextReplacement("45")
@@ -1158,6 +1158,7 @@ class WorkspaceOverviewScreenTest {
         screenshot("member-workspace", compose.onNodeWithTag("workspace-detail-scaffold"))
         clickTag("overview-task-${task.id}", scroll = true)
         awaitTag("task-plan-batch")
+        compose.onNodeWithTag("edit-record").assertIsEnabled()
         compose.onNodeWithTag("task-schedule-session").assertExists()
         val rows = runBlocking { sources.workSessions.listWorkSessionsByTask(task.id) }
         assertEquals(2, rows.size)

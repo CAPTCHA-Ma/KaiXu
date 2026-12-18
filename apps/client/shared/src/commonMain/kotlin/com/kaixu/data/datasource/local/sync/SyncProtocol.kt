@@ -8,6 +8,8 @@ import com.kaixu.data.datasource.local.entity.ResourceEntity
 import com.kaixu.data.datasource.local.entity.WorkSessionEntity
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.data.datasource.local.entity.WorkspaceEntity
+import com.kaixu.data.mapper.decodeTaskStages
+import com.kaixu.data.mapper.encodeTaskStages
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.workspaces.*
@@ -109,6 +111,8 @@ internal fun JsonObject.taskProjection(account: String): TaskEntity {
         serverVersion = version("version"), syncState = SyncState.SYNCED,
         createdAt = Instant.parse(string("createdAt")).toEpochMilliseconds(), updatedAt = updated,
         estimatedMinutes = this["estimatedMinutes"]?.jsonPrimitive?.intOrNull,
+        // 统一键序和空值，避免仅编辑阻碍说明时重发阶段。
+        stagesJson = encodeTaskStages(decodeTaskStages(this["stages"]?.toString())),
         blockedNote = this["blockedNote"]?.jsonPrimitive?.contentOrNull,
         assigneeUserId = this["assigneeUserId"]?.jsonPrimitive?.contentOrNull,
         completedAt = if (status == TaskStatus.COMPLETED) millisOrNull("completedAt") ?: updated else null,

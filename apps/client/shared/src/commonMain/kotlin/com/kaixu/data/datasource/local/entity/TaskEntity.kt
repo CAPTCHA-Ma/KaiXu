@@ -30,6 +30,7 @@ data class TaskEntity(
     @ColumnInfo(name = "server_version") val serverVersion: Long? = null,
     @ColumnInfo(name = "local_revision") val localRevision: Long = 0,
     @ColumnInfo(name = "sync_state") val syncState: SyncState = SyncState.LOCAL_ONLY,
+    @ColumnInfo(name = "stages_json") val stagesJson: String? = null,
 ) {
     init {
         require(title.isNotBlank()) { "任务标题不能为空" }

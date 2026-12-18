@@ -319,13 +319,14 @@ class RecordDetailViewModel(
         selectedIds: Set<String> = originalIds,
         additions: List<NewResource> = emptyList(),
         personalChange: Pair<Task, Int?>? = null,
+        original: Task? = null,
     ): RecordActionOutcome = runAction {
         val task = currentTask() ?: return@runAction RecordActionOutcome.Failed("任务已不可用，请刷新后重试。")
         taskUseCases.updateFromDraft(
             taskId = task.id,
             draft = draft,
             nextStatus = nextStatus ?: task.status,
-            expectedOriginal = task,
+            expectedOriginal = original ?: task,
             saveResources = save@{ saved ->
                 personalChange?.let { (expected, minutes) ->
                     require(expected.id == saved.id)

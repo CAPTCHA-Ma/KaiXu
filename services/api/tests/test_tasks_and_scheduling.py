@@ -750,3 +750,119 @@ async def test_personal_estimate_sync_versions_privacy_and_reset(api_client, reg
     assert left.status_code == 204
     after, states = await personal_snapshot()
     assert after != before and states == []
+
+
+async def test_shared_task_details_round_trip(api_client, register_user) -> None:
+    owner, member, project = await _setup_shared_project(api_client, register_user, "task-details")
+    task_id = str(uuid4())
+    stage = {
+        "id": str(uuid4()),
+        "name": "复核",
+        "estimatedMinutes": 25,
+        "status": "IN_PROGRESS",
+        "steps": [{"id": str(uuid4()), "text": "核对附件", "done": False}],
+    }
+    created = await api_client.post(
+        f"{BASE}/tasks",
+        json={
+            "id": task_id,
+            "workspaceId": project,
+            "title": "整理访谈",
+            "assigneeUserId": member["user"]["id"],
+            "stages": [stage],
+        },
+        headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["stages"] == [stage]
+    assert created.json()["assigneeUserId"] == member["user"]["id"]
+    stage["steps"][0]["done"] = True
+
+    async def update(version, **fields):
+        command = {
+            "operationId": str(uuid4()),
+            "type": "TASK_UPDATE",
+            "entityId": task_id,
+            "baseVersion": version,
+            "payload": fields,
+        }
+        response = await api_client.post(
+            f"{BASE}/sync/push", json={"operations": [command]}, headers=member["headers"]
+        )
+        return response.json()["results"][0]["status"]
+
+    assert await update(1, stages=[stage], blockedNote="待确认", status="IN_PROGRESS") == "APPLIED"
+    assert await update(1, stages=[]) == "CONFLICT"
+    url = f"{BASE}/tasks/{task_id}"
+    detail = (await api_client.get(url, headers=owner["headers"])).json()
+    assert detail["stages"] == [stage]
+    assert detail["blockedNote"] == "待确认"
+    assert detail["status"] == "IN_PROGRESS"
+    stages = (await api_client.get(url + "/stages", headers=member["headers"])).json()
+    assert stages["items"][0]["steps"] == stage["steps"]
+    assert await update(2, stages=[], assigneeUserId=None) == "APPLIED"
+    cleared = (await api_client.get(url, headers=owner["headers"])).json()
+    assert not cleared.get("stages")
+    assert cleared.get("assigneeUserId") is None
+
+    project_url = f"{BASE}/workspaces/{project}"
+    members = await api_client.get(project_url + "/members", headers=member["headers"])
+    membership = next(
+        m["membershipId"] for m in members.json()["items"] if m["userId"] == member["user"]["id"]
+    )
+    left = await api_client.post(
+        project_url + ":leave",
+        params={"membershipId": membership},
+        headers={**member["headers"], "Idempotency-Key": str(uuid4())},
+    )
+    assert left.status_code == 204
+    invalid = await api_client.patch(
+        url,
+        json={"baseVersion": 3, "assigneeUserId": member["user"]["id"]},
+        headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
+    )
+    assert invalid.status_code == 400
+    assert invalid.json()["code"] == "VALIDATION_FAILED"
+
+
+async def test_task_sync_removes_only_deleted_stage_dependencies(api_client, register_user) -> None:
+    owner, member, project = await _setup_shared_project(api_client, register_user, "stage-sync")
+    task_id = str(uuid4())
+    url = f"{BASE}/tasks/{task_id}"
+    created = await api_client.post(
+        f"{BASE}/tasks",
+        json={"id": task_id, "workspaceId": project, "title": "交付复核"},
+        headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
+    )
+    assert created.status_code == 201, created.text
+    ids = []
+    for version, name in enumerate(["调研", "设计", "实现", "复核"], 1):
+        stage = await api_client.post(
+            url + "/stages",
+            json={"baseVersion": version, "name": name, "dependsOn": ids},
+            headers=owner["headers"],
+        )
+        assert stage.status_code == 201, stage.text
+        ids.append(stage.json()["stage"]["id"])
+
+    # 桌面端只回传保留阶段的可编辑字段。删除调研、实现，复核仍应依赖设计。
+    command = {
+        "operationId": str(uuid4()),
+        "type": "TASK_UPDATE",
+        "entityId": task_id,
+        "baseVersion": 5,
+        "payload": {
+            "stages": [
+                {"id": ids[1], "name": "设计", "status": "COMPLETED"},
+                {"id": ids[3], "name": "复核", "status": "TODO"},
+            ]
+        },
+    }
+    response = await api_client.post(
+        f"{BASE}/sync/push", json={"operations": [command]}, headers=member["headers"]
+    )
+    assert response.json()["results"][0]["status"] == "APPLIED", response.text
+    saved = await api_client.get(url + "/stages", headers=owner["headers"])
+    items = saved.json()["items"]
+    assert [item["id"] for item in items] == [ids[1], ids[3]]
+    assert [item["dependsOn"] for item in items] == [[], [ids[1]]]

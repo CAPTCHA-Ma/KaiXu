@@ -255,6 +255,7 @@ fun DesktopNavigation(
                         )
                     }
                     LocalRecordRoute(
+                        accountHost = accountHost,
                         target = target,
                         sources = sources,
                         onBack = navigator::back,
