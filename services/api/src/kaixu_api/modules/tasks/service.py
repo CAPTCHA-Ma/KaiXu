@@ -316,6 +316,7 @@ class TaskService:
         task_id: UUID,
         base_version: int,
         session_policy: CompleteSessionPolicy,
+        reviewed_sessions: dict[UUID, int] | None = None,
     ) -> tuple[Task, TaskCompleteSessionsSummary]:
         """原子完成任务，并按策略处理操作者本人的未来工作时段（绝不改动他人时段）。"""
         task, _ = await self._load_for_write(
@@ -324,16 +325,27 @@ class TaskService:
         if task.status == "COMPLETED":
             raise policy.invalid_state("任务已完成，无需重复完成。")
 
+        sessions = await self._repo.list_actor_active_sessions_for_task(
+            task.id, user_id, for_update=True
+        )
         now = datetime.now(UTC)
+        # 只比较本人当前仍未开始的计划。改期、锁定、跨过开始时间均需重新核对。
+        if reviewed_sessions is not None:
+            future = {s.id: s.version for s in sessions if as_utc(s.starts_at) > now}
+            if future != reviewed_sessions:
+                raise AppError(
+                    status_code=409,
+                    code="VERSION_CONFLICT",
+                    title="Version conflict",
+                    detail="未来时段已变化，请刷新后重新确认。",
+                    extra={"currentVersion": task.version},
+                )
         task.status = "COMPLETED"
         task.completed_at = now
         task.version += 1
         task.last_modified_by = user_id
         task.updated_at = now
 
-        sessions = await self._repo.list_actor_active_sessions_for_task(
-            task.id, user_id, for_update=True
-        )
         retained = 0
         cancelled = 0
         historical_retained = 0

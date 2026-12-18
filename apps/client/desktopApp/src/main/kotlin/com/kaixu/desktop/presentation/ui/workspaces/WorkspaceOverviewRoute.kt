@@ -119,9 +119,9 @@ internal fun rememberWorkspaceActions(
                 viewModel.refresh(workspaceId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
                 decision = null
-                taskError = "任务状态未更新，请刷新概览后重试。"
+                taskError = (failure as? IllegalArgumentException)?.message ?: "任务状态未更新，请刷新概览后重试。"
             } finally {
                 changingTask = false
             }

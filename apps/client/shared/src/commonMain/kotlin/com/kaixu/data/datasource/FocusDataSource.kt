@@ -4,6 +4,7 @@ import com.kaixu.domain.model.scheduling.*
 
 /** 实际计时记录的本地存取契约；不负责驱动手机计时器、在线心跳或同步。 */
 interface FocusDataSource {
+    suspend fun openFocus(ownerId: String): FocusSession? = null
     suspend fun createFocusSession(value: FocusSession): FocusSession
     suspend fun findFocusSessionById(id: String): FocusSession?
     suspend fun updateFocusSession(value: FocusSession): Boolean

@@ -11,7 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 
-enum class SyncResult { COMPLETE, NEED_LOGIN, UNAVAILABLE, FORBIDDEN, REVIEW, EVENT_CONFLICT, REVOKED }
+enum class SyncResult { COMPLETE, NEED_LOGIN, UNAVAILABLE, FORBIDDEN, REVIEW, EVENT_CONFLICT, COMPLETION_CONFLICT, REVOKED }
 
 /** 一次挂载一个串行调度器。失败、退出、进程中止均不依赖内存来判定命令是否已发送。 */
 class AccountSync internal constructor(private val local: LocalDataSources, private val db: KaiXuDatabase) {
@@ -312,12 +312,15 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
             if (remote.verify() != account) throw SyncProblem(401, "UNAUTHENTICATED")
             val scopes = reconcile(remote)
             val paused = recover(remote, scopes)
+            store.releaseBlockedCompletions()
             submit(remote, scopes, paused)
+            store.releaseBlockedCompletions()
             // 重新对账获得新建范围及写入后的 revision；批内拒绝本身绝不清库。
             val eventConflict = download(remote, reconcile(remote), limit)
             when {
                 revoked.value != before -> SyncResult.REVOKED
                 eventConflict -> SyncResult.EVENT_CONFLICT
+                store.takeCompletionReview() -> SyncResult.COMPLETION_CONFLICT
                 store.outstanding().isNotEmpty() -> SyncResult.REVIEW
                 resources.value.values.any { scope -> scope.records.values.any { it.deleteRejected } } -> SyncResult.REVIEW
                 else -> SyncResult.COMPLETE

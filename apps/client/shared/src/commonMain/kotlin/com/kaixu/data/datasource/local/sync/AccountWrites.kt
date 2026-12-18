@@ -205,6 +205,7 @@ internal suspend fun KaiXuDatabase.enqueueChange(
     type: String, id: String, operation: String, scope: String, version: Long?,
     revision: Long, fields: JsonObject, task: String? = null,
     prerequisites: List<SyncOutboxEntity> = emptyList(),
+    basePayload: String? = null,
 ) {
     val queue = syncDao()
     val pending = queue.outstanding()
@@ -221,7 +222,7 @@ internal suspend fun KaiXuDatabase.enqueueChange(
     val dependencies = (listOfNotNull(previous, parent, related) + prerequisites).map { it.operationId }.distinct()
     queue.enqueue(SyncOutboxEntity(
         newLocalId(), scope, type, id, "${type}_$operation", base, revision, fields.toString(),
-        JsonArray(dependencies.map(::JsonPrimitive)).toString(),
+        JsonArray(dependencies.map(::JsonPrimitive)).toString(), basePayloadJson = basePayload,
     ))
 }
 
@@ -287,8 +288,11 @@ internal class AccountTasks(
         row.toDomain()
     }.also { sync.request() }
 
+    override val atomicCompletion = AccountCompletion(local, db, sync, ::writable)
+
     override suspend fun updateTask(value: Task): Boolean = local.writeTransaction {
         val before = db.taskDao().findById(value.id) ?: return@writeTransaction false
+        db.requireCompletionSettled(value.id)
         require(before.createdBy == value.createdBy && before.workspaceId == value.workspaceId)
         writable(before.workspaceId)
         require(value.estimatedMinutes == null || value.estimatedMinutes in 1..100000)
@@ -301,13 +305,14 @@ internal class AccountTasks(
         val row = requireNotNull(db.taskDao().findById(value.id))
         if (reopen) row.send("REOPEN")
         if (fields.isNotEmpty()) row.send("UPDATE", fields)
-        // 本人时段的显式取消由 WORK_SESSION_DELETE 提交，不影响其他成员。
+        // 取消策略由 atomicCompletion 统一提交；这里仅保留已有安排。
         if (complete) row.send("COMPLETE", buildJsonObject { put("sessionPolicy", "KEEP_FUTURE") })
         true
     }.also { if (it) sync.request() }
 
     override suspend fun deleteTaskById(id: String): Boolean = local.writeTransaction {
         val before = db.taskDao().findById(id) ?: return@writeTransaction false
+        db.requireCompletionSettled(id)
         writable(before.workspaceId)
         check(source.deleteTaskById(id))
         val row = requireNotNull(db.syncDao().task(id)).copy(syncState = SyncState.PENDING)

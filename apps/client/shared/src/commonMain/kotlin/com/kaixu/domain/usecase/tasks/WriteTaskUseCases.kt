@@ -176,41 +176,32 @@ class CompleteTaskUseCase(private val repository: TaskRepository) {
             if (current.status == TaskStatus.COMPLETED) {
                 return@writeTransaction CompleteTaskResult.Completed(task = current)
             }
-            val futureSessions = listOwnerWorkSessionsByTask(current.id)
+            val sessions = listOwnerWorkSessionsByTask(current.id)
+            val focus = openFocus()?.takeIf { timer -> sessions.any { it.id == timer.workSessionId } }
+            val futureSessions = sessions
                 .filter { it.ownerUserId == ownerUserId && it.taskId == current.id &&
                     it.status == WorkSessionStatus.PLANNED && it.startsAt > nowMillis }
                 .sortedWith(compareBy({ it.startsAt }, { it.id }))
             // 包括弹窗打开期间新增、改期、取消或刚刚开始的时段。旧选择不能作用到新的范围。
-            val changed = reviewed != null && (reviewed.task != current || reviewed.futureSessions != futureSessions)
-            if (changed || (futureSessions.isNotEmpty() && policy == null)) {
+            val changed = reviewed != null && (reviewed.task != current ||
+                reviewed.futureSessions != futureSessions || reviewed.focus != focus)
+            if (changed || (policy == null && (futureSessions.isNotEmpty() || focus != null))) {
                 return@writeTransaction CompleteTaskResult.NeedsFutureSessionDecision(
                     task = current,
                     futureSessions = futureSessions,
+                    focus = focus,
                     refreshed = changed,
                 )
             }
             val completedTask = TaskInput.normalized(
                 current.copy(status = TaskStatus.COMPLETED, completedAt = nowMillis),
             )
-            check(replaceTask(completedTask)) { "任务完成状态保存失败" }
-            when (policy) {
-                FutureSessionPolicy.CANCEL_FUTURE -> {
-                    for (session in futureSessions) {
-                        check(updateOwnerWorkSession(session.copy(status = WorkSessionStatus.CANCELLED))) {
-                            "取消未来工作时段失败"
-                        }
-                    }
-                    CompleteTaskResult.Completed(
-                        task = completedTask,
-                        retainedFutureCount = 0,
-                        cancelledFutureCount = futureSessions.size,
-                    )
-                }
-                FutureSessionPolicy.KEEP_FUTURE, null -> CompleteTaskResult.Completed(
-                    task = completedTask,
-                    retainedFutureCount = futureSessions.size,
-                    cancelledFutureCount = 0,
-                )
+            if (policy == FutureSessionPolicy.CANCEL_FUTURE && futureSessions.isNotEmpty()) {
+                completeAndCancel(completedTask, futureSessions)
+                CompleteTaskResult.Completed(completedTask, cancelledFutureCount = futureSessions.size)
+            } else {
+                check(replaceTask(completedTask)) { "任务完成状态保存失败" }
+                CompleteTaskResult.Completed(completedTask, retainedFutureCount = futureSessions.size)
             }
         }
     }
