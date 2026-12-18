@@ -48,7 +48,30 @@ GET /sources/{sourceId}/files/{fileId} 只传 KaiXu 登录头。本人候选须�
 
 ## 微信本机回环
 
-沿用 #81 的回环地址、令牌和 POST JSON，每次用新 requestId。POST /v1/WECHAT/status 立即返回 platform、accountId、state 和 snapshotVersion（授权导出原始字节 SHA-256 小写十六进制，客户端仅作不透明相等比较）。不返回路径。未配置 503 SOURCE_NOT_CONFIGURED，失效 401 SOURCE_AUTH_FAILED，异常 503 SOURCE_BLOCKED，失败不能回放旧 READY。默认每 5 分钟探测，**观察到变化后**防抖 2–3 秒再合并刷新。旧版缺字段按有界轮询和手动刷新读取，不把缺失当作变更。先核对账号，异常时不推进水位。
+沿用 #81 的回环地址、令牌和 POST JSON，除下文快照导入外每次用新 requestId。POST /v1/WECHAT/status 立即返回 platform、accountId、state 和 snapshotVersion（授权导出原始字节 SHA-256 小写十六进制，客户端仅作不透明相等比较）。不返回路径。未配置 503 SOURCE_NOT_CONFIGURED，失效 401 SOURCE_AUTH_FAILED，异常 503 SOURCE_BLOCKED，失败不能回放旧 READY。默认每 5 分钟探测，**观察到变化后**防抖 2–3 秒再合并刷新。旧版缺字段按有界轮询和手动刷新读取，不把缺失当作变更。先核对账号，异常时不推进水位。
+
+### 2026-12-18 · 展示用快照导入
+
+Refs [#132 定稿](https://github.com/CAPTCHA-Ma/KaiXu/issues/132#issuecomment-7843191149) · [直接提交的合成正文](examples/132-wechat-snapshot.json) · [隔离启动](../services/api/src/kaixu_api/local_bridge/README.md#隔离演示)。
+
+`POST http://127.0.0.1:17881/v1/WECHAT/import-snapshot`。先检查 Host、同源或缺省 Origin、禁止 Authorization、唯一 X-KaiXu-Bridge-Token、禁止 query 及 Content-Type。只有 `KAIXU_DEMO_SNAPSHOT_IMPORT=true` 字面相等才启用。桌面和桥接分别判断。正文为 `application/json`（UTF-8），直接提交快照文件原始字节，不加 requestId、封装、base64、路径或外部数据引用。按流累计全部字节（含空白），允许恰好 33554432 字节。其他六个动作仍限 131072 字节。
+
+顶层必须为 JSON 对象，format 为 `kaixu-wechat-v1`，accountId 为符合 status 规则的非空字符串，groups 为数组。拒绝失效登录、不可读的群消息结构及路径。仅写入本机配置 KAIXU_WECHAT_EXPORT，父目录须已存在且安全。目标不存在可首次创建，已有文件须能核验同一账号。保留原始字节，成功即失效旧 status 缓存。
+
+| HTTP | JSON 与处理 |
+| --- | --- |
+| 200 | `{"state":"READY","snapshotVersion":"cad3ac7952803c5bb3a812b9ef82ac3b33f1f33cad5e549c94e0e91c037d35ef","cooldownSeconds":60}`，示例按仓库 LF 含末尾换行的 406 字节计算。以实际提交字节的 SHA-256 小写 64 位十六进制为准，换行转换也会改变摘要。 |
+| 400 | `{"code":"VALIDATION_FAILED","detail":"…"}`，请求格式、编码或新快照无效。意外登录头沿用 UNEXPECTED_AUTHORIZATION。 |
+| 401 / 403 | 令牌错误 SOURCE_AUTH_FAILED，非法 Host 或 Origin 为 FORBIDDEN。开关关闭也先执行守卫。 |
+| 404 | `{"code":"NOT_FOUND","detail":"快照导入未开启。"}`，桥接开关未开启。 |
+| 409 | `{"code":"SOURCE_SCOPE_MISMATCH","detail":"…"}` 表示跨账号。`{"code":"SOURCE_BLOCKED","detail":"…"}` 表示旧快照损坏、账号无法核验或发布冲突。保留原件，先人工核对。 |
+| 413 | `{"code":"SOURCE_LIMIT_EXCEEDED","detail":"快照超过 32 MiB。"}`。 |
+| 429 | `Retry-After: 17` 与 `{"code":"SOURCE_RATE_LIMITED","detail":"请稍后再导入快照。","retryAfterSeconds":17}` 表示同一剩余秒数，向上取整到 1–60。仅成功发布触发该桥接实例的 60 秒冷却。 |
+| 503 | SOURCE_NOT_CONFIGURED 或 SOURCE_BLOCKED，核对本机配置、目录安全与写权限。 |
+
+错误均为 JSON，detail 仅面向展示。断连或回执丢失后禁自动重传，用新 requestId 请求 `POST /v1/WECHAT/status`，核对 READY、预期账号及文件原始字节摘要。**匹配仅证明当前内容相同，不能证明本次导入成功，也不能推断冷却起点**。不匹配或无法核实时保留未知结果。实际等待以桥接响应为准。
+
+### 只读查询与授权
 
 - POST /v1/WECHAT/messages 须有 accountId、groupId 和选择范围。默认指定 1–200 个不同 memberIds。仅明确授权全群时用布尔 allMembers=true 且省略 memberIds，仅返回该群当前名册成员。指定成员须省略 allMembers。显式 false（无论有无列表）、空列表、两者皆无或全群同时带列表返回 400 VALIDATION_FAILED。未知账号、群或成员 403 SOURCE_SCOPE_MISMATCH。旧桥接拒绝新参数时提示升级，不能悄悄扩大范围。
 - days 整数 1–90，默认 7，上海当前时刻往前 days 天至当前时刻，含端点。按 occurredAt、messageId 降序，limit 默认 50，范围 1–200。续页传原筛选、limit 和签名 cursor，范围或结果变动导致游标校验失败时从首页重读。无 since 参数。桌面按绑定时刻、水位和消息 ID 本地去重，完整成功后再推进。跨群切换取消旧操作，按群串行。

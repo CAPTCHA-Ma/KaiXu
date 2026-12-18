@@ -2,7 +2,28 @@
 
 [接口、错误码与请求样例](../../../../../contracts/81-local-bridge.md) · [验证边界](../../../../../docs/04-testing/81-local-bridge.md)
 
-仅注册 `POST /v1/WECHAT/{action}`，支持 status、groups、members、messages、receive 和 cancel。按 [#115](https://github.com/CAPTCHA-Ma/KaiXu/issues/115) 移除其他平台及其登录与接收入口。旧环境配置不会恢复这些入口，已有用户文件不受影响。
+仅注册 `POST /v1/WECHAT/{action}`，默认支持 status、groups、members、messages、receive 和 cancel。另有默认关闭的 [#132 快照导入](../../../../../contracts/120-workspace-source-feeds.md)。按 [#115](https://github.com/CAPTCHA-Ma/KaiXu/issues/115) 移除其他平台及其登录与接收入口。旧环境配置不会恢复这些入口，已有用户文件不受影响。
+
+## 隔离演示
+
+从 services/api 启动全新 PowerShell 会话。仅使用[合成 JSON](../../../../../contracts/examples/132-wechat-snapshot.json) 和当前用户的独立临时目录，避免指向现有档案。先执行以下命令，再从该会话启动需联调的隔离桌面实例，让它继承同一令牌和开关。
+
+```powershell
+$env:KAIXU_BRIDGE_TOKEN = (python -c "import secrets; print(secrets.token_urlsafe(32))")
+$env:KAIXU_DEMO_SNAPSHOT_IMPORT = 'true'
+Remove-Item Env:KAIXU_WECHAT_EXPORT,Env:KAIXU_WECHAT_CACHE,Env:KAIXU_RECEIVE_DIR -ErrorAction SilentlyContinue
+```
+
+仅在桥接会话指定目标。以下脚本预置同账号空快照。直接提交样例文件即可观察版本和群变化。联调增量时先用相同群和成员、空消息列表建立绑定，再把合成消息时间调到绑定后、当前时刻以内。
+
+```powershell
+$demo = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
+$env:KAIXU_WECHAT_EXPORT = Join-Path $demo.FullName 'demo.json'
+[IO.File]::WriteAllText($env:KAIXU_WECHAT_EXPORT, '{"format":"kaixu-wechat-v1","accountId":"example-account","groups":[]}')
+uv run --locked python -m kaixu_api.local_bridge
+```
+
+仅 `KAIXU_DEMO_SNAPSHOT_IMPORT=true` 允许 `import-snapshot`。展示后停止两个进程并关闭临时会话，清理自建目录。日常运行不设置该变量。手动导入只替换本机授权导出，绝不调用微信或向共享工作区发送内容。
 
 ## 独立启动
 
