@@ -1429,19 +1429,47 @@ class WorkspaceOverviewScreenTest {
     }
 
     @Test
+    fun lifecycleFocusStartedDuringReviewRequiresAnotherDecision() {
+        val (task, first) = openSessionProject()
+        clickTag("overview-toggle-task-${task.id}", scroll = true)
+        awaitTag("task-future-summary")
+        clickTag("future-release")
+        val timer = runBlocking { graph.focusUseCases.start(first.id, System.currentTimeMillis()) }
+        clickTag("task-complete-cancel-future")
+        awaitTag("task-decision-refreshed")
+        compose.onNodeWithTag("future-retain").assertIsSelected()
+        compose.onNodeWithTag("future-impact").assertTextContains("当前专注将继续计时", substring = true)
+        clickTag("future-release")
+        compose.onNodeWithTag("future-impact").assertTextContains("当前专注将中断", substring = true)
+        compose.onNodeWithText("正在专注").assertExists()
+        screenshot("completion-focus", compose.onNodeWithTag("completion-dialog"))
+        clickTag("task-complete-cancel-future")
+        gone("overview-plan-${task.id}")
+        assertEquals(FocusSessionStatus.INTERRUPTED,
+            runBlocking { graph.focusUseCases.findSessionById(timer.id)?.status })
+    }
+
+    @Test
     fun lifecycleCompletionRechecksThePreviewAndReopeningDoesNotReviveCancelledTime() {
         val (task, first, next, last) = openSessionProject()
         val toggle = "overview-toggle-task-${task.id}"
         clickTag(toggle, scroll = true)
         awaitTag("task-future-summary")
-        screenshot("lifecycle-future", compose.onNodeWithTag("task-future-actions").onParent().onParent())
+        compose.onNodeWithTag("future-retain").assertIsSelected()
+        screenshot("lifecycle-future", compose.onNodeWithTag("completion-dialog"))
         clickTag("task-complete-dismiss")
         assertEquals(task, runBlocking { sources.tasks.findTaskById(task.id) })
         clickTag(toggle)
         awaitTag("task-future-summary")
+        clickTag("future-release")
+        compose.onNodeWithTag("future-impact").assertTextContains("1 段已锁定", substring = true)
+        screenshot("completion-release", compose.onNodeWithTag("completion-dialog"))
         runBlocking { sources.workSessions.updateWorkSession(next.copy(note = "更新后的安排")) }
         clickTag("task-complete-cancel-future")
         awaitTag("task-decision-refreshed")
+        compose.onNodeWithTag("future-retain").assertIsSelected()
+        compose.onNodeWithTag("task-complete-cancel-future").assertDoesNotExist()
+        clickTag("future-release")
         compose.onNodeWithText("更新后的安排").assertExists()
         assertEquals(first, stored(first))
         assertEquals(task, runBlocking { sources.tasks.findTaskById(task.id) })

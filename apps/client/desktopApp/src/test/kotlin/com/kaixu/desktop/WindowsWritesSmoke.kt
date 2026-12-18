@@ -107,6 +107,7 @@ fun main(args: Array<String>) = runBlocking {
         check(b.workSessions.listWorkSessionsByTask(task.id).single().id == concurrent.id)
         println("PASS cancellation and completion stay distinct, deletion propagates without resurrection")
 
+        verifyCompletion(a, b, first, second)
         verifyMemberPlanning(a, first, root, args.single().toInt())
         verifyPersonalEstimate(a, b, first, second, task.id)
 
@@ -145,6 +146,38 @@ fun main(args: Array<String>) = runBlocking {
 private suspend fun sync(local: LocalDataSources, remote: DesktopSession) {
     val result = local.sync!!.synchronize(remote, 1)
     check(result == SyncResult.COMPLETE) { "Sync result: $result" }
+}
+
+private suspend fun verifyCompletion(
+    a: LocalDataSources, b: LocalDataSources, first: DesktopSession, second: DesktopSession,
+) {
+    val tasks = AppGraph(a).taskUseCases
+    val task = tasks.create(Task(title = "Completion review"))
+    val start = 1_900_100_000_000L
+    val slot = WorkSession(UUID.randomUUID().toString(), task.id, start, start + 900_000, a.actorId)
+    a.workSessions.createWorkSession(slot)
+    sync(a, first)
+    sync(b, second)
+    val changed = slot.copy(isLocked = true, note = "Peer locked")
+    check(b.workSessions.updateWorkSession(changed))
+    sync(b, second)
+    tasks.complete(task.id, start - 1, FutureSessionPolicy.CANCEL_FUTURE)
+    check(a.sync!!.synchronize(first) == SyncResult.COMPLETION_CONFLICT)
+    check(tasks.findById(task.id)?.status == TaskStatus.TODO)
+    check(a.workSessions.findWorkSessionById(slot.id) == changed)
+    val review = tasks.complete(task.id, start - 1) as
+        com.kaixu.domain.model.tasks.CompleteTaskResult.NeedsFutureSessionDecision
+    tasks.complete(task.id, start - 1, FutureSessionPolicy.CANCEL_FUTURE, review)
+    sync(a, first)
+    sync(b, second)
+    check(b.tasks.findTaskById(task.id)?.status == TaskStatus.COMPLETED)
+    check(b.workSessions.findWorkSessionById(slot.id)?.status == WorkSessionStatus.CANCELLED)
+    tasks.reopen(task.id)
+    sync(a, first)
+    sync(b, second)
+    check(b.tasks.findTaskById(task.id)?.status == TaskStatus.TODO)
+    check(b.workSessions.findWorkSessionById(slot.id)?.status == WorkSessionStatus.CANCELLED)
+    println("PASS stale completion refused, reviewed cancellation and reopen on two replicas")
 }
 
 private suspend fun verifyMemberPlanning(
@@ -197,6 +230,15 @@ private suspend fun verifyMemberPlanning(
         sync(joined, member)
         check(plans.queryByTask(shared.id).canScheduleMore)
         check(plans.suggestSlots(shared.id, start).workload().remainingMinutes == 15)
+        owner.taskUseCases.complete(shared.id, start, FutureSessionPolicy.CANCEL_FUTURE)
+        sync(primary, account)
+        sync(joined, member)
+        check(primary.workSessions.findWorkSessionById(theirs.id)?.status == WorkSessionStatus.CANCELLED)
+        check(joined.workSessions.findWorkSessionById(mine.first().id)?.isLocked == true)
+        check(joined.workSessions.listWorkSessionsByTask(shared.id).all { it.status == WorkSessionStatus.PLANNED })
+        owner.taskUseCases.reopen(shared.id)
+        sync(primary, account)
+        sync(joined, member)
         owner.workspaceUseCases!!.archive(project.id)
         sync(primary, account)
         sync(joined, member)
@@ -220,7 +262,7 @@ private suspend fun verifyMemberPlanning(
         sync(joined, member)
         check(plans.findById(history.id) == null)
         sync(primary, account)
-        check(primary.workSessions.listWorkSessionsByTask(shared.id) == listOf(theirs))
+        check(primary.workSessions.listWorkSessionsByTask(shared.id) == listOf(theirs.copy(status = WorkSessionStatus.CANCELLED)))
         println("PASS private member scheduling, shared conflict, owner isolation and detached offline history")
     } finally {
         joined.close()

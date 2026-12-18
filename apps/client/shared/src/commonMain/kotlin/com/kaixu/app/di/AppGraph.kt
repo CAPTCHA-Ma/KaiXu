@@ -105,6 +105,7 @@ class AppGraph(
     } else null
 
     val taskRepository: TaskRepository = DefaultTaskRepository(
+        focus = focusSource,
         source = source,
         workspaces = workspaces,
         workSessions = workSessions,

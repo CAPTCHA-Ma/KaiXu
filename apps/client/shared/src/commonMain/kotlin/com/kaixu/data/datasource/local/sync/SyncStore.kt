@@ -10,6 +10,10 @@ internal val terminalErrors = setOf("CONFLICT", "REJECTED")
 
 /** 所有写入绑定原挂载。这里的事务仅执行本地操作，网络在 AccountSync 中调度。 */
 internal class SyncStore(private val local: LocalDataSources, private val db: KaiXuDatabase) {
+    private var completionNeedsReview = false
+
+    fun takeCompletionReview(): Boolean = completionNeedsReview.also { completionNeedsReview = false }
+
     private val queue = db.syncDao()
     private val spaces = db.workspaceDao()
 
@@ -30,6 +34,9 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
         for (key in keys) {
             require(key != "me")
             val id = key.validKey().removePrefix("workspace:")
+            // 未上传的完成决定不能把撤权后的私人历史永久留在待同步状态。
+            queue.outstanding().filter { it.scopeKey == key && it.reviewedSessions().isNotEmpty() }
+                .forEach { db.settleCompletion(it, applied = false) }
             queue.forgetCommands(key)
             queue.forgetRevision(key)
             queue.removeResources(id)
@@ -57,6 +64,22 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             queue.forgetEstimate(row.id)
             if (row.deletedAt == null) db.taskDao().deleteById(row.id)
             queue.removeTask(row.id)
+        }
+    }
+
+    /** 队列按写入顺序排列。只撤回依赖已被明确拒绝的决定，断网和未知回执仍按原键重试。 */
+    suspend fun releaseBlockedCompletions() = local.writeTransaction {
+        val pending = queue.outstanding()
+        if (pending.none { it.operationType == "TASK_COMPLETE" }) return@writeTransaction
+        val blocked = mutableSetOf<String>()
+        for (op in pending) {
+            if (op.status in terminalErrors || op.dependencies.any { it in blocked }) {
+                blocked += op.operationId
+                if (op.status != "UNKNOWN" && op.reviewedSessions().isNotEmpty()) {
+                    db.settleCompletion(op, applied = false)
+                    completionNeedsReview = true
+                }
+            }
         }
     }
 
@@ -116,8 +139,16 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             "REJECTED", "SKIPPED", "RETRYABLE" -> SyncState.FAILED
             else -> error("未知操作结果")
         }
-        queue.update(current.copy(status = status, lastErrorCode = code, updatedAt = currentTimeMillis(),
-            serverPayloadJson = extra))
+        val resolved = current.copy(status = status, lastErrorCode = code, updatedAt = currentTimeMillis(),
+            serverPayloadJson = extra)
+        queue.update(resolved)
+        if (current.reviewedSessions().isNotEmpty() && (status == "APPLIED" || status in terminalErrors)) {
+            db.settleCompletion(resolved, status == "APPLIED")
+            if (status != "APPLIED") {
+                completionNeedsReview = true
+                return@writeTransaction
+            }
+        }
         if (blocked) {
             // 旧客户端已乐观写入墓碑。即使后续拉取失败，拒删也须恢复原行。
             queue.resource(current.entityId)?.takeIf { it.localRevision == current.localRevision }?.let {
@@ -165,7 +196,13 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                     queue.sessionChanges(op.entityId).firstOrNull { change -> change.status in terminalErrors }
                 queue.merge(it.copy(
                     serverVersion = version ?: it.serverVersion,
-                    syncState = if (terminal?.status == "CONFLICT") SyncState.CONFLICT else next,
+                    syncState = when {
+                        terminal?.status == "CONFLICT" -> SyncState.CONFLICT
+                        next == SyncState.SYNCED && queue.outstanding().any { change ->
+                            it.id in change.reviewedSessions()
+                        } -> SyncState.PENDING
+                        else -> next
+                    },
                     deletedAt = if (terminal == null) it.deletedAt else null,
                 ))
             }

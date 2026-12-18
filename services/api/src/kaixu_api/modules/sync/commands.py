@@ -228,6 +228,9 @@ def normalize_payload_model(op_type: SyncOperationType, model: BaseModel) -> dic
     if op_type in _EMPTY_PAYLOAD_OP_TYPES:
         return {}
     data = model.model_dump(by_alias=True, mode="json")
+    if op_type == "TASK_COMPLETE" and data["reviewedSessions"] is None:
+        # 保持旧客户端已保存回执的幂等哈希。
+        data.pop("reviewedSessions")
     if op_type == "WORK_SESSION_CREATE" and not data["isLocked"]:
         # 旧客户端的创建回执不包含默认的未锁定标记。
         data.pop("isLocked")
@@ -808,6 +811,7 @@ class CommandExecutor:
                 task_id=entity_id,
                 base_version=base_version,
                 session_policy=payload_model.session_policy,
+                reviewed_sessions=payload_model.reviewed_sessions,
             )
         if op_type == "TASK_REOPEN":
             assert base_version is not None

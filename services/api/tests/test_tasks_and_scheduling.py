@@ -118,6 +118,19 @@ async def test_task_patch_complete_reopen_delete_and_session_isolation(
         )
         assert resp.status_code == 201, resp.text
 
+    # 旧预览漏掉新时段、版本过期、混入他人时段，都不能修改任务或时段。
+    for reviewed in ({}, {owner_future: 2}, {owner_future: 1, member_future: 1}):
+        refused = await api_client.post(
+            f"{BASE}/tasks/{task_id}:complete",
+            json={
+                "baseVersion": 2, "sessionPolicy": "CANCEL_FUTURE", "reviewedSessions": reviewed,
+            },
+            headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
+        )
+        assert refused.status_code == 409, refused.text
+        assert "VERSION_CONFLICT" in refused.text
+        assert member_future not in refused.text
+
     # 所有者完成任务（CANCEL_FUTURE）：只取消所有者自己的未来时段，历史时段与成员时段不动
     complete_key = str(uuid4())
     completed = await api_client.post(

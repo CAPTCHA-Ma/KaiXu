@@ -16,6 +16,8 @@ import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
 import com.kaixu.domain.model.scheduling.toEditDraft
 import com.kaixu.domain.usecase.scheduling.TaskEstimateChange
+import com.kaixu.domain.model.tasks.FutureSessionPolicy
+import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.tasks.TaskDraft
 import com.kaixu.domain.model.tasks.TaskDetails
 import com.kaixu.domain.model.tasks.TaskStage
@@ -835,6 +837,94 @@ class AccountSyncTest {
         assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
         assertEquals(3, remote.calls.count { it == "receipt" })
         assertEquals(remote.sent.first(), remote.sent.last())
+    }
+
+    @Test fun completionQueuesOneReviewedCommandAfterPrivateChangesAndSurvivesRestart() = runBlocking {
+        val task = local.tasks.createTask("完成项目")
+        val plans = AppGraph(local).taskUseCases
+        val slot = WorkSession(other, task.id, 1900000000000, 1900003600000, account, note = "仅自己可见")
+        local.workSessions.createWorkSession(slot)
+        local.workSessions.updateWorkSession(slot.copy(isLocked = true))
+        val pending = dao.outstanding()
+        plans.complete(task.id, nowMillis = slot.startsAt - 1, policy = FutureSessionPolicy.CANCEL_FUTURE)
+        reopen()
+        val op = dao.outstanding().drop(pending.size).single()
+        assertEquals("TASK_COMPLETE", op.operationType)
+        assertTrue(pending.last().operationId in op.dependencies)
+        val payload = Json.parseToJsonElement(op.payloadJson).jsonObject
+        assertEquals("CANCEL_FUTURE", payload.string("sessionPolicy"))
+        assertEquals(2, payload.getValue("reviewedSessions").jsonObject.getValue(slot.id).jsonPrimitive.int)
+        assertFalse("仅自己可见" in op.payloadJson)
+        assertEquals(WorkSessionStatus.CANCELLED, local.workSessions.findWorkSessionById(slot.id)?.status)
+        remote.scopes = mapOf("me" to "1")
+        remote.pull = { _, _, _, _ -> throw IOException("回执后断网") }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        assertTrue(dao.outstanding().isEmpty())
+        assertEquals(3L, dao.session(slot.id)?.serverVersion)
+        assertEquals(SyncState.SYNCED, dao.session(slot.id)?.syncState)
+        AppGraph(local).taskUseCases.reopen(task.id)
+        assertEquals(WorkSessionStatus.CANCELLED, local.workSessions.findWorkSessionById(slot.id)?.status)
+    }
+
+    @Test fun missedCompletionReceiptRecoversOnceAfterRestart() = runBlocking {
+        val task = local.tasks.createTask("回执恢复")
+        val slot = WorkSession(other, task.id, 1900000000000, 1900003600000, account)
+        local.workSessions.createWorkSession(slot)
+        remote.scopes = mapOf("me" to "1")
+        remote.pull = { _, _, _, _ -> throw IOException() }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        AppGraph(local).taskUseCases.complete(task.id, slot.startsAt - 1, FutureSessionPolicy.CANCEL_FUTURE)
+        remote.reply = { throw IOException() }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        val sent = remote.sent.last().single()
+        reopen()
+        remote.receipt = { id ->
+            assertEquals(sent.string("operationId"), id)
+            applied(sent)
+        }
+        val pushes = remote.sent.size
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        assertEquals(pushes, remote.sent.size)
+        assertTrue(dao.outstanding().isEmpty())
+        assertEquals(2L, dao.session(slot.id)?.serverVersion)
+        assertEquals(WorkSessionStatus.CANCELLED, dao.session(slot.id)?.status)
+    }
+
+    @Test fun staleSessionEditReleasesBlockedCompletionWithoutLosingDraft() = runBlocking {
+        val task = local.tasks.createTask("改期后完成")
+        val slot = WorkSession(other, task.id, 1900000000000, 1900003600000, account)
+        local.workSessions.createWorkSession(slot)
+        remote.scopes = mapOf("me" to "1")
+        remote.pull = { _, _, _, _ -> throw IOException() }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        val draft = slot.copy(note = "本人离线修改")
+        local.workSessions.updateWorkSession(draft)
+        AppGraph(local).taskUseCases.complete(task.id, slot.startsAt - 1, FutureSessionPolicy.CANCEL_FUTURE)
+        remote.reply = { ops ->
+            listOf(failure(ops.first(), "CONFLICT", "VERSION_CONFLICT"),
+                failure(ops.last(), "SKIPPED", "DEPENDENCY_UNSATISFIED"))
+        }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        reopen()
+        assertEquals(TaskStatus.TODO, local.tasks.findTaskById(task.id)?.status)
+        assertEquals(draft, local.workSessions.findWorkSessionById(slot.id))
+        assertEquals("WORK_SESSION_UPDATE", dao.outstanding().single().operationType)
+        assertEquals(SyncState.CONFLICT, dao.session(slot.id)?.syncState)
+    }
+
+    @Test fun failedCompletionInsertRollsBackTaskAndSession() = runBlocking {
+        val task = local.tasks.createTask("待确认")
+        val slot = WorkSession(other, task.id, 1900000000000, 1900003600000, account)
+        local.workSessions.createWorkSession(slot)
+        val pending = dao.outstanding()
+        db.useWriterConnection { it.execSQL(
+            """CREATE TRIGGER reject_complete BEFORE INSERT ON sync_outbox
+               WHEN NEW.operation_type='TASK_COMPLETE' BEGIN SELECT RAISE(ABORT,'abort'); END"""
+        ) }
+        assertFails { AppGraph(local).taskUseCases.complete(task.id, slot.startsAt - 1, FutureSessionPolicy.CANCEL_FUTURE) }
+        assertEquals(TaskStatus.TODO, local.tasks.findTaskById(task.id)?.status)
+        assertEquals(slot, local.workSessions.findWorkSessionById(slot.id))
+        assertEquals(pending, dao.outstanding())
     }
 
     @Test fun personalRemainingSurvivesRestartWithoutDoubleCountingHistoryOrChangingTask() = runBlocking {
