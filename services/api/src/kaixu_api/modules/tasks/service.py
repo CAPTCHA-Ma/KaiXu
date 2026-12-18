@@ -42,6 +42,7 @@ from kaixu_api.modules.tasks.schemas import (
     TaskResponse,
     TaskStageCreateRequest,
     TaskStageDependenciesRequest,
+    TaskStageEdit,
     TaskStageItem,
     TaskStageListResponse,
     TaskStageMutationResponse,
@@ -245,6 +246,7 @@ class TaskService:
             deadline_at=as_utc(fields.deadline_at) if fields.deadline_at is not None else None,
             estimated_minutes=fields.estimated_minutes,
             blocked_note=fields.blocked_note,
+            stages=self._merge_stage_edits([], fields.stages),
             version=1,
             last_modified_by=user_id,
             created_at=now,
@@ -280,6 +282,8 @@ class TaskService:
             task.priority = fields.priority
         if "estimated_minutes" in provided:
             task.estimated_minutes = fields.estimated_minutes
+        if "stages" in provided:
+            task.stages = self._merge_stage_edits(task.stages or [], fields.stages)
         if "blocked_note" in provided:
             task.blocked_note = fields.blocked_note
         if "assignee_user_id" in provided:
@@ -525,6 +529,25 @@ class TaskService:
         return TaskMyStateResponse.from_model(state)
 
     # ------------------------------------------------------------------ 任务阶段（task.stages）
+
+    @staticmethod
+    def _merge_stage_edits(
+        current: list[dict[str, Any]], edits: list[TaskStageEdit]
+    ) -> list[dict[str, Any]]:
+        # 客户端只编辑展示字段。保留阶段 API 写入的目标、依赖和原完成时间。
+        previous = {row["id"]: row for row in current}
+        result = []
+        for order, edit in enumerate(edits, 1):
+            row = dict(previous.get(str(edit.id), {"goal": None, "dependsOn": []}))
+            row.update(edit.model_dump(mode="json", by_alias=True))
+            row["sortOrder"] = order
+            if edit.status != "COMPLETED":
+                row["completedAt"] = None
+            elif not row.get("completedAt"):
+                row["completedAt"] = datetime.now(UTC).isoformat()
+            result.append(row)
+        validate_stages_dag(result)
+        return result
 
     def _serialize_stages(self, stages: list[dict[str, Any]]) -> list[TaskStageItem]:
         ordered = sorted(stages, key=lambda item: (int(item.get("sortOrder", 0)), str(item["id"])))

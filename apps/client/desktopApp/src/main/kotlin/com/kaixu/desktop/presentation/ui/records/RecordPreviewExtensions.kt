@@ -5,21 +5,10 @@ import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.domain.model.resources.Resource
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.resources.isResourceHttpUrl
-import com.kaixu.domain.model.tasks.Task
-import com.kaixu.domain.model.tasks.TaskStatus
 import java.util.WeakHashMap
 
-internal data class PreviewTaskStage(
-    val id: String,
-    val name: String,
-    val estimatedMinutes: Int,
-    val status: TaskStatus,
-)
-
-internal data class PreviewCollaborator(
-    val id: String,
-    val name: String,
-)
+internal typealias PreviewTaskStage = com.kaixu.domain.model.tasks.TaskStage
+internal typealias PreviewChecklistItem = com.kaixu.domain.model.tasks.TaskStep
 
 internal data class PreviewLinkedResource(
     val id: String,
@@ -58,49 +47,6 @@ internal data class RecordLinks(
     })
 }
 
-internal data class PreviewChecklistItem(
-    val id: String,
-    val text: String,
-    val done: Boolean,
-)
-
-internal data class PreviewAiSuggestion(
-    val id: String,
-    val category: String,
-    val title: String,
-    val selected: Boolean = true,
-)
-
-internal data class TaskExtensionState(
-    val stages: List<PreviewTaskStage>,
-    val assignee: PreviewCollaborator,
-) {
-    fun toggleStage(stageId: String): TaskExtensionState {
-        val updated = stages.map { stage ->
-            if (stage.id != stageId) return@map stage
-            val next = when (stage.status) {
-                TaskStatus.TODO -> TaskStatus.IN_PROGRESS
-                TaskStatus.IN_PROGRESS -> TaskStatus.COMPLETED
-                TaskStatus.COMPLETED -> TaskStatus.TODO
-            }
-            stage.copy(status = next)
-        }
-        return copy(stages = updated)
-    }
-
-    // 临时建议只更新预览数据。重复采纳不会新增同一阶段。
-    fun adoptSuggestions(taskId: String, chosen: Set<String>): TaskExtensionState {
-        val stageId = "$taskId-stg-ai"
-        val nextStages = if ("ai-stage" in chosen && stages.none { it.id == stageId }) {
-            stages + PreviewTaskStage(stageId, "边界联调与同行评审", 25, TaskStatus.TODO)
-        } else stages
-        return copy(stages = nextStages)
-    }
-}
-
-internal fun List<PreviewTaskStage>.remainingMinutes() =
-    sumOf { if (it.status == TaskStatus.COMPLETED) 0 else it.estimatedMinutes }
-
 internal data class EventExtensionState(
     val location: String,
     val steps: List<PreviewChecklistItem>,
@@ -113,19 +59,8 @@ internal data class SessionExtensionState(
     val links: RecordLinks = RecordLinks(),
 )
 
-/**
- * 临时预览数据。阶段、负责人、剩余估时、地点、步骤尚无持久化接口。
- * 仅在本次运行中跨路由保留，正式接入时用领域数据替换示例和内存状态。
- */
 internal class RecordExtensionStore private constructor(private val revision: Long) {
     companion object {
-        val Collaborators = listOf(
-            PreviewCollaborator("local-self", "本人"),
-            PreviewCollaborator("member-chen", "陈楠"),
-            PreviewCollaborator("member-zou", "邹世豪"),
-            PreviewCollaborator("member-lin", "林知夏"),
-        )
-
         // 各挂载独立。撤权通知不含记录 ID，丢弃该挂载的临时缓存，避免复用已撤权的数据。
         private val stores = WeakHashMap<LocalDataSources, RecordExtensionStore>()
 
@@ -137,63 +72,10 @@ internal class RecordExtensionStore private constructor(private val revision: Lo
         }
     }
 
-    private val taskStates = mutableStateMapOf<String, TaskExtensionState>()
     private val eventStates = mutableStateMapOf<String, EventExtensionState>()
     // 重复事件的步骤名称随序列保存，勾选进度只属于当日。
     private val eventProgress = mutableStateMapOf<Pair<String, String>, Set<String>>()
     private val sessionStates = mutableStateMapOf<String, SessionExtensionState>()
-
-    fun taskStateFor(task: Task): TaskExtensionState {
-        return taskStates[task.id] ?: run {
-            val totalEst = task.estimatedMinutes ?: 120
-            val s1 = (totalEst * .25f).toInt().coerceAtLeast(20)
-            val s2 = (totalEst * .45f).toInt().coerceAtLeast(35)
-            val s3 = (totalEst - s1 - s2).coerceAtLeast(25)
-            val doneAll = task.status == TaskStatus.COMPLETED
-            val initialAssignee = Collaborators.firstOrNull { it.id == task.assigneeUserId } ?: Collaborators.first()
-            TaskExtensionState(
-                stages = listOf(
-                    PreviewTaskStage(
-                        id = "${task.id}-stg-1",
-                        name = "需求梳理与前置资料核对",
-                        estimatedMinutes = s1,
-                        status = TaskStatus.COMPLETED,
-                    ),
-                    PreviewTaskStage(
-                        id = "${task.id}-stg-2",
-                        name = "核心方案推进与主体产出",
-                        estimatedMinutes = s2,
-                        status = if (doneAll) TaskStatus.COMPLETED else TaskStatus.IN_PROGRESS,
-                    ),
-                    PreviewTaskStage(
-                        id = "${task.id}-stg-3",
-                        name = "细节走查与最终定稿归档",
-                        estimatedMinutes = s3,
-                        status = if (doneAll) TaskStatus.COMPLETED else TaskStatus.TODO,
-                    ),
-                ),
-                assignee = initialAssignee,
-            )
-        }
-    }
-
-    fun updateTaskState(taskId: String, current: TaskExtensionState, transform: (TaskExtensionState) -> TaskExtensionState) {
-        taskStates[taskId] = transform(taskStates[taskId] ?: current)
-    }
-
-    // 临时固定建议，仅用于演示采纳流程，不调用 AI 服务。
-    fun buildAiSuggestions(): List<PreviewAiSuggestion> = listOf(
-        PreviewAiSuggestion(
-            id = "ai-stage",
-            category = "阶段细化",
-            title = "补充「边界联调与同行评审」检查阶段（25 分钟）",
-        ),
-        PreviewAiSuggestion(
-            id = "ai-estimate",
-            category = "剩余估时校准",
-            title = "根据未完成阶段重新校准个人剩余估时",
-        ),
-    )
 
     fun eventStateFor(eventId: String, title: String, date: String): EventExtensionState {
         val state = eventStates.getOrPut(eventId) {

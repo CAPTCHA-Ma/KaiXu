@@ -35,6 +35,15 @@ object TaskInput {
 
     fun normalizedDraft(draft: TaskDraft): TaskDraft {
         draftErrorOrNull(draft)?.let { throw IllegalArgumentException(it) }
+        draft.details?.stages?.let { stages ->
+            require(stages.size <= 100 && stages.distinctBy { it.id }.size == stages.size) { "阶段过多或重复" }
+            stages.forEach { stage ->
+                require(stage.name.isNotBlank() && stage.name.length <= 120) { "阶段名称需为 1 至 120 字" }
+                require(stage.estimatedMinutes == null || stage.estimatedMinutes in 1..100_000) { "阶段估时无效" }
+                require(stage.steps.size <= 100 && stage.steps.distinctBy { it.id }.size == stage.steps.size &&
+                    stage.steps.all { it.text.isNotBlank() && it.text.length <= 240 }) { "请检查步骤数量和内容（每步 1 至 240 字）" }
+            }
+        }
         return draft.copy(
             title = draft.title.trim(),
             description = draft.description?.trim()?.ifEmpty { null },
@@ -57,6 +66,8 @@ object TaskInput {
                 description = clean.description,
                 workspaceId = clean.workspaceId,
                 createdBy = createdBy,
+                assigneeUserId = clean.details?.assigneeUserId,
+                stages = clean.details?.stages.orEmpty(),
                 status = TaskStatus.TODO,
                 priority = clean.priority,
                 estimatedMinutes = clean.estimatedMinutes,
@@ -68,6 +79,8 @@ object TaskInput {
                 description = clean.description,
                 workspaceId = clean.workspaceId,
                 createdBy = createdBy,
+                assigneeUserId = clean.details?.assigneeUserId,
+                stages = clean.details?.stages.orEmpty(),
                 status = TaskStatus.TODO,
                 priority = clean.priority,
                 estimatedMinutes = clean.estimatedMinutes,
@@ -91,6 +104,8 @@ object TaskInput {
         val clean = normalizedDraft(draft)
         return normalized(
             existing.copy(
+                assigneeUserId = if (clean.details == null) existing.assigneeUserId else clean.details.assigneeUserId,
+                stages = clean.details?.stages ?: existing.stages,
                 title = clean.title,
                 description = clean.description,
                 workspaceId = clean.workspaceId,
