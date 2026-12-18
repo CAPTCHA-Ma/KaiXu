@@ -92,8 +92,8 @@ internal fun AiSettings(prefs: ChatPreferences?, invalid: Boolean = false) {
                 model = prefs.profile.value.model
                 notice = when {
                     clear -> "配置已清除"
-                    turnOn && profile.bindings.isEmpty() -> "已启用，请在工作区绑定课程群。"
-                    turnOn -> "配置已保存，正在关注 ${profile.bindings.size} 个群。"
+                    turnOn && profile.watches.none { !it.type.retired } -> "已启用，请在工作区为指定成员开启 AI 辅助。"
+                    turnOn -> "配置已保存，关注 ${profile.watches.count { !it.type.retired }} 项指定成员绑定。"
                     else -> "已保存，AI 辅助已关闭"
                 }
                 failed = false
