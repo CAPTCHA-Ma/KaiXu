@@ -48,15 +48,16 @@ class FixedEventUseCases(
         workspaceId: String, windowStart: Long, windowEnd: Long, zone: LocalZone = defaultZone,
     ): List<ScheduleOccurrence> {
         SchedulingInput.requireRange(windowStart, windowEnd)
-        val rows = listByWorkspace(workspaceId).filter { it.createdBy == repository.ownerUserId }
+        val ids = repository.listWorkspaces(null).filter { it.visibility == "SHARED" }.mapTo(mutableSetOf()) { it.id }
+        val rows = listByWorkspace(workspaceId).filter { isVisibleFixedEvent(it, repository.ownerUserId, ids) }
         if (rows.isEmpty()) return emptyList()
         val localIds = rows.mapTo(mutableSetOf()) { it.id }
         val movedFrom = rows.mapNotNull { it.seriesId }.toSet() - localIds
-        val series = movedFrom.mapNotNull { repository.findById(it) }.filter { it.createdBy == repository.ownerUserId }
+        val series = movedFrom.mapNotNull { repository.findById(it) }.filter { isVisibleFixedEvent(it, repository.ownerUserId, ids) }
         val overrides = if (series.isEmpty() && rows.none { it.isRecurring }) emptyList()
             else repository.listOverridesIncludingDeleted()
         return Recurrence.expand(rows + series, overrides, windowStart, windowEnd, zone)
-            .filter { it.workspaceId == workspaceId && it.createdBy == repository.ownerUserId }
+            .filter { it.workspaceId == workspaceId && (it.createdBy == repository.ownerUserId || workspaceId in ids) }
     }
 
     suspend fun occurrences(
@@ -65,7 +66,8 @@ class FixedEventUseCases(
         zone: LocalZone = defaultZone,
     ): List<ScheduleOccurrence> {
         SchedulingInput.requireRange(windowStart, windowEnd)
-        val ownerEvents = repository.listAll().filter { it.createdBy == repository.ownerUserId }
+        val ids = repository.listWorkspaces(null).filter { it.visibility == "SHARED" }.mapTo(mutableSetOf()) { it.id }
+        val ownerEvents = repository.listAll().filter { isVisibleFixedEvent(it, repository.ownerUserId, ids) }
         val overrides = repository.listOverridesIncludingDeleted()
         return Recurrence.expand(ownerEvents, overrides, windowStart, windowEnd, zone)
     }

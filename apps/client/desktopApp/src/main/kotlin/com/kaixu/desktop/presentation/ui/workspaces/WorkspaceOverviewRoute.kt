@@ -96,7 +96,8 @@ internal fun rememberWorkspaceActions(
     var decision by remember(workspaceId) { mutableStateOf<CompleteTaskResult.NeedsFutureSessionDecision?>(null) }
     var changingTask by remember(workspaceId) { mutableStateOf(false) }
     var taskError by remember(workspaceId) { mutableStateOf<String?>(null) }
-    val editable = !archived && workspace.ownerUserId == actorId
+    val editable = !archived && (workspace.ownerUserId == actorId ||
+        workspace.visibility == "SHARED" && "CREATE_TASK" in workspace.allowedActions.orEmpty())
     val canPlan = !archived && workspace.allowsPersonalSchedule(actorId)
 
     fun toggleTask(task: Task, policy: FutureSessionPolicy? = null) {

@@ -1146,7 +1146,8 @@ class WorkspaceOverviewScreenTest {
         awaitTag("workspace-card-${task.workspaceId}")
         clickTag("workspace-card-${task.workspaceId}")
         awaitTag("overview-plan-${task.id}")
-        compose.onNodeWithTag("overview-toggle-task-${task.id}").assertDoesNotExist()
+        // 授权成员可维护共享任务，新增私人排期仍须保持任务原值。
+        compose.onNodeWithTag("overview-toggle-task-${task.id}").assertIsEnabled()
         clickTag("overview-plan-${task.id}", scroll = true)
         awaitTag("plan-start")
         compose.onNodeWithTag("estimate-open").assertIsEnabled()

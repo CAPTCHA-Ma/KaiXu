@@ -72,6 +72,9 @@ data class WorkspaceSharingPreview(
     val baseVersion: Long,
     val revision: String,
     val taskTitles: List<String>,
+    val events: List<String> = emptyList(),
+    val resources: List<String> = emptyList(),
+    val files: List<String> = emptyList(),
 )
 
 class WorkspaceCollaborationException(message: String) : IllegalStateException(message)
@@ -335,21 +338,19 @@ class DesktopAppContainer(
         return try {
             syncImmediately(space, active)
             val scope = "workspace:$workspaceId"
-            val scopesReply = active.scopes(listOf(scope))
-            val revision = scopesReply["scopes"]?.jsonArray
-                ?.firstOrNull { it.jsonObject["scopeKey"] == JsonPrimitive(scope) }
-                ?.jsonObject?.get("revision")?.jsonPrimitive?.contentOrNull
-                ?: throw WorkspaceCollaborationException("项目尚未完成首次同步，请稍后重试。")
-            val remoteWorkspace = active.workspace(workspaceId)
-            val version = remoteWorkspace["version"]?.jsonPrimitive?.longOrNull
-                ?: throw WorkspaceCollaborationException("无法读取服务器项目版本。")
-            val tasks = space.sources.tasks.listTasksByWorkspace(workspaceId).map { it.title }
-            WorkspaceSharingPreview(
-                workspaceId = workspaceId,
-                baseVersion = version,
-                revision = revision,
-                taskTitles = tasks,
-            )
+            val data = requireNotNull(space.sources.sync).inventory(active, workspaceId)
+            val files = data.files.flatMap { id ->
+                active.authed("/resources/$id/attachments").getValue("items").jsonArray.map {
+                    val file = it.jsonObject
+                    file.getValue("fileName").jsonPrimitive.content + " · v" + file.getValue("versionNo")
+                }
+            }
+            val current = active.scopes(listOf(scope)).getValue("scopes").jsonArray.singleOrNull {
+                it.jsonObject["scopeKey"] == JsonPrimitive(scope)
+            }
+            check(current?.jsonObject?.get("revision") == JsonPrimitive(data.revision))
+            WorkspaceSharingPreview(workspaceId, data.version, data.revision, data.tasks,
+                data.events, data.resources, files)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {

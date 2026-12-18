@@ -244,6 +244,7 @@ class TaskResponse(ResponseModel):
     blocked_note: str | None = None
     stages: list[TaskStageEdit] = Field(default_factory=list)
     completed_at: datetime | None = None
+    last_modified_by: UUID | None = None
     version: int
     created_at: datetime
     updated_at: datetime
@@ -263,6 +264,8 @@ class TaskResponse(ResponseModel):
             "blocked_note",
             "completedAt",
             "completed_at",
+            "lastModifiedBy",
+            "last_modified_by",
         ):
             if ext_key in data and data[ext_key] is None:
                 data.pop(ext_key)

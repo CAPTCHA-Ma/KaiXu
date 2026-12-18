@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.kaixu.data.datasource.local.sync.SyncResult
 import com.kaixu.desktop.app.DesktopAppContainer
 import androidx.compose.ui.unit.sp
@@ -89,7 +90,7 @@ internal fun SyncControls(host: DesktopAppContainer) {
         SyncResult.FORBIDDEN -> "权限不足，已保留本地更改"
         SyncResult.COMPLETION_CONFLICT -> "任务或时段已变化，完成操作未生效。请重新核对安排。"
         SyncResult.EVENT_CONFLICT -> "另一端已调整课次，本次修改未保存。请按最新课表重新编辑。"
-        SyncResult.REVIEW -> "有待处理的更改"
+        SyncResult.REVIEW -> "请在逐条保存状态中核对更改"
         SyncResult.REVOKED -> "已移除失去访问权限的工作区"
         else -> null
     }
@@ -103,6 +104,11 @@ private fun RecordPanel(sync: com.kaixu.data.datasource.local.sync.AccountSync, 
     DesktopPillButton("逐条查看保存状态", { show = true })
     if (!show) return
     val revision by sync.changes.collectAsState()
+    val scope = rememberCoroutineScope()
+    var error by remember { mutableStateOf<String?>(null) }
+    val reviews by produceState(emptyList<com.kaixu.data.datasource.local.sync.Comparison>(), sync, revision) {
+        value = sync.comparisons()
+    }
     val records by produceState(emptyList<com.kaixu.data.datasource.local.sync.AccountSync.Record>(), sync, revision) {
         value = sync.records()
     }
@@ -111,6 +117,31 @@ private fun RecordPanel(sync: com.kaixu.data.datasource.local.sync.AccountSync, 
         title = { Text("本机与账号同步") },
         text = {
             androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+                items(reviews.size) { index ->
+                    val review = reviews[index]
+                    Text("本机输入 · " + review.localText)
+                    Text("服务器 " + (review.version?.let { "v$it" } ?: "") + " · " + review.serverText)
+                    Row {
+                        for (retry in listOf(false, true)) {
+                            if (retry && !review.canRetry) continue
+                            TextButton(onClick = {
+                                scope.launch {
+                                    try {
+                                        sync.resolve(review, retry)
+                                        error = null
+                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        error = "无法处理，请刷新并重新核对版本与权限。"
+                                        host.synchronize()
+                                    }
+                                }
+                            }) { Text(if (retry) "基于此版本重提" else "放弃本机修改") }
+                        }
+                    }
+                    HorizontalDivider()
+                }
                 items(records.size) { index ->
                     val record = records[index]
                     Row(verticalAlignment = Alignment.CenterVertically) {

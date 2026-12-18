@@ -575,6 +575,145 @@ class AccountSyncTest {
         assertNotEquals(remote.sent.first().first().string("operationId"), dao.outstanding().single().operationId)
     }
 
+    @Test fun sharingInventoryUsesAllPagesOfOneServerRevision() = runBlocking {
+        val own = project.with("visibility" to JsonPrimitive("PERSONAL"), "ownerUserId" to JsonPrimitive(account))
+        remote.scopes = mapOf(key to "18")
+        remote.pull = { k, v, _, cursor ->
+            if (cursor == null) page(k, v, own).with("complete" to JsonPrimitive(false), "nextCursor" to JsonPrimitive("next"))
+            else page(k, v, own).with("items" to buildJsonArray {
+                addJsonObject {
+                    put("entityType", "TASK")
+                    put("record", project.with("id" to JsonPrimitive(other), "workspaceId" to JsonPrimitive(id),
+                        "title" to JsonPrimitive("任务"), "priority" to JsonPrimitive("MEDIUM"),
+                        "status" to JsonPrimitive("TODO"), "deadlineDate" to JsonNull, "deadlineAt" to JsonNull))
+                }
+                addJsonObject {
+                    put("entityType", "FIXED_EVENT")
+                    put("record", project.with("id" to JsonPrimitive(account), "workspaceId" to JsonPrimitive(id),
+                        "title" to JsonPrimitive("演示"), "startsAt" to JsonPrimitive(timestamp(1800000000000L)),
+                        "endsAt" to JsonPrimitive(timestamp(1800003600000L))))
+                }
+                addJsonObject {
+                    put("entityType", "RESOURCE")
+                    put("record", project.with("id" to JsonPrimitive("89cd143a-0426-41ce-8dc5-1ab31eebd733"),
+                        "workspaceId" to JsonPrimitive(id), "name" to JsonPrimitive("资料"),
+                        "createdBy" to JsonPrimitive(account), "currentAttachmentId" to JsonNull,
+                        "kind" to JsonPrimitive("TEXT"), "url" to JsonNull, "textContent" to JsonPrimitive("正文"),
+                        "linkedTaskIds" to buildJsonArray {}))
+                }
+            })
+        }
+        val preview = sync.inventory(remote, id)
+        assertEquals("18", preview.revision)
+        assertEquals(listOf("任务"), preview.tasks)
+        assertTrue(preview.events.single().contains("演示"))
+        assertEquals(listOf("资料"), preview.resources)
+        assertTrue(remote.sent.isEmpty())
+    }
+
+    @Test fun sharedCalendarConflictAndDeadlineRefreshRespectMembership() = runBlocking {
+        val eventId = "c3471936-83fd-4b9a-b1ce-bfaa3e060e96"
+        val start = 1800000000000L
+        remote.pull = { k, v, _, _ ->
+            val task = project.with("id" to JsonPrimitive(other), "workspaceId" to JsonPrimitive(id),
+                "title" to JsonPrimitive("汇报"), "priority" to JsonPrimitive("MEDIUM"),
+                "status" to JsonPrimitive("TODO"), "version" to JsonPrimitive(v.toLong()),
+                "lastModifiedBy" to JsonPrimitive(other), "deadlineDate" to JsonPrimitive("2027-01-0$v"),
+                "deadlineAt" to JsonNull)
+            val event = project.with("id" to JsonPrimitive(eventId), "workspaceId" to JsonPrimitive(id),
+                "title" to JsonPrimitive("会议$v"), "startsAt" to JsonPrimitive(timestamp(start)),
+                "endsAt" to JsonPrimitive(timestamp(start + 3600000)), "version" to JsonPrimitive(v.toLong()))
+            page(k, v, project).with("items" to buildJsonArray {
+                addJsonObject { put("entityType", "WORKSPACE"); put("record", project) }
+                addJsonObject { put("entityType", "TASK"); put("record", task) }
+                addJsonObject { put("entityType", "FIXED_EVENT"); put("record", event) }
+            })
+        }
+        seed()
+        val events = AppGraph(local).fixedEventUseCases
+        assertEquals("会议1", events.workspaceOccurrences(id, start, start + 3600000).single().title)
+        val target = FixedEventTarget.SingleOrSeries(eventId)
+        val draft = FixedEventDraft("本机会议", start, start + 3600000, workspaceId = id)
+        assertIs<FixedEventSaveResult.Saved>(events.update(target, draft))
+        remote.reply = { listOf(failure(it.single(), "CONFLICT", "VERSION_CONFLICT")) }
+        remote.scopes = mapOf(key to "2")
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote))
+        val change = sync.resourceScopes.value.getValue(id).taskEdits.getValue(other)
+        assertTrue(change.deadlineChanged && change.actor == other)
+        val review = sync.comparisons().single()
+        assertTrue("本机会议" in review.localText && "会议2" in review.serverText)
+        sync.resolve(review, true)
+        assertEquals(2L, dao.outstanding().single().baseVersion)
+        remote.lost = listOf(key)
+        remote.scopes = emptyMap()
+        assertEquals(SyncResult.REVOKED, sync.synchronize(remote))
+        assertNull(events.findById(eventId))
+        assertTrue(dao.outstanding().isEmpty())
+        assertTrue(sync.resourceScopes.value.isEmpty())
+    }
+
+    @Test fun independentTaskLifecycleDoesNotReviveAfterLateReceipt() = runBlocking {
+        val task = local.tasks.createTask("独立任务")
+        val store = SyncStore(local, db)
+        val first = dao.outstanding().single()
+        store.markSending(listOf(first))
+        val estimated = task.copy(estimatedMinutes = 35)
+        local.tasks.updateTask(estimated)
+        local.tasks.updateTask(estimated.copy(status = com.kaixu.domain.model.tasks.TaskStatus.COMPLETED, completedAt = 1800000000000L))
+        local.tasks.updateTask(estimated)
+        local.tasks.deleteTaskById(task.id)
+        reopen()
+        val resumed = SyncStore(local, db)
+        resumed.result(first, applied(first.envelope()), receipt = true)
+        assertNull(local.tasks.findTaskById(task.id))
+        assertEquals(SyncState.PENDING, dao.task(task.id)?.syncState)
+        val pending = dao.outstanding()
+        assertEquals(listOf("TASK_UPDATE", "TASK_COMPLETE", "TASK_REOPEN", "TASK_DELETE"), pending.map { it.operationType })
+        assertEquals(listOf(1L, 2L, 3L, 4L), pending.map { it.baseVersion })
+        assertTrue(pending.all { it.scopeKey == "me" })
+        resumed.markSending(pending)
+        pending.forEach { resumed.result(it, applied(it.envelope())) }
+        assertNull(local.tasks.findTaskById(task.id))
+        assertEquals(SyncState.SYNCED, dao.task(task.id)?.syncState)
+    }
+
+    @Test fun taskConflictRetainsDraftAndRequiresFreshConsent() = runBlocking {
+        remote.pull = { k, v, _, _ ->
+            val task = project.with("id" to JsonPrimitive(other), "workspaceId" to JsonNull,
+                "title" to JsonPrimitive("远端$v"), "priority" to JsonPrimitive("MEDIUM"),
+                "status" to JsonPrimitive("TODO"), "version" to JsonPrimitive(v.toLong()),
+                "deadlineDate" to JsonNull, "deadlineAt" to JsonNull)
+            page(k, v, project).with("items" to buildJsonArray {
+                addJsonObject { put("entityType", "TASK"); put("record", task) }
+            })
+        }
+        remote.scopes = mapOf("me" to "1")
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        val task = local.tasks.listTasks().single()
+        local.tasks.updateTask(task.copy(title = "草稿"))
+        local.tasks.updateTask(task.copy(title = "最终输入", estimatedMinutes = 25))
+        remote.reply = { ops -> ops.mapIndexed { i, op ->
+            if (i == 0) failure(op, "CONFLICT", "VERSION_CONFLICT")
+            else failure(op, "SKIPPED", "DEPENDENCY_UNSATISFIED")
+        } }
+        remote.scopes = mapOf("me" to "2")
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote))
+        val first = sync.comparisons().single()
+        assertTrue("最终输入" in first.localText && "远端2" in first.serverText)
+        reopen()
+        remote.scopes = mapOf("me" to "3")
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote))
+        assertFails { sync.resolve(first, true) }
+        sync.resolve(sync.comparisons().single(), true)
+        assertEquals(3L, dao.outstanding().single().baseVersion)
+        assertEquals(25, local.tasks.listTasks().single().estimatedMinutes)
+        remote.scopes = mapOf("me" to "4")
+        assertEquals(SyncResult.REVIEW, sync.synchronize(remote))
+        sync.resolve(sync.comparisons().single(), false)
+        assertEquals("远端4", local.tasks.listTasks().single().title)
+        assertTrue(dao.outstanding().isEmpty())
+    }
+
     @Test fun offlineRestartHidesSharedRowsAndKeepsPersonalPendingInput() = runBlocking {
         seed()
         val shared = local.tasks.createTask(Task(title = "成员任务", workspaceId = id))

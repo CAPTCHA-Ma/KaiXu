@@ -255,7 +255,14 @@ class SyncService:
             has_more = len(rows) > limit
             page = rows[:limit]
             items: list[SnapshotItem] = [
-                TaskSnapshotItem(record=TaskResponse.from_model(row)) for row in page
+                TaskSnapshotItem(
+                    record=TaskResponse.from_model(row).model_copy(
+                        update={"last_modified_by": row.last_modified_by}
+                    )
+                    if ws is not None and ws.visibility == "SHARED"
+                    else TaskResponse.from_model(row)
+                )
+                for row in page
             ]
             last_id = page[-1].id if page else after_id
             return items, last_id, has_more

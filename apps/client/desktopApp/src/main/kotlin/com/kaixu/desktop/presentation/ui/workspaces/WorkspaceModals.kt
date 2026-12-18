@@ -546,29 +546,11 @@ internal fun WorkspaceSharePreviewSubPanel(
                     modifier = Modifier.fillMaxWidth().padding(13.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = if (preview.taskTitles.isEmpty()) {
-                            "暂无既有任务，后续项目任务与公共日程对受邀成员可见。"
-                        } else {
-                            "将共享的 ${preview.taskTitles.size} 项任务（个人时段与私人课程不公开）"
-                        },
-                        style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                        color = palette.ink,
-                    )
-                    preview.taskTitles.take(8).forEach { title ->
-                        Text(
-                            text = "· $title",
-                            style = TextStyle(fontSize = 12.sp),
-                            color = palette.muted,
-                            maxLines = 1,
-                        )
-                    }
-                    if (preview.taskTitles.size > 8) {
-                        Text(
-                            text = "等共 ${preview.taskTitles.size} 项",
-                            style = TextStyle(fontSize = 11.5.sp),
-                            color = palette.subtle,
-                        )
+                    Text("个人工作时段、计时和私人课程不公开。附件包含历史版本。")
+                    for ((label, entries) in listOf("任务" to preview.taskTitles, "固定事件（UTC）" to preview.events,
+                        "资料" to preview.resources, "附件版本" to preview.files)) {
+                        Text("$label · " + entries.size, fontWeight = FontWeight.SemiBold, color = palette.ink)
+                        entries.forEach { Text("· $it", fontSize = 12.sp, color = palette.muted) }
                     }
                 }
             }
