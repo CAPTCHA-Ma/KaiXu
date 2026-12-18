@@ -142,8 +142,12 @@ internal fun CourseGroupDialog(
                 { selected = source.id }, Modifier.testTag("feed-source-${source.id}"), enabled = !busy)
         }
     }
+    if (picker.offline) WorkspaceAlertBanner("当前离线，仅显示上次保存的课程。请联网后再绑定。", "重试", {
+        sources = null
+        retry++
+    })
     val source = connected.find { it.id == selected } ?: return
-    key(source.id) {
+    key(picker, source) {
         val submit: @Composable (FeedBinding?, Boolean) -> Unit = { proposal, valid ->
             val duplicate = proposal != null && bindings.any {
                 it.sourceId == proposal.sourceId && it.targetId == proposal.targetId && it.bindingId != bound?.bindingId
@@ -151,7 +155,7 @@ internal fun CourseGroupDialog(
             if (duplicate) Note("本工作区已绑定此来源，请编辑现有绑定。", true)
             DesktopPillButton(if (busy) "保存中…" else "保存绑定", { proposal?.let(save) },
                 Modifier.testTag("chat-bind"), DesktopPillTone.PRIMARY,
-                enabled = !busy && !duplicate && proposal != null && valid)
+                enabled = !picker.offline && !busy && !duplicate && proposal != null && valid)
         }
         when (source.config.type) {
             SourceType.CANVAS -> CourseOptions(picker, source, bound, busy, submit)
@@ -174,12 +178,14 @@ private fun CourseOptions(
     var course by remember { mutableStateOf(bound?.targetId) }
     var kinds by remember { mutableStateOf(bound?.kinds ?: options.flatMap { it.second }.toSet()) }
     var names by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var loading by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var refresh by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
-    if (loading) LaunchedEffect(source) {
+    LaunchedEffect(source, refresh) {
+        loading = true
+        failed = false
         try {
-            names = picker.courseNames(source)
-            failed = false
+            picker.courseNames(source, refresh > 0) { names = it }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -194,10 +200,10 @@ private fun CourseOptions(
             WorkspaceFilterChipPill(names[id] ?: bound?.name ?: "课程 $id", course == id, { course = id },
                 Modifier.testTag("feed-course-$id"), enabled = !busy)
         }
-        DesktopPillButton(if (loading) "查询中…" else "查询课程名称", { loading = true },
-            Modifier.testTag("feed-course-names"), enabled = !loading && !busy)
+        DesktopPillButton(if (loading) "查询中…" else "刷新课程名称", { refresh++ },
+            Modifier.testTag("feed-course-names"), enabled = !picker.offline && !loading && !busy)
     }
-    if (failed) Note("课程名称暂不可用，仍可按已选课程编号绑定。", true)
+    if (failed) Note("暂时无法刷新，已保留已知名称。未找到名称的课程显示编号。", true)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         options.forEach { (label, types) ->
             val checked = kinds.containsAll(types)

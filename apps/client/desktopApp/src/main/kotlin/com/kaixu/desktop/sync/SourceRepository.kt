@@ -119,7 +119,7 @@ private fun JsonObject.uuid(name: String, alias: String? = null): String {
 private fun JsonObject.identifier(name: String) =
     (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(::safeIdentifier)
 
-private fun JsonObject.source(): Source {
+internal fun JsonObject.source(): Source {
     val type = SourceType.valueOf(getValue("sourceType").jsonPrimitive.content)
     val account = requireNotNull(value("externalAccountId"))
     val config = SourceConfig(type, account, requireNotNull(value("displayName")), emptyList())
@@ -207,11 +207,12 @@ private val attachmentMime = Regex("[\\w.+-]+/[\\w.+-]+")
 
 internal class SourceRepository(
     val allowTest: Boolean,
-    private val isCurrent: () -> Boolean,
+    internal val isCurrent: () -> Boolean,
     val secureSources: Boolean = false,
     private val bridge: LocalBridge? = null,
     private val ingest: (suspend (String, JsonObject, String) -> JsonObject)? = null,
     internal val canvasDownload: (suspend (String, String, java.io.File) -> Unit)? = null,
+    internal val courseCache: CanvasCourseCache = CanvasCourseCache(),
     private val send: suspend (String, JsonObject?, String) -> JsonObject,
 ) {
     internal var sourceEdited: (String, Source?, Boolean) -> Unit = { _, _, _ -> }
@@ -345,6 +346,19 @@ internal class SourceRepository(
 
     suspend fun feedCandidates(id: String, cursor: String?) =
         page("/candidates?sourceId=$id&limit=100", cursor) { it.candidate(id) }
+
+    suspend fun courseRoots(source: Source, cursor: String?) =
+        page("/candidates?sourceId=${source.id}&limit=100", cursor) {
+            val account = it.value("externalAccountId")
+            if (it.value("sourceId") != source.id || it.value("sourceType") != "CANVAS" ||
+                it.value("isTest") == "true" || account != null && account != source.config.account) return@page null
+            val record = it.value("sourceRecordId") ?: return@page null
+            val course = record.removePrefix("course:")
+            if (course !in source.config.range || record != "course:$course") return@page null
+            val name = it.value("title")?.courseLabel() ?: return@page null
+            CourseRoot(course, it.uuid("candidateId", "id"), name,
+                it.value("receivedAt")?.let(OffsetDateTime::parse)?.toInstant())
+        }
 
     suspend fun detail(item: Candidate) = request("/candidates/${item.id}").candidate(item.sourceId)
         .also { require(it.id == item.id && it.sourceId == item.sourceId && it.sourceType == item.sourceType) }

@@ -18,14 +18,22 @@ import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.desktop.app.DesktopApp
 import com.kaixu.desktop.presentation.theme.KaiXuTheme
 import com.kaixu.desktop.presentation.ui.workspaces.*
-import com.kaixu.desktop.sync.SourceConfig
-import com.kaixu.desktop.sync.SourceType
+import com.kaixu.desktop.sync.*
+import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import java.io.File
 import java.nio.file.Files
 import java.time.OffsetDateTime
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.swing.SwingUtilities
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.swing.Swing
+import kotlinx.serialization.json.*
 import org.jetbrains.skia.Image
 import org.junit.After
 import org.junit.Assert.*
@@ -56,7 +64,7 @@ class WorkspaceFeedUiTest {
             deadlineAt = null, attachments = listOf(FeedAttachment("99", "界面规范.pdf", 7680)))),
         time, canWrite = true, canUpload = true)
     private val engine = FeedTestEngine(mapOf(a to feed, b to feed))
-    private val account = mutableStateOf(engine)
+    private val account = mutableStateOf<WorkspaceFeeds>(engine)
     private val notice = FeedNotice("notice", a, project.name, "实验答疑群、交互设计", 2)
 
     @After fun clear() {
@@ -76,6 +84,15 @@ class WorkspaceFeedUiTest {
     }
     private fun waitFor(name: String) {
         compose.waitUntil(12_000) { compose.onAllNodesWithTag(name).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+    }
+    private fun waitEnabled(name: String) {
+        compose.waitUntil(15_000) {
+            compose.onAllNodes(hasTestTag(name) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+    private fun waitText(text: String) {
+        compose.waitUntil(15_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
     }
     private fun screenshot(name: String) {
@@ -169,6 +186,9 @@ class WorkspaceFeedUiTest {
         open()
         tap("feed-refresh")
         tap("feed-settings")
+        compose.onNodeWithText("检测到快照变化后约 2–3 秒", substring = true).assertExists()
+        compose.onNodeWithText("不读取运行中的微信进程", substring = true).assertExists()
+        screenshot("ux-settings")
         tag("feed-days").performTextReplacement("91")
         tag("feed-backfill").assertIsNotEnabled()
         tag("feed-days").performTextReplacement("14")
@@ -314,6 +334,216 @@ class WorkspaceFeedUiTest {
         assertTrue(runBlocking { sources.tasks.listTasks().isEmpty() })
     }
 
+    @Test fun normalFeedUsesCleanMessageForBothConfirmationForms() {
+        val source = group.copy(sourceId = UUID.randomUUID().toString(), bindingId = UUID.randomUUID().toString())
+        val rule = FeedRule(a, "demo", source, OffsetDateTime.now(shanghai))
+        val row = LocalMessage("m", "demo", "group", "one", "课程助教", rule.since,
+            "wxid_demo_1:\r\n提交原型草图\r\n请在周五前提交。", emptyList())
+        val entry = rule.messageRecord(row).entry.copy(id = "chat")
+        engine.replace(a) { it.copy(bindings = listOf(source), entries = listOf(entry)) }
+        open(1)
+        compose.onNodeWithText("实验答疑群 · 群消息 · 课程助教", substring = true).assertExists()
+        compose.onNodeWithText("wxid_", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("提交原型草图").assertExists()
+        screenshot("ux-message")
+        tap("feed-task-chat")
+        tag("workspace-quick-task-title").assertTextEquals("提交原型草图")
+        screenshot("ux-task")
+        compose.onNodeWithText("取消").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        waitFor("feed-event-chat")
+        tap("feed-event-chat")
+        tag("workspace-quick-event-title").assertTextEquals("提交原型草图")
+        screenshot("ux-event")
+        assertTrue(runBlocking { sources.tasks.listTasks().isEmpty() && sources.fixedEvents.listEvents().isEmpty() })
+    }
+
+    @Test fun normalFeedDownloadUsesEdtAndOnlyTheSelectedFileShowsSafeFeedback() {
+        CandidateFileServer().use { server ->
+            val binding = course.copy(sourceId = server.sourceId, bindingId = UUID.randomUUID().toString(),
+                targetId = "101", kinds = setOf(FeedKind.FILE))
+            val rule = FeedRule(a, "example", binding, OffsetDateTime.now(shanghai))
+            val prefs = ChatPreferences(directory, "synthetic")
+            runBlocking { prefs.edit({ true }) { it.copy(rules = listOf(rule)) } }
+            val store = FeedStore(directory.resolve("feeds"), "synthetic")
+            val entry = FeedEntry("lecture", rule.id, FeedKind.FILE, "课程资料", "", time,
+                attachments = listOf(FeedAttachment("42", "讲义.pdf", 3), FeedAttachment("43", "练习.pdf", 5)), version = "a")
+            store.write(rule, FeedJournal().merge(listOf(FeedRecord(entry)), time, false)) { true }
+            val scope = CoroutineScope(Dispatchers.Swing + SupervisorJob())
+            val local = directory.resolve("课程笔记.pdf")
+            var pick: () -> File? = { local }
+            val files = FeedFiles(server.repo, { _, _, _ -> error("upload") }) { save, _, name ->
+                assertTrue(SwingUtilities.isEventDispatchThread())
+                assertTrue(save)
+                assertEquals("讲义.pdf", name)
+                pick()
+            }
+            val runtime = DesktopFeeds(scope, prefs, server.repo, store, directory, MutableStateFlow(null),
+                { true }, { it == a }, {}, files)
+            val release = CountDownLatch(1)
+            try {
+                runBlocking {
+                    withContext(Dispatchers.Swing) { runtime.permissions(mapOf(a to FeedAccess(project.name, true, true))) }
+                    withTimeout(15_000) { runtime.state.first { it.workspaces[a]?.entries?.isNotEmpty() == true } }
+                }
+                account.value = runtime
+                open(1)
+                val button = "feed-download-lecture-42"
+                fun checkResult(label: String) {
+                    waitEnabled(button)
+                    val attachments = runtime.state.value.workspaces.getValue(a).entries.single().attachments
+                    assertNull(attachments.last().download)
+                    assertEquals(label, attachments.first().download?.label)
+                    compose.onNodeWithText(label).assertIsDisplayed()
+                    for (bad in listOf("PRIVATE", "verifier", "PAT=", "https://", directory.path, "Exception"))
+                        compose.onNodeWithText(bad, substring = true).assertDoesNotExist()
+                }
+                server.download = { check(release.await(30, TimeUnit.SECONDS)); binary(3) }
+                tap(button)
+                waitText("下载中…")
+                screenshot("ux-progress")
+                release.countDown()
+                checkResult("已保存 · 课程笔记.pdf")
+                screenshot("ux-saved")
+                assertEquals(3, local.length())
+                tap(button)
+                checkResult("同名文件已存在，请换一个文件名。")
+                assertTrue(local.delete())
+                for ((status, code, label) in listOf(
+                    Triple(503, "SOURCE_AUTH_FAILED", "Canvas 授权已失效，请前往来源管理更新令牌。"),
+                    Triple(404, "NOT_FOUND", "文件不存在或已无权访问，请刷新来源。"),
+                    Triple(413, "SOURCE_LIMIT_EXCEEDED", "文件超过 20 MiB 下载上限。"),
+                    Triple(429, "RATE_LIMITED", "下载请求过于频繁，请稍后重试。"),
+                    Triple(503, "PRIVATE", "下载失败，请检查网络、来源授权和保存位置后重试。"),
+                )) {
+                    server.download = { json("""{"code":"$code","detail":"https://example.invalid/?verifier=PRIVATE"}""", status) }
+                    tap(button)
+                    checkResult(label)
+                    if (code == "SOURCE_AUTH_FAILED") screenshot("ux-auth")
+                    assertFalse(local.exists())
+                }
+                val requests = server.calls.count { it == server.filePath }
+                pick = { error("PAT=PRIVATE ${directory.path}") }
+                tap(button)
+                checkResult("无法打开保存窗口，请重试。")
+                pick = { null }
+                tap(button)
+                waitEnabled(button)
+                val filesAfterCancel = runtime.state.value.workspaces.getValue(a).entries.single().attachments
+                assertTrue(filesAfterCancel.all { it.download == null })
+                assertEquals(requests, server.calls.count { it == server.filePath })
+                assertFalse("课程笔记.pdf" in store.read(rule).toString())
+            } finally {
+                release.countDown()
+                compose.runOnUiThread { runtime.close(); scope.cancel() }
+            }
+        }
+    }
+
+    @Test fun normalBindingShowsLatestStoredNamesAndKeepsRefreshedNamesAcrossOfflineReopen() {
+        val id = UUID.randomUUID().toString()
+        val ownerId = UUID.randomUUID().toString()
+        val file = directory.resolve("courses.dat")
+        val source = buildJsonObject {
+            put("id", id)
+            put("sourceType", "CANVAS")
+            put("displayName", "教学平台")
+            put("externalAccountId", "school")
+            put("status", "ERROR")
+            put("lastErrorCode", "SOURCE_AUTH_FAILED")
+            put("hasCredential", true)
+            putJsonObject("scope") { putJsonArray("courseIds") { add("7"); add("8"); add("9") } }
+        }
+        fun root(key: String, name: String, day: Int, sourceId: String = id, account: String = "school") =
+            buildJsonObject {
+                put("candidateId", UUID.nameUUIDFromBytes(name.toByteArray()).toString())
+                put("sourceId", sourceId)
+                put("externalAccountId", account)
+                put("sourceType", "CANVAS")
+                put("sourceRecordId", key)
+                put("title", name)
+                put("receivedAt", "2031-01-0${day}T00:00:00Z")
+            }
+        val pages = listOf(
+            listOf(root("course:7", "旧课程名称", 1), root("course:8", "图形学", 2)),
+            listOf(root("course:8", "旧图形学", 1), root("course:7", "交互设计", 3),
+                root("course:7:assignment:3", "错误作业", 4), root("course:2", "错误范围", 4),
+                root("course:7", "错误来源", 4, UUID.randomUUID().toString()),
+                root("course:7", "错误账号", 4, account = "another")),
+        )
+        var failed = true
+        var calls = 0
+        fun repository(owner: String, offline: Boolean) = SourceRepository(false, { true }, true,
+            courseCache = CanvasCourseCache(owner, file)) { path, _, method ->
+            check(method == "GET")
+            if (offline) throw java.io.IOException()
+            when (path) {
+                "/sources?limit=20" -> buildJsonObject { put("items", JsonArray(listOf(source))) }
+                "/candidates?sourceId=$id&limit=100" -> buildJsonObject {
+                    put("items", JsonArray(pages.first()))
+                    put("hasMore", true)
+                    put("nextCursor", "next")
+                }
+                "/candidates?sourceId=$id&limit=100&cursor=next" ->
+                    buildJsonObject { put("items", JsonArray(pages.last())) }
+                "/sources/$id/courses" -> {
+                    calls++
+                    if (failed) throw SyncProblem(503, "SOURCE_AUTH_FAILED")
+                    Json.parseToJsonElement("""{"items":[{"id":"7","name":"交互设计进阶"},{"id":"2","name":"错误课程"}]}""").jsonObject
+                }
+                else -> error(path)
+            }
+        }
+        val mountedRepo = mutableStateOf(repository(ownerId, false))
+        engine.replace(a) { WorkspaceFeed() }
+        compose.setContent {
+            if (mounted.value) KaiXuTheme {
+                val state by engine.state.collectAsState()
+                WorkspaceFeedScreen(project, engine, state, state.workspaces.getValue(a),
+                    mountedRepo.value, null, null, null) {}
+            }
+        }
+        tap("feed-bindings")
+        tap("feed-add")
+        waitFor("feed-source-$id")
+        tap("feed-source-$id")
+        waitEnabled("feed-course-names")
+        assertEquals(0, calls)
+        compose.onNodeWithText("交互设计").assertExists()
+        compose.onNodeWithText("图形学").assertExists()
+        compose.onNodeWithText("课程 9").assertExists()
+        compose.onNodeWithText("错误", substring = true).assertDoesNotExist()
+        tag("feed-course-2").assertDoesNotExist()
+        screenshot("ux-courses")
+        tap("feed-course-names")
+        waitText("暂时无法刷新")
+        compose.onNodeWithText("交互设计").assertExists()
+        failed = false
+        tap("feed-course-names")
+        waitText("交互设计进阶")
+        compose.onNodeWithText("图形学").assertExists()
+        tag("feed-course-2").assertDoesNotExist()
+        failed = true
+        tap("feed-course-names")
+        waitText("暂时无法刷新")
+        compose.onNodeWithText("交互设计进阶").assertExists()
+        assertEquals(3, calls)
+        tap("feed-bindings-back")
+        compose.runOnIdle { mountedRepo.value = repository(ownerId, true) }
+        tap("feed-add")
+        waitFor("feed-source-$id")
+        tap("feed-source-$id")
+        waitText("交互设计进阶")
+        tap("feed-course-7")
+        tag("chat-bind").assertIsNotEnabled()
+        screenshot("ux-offline")
+        tap("feed-bindings-back")
+        compose.runOnIdle { mountedRepo.value = repository("another", true) }
+        tap("feed-add")
+        waitText("无法读取来源")
+        tag("feed-source-$id").assertDoesNotExist()
+        compose.onNodeWithText("交互设计进阶").assertDoesNotExist()
+    }
+
     @Test fun multipleBindingsAreIndependentAllMembersExplicitAndCanvasLimitedToSelectedCourses() {
         SourceFixture().use { fixture ->
             fixture.userReady = true
@@ -366,7 +596,9 @@ class WorkspaceFeedUiTest {
             tap("chat-bind")
             for (id in listOf("1", "8")) {
                 add(canvas.id)
+                waitEnabled("feed-course-names")
                 tap("feed-course-names")
+                waitEnabled("feed-course-names")
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("示例课程 1").fetchSemanticsNodes().isNotEmpty() }
                 tag("feed-course-2").assertDoesNotExist()
                 tap("feed-course-$id")

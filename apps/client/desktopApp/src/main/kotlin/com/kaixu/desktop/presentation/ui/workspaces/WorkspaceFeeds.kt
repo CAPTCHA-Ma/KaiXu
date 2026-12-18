@@ -85,6 +85,7 @@ internal data class FeedEntry(
     val attachments: List<FeedAttachment> = emptyList(),
     val result: String? = null,
     val version: String? = null,
+    val senderName: String? = null,
 )
 
 internal data class FeedAttachment(
@@ -93,4 +94,7 @@ internal data class FeedAttachment(
     val bytes: Long? = null,
     val available: Boolean = true,
     val status: String? = null,
+    val download: DownloadFeedback? = null,
 )
+
+internal data class DownloadFeedback(val label: String, val failed: Boolean = false)

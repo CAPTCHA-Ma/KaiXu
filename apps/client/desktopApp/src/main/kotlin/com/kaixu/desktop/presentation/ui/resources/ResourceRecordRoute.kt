@@ -755,17 +755,24 @@ private fun ResourceAttachmentSection(
 }
 
 internal fun chooseLocalFile(save: Boolean, title: String, defaultName: String? = null): File? = runCatching {
-    val dialog = FileDialog(null as Frame?, title, if (save) FileDialog.SAVE else FileDialog.LOAD)
+    showFileDialog(save, title, defaultName)
+}.getOrNull()
+
+/** A null filename is user cancellation. Feed callers need to distinguish native dialog failures. */
+internal fun showFileDialog(save: Boolean, title: String, defaultName: String?): File? {
+    val active = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
+    val owner = generateSequence(active) { it.owner }.filterIsInstance<Frame>().firstOrNull { it.isShowing }
+        ?: Frame.getFrames().firstOrNull { it.isShowing }
+    val dialog = FileDialog(owner, title, if (save) FileDialog.SAVE else FileDialog.LOAD)
     try {
         if (defaultName != null) dialog.file = defaultName
         dialog.isVisible = true
-        val dir = dialog.directory
-        val name = dialog.file
-        if (dir != null && name != null) File(dir, name) else null
+        val name = dialog.file ?: return null
+        return File(requireNotNull(dialog.directory), name)
     } finally {
         dialog.dispose()
     }
-}.getOrNull()
+}
 
 private fun formatFileSize(bytes: Long): String = when {
     bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))

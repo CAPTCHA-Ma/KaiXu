@@ -43,13 +43,29 @@ internal class DesktopFeeds(
     private val writes = Mutex()
     private val bridge = Mutex()
 
+    private class Transfer(val job: Job, val entry: String, val version: String?)
+
     private inner class Slot(val rule: FeedRule) {
         @Volatile var valid = true
         var journal: FeedJournal? = null
         var inScope = rule.type != SourceType.CANVAS
         var message: String? = null
         var ai: Job? = null
-        var transfer: Job? = null
+        var transfer: Transfer? = null
+        // Never persist a chosen filename, a transient error or progress in the private journal.
+        val downloads = mutableMapOf<Pair<String, String>, DownloadFeedback>()
+        fun clearTransfers() {
+            downloads.clear()
+            transfer?.job?.cancel()
+            transfer = null
+        }
+        fun entries(): List<FeedEntry> = journal?.records.orEmpty().values.map { record ->
+            val entry = record.entry
+            if (downloads.isEmpty() || entry.attachments.isEmpty()) entry else
+                entry.copy(attachments = entry.attachments.map { file ->
+                    file.copy(download = downloads[entry.id to file.id])
+                })
+        }
         var read: Job? = null
         fun live() = valid && allowed(rule.workspace) && rule in prefs.profile.value.rules
         fun enabled() = live() && rule.binding.enabled && !rule.type.retired
@@ -57,7 +73,7 @@ internal class DesktopFeeds(
             valid = false
             read?.cancel()
             ai?.cancel()
-            transfer?.cancel()
+            clearTransfers()
         }
     }
 
@@ -169,9 +185,9 @@ internal class DesktopFeeds(
                 val plan = schedules[it.rule.source]?.takeIf { _ -> it.enabled() }
                 it.rule.binding.copy(status = it.message ?: plan?.message ?: plan?.warning, needsResume = plan?.paused == true)
             }
-            val journals = members.filter { it.enabled() && it.inScope }.mapNotNull { it.journal }
-            WorkspaceFeed(bindings, journals.flatMap { it.records.values }.map { it.entry }
-                .sortedByDescending { it.at }, journals.mapNotNull { it.checkedAt }.maxOrNull(),
+            val visibleSlots = members.filter { it.enabled() && it.inScope }
+            WorkspaceFeed(bindings, visibleSlots.flatMap { it.entries() }
+                .sortedByDescending { it.at }, visibleSlots.mapNotNull { it.journal?.checkedAt }.maxOrNull(),
                 members.any { it in pending[it.rule.source].orEmpty() },
                 bindings.firstNotNullOfOrNull { it.status }, rights.write, rights.upload)
         }
@@ -208,7 +224,7 @@ internal class DesktopFeeds(
             if (!slot.inScope) {
                 slot.message = "来源或授权范围已变化，请在来源管理中核对。"
                 slot.ai?.cancel()
-                slot.transfer?.cancel()
+                slot.clearTransfers()
             }
         }
     }
@@ -437,6 +453,15 @@ internal class DesktopFeeds(
             withContext(io) { store.write(slot.rule, next, slot::enabled) }
             if (!slot.enabled()) return
             slot.journal = next
+            slot.downloads.keys.removeAll { (id, _) ->
+                next.records[id]?.entry?.version != before.records[id]?.entry?.version
+            }
+            slot.transfer?.let {
+                if (next.records[it.entry]?.entry?.version != it.version) {
+                    slot.transfer = null
+                    it.job.cancel()
+                }
+            }
             val changed = next.records.values.filter {
                 it.entry.unread && before.versions[it.entry.id] != it.entry.version
             }.mapTo(mutableSetOf()) { it.entry.id }
@@ -469,24 +494,46 @@ internal class DesktopFeeds(
         val slot = requireNotNull(find(workspaceId, entryId, version))
         val row = requireNotNull(slot.journal?.records?.get(entryId))
         check(slot.transfer == null)
-        val job = currentCoroutineContext().job
-        slot.transfer = job
+        val transfer = Transfer(currentCoroutineContext().job, entryId, version)
+        slot.transfer = transfer
+        val key = entryId to fileId
+        fun authorized() = slot.transfer === transfer && transfer.job.isActive && slot.enabled() && slot.inScope &&
+            slot.journal?.records?.get(entryId)?.entry?.version == version &&
+            (!saveToWorkspace || access[workspaceId]?.upload == true)
+        var feedback: DownloadFeedback? = null
+        if (!saveToWorkspace) {
+            slot.downloads[key] = DownloadFeedback("下载中…")
+            publish()
+        }
         try {
-            val receipt = files.transfer(slot.rule, row, fileId, saveToWorkspace, now()) {
-                slot.enabled() && slot.inScope && slot.journal?.records?.get(entryId)?.entry?.version == version &&
-                    (!saveToWorkspace || access[workspaceId]?.upload == true)
-            } ?: return
+            val receipt = files.transfer(slot.rule, row, fileId, saveToWorkspace, now(), ::authorized) ?: return
+            if (!authorized()) return
+            if (!saveToWorkspace) feedback = DownloadFeedback(receipt.label)
             update(slot) { journal ->
                 val old = requireNotNull(journal.records[entryId])
-                require(old.entry.version == version)
+                if (!authorized() || old.entry.version != version) return@update journal
                 val attachments = old.entry.attachments.map {
-                    if (it.id == fileId) it.copy(status = receipt.label) else it
+                    if (it.id == fileId && (saveToWorkspace || receipt.hash != null)) it.copy(status = receipt.label) else it
                 }
                 val result = if (saveToWorkspace) "已存为资料" else old.entry.result
                 val next = old.copy(entry = old.entry.copy(attachments = attachments, unread = false, result = result),
                     receipts = receipt.hash?.let { old.receipts + (fileId to it) } ?: old.receipts)
                 journal.copy(records = journal.records + (entryId to next))
             }
-        } finally { slot.transfer = null }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (saveToWorkspace) throw error
+            feedback = DownloadFeedback(if (feedback != null) "文件已保存，本机标记未更新。" else downloadFailure(error), true)
+        } finally {
+            if (slot.transfer === transfer) {
+                if (!saveToWorkspace) {
+                    if (authorized() && feedback != null) slot.downloads[key] = feedback
+                    else slot.downloads.remove(key)
+                }
+                slot.transfer = null
+                publish()
+            }
+        }
     }
 }

@@ -2,6 +2,7 @@ package com.kaixu.desktop.sync
 
 import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.desktop.presentation.ui.workspaces.*
+import com.kaixu.domain.validation.tasks.TaskTitle
 import java.time.OffsetDateTime
 
 internal fun FeedRule.filter(source: Source, until: OffsetDateTime, days: Int): MessageFilter {
@@ -50,8 +51,19 @@ internal fun FeedRule.messageRecord(row: LocalMessage): FeedRecord {
             file.state.label)
     }
     val key = digest(listOf(id, row.id))
-    val title = row.senderName.takeIf { safeIdentifier(it) && safeSelectionText(it) } ?: "群消息"
-    val item = FeedEntry(key, id, FeedKind.MESSAGE, title, row.text.take(100_000).displayLines(),
+    val item = FeedEntry(key, id, FeedKind.MESSAGE, row.senderName, row.text.take(100_000).displayLines(),
         row.at.toInstant().toEpochMilli(), attachments = files, version = key)
-    return FeedRecord(item, row.id, row.senderId)
+    return FeedRecord(item.withMessageTitle(), row.id, row.senderId)
+}
+
+private val rawSenderLine = Regex("""^wxid_[a-zA-Z0-9_-]+:\r?\n""")
+
+/** Older journals kept the display name in title. Preserve the message identity and the full cleaned body. */
+internal fun FeedEntry.withMessageTitle(): FeedEntry {
+    val cleaned = body.replaceFirst(rawSenderLine, "")
+    val first = cleaned.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+    val summary = (first ?: attachments.firstOrNull()?.name ?: "群消息")
+        .take(TaskTitle.MAX_LENGTH).dropLastWhile { it.isHighSurrogate() }.trimEnd()
+    return copy(title = summary.ifBlank { "群消息" }, body = cleaned,
+        senderName = title.takeIf { safeIdentifier(it) && safeSelectionText(it) } ?: "群成员")
 }
