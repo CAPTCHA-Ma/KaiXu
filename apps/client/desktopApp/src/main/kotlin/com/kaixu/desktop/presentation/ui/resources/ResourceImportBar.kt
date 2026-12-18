@@ -92,6 +92,7 @@ internal val LocalFileClipboard = staticCompositionLocalOf<() -> Transferable?> 
 @Composable
 internal fun ResourceImportBar(
     enabled: Boolean,
+    upload: Boolean = false,
     onImport: (List<File>) -> Unit,
 ) {
     val chooseFiles = LocalFilePicker.current
@@ -181,7 +182,7 @@ internal fun ResourceImportBar(
                         style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
                     )
                     Text(
-                        text = "支持多选与 Ctrl+V",
+                        text = if (upload) "单文件 ≤ 20 MiB · 支持 Ctrl+V" else "支持多选与 Ctrl+V",
                         color = palette.muted,
                         style = TextStyle(fontSize = 11.5.sp),
                     )
@@ -200,7 +201,7 @@ internal fun ResourceImportBar(
                     enabled = enabled,
                 )
                 DesktopPillButton(
-                    text = "选择文件",
+                    text = if (upload) "上传文件" else "选择文件",
                     onClick = { receive(true, chooseFiles) },
                     modifier = Modifier.testTag("resource-browse"),
                     tone = DesktopPillTone.PRIMARY,

@@ -158,7 +158,7 @@ class WorkspaceDetailsScreenTest {
         waitFor("overview-create-task")
         click("全部资料")
         waitFor("workspace-resources-back")
-        click("新增链接或文本")
+        tag("resource-create").performClick()
         waitFor("resource-name")
         input("resource-name", "项目文档")
         input("resource-url", "https://example.org/docs")
@@ -166,6 +166,20 @@ class WorkspaceDetailsScreenTest {
         compose.waitUntil(8000) { compose.onAllNodesWithTag("resource-name").fetchSemanticsNodes().isEmpty() }
         val resource = runBlocking { account.resources.listResourcesByWorkspace(project.id).single() }
         assertEquals("https://example.org/docs", resource.url)
+        waitFor("account-resource-${resource.id}")
+        tag("account-resource-${resource.id}").assertHasNoClickAction()
+        screenshot("account-resource-library")
+        input("resource-search", "不存在")
+        compose.onNodeWithText("没有符合条件的资料").assertExists()
+        input("resource-search", "项目")
+        tag("resource-filter-TEXT").performClick()
+        tag("account-resource-${resource.id}").assertDoesNotExist()
+        tag("resource-filter-LINK").performClick()
+        tag("account-resource-${resource.id}").assertExists()
+        tag("workspace-resources-back").performClick()
+        waitFor("resource-create-summary")
+        tag("resource-create-summary").performScrollTo().performClick()
+        waitFor("resource-name")
         val command = runBlocking { database.syncDao().outstanding().single { it.operationType == "RESOURCE_CREATE" } }
         assertEquals(resource.id, command.entityId)
     }

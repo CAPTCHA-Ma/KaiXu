@@ -10,6 +10,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceAlertBanner
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceSectionEmptyHint
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceSlimLoadingBar
 import androidx.compose.ui.unit.dp
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.sync.*
@@ -104,6 +109,7 @@ internal fun authorizedScopes(sources: LocalDataSources, signal: Int = 0): Map<S
 internal fun AccountResourcesSection(
     space: Workspace, sources: LocalDataSources, summary: Boolean, refreshSignal: Int,
     openAll: () -> Unit, open: (String) -> Unit,
+    creating: Boolean, setCreating: (Boolean) -> Unit,
 ) = key(sources, space.id) {
     val client = LocalResourceClient.current
     val actions = rememberResourceActions()
@@ -118,9 +124,14 @@ internal fun AccountResourcesSection(
             sources.resources.listResourcesByWorkspace(space.id).filter { it.kind != ResourceKind.FILE }
         } else emptyList()
     }
-    var creating by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf<ResourceKind?>(null) }
+    val records = remember(scope, cached, personal) {
+        scope?.records?.values?.map { it.resource }?.sortedByDescending { it.updatedAt }
+            ?: if (personal) cached else emptyList()
+    }
+    val shown = remember(records, summary, filter, query) { visibleResources(records, summary, filter, query) }
     var pending by remember { mutableStateOf<Upload?>(null) }
-    val choose = LocalFilePicker.current
     fun upload(attempt: Upload) = actions.run {
         pending = attempt
         requireNotNull(client).upload(space.id, attempt)
@@ -128,57 +139,56 @@ internal fun AccountResourcesSection(
         open(attempt.id)
     }
     val content = if (summary) Modifier else Modifier.verticalScroll(rememberScrollState())
-    Column(content.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("账号资料 · ${scope?.records?.size ?: cached.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            if (summary) TextButton(onClick = openAll) { Text("全部资料") }
-            else TextButton(onClick = { reload++ }, enabled = !actions.busy) { Text("刷新资料") }
-        }
-        if (scope == null && !draft) Text(
-            if (personal) "仅显示私人缓存的资料信息。联网后可查看内容和附件。" else "请联网确认访问权限后查看共享资料。",
-            style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("resources-offline"),
+    Column(content.fillMaxWidth().testTag("workspace-resources"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ResourceListHeader(records.size, summary, active || draft, creating, setCreating, openAll,
+            enabled = !actions.busy, refresh = { reload++ })
+        if (scope == null && !draft) WorkspaceAlertBanner(
+            message = if (personal) "仅显示私人缓存的资料信息。联网后可查看内容和附件。" else "请联网确认访问权限后查看共享资料。",
+            isError = false, modifier = Modifier.testTag("resources-offline"),
         )
-        if (!summary && (active || draft)) {
-            if (creating) ResourceInlineEditor(scope?.workspace ?: space, sources, null, onCancel = { creating = false }) {
-                creating = false
-                reload++
-            } else Row {
-                TextButton(onClick = { creating = true }, enabled = !actions.busy) { Text("新增链接或文本") }
-                if (active) TextButton(enabled = !actions.busy, onClick = {
-                    val files = choose()
+        if (!summary) {
+            if (active || draft) {
+                AnimatedVisibility(
+                    visible = creating,
+                    enter = fadeIn(tween(150)) + expandVertically(tween(165)),
+                    exit = fadeOut(tween(115)) + shrinkVertically(tween(130)),
+                ) {
+                    ResourceInlineEditor(scope?.workspace ?: space, sources, null, onCancel = { setCreating(false) }) {
+                        setCreating(false)
+                        reload++
+                    }
+                }
+            }
+            if (active) {
+                ResourceImportBar(!actions.busy, upload = true) { files ->
                     if (files.size == 1) upload(Upload(files.single()))
                     else if (files.isNotEmpty()) actions.message = "请每次选择一个文件。"
-                }) { Text("上传文件") }
+                }
+                pending?.let { attempt ->
+                    if (!actions.busy) DesktopPillButton("重试本次上传", { upload(attempt) }, tone = DesktopPillTone.SOFT)
+                }
             }
-            if (active) pending?.let { attempt ->
-                if (!actions.busy) TextButton(onClick = { upload(attempt) }) { Text("重试本次上传") }
-            }
+            ResourceFilters(query, filter, { query = it }, { filter = it })
         }
-        if (actions.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        actions.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (scope == null) {
-            if (personal) for (row in cached.take(if (summary) 3 else cached.size)) {
-                Text(row.name, style = MaterialTheme.typography.titleSmall)
-                row.description?.let { Text(it) }
-            }
-        } else {
-            val rows = scope.records.values.sortedByDescending { it.resource.updatedAt }
-            if (rows.isEmpty()) Text("暂无资料", style = MaterialTheme.typography.bodyMedium)
-            for (row in rows.take(if (summary) 3 else rows.size)) key(row.resource.id) {
-                OutlinedCard(onClick = { open(row.resource.id) }, modifier = Modifier.fillMaxWidth()
-                    .testTag("account-resource-${row.resource.id}")) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(row.resource.name, style = MaterialTheme.typography.titleMedium, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis)
-                        Text("${resourceKindLabel(row.resource.kind)}  ·  ${row.linkedTaskIds.size} 个关联任务",
-                            style = MaterialTheme.typography.bodySmall)
-                        (row.resource.description ?: row.resource.url ?: row.resource.textContent)?.let {
-                            Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (row.deleteRejected || row.hasUnresolvedLinks)
-                            Text(referenceMessage(scope, row), color = MaterialTheme.colorScheme.error)
-                        if (!summary && active && client != null) DeleteResource(client, scope, row, actions)
-                    }
+        WorkspaceSlimLoadingBar(visible = actions.busy)
+        actions.message?.let { WorkspaceAlertBanner(message = it) }
+        if (shown.isEmpty() && (scope != null || draft || records.isNotEmpty())) {
+            WorkspaceSectionEmptyHint(if (records.isEmpty()) "暂无资料" else "没有符合条件的资料")
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (resource in shown) key(resource.id) {
+                val row = scope?.records?.get(resource.id)
+                ResourceListItemCard(
+                    resource = resource,
+                    tag = "account-resource-${resource.id}",
+                    onClick = if (row == null) null else ({ open(resource.id) }),
+                    metadata = if (row == null) resource.description else "${row.linkedTaskIds.size} 个关联任务",
+                    trailing = if (!summary && scope != null && scope.writable && client != null && row != null) {
+                        { DeleteResource(client, scope, row, actions, compact = true) }
+                    } else null,
+                )
+                if (scope != null && row != null && (row.deleteRejected || row.hasUnresolvedLinks)) {
+                    WorkspaceAlertBanner(message = referenceMessage(scope, row))
                 }
             }
         }
@@ -218,10 +228,12 @@ internal fun ReferenceNotice(linkedTaskIds: Set<String>, taskTitles: Map<String,
 
 @Composable
 internal fun DeleteResource(client: ResourceClient, scope: ResourceScope, row: ConfirmedResource,
-                            actions: ResourceActions, deleted: () -> Unit = {}) {
+                            actions: ResourceActions, deleted: () -> Unit = {}, compact: Boolean = false) {
     var confirm by remember(row.resource.id) { mutableStateOf(false) }
     var refused by remember(row.resource.id) { mutableStateOf(false) }
-    DesktopPillButton("删除资料", { confirm = true }, enabled = !actions.busy, tone = DesktopPillTone.DANGER)
+    DesktopPillButton(if (compact) "删除" else "删除资料", { confirm = true }, enabled = !actions.busy,
+        tone = if (compact) DesktopPillTone.GHOST else DesktopPillTone.DANGER,
+        padding = if (compact) PaddingValues(horizontal = 9.dp, vertical = 4.dp) else PaddingValues(horizontal = 14.dp, vertical = 7.dp))
     if (confirm || refused) {
         val linked = refused || row.hasUnresolvedLinks || row.linkedTaskIds.isNotEmpty()
         AlertDialog(onDismissRequest = { confirm = false; refused = false }, modifier = Modifier.testTag("delete-resource-dialog"),
