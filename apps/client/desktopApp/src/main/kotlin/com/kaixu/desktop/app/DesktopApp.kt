@@ -44,6 +44,7 @@ fun DesktopApp(
                         CompositionLocalProvider(
                             LocalViewModelStoreOwner provides space,
                             LocalResourceDirectory provides host.localResourceDirectory,
+                            com.kaixu.desktop.presentation.ui.workspaces.LocalWorkspaceFeeds provides space.feeds,
                             com.kaixu.desktop.presentation.ui.resources.LocalResourceClient provides
                                 remember(space) { host.resourceClient(space.sources) },
                         ) {

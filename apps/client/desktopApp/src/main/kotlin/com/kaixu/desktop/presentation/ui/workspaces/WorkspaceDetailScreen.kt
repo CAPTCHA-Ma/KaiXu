@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -161,6 +162,9 @@ internal fun WorkspaceDetailScaffold(
     onOpenRecord: ((LocalRecordTarget) -> Unit)?,
     onOpenScheduleForWorkspace: ((String) -> Unit)?,
     onOpenSettings: (() -> Unit)?,
+    openFeed: Boolean = false,
+    onFeedOpened: () -> Unit = {},
+    onOpenSources: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -220,11 +224,10 @@ internal fun WorkspaceDetailScaffold(
         rememberWorkspaceActions(space, overviewViewModel, sources.actorId, workSessionUseCases, taskUseCases)
     } else null
     val tools = if (sources != null && fixedEventUseCases != null && onOpenRecord != null) {
-        remember(sources, fixedEventUseCases, onOpenRecord, overviewViewModel, accountHost) {
-            WorkspaceTools(sources.actorId, fixedEventUseCases, onOpenRecord, allowImport = !accountSpace,
-                groupBinding = if (accountHost == null) null else { workspace ->
-                    CourseGroupBinding(workspace, accountHost, sources, onOpenSettings)
-                }) { overviewViewModel?.refresh(it) }
+        remember(sources, fixedEventUseCases, onOpenRecord, overviewViewModel, accountSpace) {
+            WorkspaceTools(sources.actorId, fixedEventUseCases, onOpenRecord, allowImport = !accountSpace) {
+                overviewViewModel?.refresh(it)
+            }
         }
     } else null
 
@@ -276,6 +279,30 @@ internal fun WorkspaceDetailScaffold(
     val singleScroll = rememberSaveable(space.id, saver = ScrollState.Saver) { ScrollState(0) }
 
     val kindAccent = if (archived) Color(0xFF94A3B8) else workspaceKindAccent(space.kind, shared = isSharedProject)
+
+    val feeds = LocalWorkspaceFeeds.current
+    val feedState = key(feeds) { feeds?.state?.collectAsStateWithLifecycle()?.value }
+    val feed = feedState?.workspaces?.get(space.id)
+    var viewingFeed by remember(feeds, space.id, feed != null) { mutableStateOf(false) }
+    LaunchedEffect(openFeed) {
+        if (openFeed) {
+            viewingFeed = feed != null
+            onFeedOpened()
+        }
+    }
+    // Do not animate private content out after access is withdrawn.
+    if (viewingFeed && feeds != null && feedState != null && feed != null && state.selectedId == space.id) {
+        val repository = remember(feeds, accountHost, sources) { accountHost?.sourceRepository(sources) }
+        key(feeds, space.id) {
+            WorkspaceFeedScreen(
+                space, feeds, feedState, feed, repository,
+                taskUseCases.takeIf { canCreateTask && actorId != null },
+                fixedEventUseCases.takeIf { !archived && actorId == space.ownerUserId },
+                onOpenSources, onBack = { viewingFeed = false },
+            )
+        }
+        return
+    }
 
     val activeLayer = when {
         actions?.decision != null -> WorkspaceFullScreenLayer.FUTURE_SESSIONS
@@ -418,6 +445,8 @@ internal fun WorkspaceDetailScaffold(
                                 collabActionBusy = collabActionBusy,
                                 collabError = collabError,
                                 onRefresh = triggerUnifiedRefresh,
+                                unread = feed?.unreadCount ?: 0,
+                                onOpenFeed = if (feed != null) ({ viewingFeed = true }) else null,
                                 onOpenMembers = { rightSubView = WorkspaceRightSubView.MEMBERS },
                                 onRequestShareProject = {
                                     rightSubView = WorkspaceRightSubView.SHARE_PREVIEW
@@ -817,6 +846,8 @@ private fun WorkspaceDetailHeroBanner(
     collabActionBusy: Boolean,
     collabError: String?,
     onRefresh: () -> Unit,
+    unread: Int,
+    onOpenFeed: (() -> Unit)?,
     onOpenMembers: () -> Unit,
     onRequestShareProject: () -> Unit,
     onRequestLeaveProject: () -> Unit,
@@ -973,6 +1004,13 @@ private fun WorkspaceDetailHeroBanner(
                     }
 
                     WorkspaceSyncBadge(workspaceId = space.id, syncState = space.syncState)
+                    if (!isEditing && onOpenFeed != null) {
+                        DesktopPillButton(
+                            "来源动态", onOpenFeed, Modifier.testTag("workspace-open-feed"), DesktopPillTone.SOFT,
+                            padding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
+                            leading = { FeedUnreadBadge(space.id, unread) },
+                        )
+                    }
                 }
 
                 Row(
