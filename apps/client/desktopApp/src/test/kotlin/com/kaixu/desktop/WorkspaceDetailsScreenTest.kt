@@ -349,7 +349,10 @@ class WorkspaceDetailsScreenTest {
         }
         preview()
         tag("import-confirm").assertIsNotEnabled()
+        tag("lesson-c").assertDoesNotExist()
         screenshot("semester", "import-review")
+        tag("import-repeats").performClick()
+        tag("lesson-c").assertIsNotEnabled()
         tag("import-back").performClick()
         assertEquals(1, runBlocking { sources.workspaces.listWorkspaces().size })
         preview()
@@ -371,6 +374,27 @@ class WorkspaceDetailsScreenTest {
             val moved = CourseTimetableCsv.parse(semester.replace("用例分析", "课程调整"))
             assertTrue(result.check(result.group(moved), emptySet()).any { it.blocked?.startsWith("来源已变") == true })
         }
+        val selectedCourse = runBlocking { sources.workspaces.listWorkspaces().single { it.name == courseName } }
+        tag("import-open-${selectedCourse.id}").performClick()
+        waitFor("workspace-profile")
+        compose.onAllNodesWithText("CS301").onFirst().assertIsDisplayed()
+    }
+
+    @Test fun importedCourseLinksToFirstSelectedLessonAndCorrectCalendar() {
+        timetable.writeText(semester)
+        start()
+        tag("directory-import").performClick()
+        tag("import-pick").performClick()
+        waitFor("lesson-a")
+        tag("lesson-a").performClick()
+        tag("import-confirm").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("已导入 3 次课").fetchSemanticsNodes().isNotEmpty() }
+        val course = runBlocking { sources.workspaces.listWorkspaces().single { it.name == courseName } }
+        tag("import-calendar-${course.id}").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        waitFor("schedule-filter-${course.id}")
+        tag("schedule-filter-${course.id}").assertIsSelected()
+        waitFor("schedule-col-header-2026-09-14")
+        tag("schedule-col-header-2026-09-14").assertIsDisplayed()
     }
 
     @Test fun deletedSourcesRemainDeletedAndAlternativesCanBeSelected() = runBlocking {

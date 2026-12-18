@@ -63,6 +63,7 @@ fun WorkspaceRoute(
     openFeedId: String? = null,
     onFeedOpened: () -> Unit = {},
     onOpenSources: (() -> Unit)? = null,
+    onImportedCalendar: ((String, String) -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var weekOpen by remember(sources) { mutableStateOf(false) }
@@ -169,7 +170,7 @@ fun WorkspaceRoute(
                     WorkspaceDirectoryPanel(
                         onWeekly = if (workSessionUseCases == null || sources == null) null else ({ weekOpen = true }),
                         sources = sources,
-                        onCalendar = onOpenScheduleForWorkspace,
+                        onCalendar = onImportedCalendar,
                         state = state,
                         vm = viewModel,
                         gridState = gridState,

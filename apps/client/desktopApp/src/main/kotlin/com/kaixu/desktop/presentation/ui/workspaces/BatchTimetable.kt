@@ -23,6 +23,7 @@ internal data class CourseReview(
 ) {
     fun group(rows: List<TimetableRow>): List<CourseGroup> {
         val names = courses.mapTo(mutableSetOf()) { it.name }
+        val knownLessons = events.mapTo(mutableSetOf()) { it.id } + deleted
         return rows.groupBy { row ->
             val h = row.course
             when {
@@ -39,10 +40,22 @@ internal data class CourseReview(
                     "第 ${it.line} 行与第 ${items.first().line} 行课程资料不一致，请核对编号、教师和学期。"
                 }
             }
+            fun numberedName(number: Int): String {
+                val suffix = " · " + listOfNotNull(d.term, d.teacher, d.code, number.toString()).joinToString(" ").takeLast(65)
+                return h.name.take(100 - suffix.length) + suffix
+            }
             val exact = courses.filter {
                 if (h.workspaceId != null) it.id == h.workspaceId
                 else if (d.code != null) d.code == it.details.code && d.term == it.details.term
-                else h.name == it.name && d == it.details
+                else {
+                    // A generated suffix is not identity. Require a source record from this course
+                    // before matching a renamed import, even when the subject and term agree.
+                    val metadataMatches = d.teacher == it.details.teacher && d.term == it.details.term
+                    val original = h.name == it.name && d == it.details
+                    val suffixIndex = it.name.substringAfterLast(' ').toIntOrNull()
+                    val sameName = it.name == h.name || suffixIndex != null && it.name == numberedName(suffixIndex)
+                    original || metadataMatches && sameName && items.any { row -> lessonId(it.id, row.recordId) in knownLessons }
+                }
             }
             val similar = courses.filter { it.name == h.name || d.code != null && it.details.code == d.code }
                 .sortedByDescending { it.details.teacher == d.teacher && it.details.term == d.term }
@@ -56,10 +69,7 @@ internal data class CourseReview(
             }
             var name = h.name
             var next = 1
-            while (!names.add(name)) {
-                val suffix = " · " + listOfNotNull(d.term, d.teacher, d.code, (next++).toString()).joinToString(" ").takeLast(65)
-                name = h.name.take(100 - suffix.length) + suffix
-            }
+            while (!names.add(name)) name = numberedName(next++)
             CourseGroup(h, items.sortedBy { it.draft.startsAt }, name, target, reason)
         }
     }
