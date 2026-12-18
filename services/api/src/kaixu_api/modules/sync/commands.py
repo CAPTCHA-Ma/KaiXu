@@ -228,6 +228,8 @@ def normalize_payload_model(op_type: SyncOperationType, model: BaseModel) -> dic
     if op_type in _EMPTY_PAYLOAD_OP_TYPES:
         return {}
     data = model.model_dump(by_alias=True, mode="json")
+    if op_type == "WORKSPACE_CREATE" and data["details"] is None:
+        data.pop("details")  # Keep receipts issued before workspace profiles.
     if op_type == "TASK_COMPLETE" and data["reviewedSessions"] is None:
         # 保持旧客户端已保存回执的幂等哈希。
         data.pop("reviewedSessions")

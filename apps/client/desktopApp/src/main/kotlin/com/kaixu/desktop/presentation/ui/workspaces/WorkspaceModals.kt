@@ -352,9 +352,7 @@ internal fun WorkspaceCreateScreen(
                             testTag = "workspace-description",
                         )
 
-                        if (!accountSpace) {
-                            WorkspaceFields(draft.kind, draft.details, !state.isSaving, vm::onDraftDetailsChanged)
-                        }
+                        WorkspaceFields(draft.kind, draft.details, !state.isSaving, vm::onDraftDetailsChanged)
 
                         WorkspaceCourseInlineSelector(
                             state = state,
@@ -465,9 +463,35 @@ internal fun WorkspaceInlineEditFields(
             testTag = "workspace-description",
         )
 
-        if (!accountSpace) {
-            WorkspaceFields(draft.kind, draft.details, !state.isSaving, vm::onDraftDetailsChanged)
+        if (draft.correct) draft.original?.let { original ->
+            original.issue?.profile?.let { profile ->
+                profile.conflicts.forEach { field ->
+                    Text(field.label + if (field in draft.resolved) " · 已选择" else " · 两端均有修改",
+                        color = palette.ink, fontWeight = FontWeight.SemiBold)
+                    listOf(false, true).forEach { remote ->
+                        val value = field.read(if (remote) profile.remote else original.details)
+                        val chosen = field in draft.resolved && field.read(draft.details) == value
+                        val side = if (remote) "另一端" else "本机"
+                        val label = when (value) {
+                            null -> "清空此项"
+                            is com.kaixu.domain.model.workspaces.Assessment -> assessmentOptions.toMap().getValue(value)
+                            is com.kaixu.domain.model.workspaces.ProjectPhase -> phaseOptions.toMap().getValue(value)
+                            else -> value.toString()
+                        }
+                        Column(Modifier.fillMaxWidth().testTag("resolve-${field.name}-$remote")
+                            .background(if (chosen) palette.primarySoft else palette.muted.copy(alpha = .06f),
+                                RoundedCornerShape(10.dp))
+                            .clickable(enabled = !state.isSaving) { vm.resolveField(field, remote) }
+                            .padding(12.dp)) {
+                            Text(if (chosen) "✓ $side" else side, fontSize = 12.sp,
+                                color = if (chosen) palette.primary else palette.muted)
+                            Text(label, color = palette.ink, fontSize = 14.sp, lineHeight = 21.sp)
+                        }
+                    }
+                }
+            }
         }
+        WorkspaceFields(draft.kind, draft.details, !state.isSaving, vm::onDraftDetailsChanged)
 
         WorkspaceCourseInlineSelector(
             state = state,

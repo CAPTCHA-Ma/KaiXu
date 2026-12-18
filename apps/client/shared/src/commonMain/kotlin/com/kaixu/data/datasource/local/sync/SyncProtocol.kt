@@ -77,6 +77,7 @@ internal fun JsonObject.workspaceProjection(): Projection {
         id = uuid("id"), ownerUserId = uuid("ownerUserId"), kind = WorkspaceKind.valueOf(string("kind")),
         visibility = string("visibility").also { require(it in setOf("PERSONAL", "SHARED")) },
         name = name, description = optional("description"), linkedCourseId = link,
+        details = workspaceDetails(WorkspaceKind.valueOf(string("kind"))),
         status = WorkspaceStatus.valueOf(string("status")), courseRelationState = state,
         createdAt = Instant.parse(string("createdAt")).toEpochMilliseconds(),
         updatedAt = Instant.parse(string("updatedAt")).toEpochMilliseconds(),

@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
+from jsonschema import Draft202012Validator
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy.exc import OperationalError
 from w11_contract import BASE, EXAMPLES, Exchanges, WireContract, resolve, safe_json
@@ -216,6 +217,36 @@ async def test_identity_health(wire, api_app):
         )
         is None
     )
+
+
+def test_profile_patch_contract_preserves_field_null_only(contract):
+    for document in (contract.frozen, contract.exported):
+        root = {
+            "components": document["components"],
+            "$ref": "#/components/schemas/WorkspaceUpdate",
+        }
+        validator = Draft202012Validator(root)
+        for details in (None, {}):
+            assert not validator.is_valid({"baseVersion": 1, "details": details})
+        assert validator.is_valid({"baseVersion": 1, "details": {"teacher": None}})
+
+
+async def test_profile_sparse_patch_replay_and_merged_validation(wire, register_user):
+    user = await register_user("profile@example.test")
+    uid = str(uuid4())
+    details = {"lead": "Li", "start": "2026-10-01", "phase": "REVIEW"}
+    create = op("WORKSPACE_CREATE", uid, {"kind": "PROJECT", "name": "P", "details": details})
+    assert await wire.push(user, create) == [applied(create)]
+    edit = op("WORKSPACE_UPDATE", uid, {"details": {"lead": None}}, baseVersion=1)
+    assert await wire.push(user, edit) == [applied(edit, 2)]
+    assert await wire.push(user, edit) == [applied(edit, 2)]
+    current = await wire.workspace("GET", user, uid)
+    assert current["details"] == {"start": "2026-10-01", "phase": "REVIEW"}
+    for invalid in ({"deadline": "2026-09-01"}, {"teacher": "A"}, {"lead": "   "}):
+        await wire.workspace(
+            "PATCH", user, uid, 400, body={"baseVersion": 2, "details": invalid}
+        )
+        assert await wire.workspace("GET", user, uid) == current
 
 
 async def test_w11_05_ordered_batch(wire, register_user):

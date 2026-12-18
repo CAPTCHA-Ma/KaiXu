@@ -96,7 +96,13 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
             SyncIssue(it.lastErrorCode, version, server?.name, server?.description,
                 it.status in terminalErrors && it.lastErrorCode != "MEMBERSHIP_REVOKED" &&
                     (it.operationType == "WORKSPACE_CREATE" ||
-                        it.operationType == "WORKSPACE_UPDATE" && server?.status == WorkspaceStatus.ACTIVE))
+                        it.operationType == "WORKSPACE_UPDATE" && server?.status == WorkspaceStatus.ACTIVE),
+                profile = if (server != null && it.operationType == "WORKSPACE_UPDATE") {
+                    val base = it.basePayloadJson?.let { raw ->
+                        Json.parseToJsonElement(raw).jsonObject.workspaceDetails(row.kind)
+                    }
+                    ProfileReview.compare(base, row.details, server.details)
+                } else null)
         }
         return row.copy(syncState = state, allowedActions = actions, issue = detail,
             sharedWithUserId = account.takeIf {

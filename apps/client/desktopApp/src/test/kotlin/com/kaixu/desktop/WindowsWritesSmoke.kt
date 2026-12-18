@@ -17,6 +17,8 @@ import com.kaixu.domain.model.tasks.FutureSessionPolicy
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.workspaces.WorkspaceKind
+import com.kaixu.domain.model.workspaces.WorkspaceDetails
+import com.kaixu.domain.model.workspaces.ProjectPhase
 import com.kaixu.domain.repository.SessionField
 import java.nio.file.Files
 import java.util.UUID
@@ -47,7 +49,10 @@ fun main(args: Array<String>) = runBlocking {
     val b = open("peer.db")
     try {
         val graph = AppGraph(a)
-        val space = graph.workspaceUseCases!!.create(WorkspaceKind.PROJECT, "Project")
+        val course = graph.workspaceUseCases!!.create(WorkspaceKind.COURSE, "Systems",
+            details = WorkspaceDetails(code = "CS01", teacher = "Lin", credits = "3.5"))
+        val space = graph.workspaceUseCases!!.create(WorkspaceKind.PROJECT, "Project", courseId = course.id,
+            details = WorkspaceDetails(phase = ProjectPhase.REVIEW, start = "2026-09-01"))
         val personal = a.tasks.createTask("Private")
         val task = graph.taskUseCases.create(Task(title = "Original", workspaceId = space.id, estimatedMinutes = 30))
         val start = 1_900_000_000_000L
@@ -62,6 +67,18 @@ fun main(args: Array<String>) = runBlocking {
         a = open("primary.db")
         sync(a, first)
         sync(b, second)
+        val spaces = AppGraph(b).workspaceUseCases!!
+        val received = spaces.directory().single { it.id == course.id }
+        check(received.details == course.details)
+        check(spaces.directory().single { it.id == space.id }.details == space.details)
+        spaces.edit(received, received.name, null, details = received.details.copy(teacher = null, term = "Fall"))
+        spaces.archive(course.id)
+        spaces.restore(course.id)
+        sync(b, second)
+        sync(a, first)
+        check(a.workspaces.findWorkspaceById(course.id)?.details == course.details.copy(teacher = null, term = "Fall"))
+        check(a.workspaces.findWorkspaceById(space.id)?.linkedCourseId == course.id)
+        verifyProfiles(a, b, first, second, course)
         val peer = AppGraph(b).taskUseCases
         val copy = requireNotNull(peer.findById(task.id))
         check(copy.estimatedMinutes == 30 && b.tasks.listTasks().size == 2)
@@ -327,4 +344,44 @@ private suspend fun verifySessionResolution(
     repeat(2) { sync(a, first); sync(b, second) }
     for (device in listOf(a, b)) check(device.workSessions.listWorkSessionsByTask(task.id) == listOf(expected))
     println("PASS private note merged onto peer time and lock without duplicate sessions")
+}
+
+private suspend fun verifyProfiles(
+    a: LocalDataSources, b: LocalDataSources, first: DesktopSession, second: DesktopSession,
+    course: com.kaixu.domain.model.workspaces.Workspace,
+) {
+    val spaces = AppGraph(b).workspaceUseCases!!
+    suspend fun profile(local: LocalDataSources) = requireNotNull(local.workspaces.findWorkspaceById(course.id))
+    val client = AppGraph(a).workspaceUseCases!!
+    client.edit(profile(a), course.name, null, details = profile(a).details.copy(teacher = "Chen"))
+    spaces.edit(profile(b), course.name, null, details = profile(b).details.copy(term = "Spring"))
+    sync(b, second)
+    check(a.sync!!.synchronize(first, 1) == SyncResult.REVIEW)
+    val stale = profile(a)
+    val suggested = requireNotNull(stale.issue?.profile)
+    check(suggested.conflicts.isEmpty() && suggested.merged.term == "Spring" && suggested.merged.teacher == "Chen")
+    client.edit(stale, course.name, null, correct = true, details = suggested.merged)
+    sync(a, first)
+    sync(b, second)
+    check(profile(b).details == suggested.merged)
+    client.edit(profile(a), course.name, null, details = profile(a).details.copy(teacher = null))
+    spaces.edit(profile(b), course.name, null, details = profile(b).details.copy(teacher = "Wu"))
+    sync(b, second)
+    check(a.sync!!.synchronize(first, 1) == SyncResult.REVIEW)
+    val disputed = profile(a)
+    val clash = requireNotNull(disputed.issue?.profile)
+    check(clash.conflicts.single().name == "TEACHER" && clash.remote.teacher == "Wu")
+    check(profile(a) == disputed && profile(b).details.teacher == "Wu")
+    check(runCatching { client.edit(disputed, course.name, null, correct = true) }.isFailure)
+    spaces.edit(profile(b), course.name, null, details = profile(b).details.copy(teacher = "Wang"))
+    sync(b, second)
+    check(a.sync!!.synchronize(first, 1) == SyncResult.REVIEW)
+    check(runCatching { client.edit(disputed, course.name, null, correct = true, details = clash.merged) }.isFailure)
+    val updated = profile(a)
+    check(updated.issue?.profile?.remote?.teacher == "Wang")
+    client.edit(updated, course.name, null, correct = true, details = clash.merged.copy(teacher = null))
+    sync(a, first)
+    sync(b, second)
+    check(profile(a).details == profile(b).details && profile(b).details.teacher == null)
+    println("PASS course profile merge, explicit clear and conflict review")
 }

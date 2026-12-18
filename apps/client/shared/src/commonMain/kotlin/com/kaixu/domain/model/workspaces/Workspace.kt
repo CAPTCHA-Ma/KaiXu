@@ -37,6 +37,7 @@ data class SyncIssue(
     val serverName: String?,
     val serverDescription: String?,
     val canCorrect: Boolean,
+    val profile: ProfileReview? = null,
 )
 
 enum class CourseRelationState {
