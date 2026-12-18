@@ -30,7 +30,8 @@ internal data class FeedJournal(
         require(seen.size <= 50_000)
         var budget = 2_000_000
         val retained = next.values.toList().asReversed().take(500).takeWhile {
-            budget -= it.entry.body.length + it.entry.title.length + it.entry.attachments.size * 600
+            budget -= it.entry.body.length + it.entry.title.length + it.entry.senderName.orEmpty().length +
+                it.entry.attachments.size * 600
             budget >= 0
         }.asReversed().associateBy { it.entry.id }
         return FeedJournal(at, seen, retained)
@@ -75,8 +76,9 @@ internal class FeedStore(private val directory: File, private val owner: String)
             val entry = FeedEntry(id, rule.id, FeedKind.valueOf(obj.required("kind")), obj.required("title"),
                 obj.required("body"), obj.value("at")?.toLong(), obj.required("unread").toBooleanStrict(),
                 obj.required("updated").toBooleanStrict(), obj.value("deadline")?.toLong(), files,
-                obj.value("result"), versions.getValue(id))
-            FeedRecord(entry, obj.value("message"), obj.value("sender"),
+                obj.value("result"), versions.getValue(id), obj.value("senderName"))
+            val legacy = rule.type == SourceType.WECHAT && entry.kind == FeedKind.MESSAGE && entry.senderName == null
+            FeedRecord(if (legacy) entry.withMessageTitle() else entry, obj.value("message"), obj.value("sender"),
                 obj.getValue("receipts").jsonObject.mapValues { it.value.jsonPrimitive.content })
         }
         require(versions.size <= 50_000 && rows.size <= 500)
@@ -94,6 +96,7 @@ internal class FeedStore(private val directory: File, private val owner: String)
                     put("id", id)
                     put("kind", row.kind.name)
                     put("title", row.title)
+                    row.senderName?.let { put("senderName", it) }
                     put("body", row.body)
                     row.at?.let { put("at", it) }
                     put("unread", row.unread)

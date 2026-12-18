@@ -94,7 +94,8 @@ internal suspend fun SourceRepository.canvasBatch(
             val id = file.sourceId ?: return@mapNotNull null
             if (!safeFileName(file.name) || !safeSelectionText(file.name) ||
                 detail.attachments.count { it.sourceId == id } != 1) return@mapNotNull null
-            FeedAttachment(id, file.name, file.bytes, file.bytes == null || file.bytes <= MAX_RESOURCE_BYTES)
+            val available = file.bytes == null || file.bytes <= MAX_RESOURCE_BYTES
+            FeedAttachment(id, file.name, file.bytes, available, if (available) null else "超过 20 MiB 下载上限")
         }
         if (kind == FeedKind.FILE) require(attachments.single().id == upstreamId)
         val deadline = if (kind in setOf(FeedKind.ASSIGNMENT, FeedKind.QUIZ))

@@ -260,8 +260,9 @@ internal class DesktopSession(private val api: DesktopApi, response: JsonObject)
         api.send(path, json = json, bearer = tokens.access, method = method, idempotencyKey = idempotencyKey)
     }
 
-    fun sourceRepository(isCurrent: () -> Boolean) =
+    fun sourceRepository(courseCache: CanvasCourseCache = CanvasCourseCache(), isCurrent: () -> Boolean) =
         SourceRepository(api.allowTestSource, isCurrent, api.secureSources, api.localBridge,
+            courseCache = courseCache,
             ingest = { path, json, key -> authed(path, json, "POST", key) },
             canvasDownload = { sourceId, fileId, destination ->
                 api.downloadCanvas(sourceId, fileId, destination, tokens.access, isCurrent)

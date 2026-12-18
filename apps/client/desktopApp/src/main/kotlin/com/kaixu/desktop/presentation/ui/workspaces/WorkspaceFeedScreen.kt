@@ -295,6 +295,8 @@ private fun FeedUpdateSettings(
                 }
             }
             choices("微信", listOf(1, 5, 15, 0), wechat) { wechat = it }
+            Note("微信仅读取你授权导出的只读快照，不读取运行中的微信进程。重新导出后，开启自动更新时，" +
+                "按所选频率检测，检测到快照变化后约 2–3 秒更新。也可点击「立即刷新」。")
             choices("Canvas", listOf(5, 15, 30, 60, 0), canvas) { canvas = it }
             DesktopPillButton("保存频率", { save(wechat, canvas) }, Modifier.testTag("feed-frequency-save"),
                 DesktopPillTone.SOFT, enabled = !busy)

@@ -8,6 +8,7 @@ import com.kaixu.desktop.sync.DesktopSession
 import com.kaixu.desktop.sync.SourceRepository
 import com.kaixu.desktop.sync.ChatInbox
 import com.kaixu.desktop.sync.ChatPreferences
+import com.kaixu.desktop.sync.CanvasCourseCache
 import com.kaixu.desktop.sync.FeedAccess
 import com.kaixu.desktop.sync.FeedFiles
 import com.kaixu.desktop.sync.FeedStore
@@ -94,6 +95,7 @@ class DesktopSpace internal constructor(val sources: LocalDataSources) : Desktop
     internal val chatInbox = MutableStateFlow<ChatInbox?>(null)
     internal var chatPreferences: ChatPreferences? = null
     internal var feeds: DesktopFeeds? = null
+    internal var courseCache = CanvasCourseCache()
     internal var invalidChatSettings = false
 
     internal fun invalidate() {
@@ -188,8 +190,9 @@ class DesktopAppContainer(
         val remote = session?.takeIf { it.account == space.context.accountId } ?: return
         space.chatPreferences?.takeUnless { space.invalidChatSettings }?.let { prefs ->
             fun mounted() = current.value === space && session === remote
-            val repo = remote.sourceRepository(::mounted)
             val directory = root.resolve("accounts/${remote.account}")
+            space.courseCache = CanvasCourseCache(remote.account, directory.resolve("canvas-courses.dat"))
+            val repo = remote.sourceRepository(space.courseCache, ::mounted)
             val feeds = DesktopFeeds(space.scope, prefs, repo,
                 FeedStore(directory.resolve("feeds"), remote.account), directory.resolve("chat-inbox"),
                 space.chatInbox, ::mounted,
@@ -265,9 +268,12 @@ class DesktopAppContainer(
         val space = current.value as? DesktopSpace ?: return null
         if (space.sources !== sources) return null
         val active = session?.takeIf { it.account == space.context.accountId } ?: return null
-        return active.sourceRepository { current.value === space && session === active }.also { repo ->
+        return active.sourceRepository(space.courseCache) { current.value === space && session === active }.also { repo ->
             repo.sourceEdited = { id, source, credential ->
-                space.scope.launch { space.feeds?.sourceEdited(id, source, credential) }
+                space.scope.launch {
+                    space.feeds?.sourceEdited(id, source, credential)
+                    space.courseCache.forget(id, repo.isCurrent)
+                }
             }
         }
     }

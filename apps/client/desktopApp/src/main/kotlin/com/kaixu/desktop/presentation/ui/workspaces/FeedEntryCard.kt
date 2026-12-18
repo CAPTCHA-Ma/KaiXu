@@ -87,7 +87,8 @@ internal fun FeedCard(
         Column(Modifier.padding(16.dp, 14.dp), Arrangement.spacedBy(9.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp),
                 itemVerticalAlignment = Alignment.CenterVertically) {
-                Text("${binding.type.label} · ${binding.name} · ${entry.kind.label}", color = palette.primary,
+                Text(listOfNotNull(binding.type.label, binding.name, entry.kind.label, entry.senderName).joinToString(" · "),
+                    color = palette.primary,
                     fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 if (entry.unread) Text("未读", color = palette.liveAccent, fontSize = 12.sp)
                 if (entry.updated) Text("已更新", color = palette.primary, fontSize = 12.sp)
@@ -96,9 +97,16 @@ internal fun FeedCard(
                 Note(entry.at?.let(::localMoment) ?: "时间未知")
             }
             if (entry.title.isNotBlank()) Text(entry.title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = palette.ink)
-            if (entry.body.isNotBlank() && entry.body != entry.title) {
+            val body = remember(entry.body, entry.title, entry.senderName) {
+                val lines = entry.body.lineSequence().dropWhile { it.isBlank() }
+                // Keep the full first line when the title is only a shortened summary.
+                if (entry.senderName != null && lines.firstOrNull()?.trim() == entry.title)
+                    lines.drop(1).joinToString("\n")
+                else entry.body
+            }
+            if (body.isNotBlank() && body != entry.title) {
                 SelectionContainer {
-                    Text(entry.body, fontSize = 14.sp, lineHeight = 22.sp, color = palette.ink,
+                    Text(body, fontSize = 14.sp, lineHeight = 22.sp, color = palette.ink,
                         maxLines = if (expanded) Int.MAX_VALUE else 5, overflow = TextOverflow.Ellipsis,
                         onTextLayout = { if (!expanded) more = it.hasVisualOverflow })
                 }
@@ -115,6 +123,7 @@ internal fun FeedCard(
                         Text(file.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.ink)
                         Note(listOfNotNull(file.bytes?.let { "$it 字节" }, file.status).joinToString(" · ")
                             .ifBlank { if (file.available) "大小未知" else "文件不可用" })
+                        file.download?.let { Note(it.label, it.failed) }
                     }
                     if (!retired) {
                         DesktopPillButton("下载到本机", { download(file) }, Modifier.testTag("feed-download-$tag-${file.id}"),

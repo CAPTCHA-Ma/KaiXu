@@ -3,6 +3,7 @@
 package com.kaixu.desktop
 
 import com.kaixu.data.datasource.local.sync.SyncProblem
+import com.kaixu.desktop.presentation.viewmodel.sources.FeedSourcePicker
 import com.kaixu.desktop.presentation.ui.workspaces.*
 import com.kaixu.desktop.sync.*
 import java.io.File
@@ -51,6 +52,8 @@ class WorkspaceFeedTest {
     private var narrowOnPage = false
     private var invalidateOnPage = false
     private var pausePage: CompletableDeferred<Unit>? = null
+    private var downloading: CompletableDeferred<Unit>? = null
+    private var releaseDownload: CompletableDeferred<Unit>? = null
     private var selected = listOf("7", "8")
     private lateinit var prefs: ChatPreferences
     private val home = MutableStateFlow<ChatInbox?>(null)
@@ -148,7 +151,13 @@ class WorkspaceFeedTest {
 
     private val repo = SourceRepository(false, { mounted }, true, bridge,
         ingest = { _, _, _ -> error("private data left device") },
-        canvasDownload = { _, fileId, file -> check(fileId == "42"); file.writeText("test") }) { path, body, method ->
+        canvasDownload = { _, fileId, file ->
+            check(fileId == "42")
+            downloading?.complete(Unit)
+            withContext(NonCancellable) { releaseDownload?.await() }
+            if (releaseDownload != null) throw SyncProblem(503, "SOURCE_AUTH_FAILED")
+            file.writeText("test")
+        }) { path, body, method ->
         check(body == null)
         val id = path.substringAfter("/sources/").substringBefore('/').substringBefore(':')
         if (method != "GET") writes += path
@@ -197,7 +206,8 @@ class WorkspaceFeedTest {
         if (bindings.isNotEmpty()) prefs.edit({ true }) { it.copy(rules = bindings.toList()) }
         runtime = DesktopFeeds(backgroundScope, prefs, repo, FeedStore(dir.resolve("feeds"), owner),
             dir.resolve("chat-inbox"), home, { mounted }, { it in grants }, {},
-            FeedFiles(repo, { _, _, _ -> error("automatic upload") }), { start.plusNanos(testScheduler.currentTime * 1_000_000) },
+            FeedFiles(repo, { _, _, _ -> error("automatic upload") }, { _, _, _ -> dir.resolve("手册.pdf") }),
+            { start.plusNanos(testScheduler.currentTime * 1_000_000) },
             { testScheduler.currentTime }, { background }, StandardTestDispatcher(testScheduler))
         runtime.permissions(grants.toMap())
         advanceTimeBy(100)
@@ -206,6 +216,136 @@ class WorkspaceFeedTest {
 
     private fun feed(id: String) = runtime.state.value.workspaces.getValue(id)
     private fun TestScope.advance(ms: Long) { advanceTimeBy(ms); runCurrent() }
+
+    @Test fun pickerHonorsObservationAndPrunesRemovedOrReassignedCourses() = runBlocking {
+        val cache = CanvasCourseCache(account, temp.root.resolve("courses.dat"))
+        val first = uuid()
+        fun root(id: String, title: String, at: Long) = buildJsonObject {
+            put("candidateId", id)
+            put("sourceId", canvas)
+            put("sourceType", "CANVAS")
+            put("sourceRecordId", "course:7")
+            put("title", title)
+            put("receivedAt", start.plusHours(at).toString())
+        }
+        val rows = JsonArray(listOf(root(uuid(), "较晚入箱的旧版", 2), root(first, "当前版本", 1)))
+        val observation = buildJsonObject {
+            put("jobId", job)
+            putJsonArray("candidateIds") { add(first) }
+        }
+        selected = listOf("7")
+        val original = JsonObject(source(canvas) + ("canvasObservation" to observation))
+        var next = original
+        var offline = false
+        val repository = SourceRepository(false, { mounted }, true, courseCache = cache) { path, _, _ ->
+            when {
+                path.startsWith("/sources?") -> buildJsonObject { put("items", JsonArray(listOf(next))) }
+                offline -> throw java.io.IOException()
+                path.startsWith("/candidates?") -> buildJsonObject { put("items", rows) }
+                else -> error(path)
+            }
+        }
+        val picker = FeedSourcePicker(repository)
+        suspend fun read(): Map<String, String> {
+            val source = picker.connected().single()
+            var names = emptyMap<String, String>()
+            try { picker.courseNames(source, false) { names = it } }
+            catch (_: java.io.IOException) { assertTrue(offline) }
+            return names
+        }
+        assertEquals(mapOf("7" to "当前版本"), read())
+        offline = true
+        assertEquals(mapOf("7" to "当前版本"), read())
+        next = JsonObject(original + ("externalAccountId" to JsonPrimitive("other")))
+        assertTrue(read().isEmpty())
+        next = original
+        offline = false
+        assertEquals(mapOf("7" to "当前版本"), read())
+        offline = true
+        selected = listOf("8")
+        next = source(canvas)
+        assertTrue(read().isEmpty())
+        next = original
+        assertTrue(read().isEmpty())
+        mounted = false
+        assertTrue(runCatching { picker.connected() }.exceptionOrNull() is CancellationException)
+    }
+
+    @Test fun lateDownloadCannotReturnAfterRevisionRevocationOrAccountSwitch() = runTest {
+        mount(course(a), course(b))
+        fun file() = feed(a).entries.single { it.kind == FeedKind.FILE }
+        fun feedback() = file().attachments.single().download
+        suspend fun startDownload(): Job {
+            val entry = file()
+            downloading = CompletableDeferred()
+            releaseDownload = CompletableDeferred()
+            val action = launch { runtime.attachment(a, entry.id, "42", false, entry.version) }
+            downloading!!.await()
+            assertEquals("下载中…", feedback()?.label)
+            assertNull(feed(b).entries.single { it.kind == FeedKind.FILE }.attachments.single().download)
+            return action
+        }
+        val first = startDownload()
+        version = "b"
+        runtime.refresh(a)
+        assertNull(feedback())
+        version = "a"
+        runtime.refresh(a)
+        releaseDownload!!.complete(Unit)
+        first.join()
+        assertNull(feedback())
+        val second = startDownload()
+        runtime.revoke(a)
+        runtime.permissions(grants)
+        advance(100)
+        releaseDownload!!.complete(Unit)
+        second.join()
+        assertNull(feedback())
+        val third = startDownload()
+        mounted = false
+        runtime.close()
+        releaseDownload!!.complete(Unit)
+        third.join()
+        assertTrue(runtime.state.value.workspaces.isEmpty())
+    }
+
+    @Test fun messageTitlesPreserveColonsAndUseUtf16SafeFirstLineOrAttachment() {
+        val rule = wechat(a)
+        fun row(body: String) = rule.messageRecord(message("m").copy(text = body)).entry
+        for (line in listOf("\n", "\r\n")) {
+            val entry = row("wxid_a3_1:$line$line  明天 10:30 讨论$line  带上笔记")
+            assertEquals("明天 10:30 讨论", entry.title)
+            assertEquals("老师", entry.senderName)
+            assertFalse("wxid_" in entry.body)
+            assertTrue(entry.body.endsWith("带上笔记"))
+        }
+        for (text in listOf("通知:\n明天见", "wxid_a: 备注", "正文\nwxid_a:\n保留", " wxid_a:\n保留",
+            "wxid_:\n空标识", "wxid_a：\n全角", "说明 https://example.invalid")) assertEquals(text, row(text).body)
+        assertEquals("讲义.pdf", row("wxid_ab:\r\n").title)
+        assertEquals("群消息", rule.messageRecord(message("m").copy(text = " ", files = emptyList())).entry.title)
+        assertEquals("字".repeat(119), row("字".repeat(119) + "📍结束").title)
+        assertEquals(120, row("字".repeat(150)).title.length)
+    }
+
+    @Test fun legacyJournalMigratesSenderWithoutRedeliveryOrLosingReadMarksAndReceipts() {
+        val rule = wechat(a)
+        val record = rule.messageRecord(message("m"))
+        val legacy = record.copy(entry = record.entry.copy(title = "旧助教", senderName = null,
+            body = "wxid_demo:\r\n交作业\n第 3 题", result = "已转为任务"), receipts = mapOf("file" to "hash"))
+        val store = FeedStore(temp.root, account)
+        store.write(rule, FeedJournal().merge(listOf(legacy), 1, true)) { true }
+        val page = store.read(rule)
+        val migrated = page.records.values.single()
+        assertEquals("旧助教", migrated.entry.senderName)
+        assertEquals("交作业", migrated.entry.title)
+        assertEquals("交作业\n第 3 题", migrated.entry.body)
+        assertEquals("已转为任务", migrated.entry.result)
+        assertFalse(migrated.entry.unread)
+        assertEquals(legacy.receipts, migrated.receipts)
+        assertEquals(page.records, page.merge(listOf(record), 2, false).records)
+        store.write(rule, page) { true }
+        assertEquals(page, store.read(rule))
+    }
 
     @Test fun manyToManyFiltersIndependentMarksAndRemount() = runTest {
         messages += listOf(message("1"), message("2", "two"), message("3", "x", "h"),
