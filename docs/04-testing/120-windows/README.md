@@ -25,30 +25,45 @@
 
 首轮 Gradle 专项 46 项有 1 项失败，旧版纯 QQ 配置被迁移重写。现仅有活跃平台旧绑定时才迁移写盘，纯 QQ 打开保持原字节。初次回放把失败轮缺失的版本误作预期值，已改为核对上次成功的版本和完整观察。增量验证曾误用旧版 Source 构造函数对应的测试字节码，换成本工作区重新编译的类后 JUnitCore 54 项通过。
 
-apps/client/desktopApp/src/main/kotlin/com/kaixu/desktop/ 固定版验证
+### 固定版验证
 
 | 版本 | 执行与结果 |
 | --- | --- |
 | [Windows 9179eea](https://github.com/CAPTCHA-Ma/KaiXu/commit/9179eea6cb52428b0fcb267e44fb57d6b7d554c4) 与 [后端 d007ff9](https://github.com/CAPTCHA-Ma/KaiXu/commit/d007ff96823c91e8b13be59bfa553291dd5c8dbf) | 下方 verify.py 调用 Gradle，构建完整桌面模块。55 项通过，零失败、零跳过。含 WorkspaceFeedTest 11、WorkspaceFeedUiTest 6、Live 与 Replay 各 1、ChatInboxTest 10、ChatUiTest 5、SourceDiscoveryTest 7、SourceRepositoryTest 14。用时 9 分 49 秒。首版 [push](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50263188099) 与 [pull_request](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50263271552) 均通过。 |
+| [Windows 891ecdd](https://github.com/CAPTCHA-Ma/KaiXu/commit/891ecdd630183e8872cb07402c25c8ea06f613f8) 与后端 d007ff9 | 保留界面分支原作者和截图，追加 9039532 中的选课收窄与测验版本回退用例，WorkspaceFeedUiTest 增至 8 项。组合复跑 57 项通过，零失败、零跳过，用时 7 分 53 秒。[push](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50266233225) 与 [pull_request](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50266240926) 均通过。 |
 | [固定契约 bba0b9af](https://github.com/CAPTCHA-Ma/KaiXu/blob/bba0b9affffb099b81bd226f7298bdc4362f7538/contracts/examples/120-workspace-source-feeds.json) | 逐轮校验 fileObservationSequence。首次 A 已读，B 更新，失败保留 B，回退复用 A 的候选 ID 并提示一次，随后重复 A 不重置标记。仅对变更读取详情，共三次。另验缺字段、null、成功空集合、仅课程根和旧版状态。 |
 | SQLite 隔离迁移 | 临时库从当前模型建表，alembic stamp 0016_canvas_observation 后 downgrade 0015_scrub_source_content，核对两列已移除。实际执行 alembic upgrade head 和 alembic current，得到 0016_canvas_observation (head)，核对 canvas_observation 与 retry_after_at 均存在。未操作现用库。 |
 | 真实协议、合成上下游 | 202 RUNNING 只登记 jobId，200 IDLE 后核对观察 ID，首轮作业和独立文件各一项，第二次取回同版本零变化。文件代理返回合成四字节，另一个账号无法读该来源。微信 status 同尺寸同时间戳替换后版本改变，六种无效模式均为 400，显式全群可本机读取且接收回执为 VERIFIED。越群 confirmedIngestDenied 返回 403 SOURCE_SCOPE_MISMATCH，候选列表仍为空。未见与固定契约不符的回包。 |
 
-之后保留 UI 分支原作者，追加 9039532 的收窄选课和测验回归。最终提交的检查与非作者复核以 [Windows PR #123](https://github.com/CAPTCHA-Ma/KaiXu/pull/123) 为准。
+### 合入 #122 后的组合验证
+
+在 [Windows 69a7c7e](https://github.com/CAPTCHA-Ma/KaiXu/commit/69a7c7e72abfeeb4c7ffecdc454e2eb79628b666) 合入 [master 91d659d](https://github.com/CAPTCHA-Ma/KaiXu/commit/91d659ddc6551a9a2d800d73cd728226b9dd6b5d)，保留两份台账记录。以下命令均退出 0，服务与契约相对 d007ff9 没有差异，Windows 相对主线仅变更 desktopApp 和文档。
+
+```powershell
+git diff --exit-code d007ff96823c91e8b13be59bfa553291dd5c8dbf 91d659ddc6551a9a2d800d73cd728226b9dd6b5d -- services/api contracts
+git diff --exit-code 91d659d...HEAD -- services contracts
+git diff --check 91d659d...HEAD
+```
+
+用以下命令从 91d659d 重新归档服务和契约，创建全新的虚拟环境与临时 SQLite 库。再次核对 0015 → 0016 的两列和版本，回环服务与微信桥接均分配新端口。Gradle 强制重跑测试，输出 `BUILD SUCCESSFUL in 1m 11s`，脚本返回 `Isolated desktop / API / bridge replay passed.`。核对八份 JUnit XML 共 57 项，零失败、零错误、零跳过。Live 与 Replay 均实际运行，上表的 HTTP 断言与 A → B → 失败 → A → A 回放全部通过。
+
+最终提交的两项 Actions 检查和非作者复核见 [Windows PR #123](https://github.com/CAPTCHA-Ma/KaiXu/pull/123)。
 
 [界面验证与七张截图](../120-feed-ui/README.md) 使用合成数据。真实学校和微信环境、外部模型、原生文件选择器与安装包未实测。人工复核和合并由非作者完成。
 
-Windows 11、JDK 21、JetBrains Runtime 21.0.9、Python 3.13。仅使用隔离账户。桌面项目从 apps/client 运行，下列命令使用本机已有依赖缓存。
+### 复现命令
+
+Windows 11、JDK 21、JetBrains Runtime 21.0.9、Python 3.13。仅使用隔离账户。下方脚本从 apps/client 运行以下 Gradle 任务。完整回环需要脚本设置一次性端口、凭据与契约样例环境变量，单跑 Gradle 会跳过依赖临时服务的用例。
 
 ```powershell
-.\gradlew.bat --offline --console=plain --max-workers=1 --build-cache "-Pkotlin.compiler.execution.strategy=in-process" "-Dorg.gradle.jvmargs=-Xmx1850m -XX:ActiveProcessorCount=3 -Dfile.encoding=UTF-8" -PdesktopOnly=true "-PjbrHome=$env:JBR_HOME" :desktopApp:test --tests "*WorkspaceFeed*" --tests "*ChatInboxTest" --tests "*ChatUiTest"
+.\gradlew.bat --offline --console=plain --max-workers=1 "-Pkotlin.compiler.execution.strategy=in-process" "-Dorg.gradle.jvmargs=-Xmx1850m -XX:ActiveProcessorCount=3 -Dfile.encoding=UTF-8" --build-cache "-PjbrHome=$env:JBR_HOME" -PdesktopOnly=true :desktopApp:test --rerun --tests "*WorkspaceFeed*" --tests "*ChatInboxTest" --tests "*ChatUiTest" --tests "*SourceDiscoveryTest" --tests "*SourceRepositoryTest"
 ```
 
-从仓库根目录归档后端，运行 [verify.py](verify.py)。校验使用 OS 分配的新端口、SQLite 临时库、一次性凭据与 HTTPX 内存替身，无真实上游。微信越群负例按契约只替换消息时间到当前授权时窗。
+从仓库根目录归档已合入的后端，运行 [verify.py](verify.py)。先将 JBR_HOME 指向本机 JetBrains Runtime 目录。校验使用 OS 分配的新端口、SQLite 临时库、一次性凭据与 HTTPX 内存替身，无真实上游。微信越群负例按契约只替换消息时间到当前授权时窗。
 
 ```powershell
 $repo = (Get-Location).Path
-$sha = 'd007ff96823c91e8b13be59bfa553291dd5c8dbf'
+$sha = '91d659ddc6551a9a2d800d73cd728226b9dd6b5d'
 $dir = Join-Path $env:TEMP ("k120-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $dir | Out-Null
 git archive --format=zip --output="$dir/source.zip" $sha services/api contracts
