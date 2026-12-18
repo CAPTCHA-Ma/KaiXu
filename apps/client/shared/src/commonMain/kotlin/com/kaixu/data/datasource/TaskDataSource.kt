@@ -16,6 +16,7 @@ interface TaskDataSource {
     val supportsEstimateUpdates: Boolean get() = false
 
     suspend fun listTasks(): List<Task>
+    suspend fun planningVersion(id: String): Pair<Long, Long?>? = null
     suspend fun createTask(title: String): Task
     suspend fun findTaskById(id: String): Task?
     suspend fun createTask(value: Task): Task

@@ -1,0 +1,208 @@
+package com.kaixu.domain.usecase.scheduling
+
+import com.kaixu.core.platform.CalendarDate
+import com.kaixu.core.platform.LocalZone
+import com.kaixu.domain.model.scheduling.*
+import com.kaixu.domain.model.tasks.*
+
+enum class WeekPace { EARLY, EVEN, FOCUS }
+
+data class WeekRules(
+    val date: String, val days: Int = 7, val from: Int = 9 * 60, val until: Int = 18 * 60,
+    val block: Int = 45, val rest: Int = 10, val pace: WeekPace = WeekPace.EARLY,
+) {
+    init {
+        require(CalendarDate.isValidDate(date) && days in 1..14) { "请选择 1 至 14 天。" }
+        require(from in 0..1439 && until in from + 1..1440) { "结束时间必须晚于开始时间。" }
+        require(block in 5..240 && rest in 0..90) { "单段 5–240 分钟，休息 0–90 分钟。" }
+    }
+    val dates get() = List(days) { CalendarDate.plusDays(date, it.toLong()) }
+    fun window(day: String, zone: LocalZone) = WeekRange(
+        zone.atLocalDateTimeMillis(day, from * MINUTE),
+        if (until == 1440) zone.startOfNextDayMillis(day) else zone.atLocalDateTimeMillis(day, until * MINUTE),
+    )
+}
+
+data class WeekRange(val start: Long, val end: Long)
+data class WeekInput(
+    val owner: String, val tasks: List<Task>, val versions: Map<String, Pair<Long, Long?>?>,
+    val sessions: List<WorkSession>, val events: List<ScheduleOccurrence>, val now: Long,
+)
+
+data class WeekGap(val load: SessionWorkload, val missing: Int?, val reason: String?)
+data class WeekChange(val before: WorkSession?, val after: WorkSession?) {
+    val session get() = requireNotNull(after ?: before)
+    val label get() = when {
+        before == null -> "新增"
+        after == null -> "移除"
+        before.startsAt != after.startsAt -> "移动"
+        before.endsAt != after.endsAt -> "调时"
+        before.isLocked != after.isLocked -> if (after.isLocked) "锁定" else "解锁"
+        else -> "保留"
+    }
+}
+
+fun weekChanges(before: List<WorkSession>, after: List<WorkSession>): List<WeekChange> {
+    val old = before.associateBy { it.id }
+    val new = after.associateBy { it.id }
+    return (old.keys + new.keys).map { WeekChange(old[it], new[it]) }.sortedBy { it.session.startsAt }
+}
+
+/** Existing sessions remain protected unless explicitly edited or removed in the review. */
+data class WeeklyPlan(
+    val input: WeekInput, val rules: WeekRules, val zone: LocalZone,
+    val proposed: List<WorkSession> = emptyList(), val edits: Map<String, WorkSession?> = emptyMap(),
+) {
+    val existing get() = input.sessions.mapNotNull { if (it.id in edits) edits[it.id] else it }
+    val changes get() = weekChanges(input.sessions, existing + proposed).filter { it.before != it.after }
+    val visible get() = (existing + proposed).filter {
+        it.endsAt > zone.startOfDayMillis(rules.date) &&
+            it.startsAt < zone.startOfNextDayMillis(rules.dates.last()) && it.status != WorkSessionStatus.CANCELLED
+    }.sortedBy { it.startsAt }
+
+    fun change(slot: WorkSession, next: WorkSession?): WeeklyPlan {
+        require(next == null || next.id == slot.id && next.taskId == slot.taskId)
+        require(!slot.isLocked || next == slot.copy(isLocked = false)) { "请先解锁再调整。" }
+        if (slot in proposed) return copy(proposed = proposed.mapNotNull { if (it.id == slot.id) next else it })
+        require(slot in existing && slot.taskId in input.tasks.map { it.id } &&
+            slot.status == WorkSessionStatus.PLANNED && slot.startsAt >= input.now && slot.detachedAt == null)
+        val original = input.sessions.single { it.id == slot.id }
+        require(!original.isLocked || next != null && (next == original || !next.isLocked)) {
+            "原计划已锁定，请先保存解锁。"
+        }
+        return copy(edits = if (next == original) edits - slot.id else edits + (slot.id to next))
+    }
+
+    fun workload(task: Task): WeekGap {
+        val load = task.planningWorkload(existing, input.owner, input.now, zone)
+        val added = proposed.filter { it.taskId == task.id }.sumOf { (it.endsAt - it.startsAt) / MINUTE }.toInt()
+        val missing = load.remainingMinutes?.let { (it - added).coerceAtLeast(0) }
+        val deadline = task.deadline.cutoff(zone)
+        val reason = when {
+            missing == null -> "请先填写预估"
+            missing == 0 -> null
+            !task.blockedNote.isNullOrBlank() -> "任务受阻，先处理依赖"
+            deadline != null && deadline <= maxOf(input.now, rules.window(rules.date, zone).start) -> "截止前已无可用时间"
+            proposed.size >= 100 -> "已达单批 100 段，请分批安排"
+            proposed.any { it.isLocked } || existing.any { it.isLocked && it in visible } -> "锁定占用，试调整日期或解锁"
+            deadline != null && deadline <= rules.window(rules.dates.last(), zone).end -> "截止前容量不足，试提前开始"
+            else -> "连续空档不足，试延长可用时间"
+        }
+        return WeekGap(load, missing, reason)
+    }
+
+    fun problem(slot: WorkSession): String? {
+        val task = input.tasks.find { it.id == slot.taskId } ?: return "任务已不可用"
+        val date = zone.localDateOf(slot.startsAt)
+        val window = rules.window(date, zone)
+        if (slot.endsAt <= slot.startsAt || slot.startsAt < input.now) return "时间已过或无效"
+        if (date !in rules.dates || slot.startsAt < window.start || slot.endsAt > window.end)
+            return "超出可用时间"
+        if (slot.endsAt > (task.deadline.cutoff(zone) ?: Long.MAX_VALUE)) return "晚于截止时间"
+        if (!task.blockedNote.isNullOrBlank()) return "任务受阻"
+        input.events.firstOrNull { it.startsAt < slot.endsAt && it.endsAt > slot.startsAt }?.let { return "与「${it.title}」冲突" }
+        val rest = rules.rest * MINUTE
+        if ((existing + proposed).any { it.id != slot.id && it.status != WorkSessionStatus.CANCELLED &&
+            it.startsAt < slot.endsAt + rest && it.endsAt + rest > slot.startsAt }) return "时段重叠或休息不足"
+        val index = task.stages.indexOfFirst { it.id == slot.stageId }
+        if (slot.stageId != null && (index < 0 || task.stages[index].status == TaskStatus.COMPLETED)) return "阶段已变化"
+        if (index >= 0 && (existing + proposed).any { other ->
+                other.taskId == task.id && other.status == WorkSessionStatus.PLANNED &&
+                    task.stages.indexOfFirst { it.id == other.stageId } in 0 until index && other.endsAt > slot.startsAt
+            }) return "请先安排前置阶段"
+        return null
+    }
+
+    fun timedEdits() = edits.values.filterNotNull().filter { slot ->
+        input.sessions.none { it.id == slot.id && it.startsAt == slot.startsAt && it.endsAt == slot.endsAt }
+    }
+
+    fun violations() = (proposed + timedEdits()).mapNotNull { slot ->
+        problem(slot)?.let { slot.id to it }
+    }.toMap()
+
+    fun recalculate(): WeeklyPlan {
+        val result = proposed.filter { it.isLocked }.toMutableList()
+        val pool = proposed.filterNot { it.isLocked }.toMutableList()
+        val used = (proposed + input.sessions).mapTo(mutableSetOf()) { it.id }
+        var serial = 0
+        fun nextId(task: Task): String {
+            val prior = pool.firstOrNull { it.taskId == task.id }
+            if (prior != null) { pool.remove(prior); return prior.id }
+            while (!used.add("draft-${++serial}")) continue
+            return "draft-$serial"
+        }
+
+        val saved = existing
+        val rest = rules.rest * MINUTE
+        val busy = input.events.map { WeekRange(it.startsAt, it.endsAt) }.toMutableList()
+        fun occupy(slot: WorkSession) {
+            busy += WeekRange(slot.startsAt - rest, slot.endsAt + rest)
+        }
+        (saved + result).filter { it.status != WorkSessionStatus.CANCELLED }.forEach(::occupy)
+        val targets = input.tasks.sortedWith(compareBy<Task> { it.deadline.cutoff(zone) ?: Long.MAX_VALUE }
+            .thenByDescending { it.priority.ordinal }.thenBy { it.id })
+        val remaining = targets.associateWith { task ->
+            if (!task.blockedNote.isNullOrBlank()) 0
+            else task.planningWorkload(saved + result, input.owner, input.now, zone).remainingMinutes ?: 0
+        }.toMutableMap()
+        val windows = rules.dates.map { rules.window(it, zone) }
+        // Leave time to review a plan that starts today, even at an exact minute boundary.
+        val first = ((input.now / (5 * MINUTE)) + 1) * 5 * MINUTE
+        // Rebuild free intervals after every placement so all tasks share one capacity budget.
+        fun candidate(task: Task, window: WeekRange, need: Int, earliest: Long, latest: Long): WeekRange? {
+            val end = minOf(window.end, task.deadline.cutoff(zone) ?: Long.MAX_VALUE, latest)
+            var start = maxOf(first, window.start, earliest)
+            val minimum = minOf(need, if (rules.pace == WeekPace.FOCUS) rules.block else 10, rules.block)
+            for (block in busy) {
+                if (block.end <= start) continue
+                if (block.start >= end || block.start - start >= minimum * MINUTE) break
+                start = ((block.end + MINUTE - 1) / MINUTE) * MINUTE
+                if (start >= end) return null
+            }
+            val next = busy.firstOrNull { it.start >= start }?.start ?: end
+            val length = minOf(need.toLong(), rules.block.toLong(), (minOf(next, end) - start) / MINUTE)
+            return if (length < minimum) null else WeekRange(start, start + length * MINUTE)
+        }
+        while (result.size < 100) {
+            busy.sortBy { it.start }
+            var placed = false
+            val ordered = if (rules.pace == WeekPace.EVEN) targets.sortedWith(
+                compareBy<Task> { it.deadline.cutoff(zone) ?: Long.MAX_VALUE }
+                    .thenBy { task -> result.count { it.taskId == task.id } }) else targets
+            for (task in ordered) {
+                val need = remaining.getValue(task)
+                if (need <= 0) continue
+                val active = task.stages.filter { it.status != TaskStatus.COMPLETED }
+                val work = (saved + result).filter { it.taskId == task.id && it.status != WorkSessionStatus.CANCELLED &&
+                    (it.status == WorkSessionStatus.COMPLETED || it.endsAt > input.now) }
+                val budgets = active.map { stage ->
+                    val booked = work.filter { it.stageId == stage.id }.sumOf { (it.endsAt - it.startsAt) / MINUTE }
+                    stage.estimatedMinutes?.let { (it - booked).coerceAtLeast(0).toInt() } ?: need
+                }
+                val index = budgets.indexOfFirst { it > 0 }
+                val stage = active.getOrNull(index)
+                val quota = minOf(need, budgets.getOrNull(index) ?: need)
+                val prior = if (index < 0) active else active.take(index)
+                val earliest = work.filter { s -> prior.any { it.id == s.stageId } }.maxOfOrNull { it.endsAt } ?: first
+                val latest = if (index < 0) Long.MAX_VALUE else work.filter { s ->
+                    s.status == WorkSessionStatus.PLANNED && active.drop(index + 1).any { it.id == s.stageId }
+                }.minOfOrNull { it.startsAt } ?: Long.MAX_VALUE
+                val options = windows.mapNotNull { candidate(task, it, quota, earliest, latest) }
+                val chosen = if (rules.pace == WeekPace.EVEN) options.minByOrNull { range ->
+                    result.filter { zone.localDateOf(it.startsAt) == zone.localDateOf(range.start) }
+                        .sumOf { it.endsAt - it.startsAt }
+                } else options.firstOrNull()
+                if (chosen == null) continue
+                val slot = WorkSession(nextId(task), task.id, chosen.start, chosen.end, input.owner, stageId = stage?.id)
+                result += slot
+                occupy(slot)
+                remaining[task] = need - ((slot.endsAt - slot.startsAt) / MINUTE).toInt()
+                placed = true
+                break
+            }
+            if (!placed) break
+        }
+        return copy(proposed = result.sortedBy { it.startsAt })
+    }
+}

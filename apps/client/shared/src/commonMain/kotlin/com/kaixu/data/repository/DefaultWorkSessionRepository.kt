@@ -135,6 +135,8 @@ class DefaultWorkSessionRepository(
             override val ownerUserId: String
                 get() = this@DefaultWorkSessionRepository.ownerUserId
 
+            override suspend fun planningVersion(id: String) = tasks?.planningVersion(id)
+
             override suspend fun findById(id: String): WorkSession? =
                 this@DefaultWorkSessionRepository.findById(id)
 

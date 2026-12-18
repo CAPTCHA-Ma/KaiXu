@@ -469,6 +469,14 @@ class SchedulingService:
         if task.status == "COMPLETED" and not allow_completed:
             raise task_policy.invalid_state("任务已完成，不能新增或调整安排。")
 
+    async def require_draft_task(self, user_id: UUID, task_id: UUID, version: int) -> None:
+        await self._check_planning_access(
+            user_id, task_id, allow_archived=False, allow_completed=False
+        )
+        task = await self._task_repo.get(task_id, for_update=True)
+        if task is None or task.version != version:
+            raise task_policy.invalid_state("任务已变化，请重新生成排程。")
+
     async def _session_for_change(
         self, user_id: UUID, session_id: UUID, *, action: str | None
     ) -> WorkSession:
