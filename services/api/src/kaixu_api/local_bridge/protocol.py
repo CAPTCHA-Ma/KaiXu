@@ -14,6 +14,9 @@ from pydantic.alias_generators import to_camel
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 HOST = "127.0.0.1:17881"
 TEXT = {
+    "NOT_FOUND": "快照导入未开启。",
+    "SOURCE_LIMIT_EXCEEDED": "快照超过 32 MiB。",
+    "SOURCE_RATE_LIMITED": "请稍后再导入快照。",
     "SOURCE_NOT_CONFIGURED": "请配置本机授权接口、凭据或接收目录后重试。",
     "SOURCE_AUTH_FAILED": "请检查本机微信登录状态并刷新只读导出。",
     "SOURCE_BLOCKED": "只读接口、导出或下载控件不可用。请提供获准的只读导出或手动缓存文件。",

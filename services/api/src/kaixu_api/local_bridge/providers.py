@@ -35,7 +35,11 @@ def fingerprint(path):
     return identity(path.stat(follow_symlinks=False))
 
 
-def read_export(path):
+def parse_export(raw, **options):
+    return json.loads(raw.decode("utf-8-sig"), **options)
+
+
+def read_export(path, **options):
     before = fingerprint(path)
     with path.open("rb") as stream:
         opened = identity(os.fstat(stream.fileno()))
@@ -43,13 +47,15 @@ def read_export(path):
         if len(raw) != opened[2] or identity(os.fstat(stream.fileno())) != opened:
             raise Failure()
     digest = hashlib.sha256(raw).digest()
-    data = json.loads(raw.decode("utf-8-sig"))
+    data = parse_export(raw, **options)
     if fingerprint(path) != before:
         raise Failure()
     return digest, data
 
 
 def account_id(data):
+    if not isinstance(data, dict):
+        raise Failure()
     if data.get("loggedIn") is False:
         raise Failure("SOURCE_AUTH_FAILED", 401)
     if (

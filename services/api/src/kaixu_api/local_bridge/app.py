@@ -4,10 +4,12 @@ import asyncio
 import hmac
 import os
 import re
+import threading
 from uuid import UUID
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.requests import ClientDisconnect
 
 from .files import public_file, receive
 from .protocol import (
@@ -22,7 +24,8 @@ from .protocol import (
     page,
     unique_rows,
 )
-from .providers import StatusCache, WeChat
+from .providers import MAX_EXPORT, StatusCache, WeChat
+from .snapshot_import import SnapshotImport
 
 
 def guard(request, secret):
@@ -42,6 +45,18 @@ def guard(request, secret):
         or headers.get("content-type", "").split(";")[0].strip().lower() != "application/json"
     ):
         raise Failure("VALIDATION_FAILED", 400)
+
+
+async def read_body(request, *, importing):
+    limit = MAX_EXPORT if importing else 131072
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > limit:
+            if importing:
+                raise Failure("SOURCE_LIMIT_EXCEEDED", 413)
+            raise Failure("VALIDATION_FAILED", 400)
+        data.extend(chunk)
+    return data
 
 
 def matching(rows, query, keys):
@@ -110,6 +125,7 @@ def create_bridge(env=None):
     secret = token.encode()
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False)
     cache = StatusCache()
+    importer = SnapshotImport(cache)
     running: dict[UUID, tuple[Command, asyncio.Task]] = {}
 
     async def dispatch(action, cmd):
@@ -146,19 +162,33 @@ def create_bridge(env=None):
         headers = {"Cache-Control": "no-store"}
         try:
             guard(request, secret)
-            if action not in ACTIONS:
-                raise Failure("FORBIDDEN", 403)
-            data = bytearray()
-            async for chunk in request.stream():
-                if len(data) + len(chunk) > 131072:
+            importing = action == "import-snapshot"
+            if importing:
+                if env.get("KAIXU_DEMO_SNAPSHOT_IMPORT") != "true":
+                    raise Failure("NOT_FOUND", 404)
+                types = request.headers.getlist("content-type")
+                if len(types) != 1 or not re.fullmatch(
+                    r'application/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?',
+                    types[0].strip(), re.I,
+                ):
                     raise Failure("VALIDATION_FAILED", 400)
-                data.extend(chunk)
+            elif action not in ACTIONS:
+                raise Failure("FORBIDDEN", 403)
+            data = await read_body(request, importing=importing)
             try:
-                cmd = ACTIONS[action].model_validate_json(data)
-            except ValueError:
-                raise Failure("VALIDATION_FAILED", 400) from None
-            try:
-                result = await dispatch(action, cmd)
+                if importing:
+                    cancelled = threading.Event()
+                    try:
+                        result = await asyncio.to_thread(importer.publish, env, data, cancelled)
+                    except asyncio.CancelledError:
+                        cancelled.set()
+                        raise
+                else:
+                    try:
+                        cmd = ACTIONS[action].model_validate_json(data)
+                    except ValueError:
+                        raise Failure("VALIDATION_FAILED", 400) from None
+                    result = await dispatch(action, cmd)
                 return JSONResponse(result, headers=headers)
             except Failure:
                 raise
@@ -167,7 +197,11 @@ def create_bridge(env=None):
             except Exception:
                 # 受控目录、名称、上游正文和解析异常都不得进入响应或日志。
                 raise Failure() from None
+        except ClientDisconnect:
+            return JSONResponse(Failure("CANCELLED", 409).body, status_code=409, headers=headers)
         except Failure as exc:
+            if exc.status == 429:
+                headers["Retry-After"] = str(exc.body["retryAfterSeconds"])
             return JSONResponse(exc.body, status_code=exc.status, headers=headers)
 
     return app
