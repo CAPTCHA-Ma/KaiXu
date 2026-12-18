@@ -28,8 +28,6 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
     private val resources = MutableStateFlow<Map<String, ResourceScope>>(emptyMap())
     val resourceScopes = resources.asStateFlow()
     internal fun clearResourceAccess() { resources.value = emptyMap() }
-    private val personal = MutableStateFlow<Map<String, Int?>>(emptyMap())
-    val remainingMinutes = personal.asStateFlow()
     private var personalLoaded = false
     val requests = wake.receiveAsFlow()
     fun request() { wake.trySend(Unit) }
@@ -258,7 +256,6 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
             val eventConflict = store.merge(complete)
             complete.firstOrNull { it.key == "me" }?.let {
                 sessions.review(it.sessions, failures)
-                personal.value = it.remaining
                 personalLoaded = true
             }
             // 每次挂载（含旧全零创建者库）或断线重连都从空游标拉全。

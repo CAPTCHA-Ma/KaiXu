@@ -27,6 +27,7 @@ import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.tasks.CompleteTaskResult
 import com.kaixu.domain.model.tasks.FutureSessionPolicy
 import com.kaixu.domain.model.tasks.TaskDraft
+import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.tasks.toDraft
 import com.kaixu.domain.model.workspaces.Workspace
@@ -317,6 +318,7 @@ class RecordDetailViewModel(
         originalIds: Set<String> = emptySet(),
         selectedIds: Set<String> = originalIds,
         additions: List<NewResource> = emptyList(),
+        personalChange: Pair<Task, Int?>? = null,
     ): RecordActionOutcome = runAction {
         val task = currentTask() ?: return@runAction RecordActionOutcome.Failed("任务已不可用，请刷新后重试。")
         taskUseCases.updateFromDraft(
@@ -325,6 +327,10 @@ class RecordDetailViewModel(
             nextStatus = nextStatus ?: task.status,
             expectedOriginal = task,
             saveResources = save@{ saved ->
+                personalChange?.let { (expected, minutes) ->
+                    require(expected.id == saved.id)
+                    workSessionUseCases.savePersonalEstimate(expected, minutes)
+                }
                 // 移动任务时由 TaskDao 清理旧关联，未编辑的引用不覆盖其他窗口的更改。
                 if (selectedIds == originalIds && additions.isEmpty()) return@save
                 if (saved.workspaceId == null && selectedIds.isEmpty() && additions.isEmpty()) return@save

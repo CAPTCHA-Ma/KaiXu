@@ -42,6 +42,9 @@ abstract class TaskDao {
     @Query("UPDATE work_sessions SET task_id = NULL, stage_id = NULL, detached_at = :at, detach_reason = 'TASK_DELETED', updated_at = :at, local_revision = local_revision + 1 WHERE task_id = :id")
     protected abstract suspend fun detachSessions(id: String, at: Long)
 
+    @Query("DELETE FROM personal_estimates WHERE task_id = :id")
+    protected abstract suspend fun forgetEstimate(id: String)
+
     @Query("""UPDATE focus_sessions SET status = 'INTERRUPTED',
         ended_at = MAX(:at, started_at, COALESCE((SELECT MAX(ends_at) FROM focus_segments WHERE session_id = focus_sessions.id), started_at)),
         updated_at = :at WHERE status IN ('ACTIVE','PAUSED')
@@ -58,6 +61,7 @@ abstract class TaskDao {
         val at = currentTimeMillis()
         interruptFocusSessions(id, at)
         detachSessions(id, at)
+        forgetEstimate(id)
         detachResources(id)
         return markDeleted(id, at)
     }

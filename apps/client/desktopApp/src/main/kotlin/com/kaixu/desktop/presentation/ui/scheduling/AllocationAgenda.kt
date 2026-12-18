@@ -70,7 +70,8 @@ internal fun AllocationAgenda(
             if (request.append) {
                 metric("已覆盖", "${kept.coveredMinutes} 分钟", "plan-kept")
                 metric("本次新增", "${plan?.allocatedMinutes ?: 0} 分钟", "plan-allocated", palette.sessionAccent)
-                metric("补齐后 / 总预估", "${projected.coveredMinutes} / ${kept.estimateMinutes}", "plan-projection")
+                metric(if (kept.personalMinutes == null) "补齐后 / 总预估" else "补齐后 / 本人剩余",
+                    "${projected.coveredMinutes} / ${kept.planningTarget}", "plan-projection")
             } else {
                 if (warning == null) {
                     metric("工作时长", "${plan?.allocatedMinutes} 分钟", "plan-allocated")

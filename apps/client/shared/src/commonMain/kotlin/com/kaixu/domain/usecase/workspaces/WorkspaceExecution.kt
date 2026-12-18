@@ -42,7 +42,7 @@ data class WorkspaceExecution(
 ) {
     val byTaskId = plans.associateBy { it.task.id }
     val gaps = plans.filter { it.gapMinutes > 0 }
-    val unestimated = plans.filter { it.work.estimateMinutes == null }
+    val unestimated = plans.filter { it.work.planningTarget == null }
     val remainingMinutes = gaps.sumOf { it.gapMinutes }
     val weekMillis = days.sumOf { it.busyMillis }
     val weekSessionCount = days.flatMap { it.sessions }.distinctBy { it.id }.size

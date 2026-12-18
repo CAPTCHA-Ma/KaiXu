@@ -268,8 +268,11 @@ class TaskListResponse(ResponseModel):
 # ---------- 本人任务私有状态（my-state） ----------
 
 
-class TaskMyStateUpsertRequest(StrictRequestModel):
+class TaskMyStateFields(StrictRequestModel):
     remaining_minutes: int | None = Field(alias="remainingMinutes", ge=0, le=100_000)
+
+
+class TaskMyStateUpsertRequest(TaskMyStateFields):
     base_version: int | None = Field(default=None, alias="baseVersion", ge=0)
 
 

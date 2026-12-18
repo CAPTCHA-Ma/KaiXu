@@ -763,6 +763,48 @@ class AccountSyncTest {
         assertEquals(remote.sent.first(), remote.sent.last())
     }
 
+    @Test fun personalRemainingSurvivesRestartWithoutDoubleCountingHistoryOrChangingTask() = runBlocking {
+        seed()
+        val graph = AppGraph(local)
+        val task = graph.taskUseCases.createFromDraft(TaskDraft("访谈汇总", workspaceId = id, estimatedMinutes = 180))
+        val plans = graph.workSessionUseCases
+        val now = 1_900_000_000_000L
+        val done = WorkSession(other, task.id, now - 3_600_000, now, account)
+        local.workSessions.createWorkSession(done)
+        plans.changeStatus(done.id, WorkSessionStatus.COMPLETED, done)
+        local.workSessions.createWorkSession(WorkSession("held", task.id, now, now + 1_800_000, account))
+        assertEquals(90, plans.suggestSlots(task.id, now).durationMinutes)
+        plans.savePersonalEstimate(task, 90)
+        assertFailsWith<IllegalArgumentException> { plans.savePersonalEstimate(task, 50) }
+        assertEquals(180, dao.task(task.id)?.estimatedMinutes)
+        assertEquals("me", dao.outstanding().single { it.entityType == "TASK_USER_STATE" }.scopeKey)
+        assertFalse(dao.outstanding().single { it.entityType == "TASK" }.payloadJson.contains("remainingMinutes"))
+        reopen()
+        val restored = AppGraph(local).workSessionUseCases
+        assertNull(local.tasks.findTaskById(task.id))
+        assertFailsWith<IllegalArgumentException> { restored.suggestSlots(task.id, now) }
+        sync.refreshResources(remote)
+        val data = restored.suggestSlots(task.id, now)
+        assertEquals(60, data.durationMinutes)
+        assertEquals(90, data.workload(emptyList()).requiredMinutes)
+        assertEquals(60L, data.workload(emptyList()).completedMinutes)
+        restored.savePersonalEstimate(data.task, 0)
+        val zero = restored.suggestSlots(task.id, now)
+        assertTrue(zero.slots.isEmpty())
+        assertEquals(180, zero.workload().estimateMinutes)
+        assertEquals(0, zero.workload().planningTarget)
+        assertEquals(0, zero.workload(emptyList()).remainingMinutes)
+        assertEquals(30L, zero.workload(emptyList()).excessMinutes)
+        restored.savePersonalEstimate(zero.task, null)
+        assertEquals(90, restored.suggestSlots(task.id, now).durationMinutes)
+        assertEquals(2, restored.listByTask(task.id).size)
+        remote.lost = listOf(key)
+        remote.scopes = emptyMap()
+        assertEquals(SyncResult.REVOKED, sync.synchronize(remote))
+        assertNull(dao.estimate(account, task.id))
+        assertTrue(dao.outstanding().isEmpty())
+    }
+
     @Test fun memberPlansPrivatelyWithoutTaskWriteAccessAndLosesAccessOnRevocation() = runBlocking {
         seed()
         val graph = AppGraph(local)
@@ -792,6 +834,7 @@ class AccountSyncTest {
         reopen()
         val restored = AppGraph(local).workSessionUseCases
         // 重启只恢复私人时段，关联的共享任务要等本次挂载重新核验成员权限。
+        assertNull(local.tasks.findTaskById(task.id))
         val offline = assertNotNull(restored.getDetail(second.id))
         assertTrue(offline.session.isLocked)
         assertNull(offline.task)
@@ -804,6 +847,7 @@ class AccountSyncTest {
         sync.refreshResources(remote)
         val authorized = assertNotNull(restored.getDetail(second.id))
         assertEquals(task.id, authorized.task?.id)
+        assertTrue(authorized.session.isLocked)
         assertTrue(authorized.canEdit)
         assertTrue(authorized.canStartFocus)
         val timer = AppGraph(local).focusUseCases.start(second.id, start)

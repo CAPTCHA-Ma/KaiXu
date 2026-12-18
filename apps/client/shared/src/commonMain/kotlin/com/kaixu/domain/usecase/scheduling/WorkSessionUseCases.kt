@@ -2,6 +2,7 @@ package com.kaixu.domain.usecase.scheduling
 
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.repository.WorkSessionRepository
 import com.kaixu.domain.repository.WorkSessionSync
 import kotlinx.coroutines.flow.StateFlow
@@ -11,7 +12,13 @@ class WorkSessionUseCases(
     private val repository: WorkSessionRepository,
     defaultZone: LocalZone = LocalZone.systemDefault(),
     val sync: WorkSessionSync? = null,
+    private val savePersonal: (suspend (Task, Int?, Boolean) -> Unit)? = null,
 ) {
+    suspend fun savePersonalEstimate(task: Task, minutes: Int?, acceptRemote: Boolean = false) {
+        require(minutes == null || minutes in 0..100_000) { "剩余估时应在 0 至 100000 分钟之间" }
+        requireNotNull(savePersonal)(task, minutes, acceptRemote)
+    }
+
     val create = CreateWorkSessionsCommandUseCase(repository, defaultZone)
     val suggestSlots = SuggestWorkSessionSlotsUseCase(repository, defaultZone)
     val update = UpdateWorkSessionCommandUseCase(repository, defaultZone)
@@ -22,6 +29,9 @@ class WorkSessionUseCases(
     val queryByTask = QueryTaskWorkSessionsUseCase(repository)
 
     val revision: StateFlow<Long> get() = repository.revision
+
+    fun workload(task: Task, sessions: List<WorkSession>, now: Long, zone: LocalZone) =
+        task.planningWorkload(sessions, repository.ownerUserId, now, zone)
 
     suspend fun setLocked(expected: WorkSession, locked: Boolean): WorkSession = repository.writeTransaction {
         val current = requireNotNull(findById(expected.id)) { "时段已移除" }

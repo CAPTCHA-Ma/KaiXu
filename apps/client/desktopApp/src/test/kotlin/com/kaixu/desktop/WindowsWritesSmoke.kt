@@ -108,6 +108,7 @@ fun main(args: Array<String>) = runBlocking {
         println("PASS cancellation and completion stay distinct, deletion propagates without resurrection")
 
         verifyMemberPlanning(a, first, root, args.single().toInt())
+        verifyPersonalEstimate(a, b, first, second, task.id)
 
         check(a.workSessions.updateWorkSession(concurrent.copy(note = "My draft")))
         check(b.workSessions.updateWorkSession(concurrent.copy(note = "Their edit")))
@@ -166,6 +167,11 @@ private suspend fun verifyMemberPlanning(
         val memberGraph = AppGraph(joined)
         check(!memberGraph.taskUseCases.getDetail(shared.id)!!.canEdit)
         val plans = memberGraph.workSessionUseCases
+        plans.savePersonalEstimate(requireNotNull(memberGraph.taskUseCases.findById(shared.id)), 75)
+        sync(joined, member)
+        sync(primary, account)
+        check(owner.taskUseCases.findById(shared.id)!!.personalEstimate.minutes == null)
+        check(plans.suggestSlots(shared.id, start).durationMinutes == 75)
         val overlap = WorkSessionDraft(shared.id, meeting, meeting + 1_800_000)
         check(plans.create(listOf(overlap)) !is WorkSessionSaveResult.Saved)
         val draft = WorkSessionDraft(shared.id, meeting + 600_000, meeting + 2_400_000, note = "Member only")
@@ -190,6 +196,7 @@ private suspend fun verifyMemberPlanning(
         sync(primary, account)
         sync(joined, member)
         check(plans.queryByTask(shared.id).canScheduleMore)
+        check(plans.suggestSlots(shared.id, start).workload().remainingMinutes == 15)
         owner.workspaceUseCases!!.archive(project.id)
         sync(primary, account)
         sync(joined, member)
@@ -219,4 +226,33 @@ private suspend fun verifyMemberPlanning(
         joined.close()
         member.logout()
     }
+}
+
+private suspend fun verifyPersonalEstimate(
+    a: LocalDataSources, b: LocalDataSources, first: DesktopSession, second: DesktopSession, id: String,
+) {
+    val left = AppGraph(a).workSessionUseCases
+    val right = AppGraph(b).workSessionUseCases
+    suspend fun read(local: LocalDataSources) = requireNotNull(local.tasks.findTaskById(id))
+    left.savePersonalEstimate(read(a), 75)
+    sync(a, first)
+    sync(b, second)
+    check(read(b).personalEstimate.minutes == 75)
+    left.savePersonalEstimate(read(a), 30)
+    right.savePersonalEstimate(read(b), 45)
+    sync(b, second)
+    check(a.sync!!.synchronize(first, 1) == SyncResult.REVIEW)
+    val conflict = read(a)
+    check(conflict.personalEstimate.minutes == 30 && conflict.personalEstimate.remoteMinutes == 45)
+    left.savePersonalEstimate(conflict, null, acceptRemote = true)
+    check(read(a).personalEstimate.minutes == 45)
+    left.savePersonalEstimate(read(a), 0)
+    sync(a, first)
+    sync(b, second)
+    check(read(b).personalEstimate.minutes == 0)
+    right.savePersonalEstimate(read(b), null)
+    sync(b, second)
+    sync(a, first)
+    check(read(a).personalEstimate.minutes == null)
+    println("PASS private estimate conflict, explicit resolution, zero and automatic reset")
 }
