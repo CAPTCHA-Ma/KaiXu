@@ -90,6 +90,7 @@ fun main(args: Array<String>) = runBlocking {
         sync(a, first)
         check(a.workspaces.findWorkspaceById(course.id)?.details == course.details.copy(teacher = null, term = "Fall"))
         check(a.workspaces.findWorkspaceById(space.id)?.linkedCourseId == course.id)
+        verifyProfiles(a, b, first, second, course)
         val peer = AppGraph(b).taskUseCases
         val copy = requireNotNull(peer.findById(task.id))
         check(copy.estimatedMinutes == 30 && b.tasks.listTasks().size == 2)
@@ -355,4 +356,44 @@ private suspend fun verifySessionResolution(
     repeat(2) { sync(a, first); sync(b, second) }
     for (device in listOf(a, b)) check(device.workSessions.listWorkSessionsByTask(task.id) == listOf(expected))
     println("PASS private note merged onto peer time and lock without duplicate sessions")
+}
+
+private suspend fun verifyProfiles(
+    a: LocalDataSources, b: LocalDataSources, first: DesktopSession, second: DesktopSession,
+    course: com.kaixu.domain.model.workspaces.Workspace,
+) {
+    val spaces = AppGraph(b).workspaceUseCases!!
+    suspend fun profile(local: LocalDataSources) = requireNotNull(local.workspaces.findWorkspaceById(course.id))
+    val client = AppGraph(a).workspaceUseCases!!
+    client.edit(profile(a), course.name, null, details = profile(a).details.copy(teacher = "Chen"))
+    spaces.edit(profile(b), course.name, null, details = profile(b).details.copy(term = "Spring"))
+    sync(b, second)
+    check(a.sync!!.synchronize(first, 1) == SyncResult.REVIEW)
+    val stale = profile(a)
+    val suggested = requireNotNull(stale.issue?.profile)
+    check(suggested.conflicts.isEmpty() && suggested.merged.term == "Spring" && suggested.merged.teacher == "Chen")
+    client.edit(stale, course.name, null, correct = true, details = suggested.merged)
+    sync(a, first)
+    sync(b, second)
+    check(profile(b).details == suggested.merged)
+    client.edit(profile(a), course.name, null, details = profile(a).details.copy(teacher = null))
+    spaces.edit(profile(b), course.name, null, details = profile(b).details.copy(teacher = "Wu"))
+    sync(b, second)
+    check(a.sync!!.synchronize(first, 1) == SyncResult.REVIEW)
+    val disputed = profile(a)
+    val clash = requireNotNull(disputed.issue?.profile)
+    check(clash.conflicts.single().name == "TEACHER" && clash.remote.teacher == "Wu")
+    check(profile(a) == disputed && profile(b).details.teacher == "Wu")
+    check(runCatching { client.edit(disputed, course.name, null, correct = true) }.isFailure)
+    spaces.edit(profile(b), course.name, null, details = profile(b).details.copy(teacher = "Wang"))
+    sync(b, second)
+    check(a.sync!!.synchronize(first, 1) == SyncResult.REVIEW)
+    check(runCatching { client.edit(disputed, course.name, null, correct = true, details = clash.merged) }.isFailure)
+    val updated = profile(a)
+    check(updated.issue?.profile?.remote?.teacher == "Wang")
+    client.edit(updated, course.name, null, correct = true, details = clash.merged.copy(teacher = null))
+    sync(a, first)
+    sync(b, second)
+    check(profile(a).details == profile(b).details && profile(b).details.teacher == null)
+    println("PASS course profile merge, explicit clear and conflict review")
 }

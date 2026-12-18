@@ -151,6 +151,34 @@ class WorkspaceDetailsScreenTest {
         compose.onNodeWithText(courseName).assertIsDisplayed()
     }
 
+    @Test fun accountProfilesShowBothEditors() {
+        val account = LocalDataSources(database, SpaceContext.account("38c14f52-e1c7-4577-8963-de334f6db5b1", 1))
+        start(mounted = account)
+        tag("workspace-create-btn").performClick()
+        waitFor("course-code")
+        input("workspace-name", courseName)
+        input("course-code", "CS301")
+        input("course-teacher", "陈老师")
+        input("course-term", "2026 秋季")
+        input("course-classroom", "工学楼 A301")
+        input("course-credits", "3.5")
+        tag("assessment-COURSEWORK").performClick()
+        screenshot("account-course", "workspace-editor-modal")
+        save("workspace-editor-modal", "workspace-editor-save")
+        waitFor("workspace-profile")
+        compose.onNodeWithText("创建关联项目").performScrollTo().performClick()
+        input("workspace-name", "开序 · 工作区原型")
+        input("project-lead", "林一")
+        input("project-start", "2026-09-01")
+        input("project-deadline", "2026-12-24")
+        input("project-deliverable", "交互原型与验收报告")
+        tag("phase-DEVELOPING").performClick()
+        screenshot("account-project", "workspace-editor-modal")
+        save("workspace-editor-modal", "workspace-editor-save")
+        waitFor("workspace-profile")
+        assertEquals(2, runBlocking { account.workspaces.listWorkspaces().size })
+    }
+
     @Test fun accountWorkspaceQueuesLinkFromInlineEditor() {
         val account = LocalDataSources(database, SpaceContext.account("38c14f52-e1c7-4577-8963-de334f6db5b1", 1))
         val project = runBlocking { account.workspaces.createWorkspace(WorkspaceKind.PROJECT, "线上资料") }

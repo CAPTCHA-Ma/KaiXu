@@ -95,7 +95,7 @@ class WorkspacePatchFields(StrictRequestModel):
     """契约 WorkspacePatchFields：缺省字段保持原值，description 显式传 null 表示清空。"""
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = None
-    details: dict[str, str | None] | None = None
+    details: dict[str, str | None] = Field(default_factory=dict, min_length=1)
     course_relation: CourseRelationWrite | None = Field(default=None, alias="courseRelation")
 
     @field_validator("name")
@@ -115,8 +115,6 @@ class WorkspacePatchFields(StrictRequestModel):
 
     @model_validator(mode="after")
     def require_at_least_one_field(self) -> WorkspacePatchFields:
-        if "details" in self.model_fields_set and not self.details:
-            raise ValueError("请指定要更新或清空的档案字段。")
         if not {"name", "description", "course_relation", "details"} & self.model_fields_set:
             raise ValueError("name、description、details、courseRelation 至少需要提供一个。")
         return self
