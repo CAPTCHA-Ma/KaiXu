@@ -1,13 +1,20 @@
 package com.kaixu.data.datasource.local.sync
 
+import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.KaiXuDatabase
 import com.kaixu.data.datasource.local.entity.*
 import com.kaixu.data.mapper.toDomain
+import com.kaixu.data.repository.DefaultWorkSessionRepository
 import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
+import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
+import com.kaixu.domain.repository.SessionField
 import com.kaixu.domain.repository.SessionSyncStatus
 import com.kaixu.domain.repository.SessionVersion
 import com.kaixu.domain.repository.WorkSessionSync
+import com.kaixu.domain.usecase.scheduling.WorkSessionConflictChecker
+import com.kaixu.domain.validation.scheduling.SchedulingInput
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -54,10 +61,31 @@ internal class AccountSessionSync(
         }
     }.distinctUntilChanged()
 
-    override suspend fun acceptServer(expected: WorkSession, reviewed: SessionVersion) = lock.withLock {
+    // 账号同步先于各数据源初始化。复用正常改期的权限、重复课次及截止时间校验。
+    private val plans by lazy {
+        DefaultWorkSessionRepository(local.workSessions, local.tasks, local.fixedEvents, local.workspaces,
+            local.actorId, local.transaction, focus = local.focus)
+    }
+
+    override suspend fun acceptServer(expected: WorkSession, reviewed: SessionVersion) {
+        applyDecision(expected, reviewed, emptySet(), null, LocalZone.systemDefault())
+    }
+
+    override suspend fun resolve(
+        expected: WorkSession, reviewed: SessionVersion, fromLocal: Set<SessionField>,
+        confirmed: WorkSessionConfirmation?, zone: LocalZone,
+    ): WorkSessionSaveResult {
+        require(fromLocal.isNotEmpty()) { "请先选择要保留的本机内容。" }
+        return applyDecision(expected, reviewed, fromLocal.toSet(), confirmed, zone)
+    }
+
+    private suspend fun applyDecision(
+        expected: WorkSession, reviewed: SessionVersion, fromLocal: Set<SessionField>,
+        confirmed: WorkSessionConfirmation?, zone: LocalZone,
+    ): WorkSessionSaveResult = lock.withLock {
         val row = conflicts.value[expected.id]
         require(row != null && row.version() == reviewed) { "账号版本已更新，请重新核对。" }
-        local.writeTransaction {
+        val result = plans.writeTransaction {
             val old = requireNotNull(queue.session(row.id))
             require(old.ownerUserId == local.actorId && old.toDomain() == expected && old.deletedAt == null) {
                 "本机时段已变化，请重新打开后核对。"
@@ -67,12 +95,29 @@ internal class AccountSessionSync(
                 "仍有操作等待确认，请刷新同步状态。"
             }
             require(reviewed.version >= (old.serverVersion ?: 0))
+            val candidate = if (fromLocal.isEmpty()) null else {
+                val proposed = SchedulingInput.workSession(reviewed.combine(expected, fromLocal))
+                val review = WorkSessionConflictChecker.review(
+                    this, listOf(proposed), editing = expected, targetKey = "resolve:${row.id}:${reviewed.version}",
+                    zone = zone,
+                )
+                if (review.requiresConfirmation && confirmed != review) {
+                    return@writeTransaction WorkSessionSaveResult.NeedsConfirmation(review)
+                }
+                WorkSessionConflictChecker.accepted(review).single()
+            }
+            // 同一事务内切换基线并排入一条新命令。写入失败时，原草稿和冲突队列一起保留。
             for (op in work) check(queue.update(op.copy(status = "SUPERSEDED")) == 1)
             mergeSession(db, row, old, accepting = true)
+            if (candidate != null) check(replaceSession(candidate))
+            WorkSessionSaveResult.Saved(listOf(candidate ?: row.toDomain()))
         }
-        conflicts.update { it - row.id }
-        changed()
-        request()
+        if (result is WorkSessionSaveResult.Saved) {
+            conflicts.update { it - row.id }
+            changed()
+            request()
+        }
+        result
     }
 
     private fun WorkSessionEntity.version() = SessionVersion(toDomain(), requireNotNull(serverVersion), deletedAt != null)

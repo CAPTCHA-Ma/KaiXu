@@ -25,9 +25,15 @@ import com.kaixu.app.di.AppGraph
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.core.session.SpaceContext
 import com.kaixu.desktop.presentation.ui.scheduling.SessionManagementDialog
+import com.kaixu.desktop.presentation.ui.scheduling.SessionConflictDialog
+import com.kaixu.domain.model.scheduling.WorkSessionDeadlineWarning
+import com.kaixu.domain.model.tasks.TaskDeadline
 import com.kaixu.desktop.presentation.ui.scheduling.SessionRequest
 import com.kaixu.domain.model.workspaces.SyncState
 import com.kaixu.domain.repository.SessionSyncStatus
+import com.kaixu.domain.repository.SessionField
+import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
+import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
 import com.kaixu.domain.repository.SessionVersion
 import com.kaixu.domain.repository.WorkSessionSync
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1198,12 +1204,18 @@ class WorkspaceOverviewScreenTest {
     }
 
     @Test
-    fun accountSessionConflictRequiresExplicitConfirmation() {
+    fun accountSessionConflictRequiresExplicitConfirmation() = reviewSessionVersions(false)
+
+    @Test
+    fun combineLocalNoteAndRemoteTimeInOneStep() = reviewSessionVersions(true)
+
+    private fun reviewSessionVersions(merge: Boolean) {
         val local = createAccountSlot()
         val remote = SessionVersion(local.copy(startsAt = local.startsAt + 3600000, endsAt = local.endsAt + 3600000,
             isLocked = true, note = "先对照访谈录音，再汇总小组反馈"), 2, false)
         val status = MutableStateFlow(SessionSyncStatus(SyncState.FAILED))
         var accepted = false
+        var resolved: WorkSession? = null
         val sync = object : WorkSessionSync {
             override fun observe(id: String) = status
             override fun request() { status.value = SessionSyncStatus(SyncState.CONFLICT, true, remote) }
@@ -1211,6 +1223,14 @@ class WorkspaceOverviewScreenTest {
                 assertEquals(local, expected)
                 assertEquals(remote, reviewed)
                 accepted = true
+            }
+            override suspend fun resolve(expected: WorkSession, reviewed: SessionVersion,
+                fromLocal: Set<SessionField>, confirmed: WorkSessionConfirmation?,
+                zone: LocalZone): WorkSessionSaveResult {
+                assertEquals(setOf(SessionField.NOTE), fromLocal)
+                val saved = reviewed.combine(expected, fromLocal)
+                resolved = saved
+                return WorkSessionSaveResult.Saved(listOf(saved))
             }
         }
         val cases = AppGraph(sources.tasks, sources.fixedEvents, workSessions = sources.workSessions,
@@ -1225,14 +1245,135 @@ class WorkspaceOverviewScreenTest {
         awaitTag("session-sync-adopt")
         compose.waitForIdle()
         screenshot("session-sync-review", compose.onNodeWithTag("session-manager"))
+        if (merge) {
+            clickTag("session-local-TIME")
+            clickTag("session-lock-choice")
+            clickTag("session-remote-TIME")
+            clickTag("session-lock-choice")
+            clickTag("session-local-NOTE")
+            awaitTagText("session-sync-adopt", "保存合并")
+            compose.waitForIdle()
+            screenshot("session-merge-selection", compose.onNodeWithTag("session-manager"))
+            assertTrue(!accepted && resolved == null)
+            clickTag("session-sync-adopt")
+            compose.waitUntil(5_000) { !visible.value }
+            assertEquals(remote.session.copy(note = local.note), resolved)
+            assertTrue(!accepted)
+            return
+        }
         clickTag("session-sync-adopt")
         awaitTagText("session-sync-adopt", "确认采用")
+        compose.waitForIdle()
+        screenshot("session-merge-adopt", compose.onNodeWithTag("session-manager"))
         assertTrue(!accepted)
         click("返回")
         clickTag("session-sync-adopt")
         clickTag("session-sync-adopt")
         compose.waitUntil(5_000) { !visible.value }
         assertTrue(accepted)
+    }
+
+    @Test
+    fun refreshedAccountVersionResetsChoicesAndDeadlineCanBeDeclined() {
+        val local = createAccountSlot()
+        val title = "整理用户访谈，提炼核心需求"
+        val peer = mutableStateOf(SessionVersion(local.copy(note = "校对已完成"), 2, false))
+        var submitted = false
+        compose.setContent {
+            SessionConflictDialog(local, peer.value, title, false, null, false, {}) { fields, confirmed, warn ->
+                if (confirmed != null) submitted = true
+                val candidate = peer.value.combine(local, fields)
+                val deadline = TaskDeadline.ExactTime(local.endsAt - 15 * 60_000)
+                warn(WorkSessionConfirmation("deadline", listOf(candidate), emptyList(), listOf(
+                    WorkSessionDeadlineWarning(local.id, requireNotNull(local.taskId), title, deadline, candidate.endsAt)
+                )))
+            }
+        }
+        clickTag("session-local-NOTE")
+        awaitTagText("session-sync-adopt", "同步本机版本")
+        compose.runOnIdle { peer.value = SessionVersion(local.copy(note = "补充时间戳"), 3, false) }
+        awaitTagText("session-sync-adopt", "采用账号版本")
+        clickTag("session-sync-adopt")
+        awaitTagText("session-sync-adopt", "确认采用")
+        click("返回")
+        clickTag("session-local-NOTE")
+        clickTag("session-sync-adopt")
+        awaitTag("record-conflict-confirm")
+        awaitTagText("session-deadline-risk", "10:00 截止，超出 15 分钟")
+        compose.waitForIdle()
+        screenshot("session-merge-deadline", compose.onNodeWithTag("session-review"))
+        click("返回选择")
+        awaitTagText("session-sync-adopt", "同步本机版本")
+        assertTrue(!submitted)
+    }
+
+    @Test
+    fun crossDayReviewKeepsBothDatesAndOneLongNoteReadable() {
+        val local = createAccountSlot().copy(note = "核对访谈录音，把三位同学提到的相同问题放在一起，保留各自的原话。")
+        val start = Instant.parse("2026-12-19T15:30:00Z").toEpochMilli()
+        val peer = SessionVersion(local.copy(startsAt = start, endsAt = start + 3600000, note = null), 3, false)
+        var saved: Set<SessionField>? = null
+        compose.setContent {
+            SessionConflictDialog(local, peer, "整理用户访谈，提炼核心需求", false, null, false, {}) { fields, _, _ ->
+                saved = fields
+            }
+        }
+        clickTag("session-local-NOTE")
+        compose.waitForIdle()
+        screenshot("session-merge-cross-day", compose.onNodeWithTag("session-manager"))
+        clickTag("session-sync-adopt")
+        compose.waitForIdle()
+        assertEquals(setOf(SessionField.NOTE), saved)
+    }
+
+    @Test
+    fun lockOnlyConflictShowsOneSwitchAndSavesTheChosenState() {
+        val local = createAccountSlot()
+        val peer = SessionVersion(local.copy(isLocked = true), 2, false)
+        var saved: WorkSession? = null
+        compose.setContent {
+            SessionConflictDialog(local, peer, "整理用户访谈，提炼核心需求", false, null, false, {}) { fields, _, _ ->
+                saved = peer.combine(local, fields)
+            }
+        }
+        compose.onNodeWithTag("session-lock-choice").assertIsOn()
+        clickTag("session-lock-choice")
+        compose.onNodeWithTag("session-lock-choice").assertIsOff()
+        awaitTagText("session-sync-adopt", "同步本机版本")
+        compose.waitForIdle()
+        screenshot("session-merge-lock", compose.onNodeWithTag("session-manager"))
+        clickTag("session-sync-adopt")
+        compose.waitForIdle()
+        assertEquals(local, saved)
+    }
+
+    @Test
+    fun cancelledPeerOnlyShowsStatusAndRequiresExplicitAdoption() {
+        val local = createAccountSlot()
+        val peer = SessionVersion(local.copy(status = WorkSessionStatus.CANCELLED), 2, false)
+        val status = MutableStateFlow(SessionSyncStatus(SyncState.CONFLICT, true, peer))
+        var adopted = false
+        val sync = object : WorkSessionSync {
+            override fun observe(id: String) = status
+            override fun request() = Unit
+            override suspend fun acceptServer(expected: WorkSession, reviewed: SessionVersion) { adopted = true }
+            override suspend fun resolve(expected: WorkSession, reviewed: SessionVersion, fromLocal: Set<SessionField>,
+                confirmed: WorkSessionConfirmation?, zone: LocalZone): WorkSessionSaveResult = error("不可恢复已取消时段")
+        }
+        val cases = AppGraph(sources.tasks, sources.fixedEvents, workSessions = sources.workSessions,
+            ownerUserId = sources.actorId, transaction = sources.transaction, sessionSync = sync).workSessionUseCases
+        compose.setContent {
+            SessionManagementDialog(SessionRequest(local), cases, onDismiss = {}) { _, _ -> }
+        }
+        awaitTag("session-sync-adopt")
+        compose.onAllNodesWithText(requireNotNull(local.note)).assertCountEquals(1)
+        compose.waitForIdle()
+        screenshot("session-merge-cancelled", compose.onNodeWithTag("session-manager"))
+        clickTag("session-sync-adopt")
+        awaitTagText("session-sync-adopt", "确认采用")
+        assertTrue(!adopted)
+        clickTag("session-sync-adopt")
+        compose.waitUntil(5_000) { adopted }
     }
 
     private fun openSessionProject(): SessionFixture {

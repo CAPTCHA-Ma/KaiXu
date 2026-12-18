@@ -17,6 +17,7 @@ import com.kaixu.domain.model.tasks.FutureSessionPolicy
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.workspaces.WorkspaceKind
+import com.kaixu.domain.repository.SessionField
 import java.nio.file.Files
 import java.util.UUID
 import kotlinx.coroutines.flow.first
@@ -110,6 +111,7 @@ fun main(args: Array<String>) = runBlocking {
         verifyCompletion(a, b, first, second)
         verifyMemberPlanning(a, first, root, args.single().toInt())
         verifyPersonalEstimate(a, b, first, second, task.id)
+        verifySessionResolution(a, b, first, second)
 
         check(a.workSessions.updateWorkSession(concurrent.copy(note = "My draft")))
         check(b.workSessions.updateWorkSession(concurrent.copy(note = "Their edit")))
@@ -198,7 +200,8 @@ private suspend fun verifyMemberPlanning(
         sync(primary, account)
         sync(joined, member)
         val memberGraph = AppGraph(joined)
-        check(!memberGraph.taskUseCases.getDetail(shared.id)!!.canEdit)
+        // 项目成员可编辑共享任务，以下仍须验证各自的估时和排期相互隔离。
+        check(memberGraph.taskUseCases.getDetail(shared.id)!!.canEdit)
         val plans = memberGraph.workSessionUseCases
         plans.savePersonalEstimate(requireNotNull(memberGraph.taskUseCases.findById(shared.id)), 75)
         sync(joined, member)
@@ -297,4 +300,31 @@ private suspend fun verifyPersonalEstimate(
     sync(a, first)
     check(read(a).personalEstimate.minutes == null)
     println("PASS private estimate conflict, explicit resolution, zero and automatic reset")
+}
+
+private suspend fun verifySessionResolution(
+    a: LocalDataSources, b: LocalDataSources, first: DesktopSession, second: DesktopSession,
+) {
+    val graph = AppGraph(a)
+    val task = graph.taskUseCases.create(Task(title = "Resolve two offline edits"))
+    val start = 1_910_100_000_000L
+    val slot = WorkSession(UUID.randomUUID().toString(), task.id, start, start + 900_000, a.actorId)
+    a.workSessions.createWorkSession(slot)
+    sync(a, first)
+    sync(b, second)
+    val draft = slot.copy(note = "Local note")
+    val peer = slot.copy(startsAt = start + 3600000, endsAt = slot.endsAt + 3600000, isLocked = true)
+    check(a.workSessions.updateWorkSession(draft))
+    check(b.workSessions.updateWorkSession(peer))
+    sync(b, second)
+    check(a.sync!!.synchronize(first) == SyncResult.REVIEW)
+    val sessions = requireNotNull(graph.workSessionUseCases.sync)
+    val reviewed = requireNotNull(sessions.observe(slot.id).first().remote)
+    check(reviewed.session == peer)
+    val result = sessions.resolve(draft, reviewed, setOf(SessionField.NOTE))
+    val expected = peer.copy(note = draft.note)
+    check(result is WorkSessionSaveResult.Saved && result.session == expected)
+    repeat(2) { sync(a, first); sync(b, second) }
+    for (device in listOf(a, b)) check(device.workSessions.listWorkSessionsByTask(task.id) == listOf(expected))
+    println("PASS private note merged onto peer time and lock without duplicate sessions")
 }

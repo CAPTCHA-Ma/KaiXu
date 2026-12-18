@@ -563,6 +563,9 @@ class SchedulingService:
         )
         policy.ensure_time_order(next_start, next_end)
 
+        # 原确认只对核对过的时间有效。只改备注或锁定时保留，改期须显式重新确认。
+        if (next_start, next_end) != (as_utc(ws_session.starts_at), as_utc(ws_session.ends_at)):
+            ws_session.overlap_confirmed = False
         if "starts_at" in provided and fields.starts_at is not None:
             ws_session.starts_at = next_start
         if "ends_at" in provided and fields.ends_at is not None:
