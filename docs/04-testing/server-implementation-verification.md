@@ -47,10 +47,10 @@
 ## 已知架构简化与待验范围
 
 1. **端到端跨端联调与非作者评审待完成**：本机自动化套件（71 项 SQLite 测试）与真实 Docker PostgreSQL 16 + Redis 7 服务端回环均已通过；与桌面端 / Android 客户端的新增模块联调及非作者代码评审仍待推进。
-2. **后台检索采用进程内异步任务**：[retrieve.py](../../services/api/src/kaixu_api/jobs/retrieve.py) 当前在 API 进程内调度外部 HTTPS 适配器检索，未单独拆出独立 Arq Worker 进程；后续接入真实外部来源高并发场景时再独立 Worker。
-3. **附件内容暂存 PostgreSQL `BYTEA`**：单文件上限 20 MiB，历史版本全量保留，通过 Bearer 鉴权的 `/attachments/{attachmentId}/content` 传输，未接入独立对象存储（如 S3/MinIO）。
+2. **后台检索** 已支持独立 Arq Worker，开发环境默认使用进程内调度。
+3. **附件存储** 可切换到私有 S3 桶，历史 BYTEA 附件仍可读。
 4. **同步快照边界**：`me` 范围暂不包含 `focus_session` 和 `intake_candidate`（当前按在线 REST 读写）。
-5. **生产部署与备份恢复演练归入后续交付**：仓库现提供本地开发 [compose.dev.yml](../../infra/compose.dev.yml)、[Caddyfile](../../infra/Caddyfile) 与 [env.example](../../infra/env.example)；生产 `Dockerfile`、完整部署 Compose 及隔离环境备份恢复演练另行补充。
+5. **备份恢复** 已提供隔离演练。部署参数、复测步骤及生产环境限制见 [#40 验证记录](40-worker-storage-recovery.md)。
 
 ## 本地复测步骤
 

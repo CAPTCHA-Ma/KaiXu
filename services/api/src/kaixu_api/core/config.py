@@ -27,6 +27,10 @@ class Settings(BaseSettings):
 
     database_url: str | None = None
     redis_url: str | None = None
+    retrieval_backend: Literal["inline", "arq"] = "inline"
+    s3_bucket: str | None = Field(default=None, min_length=3)
+    s3_endpoint: str | None = None
+    s3_region: str = "us-east-1"
 
     # 认证与令牌配置（实际密钥通过环境变量注入）
     jwt_issuer: str = "https://api.kaixu.example"

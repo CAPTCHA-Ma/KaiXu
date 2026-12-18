@@ -17,6 +17,7 @@ from kaixu_api.core.pagination import as_utc, to_shanghai
 from kaixu_api.core.rate_limit import get_rate_limiter
 from kaixu_api.modules.identity.models import AppUser
 from kaixu_api.modules.resources.models import Attachment, Resource
+from kaixu_api.modules.resources.objects import read_payload, save_payload
 from kaixu_api.modules.resources.schemas import ResponseModel, StrictRequestModel
 from kaixu_api.modules.resources.service import ResourceService
 from kaixu_api.modules.sync.scopes import ScopeRevisionRepository, workspace_scope_key
@@ -192,9 +193,8 @@ async def presign(
                 Attachment.resource_id == resourceId,
                 Attachment.completed_at.is_(None),
                 Attachment.expires_at <= now,
-                Attachment.data.is_not(None),
             )
-            .values(data=None)
+            .values(data=None, object_key=None)
         )
         row = Attachment(
             resource_id=resourceId,
@@ -255,14 +255,14 @@ async def upload_bytes(
         return Response(status_code=204)
     if as_utc(row.expires_at) <= datetime.now(UTC):
         raise conflict("UPLOAD_CLOSED", "上传已结束或过期。")
-    row.data = bytes(data)
+    await save_payload(row, request.app.state.settings, bytes(data))
     await db.commit()
     return Response(status_code=204)
 
 
 @router.post("/resources/{resourceId}/attachments/{versionNo}:complete", summary="确认附件版本")
 async def complete(
-    resourceId: UUID, versionNo: int, req: Completion, actor: Actor, db: Database
+    resourceId: UUID, versionNo: int, request: Request, req: Completion, actor: Actor, db: Database
 ) -> AttachmentView:
     resource = await writable(db, actor.user_id, resourceId)
     row = await db.get(Attachment, req.attachment_id)
@@ -276,10 +276,14 @@ async def complete(
     if row.sha256 != req.sha256:
         raise conflict("CHECKSUM_MISMATCH", "摘要不匹配。")
     if not row.completed_at:
-        if as_utc(row.expires_at) <= datetime.now(UTC) or not await db.scalar(
-            select(Attachment.data.is_not(None)).where(Attachment.id == row.id)
+        if as_utc(row.expires_at) <= datetime.now(UTC) or (
+            not row.object_key
+            and not await db.scalar(
+                select(Attachment.data.is_not(None)).where(Attachment.id == row.id)
+            )
         ):
             raise conflict("UPLOAD_INCOMPLETE", "上传未完成或已过期。")
+        await read_payload(db, row, request.app.state.settings)
         current = (
             await db.get(Attachment, resource.current_attachment_id)
             if resource.current_attachment_id
@@ -320,7 +324,12 @@ async def history(resourceId: UUID, actor: Actor, db: Database) -> AttachmentHis
     "/resources/{resourceId}/attachments/{versionNo}:restore", summary="复制旧附件为当前版本"
 )
 async def restore(
-    resourceId: UUID, versionNo: int, actor: Actor, db: Database, key: OperationKey
+    resourceId: UUID,
+    versionNo: int,
+    request: Request,
+    actor: Actor,
+    db: Database,
+    key: OperationKey,
 ) -> AttachmentView:
     resource = await writable(db, actor.user_id, resourceId)
     receipt = await reserve(db, actor.user_id, key, "restore", [resourceId, versionNo])
@@ -339,20 +348,15 @@ async def restore(
     )
     if old is None:
         raise missing()
-    await db.refresh(old, ["data"])
-    if (
-        old.data is None
-        or len(old.data) != old.size_bytes
-        or sha256(old.data).hexdigest() != old.sha256
-    ):
-        raise conflict("CHECKSUM_MISMATCH", "历史附件内容校验失败。")
+    data = await read_payload(db, old, request.app.state.settings)
     row = Attachment(
         resource_id=resourceId,
         created_by=actor.user_id,
         version_no=await next_number(db, resourceId),
         restored_from_version_no=old.version_no,
         expires_at=datetime.now(UTC),
-        data=old.data,
+        data=None if old.object_key else data,
+        object_key=old.object_key,
         file_name=old.file_name,
         content_type=old.content_type,
         size_bytes=old.size_bytes,
@@ -390,9 +394,8 @@ async def download_bytes(
 ):
     verify(request, actor.user_id, attachmentId, ticket)
     row = await readable(db, actor.user_id, attachmentId)
-    await db.refresh(row, ["data"])
     return Response(
-        content=row.data,
+        content=await read_payload(db, row, request.app.state.settings),
         media_type=row.content_type,
         headers={
             "Cache-Control": "private, no-store",

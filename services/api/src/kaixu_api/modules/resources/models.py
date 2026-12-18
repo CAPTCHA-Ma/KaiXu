@@ -131,6 +131,7 @@ class Attachment(Base):
     content_type: Mapped[str]
     size_bytes: Mapped[int]
     sha256: Mapped[str]
+    object_key: Mapped[str | None]
     data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

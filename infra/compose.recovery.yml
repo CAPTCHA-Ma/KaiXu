@@ -1,0 +1,32 @@
+# Disposable stack, random loopback ports. Run via tests/check_recovery.py.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${DRILL_PASSWORD:?}
+      POSTGRES_DB: kaixu
+    ports: ["127.0.0.1::5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d kaixu"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1::6379"]
+  objects:
+    image: chrislusf/seaweedfs:3.85
+    command: >-
+      server -s3 -ip=objects -ip.bind=0.0.0.0 -s3.config=/etc/seaweedfs/s3.json
+      -master.volumeSizeLimitMB=32 -volume.max=8
+    ports: ["127.0.0.1::8333"]
+    configs:
+      - source: s3_policy
+        target: /etc/seaweedfs/s3.json
+
+configs:
+  s3_policy:
+    content: |
+      {"identities":[{"name":"drill","credentials":[
+        {"accessKey":"drill","secretKey":"${DRILL_PASSWORD:?}"}
+      ],"actions":["Admin","Read","Write","List"]}]}
