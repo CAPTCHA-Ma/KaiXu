@@ -30,7 +30,9 @@ internal data class ChatWatch(
     val key = digest(listOf(workspaceId, sourceId, type.name, externalAccount, groupId) + senders.sorted())
 }
 
-internal class ChatSettings(val watches: List<ChatWatch>, val extractor: ChatExtractor) {
+internal class ChatSettings(
+    val watches: List<ChatWatch>, val extractor: ChatExtractor, val enabledSince: OffsetDateTime? = null,
+) {
     companion object {
         fun configured(account: String, env: (String) -> String? = System::getenv): ChatSettings? {
             if (env("KAIXU_AI_ENABLED") != "true" || env("KAIXU_AI_ACCOUNT") != account) return null

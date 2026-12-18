@@ -3,6 +3,7 @@ package com.kaixu.desktop.sync
 import com.sun.jna.platform.win32.Crypt32Util
 import java.io.File
 import java.net.URI
+import java.time.OffsetDateTime
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.Dispatchers
@@ -20,10 +21,14 @@ internal data class ChatProfile(
     val hasKey: Boolean = false,
     val bindings: Map<String, ChatWatch> = emptyMap(),
     val names: Map<String, String> = emptyMap(),
+    val enabledSince: OffsetDateTime? = null,
 )
 
 /** The API key never enters observable UI state. A different endpoint must supply its own key. */
-internal class ChatPreferences(private val directory: File, private val account: String) {
+internal class ChatPreferences(
+    private val directory: File, private val account: String,
+    private val clock: () -> OffsetDateTime = { OffsetDateTime.now(shanghai) },
+) {
     private val file = directory.resolve("ai-settings.dat")
     private val lock = Mutex()
     private val state = MutableStateFlow(ChatProfile())
@@ -45,7 +50,8 @@ internal class ChatPreferences(private val directory: File, private val account:
                 val names = json.getValue("names").jsonObject.mapValues { it.value.jsonPrimitive.content }
                 applyProfile(ChatProfile(json.value("enabled") == "true" && key.isNotEmpty(),
                     json.value("endpoint").orEmpty(), json.value("model").orEmpty(), key.isNotEmpty(),
-                    watches.associateBy { it.workspaceId }, names), key)
+                    watches.associateBy { it.workspaceId }, names,
+                    json.value("enabledSince")?.let(OffsetDateTime::parse)), key)
             } else if (System.getenv("KAIXU_AI_ACCOUNT") == account) {
                 val env = ChatSettings.configured(account) ?: return@withLock
                 applyProfile(ChatProfile(true, System.getenv("KAIXU_AI_ENDPOINT"), System.getenv("KAIXU_AI_MODEL"),
@@ -62,7 +68,8 @@ internal class ChatPreferences(private val directory: File, private val account:
                 require(key.none(Char::isWhitespace))
                 if (key.isNotEmpty() || enabled) ChatCompletions(URI(endpoint.trim()), model.trim(), key)
                 save(before.copy(enabled = enabled, endpoint = endpoint.trim(), model = model.trim(),
-                    hasKey = key.isNotEmpty()), key)
+                    hasKey = key.isNotEmpty(),
+                    enabledSince = if (enabled && !before.enabled) clock() else before.enabledSince), key)
             }
         }
 
@@ -89,6 +96,7 @@ internal class ChatPreferences(private val directory: File, private val account:
         val bytes = buildJsonObject {
             put("account", account)
             put("enabled", next.enabled)
+            next.enabledSince?.let { put("enabledSince", it.toString()) }
             put("endpoint", next.endpoint)
             put("model", next.model)
             if (windows) put("key", key)
@@ -118,7 +126,8 @@ internal class ChatPreferences(private val directory: File, private val account:
 
     private fun applyProfile(next: ChatProfile, key: String) {
         val config = if (next.enabled && next.bindings.isNotEmpty())
-            ChatSettings(next.bindings.values.toList(), ChatCompletions(URI(next.endpoint), next.model, key))
+            ChatSettings(next.bindings.values.toList(), ChatCompletions(URI(next.endpoint), next.model, key),
+                next.enabledSince)
         else null
         secret = key
         state.value = next

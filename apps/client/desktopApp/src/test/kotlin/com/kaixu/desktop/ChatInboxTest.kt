@@ -89,11 +89,40 @@ class ChatInboxTest {
         }
     }
 
-    private fun inbox() = ChatInbox(temp.root, ChatSettings(listOf(watch), ChatExtractor { text, _, names ->
+    private fun inbox(enabledSince: OffsetDateTime? = null) = ChatInbox(temp.root, ChatSettings(listOf(watch), ChatExtractor { text, _, names ->
         inputs += text
         check(!failModel)
         if (text == "闲聊") null else ChatSuggestion(draft, names.indices.take(1).toSet())
-    }), repo, { it == workspace && active }, { refreshed++ }, { now })
+    }, enabledSince), repo, { it == workspace && active }, { refreshed++ }, { now })
+
+    @Test fun enablingAgainSkipsDisabledIntervalButKeepsPendingAndNormalOfflineMessages() = runBlocking {
+        fun prefs() = ChatPreferences(temp.root, workspace) { now }
+        val settings = prefs()
+        val url = "https://example.invalid/v1/chat/completions"
+        settings.bind(workspace, watch)
+        settings.configure(true, url, "demo", "test-key")
+        inbox(settings.settings.value!!.enabledSince).poll()
+        now = now.plusMinutes(1)
+        settings.configure(false, url, "demo", "")
+        assertNull(settings.settings.value)
+        rows = rows + row.copy(id = "disabled", at = now.plusSeconds(10), text = "停用期间")
+        now = now.plusMinutes(2)
+        val resumed = prefs()
+        resumed.load()
+        resumed.configure(true, url, "demo", "test-key")
+        val start = now
+        rows = rows + row.copy(id = "new", at = now.plusSeconds(10), text = "重新启用后")
+        now = now.plusMinutes(1)
+        resumed.configure(true, url, "updated", "")
+        val restored = prefs()
+        restored.load()
+        assertEquals(start, restored.profile.value.enabledSince)
+        val next = inbox(restored.profile.value.enabledSince)
+        next.poll()
+        next.poll()
+        assertEquals(listOf(row.text, "重新启用后"), inputs)
+        assertEquals(setOf("m", "new"), next.suggestions.value.map { it.message.id }.toSet())
+    }
 
     @Test fun filtersBeforeModelAndRestoresOnlyActionableMessages() = runBlocking {
         rows = listOf(row.copy(id = "old", at = now.minusSeconds(1)), row.copy(id = "x", account = "other"),

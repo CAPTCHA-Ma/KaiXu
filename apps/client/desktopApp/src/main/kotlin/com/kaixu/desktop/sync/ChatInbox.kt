@@ -22,6 +22,7 @@ internal class ChatInbox(
     private val clock: () -> OffsetDateTime = { OffsetDateTime.now(shanghai) },
 ) {
     private val extractor = settings.extractor
+    private val enabledSince = settings.enabledSince
     private val stores = settings.watches.associateWith { ChatInboxStore(directory, it) }
     private val polling = Mutex()
     private val edits = Mutex()
@@ -57,7 +58,9 @@ internal class ChatInbox(
             for ((watch, store) in stores) {
                 var stage = WatchProblem.STORAGE
                 try {
-                    val since = edits.withLock { store.open(clock()) }
+                    // Keep existing candidates, but never submit backlog from before the latest opt-in.
+                    val firstWatch = edits.withLock { store.open(clock()) }
+                    val since = enabledSince?.takeIf { it.isAfter(firstWatch) } ?: firstWatch
                     stage = WatchProblem.ACCESS
                     val filter = authorized(watch)
                     stage = WatchProblem.STORAGE
