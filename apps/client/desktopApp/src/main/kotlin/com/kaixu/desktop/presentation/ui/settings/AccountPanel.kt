@@ -87,6 +87,7 @@ internal fun SyncControls(host: DesktopAppContainer) {
         SyncResult.NEED_LOGIN -> "请在设置中重新登录，已保留本地更改"
         SyncResult.UNAVAILABLE -> "连接中断，已保留本地更改"
         SyncResult.FORBIDDEN -> "权限不足，已保留本地更改"
+        SyncResult.COMPLETION_CONFLICT -> "任务或时段已变化，完成操作未生效。请重新核对安排。"
         SyncResult.EVENT_CONFLICT -> "另一端已调整课次，本次修改未保存。请按最新课表重新编辑。"
         SyncResult.REVIEW -> "有待处理的更改"
         SyncResult.REVOKED -> "已移除失去访问权限的工作区"

@@ -85,6 +85,7 @@ internal class AccountSessions(
     override suspend fun deleteWorkSessionById(id: String) = local.writeTransaction {
         val old = source.findWorkSessionById(id) ?: return@writeTransaction false
         require(old.ownerUserId == local.actorId)
+        old.taskId?.let { db.requireCompletionSettled(it, id) }
         // 被撤权前尚未上传的草稿没有服务端版本，删除本机历史即可。
         val localHistory = old.taskId == null && db.syncDao().session(id)?.serverVersion == null &&
             db.syncDao().sessionChanges(id).isEmpty()

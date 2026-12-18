@@ -211,6 +211,13 @@ class TaskCompleteFields(StrictRequestModel):
     """完成任务载荷（REST :complete 与同步命令 TASK_COMPLETE 共用）。"""
 
     session_policy: CompleteSessionPolicy = Field(alias="sessionPolicy")
+    reviewed_sessions: dict[UUID, Version] | None = Field(default=None, alias="reviewedSessions")
+
+    @model_validator(mode="after")
+    def check_review(self):
+        if self.reviewed_sessions is not None and self.session_policy != "CANCEL_FUTURE":
+            raise ValueError("仅取消未来时段时可提交时段版本。")
+        return self
 
 
 class TaskCompleteRequest(TaskCompleteFields):

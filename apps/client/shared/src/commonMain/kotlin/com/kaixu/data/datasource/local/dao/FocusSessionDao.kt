@@ -6,6 +6,10 @@ import com.kaixu.domain.model.scheduling.FocusSessionStatus
 
 @Dao
 abstract class FocusSessionDao {
+    @Query("""SELECT * FROM focus_sessions WHERE owner_user_id = :ownerId
+              AND status IN ('ACTIVE','PAUSED') LIMIT 1""")
+    abstract suspend fun openFocus(ownerId: String): FocusSessionEntity?
+
     @Query("SELECT * FROM focus_sessions WHERE id = :id")
     abstract suspend fun findById(id: String): FocusSessionEntity?
 
