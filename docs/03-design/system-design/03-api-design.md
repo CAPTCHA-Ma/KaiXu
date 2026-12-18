@@ -254,12 +254,15 @@
 
 ### 4.6 外部来源与候选
 
+按 [#115 来源契约](../../../contracts/81-local-bridge.md)，历史 QQ 连接仅限本人查看列表、查询状态与删除。候选及确认目标保留，连接删除后 sourceId 可空。
+
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/sources` | 来源连接列表/状态 |
-| POST | `/sources` | 新建来源连接（Canvas/微信/QQ/课表） |
+| POST | `/sources` | 新建来源连接（Canvas/微信/课表），QQ 返回 422 VALIDATION_FAILED |
 | PATCH | `/sources/{sourceId}` | 修改显示名/范围 |
 | DELETE | `/sources/{sourceId}` | 本人删除来源、凭据及检索返回 204。其他账号或无记录返回 404。候选断开来源后保留，确认事项不变 |
+| POST | `/sources/{sourceId}:ingest` | 本人显式确认的微信记录入箱，QQ 返回 422 VALIDATION_FAILED |
 | POST | `/sources/{sourceId}:pause` | 暂停 |
 | POST | `/sources/{sourceId}:resume` | 恢复 |
 | POST | `/sources/{sourceId}:revoke` | 断开/撤回授权 |

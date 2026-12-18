@@ -25,10 +25,11 @@ from kaixu_api.jobs.retrieve import (
 )
 from kaixu_api.jobs.simulator import is_simulated
 from kaixu_api.modules.intake.canvas_files import download
-from kaixu_api.modules.intake.local_batch import batch_schema, read_batch
+from kaixu_api.modules.intake.local_batch import batch_schema, parse_batch, read_batch
 from kaixu_api.modules.intake.models import Candidate, Credential, Source
 from kaixu_api.modules.intake.privacy import scrub
 from kaixu_api.modules.intake.schemas import (
+    ACTIVE_SOURCE_TYPES,
     Acceptance,
     CancelRetrieval,
     CandidateDetail,
@@ -41,6 +42,7 @@ from kaixu_api.modules.intake.schemas import (
     SourceCreate,
     SourcePatch,
     Timetable,
+    require_active_source,
 )
 from kaixu_api.modules.intake.service import (
     accept,
@@ -65,6 +67,8 @@ async def source_view(db: Database, row: Source, saved=None):
             )
             is not None
         )
+    active = row.source_type in ACTIVE_SOURCE_TYPES
+    job_id = row.job_id if active else None
     error = row.last_error_code
     return {
         "id": row.id,
@@ -77,15 +81,16 @@ async def source_view(db: Database, row: Source, saved=None):
         "displayName": row.display_name,
         "scope": row.scope,
         "status": row.status,
-        "jobStatus": "RUNNING" if row.job_id else "FAILED" if error else "IDLE",
+        "jobStatus": "RUNNING" if job_id else "FAILED" if error else "IDLE",
         "updatedAt": to_shanghai(row.updated_at),
-        "retryable": bool(error)
+        "retryable": active
+        and bool(error)
         and error != "SOURCE_BLOCKED"
         and row.status in ("CONNECTED", "ERROR"),
         "lastErrorMessage": ERROR_MESSAGES.get(error) if error else None,
         "lastSuccessAt": to_shanghai(row.last_success_at),
         "lastErrorCode": row.last_error_code,
-        "jobId": row.job_id,
+        "jobId": job_id,
         "version": row.version,
     }
 
@@ -122,7 +127,7 @@ async def sources(
 
 
 def check_configuration(kind, account, scope, credential):
-    if kind in {"QQ", "WECHAT"} and "memberIds" in scope and credential is not None:
+    if kind == "WECHAT" and "memberIds" in scope and credential is not None:
         raise conflict("LOCAL_CREDENTIAL", "请将本机授权保留在本机桥接进程。")
     if kind == "CANVAS" and not is_simulated(account) and scope.get("courseIds"):
         try:
@@ -131,7 +136,13 @@ def check_configuration(kind, account, scope, credential):
             raise conflict("COURSE_SELECTION_REQUIRED", "请选择 1–20 门不同的课程。") from None
 
 
-@router.post("/sources", operation_id="createSource", status_code=201, summary="连接外部来源")
+@router.post(
+    "/sources",
+    operation_id="createSource",
+    status_code=201,
+    summary="连接外部来源",
+    responses=problem_responses(422),
+)
 async def create_source(req: SourceCreate, request: Request, actor: Actor, db: Database):
     if is_simulated(req.external_account_id):
         endpoint(request.app.state.settings, req.source_type, req.external_account_id)
@@ -185,13 +196,17 @@ async def delete_source(sourceId: UUID, actor: Actor, db: Database) -> Response:
 
 async def editable_source(db: Database, actor: Actor, identifier: UUID) -> Source:
     row = await owned(db, Source, actor.user_id, identifier, lock=True)
+    require_active_source(row.source_type)
     if row.status == "REVOKED":
         raise conflict("SOURCE_REVOKED", "来源授权已撤销。")
     return row
 
 
 @router.patch(
-    "/sources/{sourceId}", operation_id="updateSource", summary="修改来源范围、名称或凭据"
+    "/sources/{sourceId}",
+    operation_id="updateSource",
+    responses=problem_responses(422),
+    summary="修改来源范围、名称或凭据",
 )
 async def patch_source(
     sourceId: UUID, req: SourcePatch, request: Request, actor: Actor, db: Database
@@ -218,9 +233,14 @@ async def patch_source(
     return await source_view(db, row)
 
 
-@router.get("/sources/{sourceId}/courses", operation_id="listActiveCourses")
+@router.get(
+    "/sources/{sourceId}/courses",
+    operation_id="listActiveCourses",
+    responses=problem_responses(422),
+)
 async def courses(sourceId: UUID, request: Request, actor: Actor, db: Database):
     row = await owned(db, Source, actor.user_id, sourceId)
+    require_active_source(row.source_type)
     if row.status == "REVOKED":
         raise conflict("SOURCE_REVOKED", "来源授权已撤销。")
     await get_rate_limiter(request).check("canvas-courses", f"{actor.user_id}:{sourceId}", 5, 60)
@@ -283,8 +303,10 @@ async def canvas_file(
 async def ingest_local(
     sourceId: UUID, request: Request, actor: Actor, db: Database, key: OperationKey
 ):
-    batch, records = await read_batch(request)
+    # 先按大小上限读取，避免等待客户端上传时占用行锁。仅对本人的可用来源解析和重放。
+    data = await read_batch(request)
     row = await editable_source(db, actor, sourceId)
+    batch, records = parse_batch(data)
     if row.status == "PAUSED":
         raise conflict("SOURCE_PAUSED", "请先恢复来源。")
     batch.authorize(row)
@@ -310,6 +332,7 @@ async def ingest_local(
 
 async def change_status(db: Database, actor: Actor, identifier: UUID, status: str):
     row = await owned(db, Source, actor.user_id, identifier, lock=True)
+    require_active_source(row.source_type)
     if row.status == status:
         return await source_view(db, row)
     if row.status == "REVOKED":
@@ -324,18 +347,31 @@ async def change_status(db: Database, actor: Actor, identifier: UUID, status: st
     return await source_view(db, row)
 
 
-@router.post("/sources/{sourceId}:pause", operation_id="pauseSource", summary="暂停检索")
+@router.post(
+    "/sources/{sourceId}:pause",
+    operation_id="pauseSource",
+    responses=problem_responses(422),
+    summary="暂停检索",
+)
 async def pause(sourceId: UUID, actor: Actor, db: Database):
     return await change_status(db, actor, sourceId, "PAUSED")
 
 
-@router.post("/sources/{sourceId}:resume", operation_id="resumeSource", summary="恢复检索")
+@router.post(
+    "/sources/{sourceId}:resume",
+    operation_id="resumeSource",
+    responses=problem_responses(422),
+    summary="恢复检索",
+)
 async def resume(sourceId: UUID, actor: Actor, db: Database):
     return await change_status(db, actor, sourceId, "CONNECTED")
 
 
 @router.post(
-    "/sources/{sourceId}:cancel", operation_id="cancelRetrieval", summary="取消指定的当前检索"
+    "/sources/{sourceId}:cancel",
+    operation_id="cancelRetrieval",
+    responses=problem_responses(422),
+    summary="取消指定的当前检索",
 )
 async def cancel(sourceId: UUID, req: CancelRetrieval, actor: Actor, db: Database):
     row = await editable_source(db, actor, sourceId)
@@ -351,7 +387,10 @@ async def cancel(sourceId: UUID, req: CancelRetrieval, actor: Actor, db: Databas
 
 
 @router.post(
-    "/sources/{sourceId}:revoke", operation_id="revokeSource", summary="撤销来源并删除凭据"
+    "/sources/{sourceId}:revoke",
+    operation_id="revokeSource",
+    responses=problem_responses(422),
+    summary="撤销来源并删除凭据",
 )
 async def revoke(sourceId: UUID, actor: Actor, db: Database):
     return await change_status(db, actor, sourceId, "REVOKED")
@@ -368,6 +407,7 @@ def active_job(row: Source, now: datetime) -> bool:
 @router.post(
     "/sources/{sourceId}:retrieve",
     operation_id="retrieveSource",
+    responses=problem_responses(422),
     status_code=202,
     summary="异步检索来源",
 )
@@ -378,7 +418,7 @@ async def queue_retrieval(
     if row.status == "PAUSED":
         raise conflict("SOURCE_PAUSED", "请先恢复来源。")
     if (
-        row.source_type in {"QQ", "WECHAT"}
+        row.source_type == "WECHAT"
         and "memberIds" in row.scope
         and not is_simulated(row.external_account_id)
     ):

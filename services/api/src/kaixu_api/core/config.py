@@ -46,7 +46,6 @@ class Settings(BaseSettings):
     source_endpoints: dict[str, str] = Field(default_factory=dict)
     test_source_enabled: bool = False
     canvas_base_url: str | None = None
-    qq_event_endpoint: str | None = None
     credential_master_key: str | None = None
 
 
