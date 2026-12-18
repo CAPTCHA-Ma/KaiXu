@@ -71,7 +71,8 @@ internal class ChatPreferences(
                 json.value("wechatMinutes")?.toInt() ?: 5, json.value("canvasMinutes")?.toInt() ?: 15)
             val config = config(next, key)
             writable = true
-            if (migrated) save(next, key) else publish(next, key, config)
+            // A retired-only profile must remain byte-for-byte unchanged when opened.
+            if (migrated && rules.any { !it.type.retired }) save(next, key) else publish(next, key, config)
         }
     }
 
