@@ -59,6 +59,7 @@ class WorkspaceFeedUiTest {
         time, updated = true, deadlineAt = deadline, version = "revision")
     private val message = FeedEntry("chat", "group", FeedKind.MESSAGE, "课程助教", "明天到设计教室讨论，会议材料见附件。",
         time - 120000, attachments = listOf(FeedAttachment("doc", "讨论提纲.pdf", 8092)), version = "chat-version")
+        .withMessageTitle()
     private val feed = WorkspaceFeed(listOf(group, course), listOf(task, message,
         task.copy(id = "file", kind = FeedKind.FILE, title = "参考材料", body = "", unread = false, updated = false,
             deadlineAt = null, attachments = listOf(FeedAttachment("99", "界面规范.pdf", 7680)))),
@@ -336,7 +337,7 @@ class WorkspaceFeedUiTest {
 
     @Test fun normalFeedUsesCleanMessageForBothConfirmationForms() {
         val source = group.copy(sourceId = UUID.randomUUID().toString(), bindingId = UUID.randomUUID().toString())
-        val rule = FeedRule(a, "demo", source, OffsetDateTime.now(shanghai))
+        val rule = FeedRule(a, "demo", source, OffsetDateTime.parse("2031-05-07T10:18:00+08:00"))
         val row = LocalMessage("m", "demo", "group", "one", "课程助教", rule.since,
             "wxid_demo_1:\r\n提交原型草图\r\n请在周五前提交。", emptyList())
         val entry = rule.messageRecord(row).entry.copy(id = "chat")
@@ -344,7 +345,8 @@ class WorkspaceFeedUiTest {
         open(1)
         compose.onNodeWithText("实验答疑群 · 群消息 · 课程助教", substring = true).assertExists()
         compose.onNodeWithText("wxid_", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("提交原型草图").assertExists()
+        compose.onAllNodesWithText("提交原型草图", substring = true).assertCountEquals(1)
+        compose.onNodeWithText("请在周五前提交。").assertExists()
         screenshot("ux-message")
         tap("feed-task-chat")
         tag("workspace-quick-task-title").assertTextEquals("提交原型草图")
@@ -468,7 +470,8 @@ class WorkspaceFeedUiTest {
             listOf(root("course:8", "旧图形学", 1), root("course:7", "交互设计", 3),
                 root("course:7:assignment:3", "错误作业", 4), root("course:2", "错误范围", 4),
                 root("course:7", "错误来源", 4, UUID.randomUUID().toString()),
-                root("course:7", "错误账号", 4, account = "another")),
+                root("course:7", "错误账号", 4, account = "another"),
+                JsonObject(root("course:7", "错误测试来源", 5) + ("isTest" to JsonPrimitive(true)))),
         )
         var failed = true
         var calls = 0

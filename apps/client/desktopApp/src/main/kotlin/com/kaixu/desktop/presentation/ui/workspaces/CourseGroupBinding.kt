@@ -196,7 +196,9 @@ private fun CourseOptions(
     }
     Note("仅可绑定来源管理中已选的课程。首次绑定会显示已获取的内容。")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        source.config.range.filter { bound == null || it == bound.targetId }.forEach { id ->
+        source.config.range.filter {
+            (bound == null || it == bound.targetId) && (!loading || it in names || bound != null)
+        }.forEach { id ->
             WorkspaceFilterChipPill(names[id] ?: bound?.name ?: "课程 $id", course == id, { course = id },
                 Modifier.testTag("feed-course-$id"), enabled = !busy)
         }

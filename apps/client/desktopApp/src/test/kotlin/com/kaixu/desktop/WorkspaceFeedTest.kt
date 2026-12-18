@@ -3,6 +3,7 @@
 package com.kaixu.desktop
 
 import com.kaixu.data.datasource.local.sync.SyncProblem
+import com.kaixu.desktop.presentation.viewmodel.sources.FeedSourcePicker
 import com.kaixu.desktop.presentation.ui.workspaces.*
 import com.kaixu.desktop.sync.*
 import java.io.File
@@ -215,6 +216,60 @@ class WorkspaceFeedTest {
 
     private fun feed(id: String) = runtime.state.value.workspaces.getValue(id)
     private fun TestScope.advance(ms: Long) { advanceTimeBy(ms); runCurrent() }
+
+    @Test fun pickerHonorsObservationAndPrunesRemovedOrReassignedCourses() = runBlocking {
+        val cache = CanvasCourseCache(account, temp.root.resolve("courses.dat"))
+        val first = uuid()
+        fun root(id: String, title: String, at: Long) = buildJsonObject {
+            put("candidateId", id)
+            put("sourceId", canvas)
+            put("sourceType", "CANVAS")
+            put("sourceRecordId", "course:7")
+            put("title", title)
+            put("receivedAt", start.plusHours(at).toString())
+        }
+        val rows = JsonArray(listOf(root(uuid(), "较晚入箱的旧版", 2), root(first, "当前版本", 1)))
+        val observation = buildJsonObject {
+            put("jobId", job)
+            putJsonArray("candidateIds") { add(first) }
+        }
+        selected = listOf("7")
+        val original = JsonObject(source(canvas) + ("canvasObservation" to observation))
+        var next = original
+        var offline = false
+        val repository = SourceRepository(false, { mounted }, true, courseCache = cache) { path, _, _ ->
+            when {
+                path.startsWith("/sources?") -> buildJsonObject { put("items", JsonArray(listOf(next))) }
+                offline -> throw java.io.IOException()
+                path.startsWith("/candidates?") -> buildJsonObject { put("items", rows) }
+                else -> error(path)
+            }
+        }
+        val picker = FeedSourcePicker(repository)
+        suspend fun read(): Map<String, String> {
+            val source = picker.connected().single()
+            var names = emptyMap<String, String>()
+            try { picker.courseNames(source, false) { names = it } }
+            catch (_: java.io.IOException) { assertTrue(offline) }
+            return names
+        }
+        assertEquals(mapOf("7" to "当前版本"), read())
+        offline = true
+        assertEquals(mapOf("7" to "当前版本"), read())
+        next = JsonObject(original + ("externalAccountId" to JsonPrimitive("other")))
+        assertTrue(read().isEmpty())
+        next = original
+        offline = false
+        assertEquals(mapOf("7" to "当前版本"), read())
+        offline = true
+        selected = listOf("8")
+        next = source(canvas)
+        assertTrue(read().isEmpty())
+        next = original
+        assertTrue(read().isEmpty())
+        mounted = false
+        assertTrue(runCatching { picker.connected() }.exceptionOrNull() is CancellationException)
+    }
 
     @Test fun lateDownloadCannotReturnAfterRevisionRevocationOrAccountSwitch() = runTest {
         mount(course(a), course(b))

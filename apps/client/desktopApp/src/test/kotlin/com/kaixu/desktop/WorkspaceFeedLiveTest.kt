@@ -2,6 +2,7 @@ package com.kaixu.desktop
 
 import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.desktop.presentation.ui.workspaces.*
+import com.kaixu.desktop.presentation.viewmodel.sources.FeedSourcePicker
 import com.kaixu.desktop.sync.*
 import java.io.File
 import java.time.OffsetDateTime
@@ -63,6 +64,12 @@ class WorkspaceFeedLiveTest {
 
             val connected = repo.save(SourceConfig(SourceType.CANVAS, "school", "课程", listOf("7")), null, id())
             val source = repo.retrieveCanvas(connected, false)
+            val picker = FeedSourcePicker(repo)
+            val selected = picker.connected().single { it.id == source.id }
+            var labels = emptyMap<String, String>()
+            picker.courseNames(selected, refresh = false) { labels = it }
+            assertEquals(mapOf("7" to "合成课程"), labels)
+            assertTrue(FeedSourcePicker(second).connected().isEmpty())
             val rule = FeedRule(id(), "school", FeedBinding(source.id, SourceType.CANVAS, "7", "课程",
                 id(), kinds = setOf(FeedKind.FILE, FeedKind.ASSIGNMENT)), OffsetDateTime.now(shanghai))
             val first = repo.canvasBatch(source, mapOf(rule to FeedJournal()), {}) { true }
@@ -72,8 +79,9 @@ class WorkspaceFeedLiveTest {
             assertTrue(initial.records.values.none { it.entry.unread })
             val item = initial.records.values.single { it.entry.kind == FeedKind.FILE }
             val target = temp.root.resolve("saved.pdf")
-            FeedFiles(repo, { _, _, _ -> error("unexpected upload") }, { _, _, _ -> target })
+            val saved = FeedFiles(repo, { _, _, _ -> error("unexpected upload") }, { _, _, _ -> target })
                 .transfer(rule, item, "42", false, OffsetDateTime.now(shanghai)) { true }
+            assertEquals("已保存 · saved.pdf", saved?.label)
             assertEquals("test", target.readText())
             val repeat = repo.retrieveCanvas(source, false)
             assertTrue(repo.canvasBatch(repeat, mapOf(rule to initial), {}) { true }.rows.getValue(rule.id).isEmpty())

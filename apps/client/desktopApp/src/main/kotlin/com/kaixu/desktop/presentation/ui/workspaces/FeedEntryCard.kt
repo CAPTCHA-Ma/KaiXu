@@ -97,9 +97,16 @@ internal fun FeedCard(
                 Note(entry.at?.let(::localMoment) ?: "时间未知")
             }
             if (entry.title.isNotBlank()) Text(entry.title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = palette.ink)
-            if (entry.body.isNotBlank() && entry.body != entry.title) {
+            val body = remember(entry.body, entry.title, entry.senderName) {
+                val lines = entry.body.lineSequence().dropWhile { it.isBlank() }
+                // Keep the full first line when the title is only a shortened summary.
+                if (entry.senderName != null && lines.firstOrNull()?.trim() == entry.title)
+                    lines.drop(1).joinToString("\n")
+                else entry.body
+            }
+            if (body.isNotBlank() && body != entry.title) {
                 SelectionContainer {
-                    Text(entry.body, fontSize = 14.sp, lineHeight = 22.sp, color = palette.ink,
+                    Text(body, fontSize = 14.sp, lineHeight = 22.sp, color = palette.ink,
                         maxLines = if (expanded) Int.MAX_VALUE else 5, overflow = TextOverflow.Ellipsis,
                         onTextLayout = { if (!expanded) more = it.hasVisualOverflow })
                 }

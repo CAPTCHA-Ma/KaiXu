@@ -70,7 +70,7 @@ internal class CanvasCourseCache(private val owner: String? = null, private val 
             if (previous != next) try {
                 write(next) { isActive && current() }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { file?.delete() }
+            catch (_: Exception) { if (isActive && current()) file?.delete() }
             next
         }
     }
