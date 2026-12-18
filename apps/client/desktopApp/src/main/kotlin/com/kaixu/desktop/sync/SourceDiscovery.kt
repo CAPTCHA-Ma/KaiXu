@@ -22,17 +22,20 @@ internal data class MessageFilter(
     val members: Set<String>,
     val days: Int,
     val until: OffsetDateTime = OffsetDateTime.now(shanghai),
+    val allMembers: Boolean = false,
 ) {
     init {
         require(source.config.local)
-        require(groupId == source.config.range.single() && members.size in 1..200 && members.none(String::isBlank))
+        require(groupId == source.config.range.single() && safeIdentifier(groupId))
+        require(if (allMembers) members.isEmpty() else members.size in 1..200 && members.all(::safeIdentifier))
         require(members == source.config.memberIds.toSet() && days == source.config.days)
         require(days in 1..90)
     }
     val from = until.minusDays(days.toLong())
 
     fun contains(row: LocalMessage): Boolean =
-        row.account == source.config.account && row.groupId == groupId && row.senderId in members &&
+        row.account == source.config.account && row.groupId == groupId && safeIdentifier(row.senderId) &&
+            (allMembers || row.senderId in members) &&
             !row.at.isBefore(from) && !row.at.isAfter(until) && row.id.isNotBlank()
 }
 
@@ -64,12 +67,18 @@ internal enum class FileState(val label: String) {
 }
 
 /** 严格以本机协议划分能力，接收目录由桥接持有。 */
+internal data class BridgeSnapshot(val account: String, val version: String? = null)
+internal data class ReceivedFile(val state: FileState, val sha256: String? = null)
+
 internal interface LocalBridge {
     suspend fun status(): String
+    suspend fun snapshot(): BridgeSnapshot = BridgeSnapshot(status())
     suspend fun groups(account: String, cursor: String?, query: String = ""): Page<Group>
     suspend fun members(account: String, groupId: String, query: String, cursor: String?): Page<GroupMember>
     suspend fun messages(filter: MessageFilter, cursor: String?): Page<LocalMessage>
     suspend fun receive(filter: MessageFilter, row: LocalMessage, file: LocalFile, auto: Boolean): FileState
+    suspend fun receipt(filter: MessageFilter, row: LocalMessage, file: LocalFile) =
+        ReceivedFile(receive(filter, row, file, false))
 }
 
 private val deviceName = Regex("(?i)(CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|COM[0-9¹²³]|LPT[0-9¹²³])")
@@ -86,7 +95,7 @@ internal fun safeFileName(name: String) = name.length in 1..255 && name.isNotBla
 internal fun selectedBatch(
     source: Source, filter: MessageFilter, rows: List<LocalMessage>, checked: Map<String, MessageDraft>,
 ): JsonObject {
-    require(source == filter.source && rows.isNotEmpty() && rows.all(filter::contains))
+    require(!filter.allMembers && source == filter.source && rows.isNotEmpty() && rows.all(filter::contains))
     fun locator(value: String) = safeIdentifier(value) && safeSelectionText(value, identifier = true)
     require(locator(source.config.account) && locator(filter.groupId))
     if (rows.size > 200) throw SyncProblem(413, "SOURCE_LIMIT_EXCEEDED")

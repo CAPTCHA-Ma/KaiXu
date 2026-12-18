@@ -47,6 +47,8 @@ internal data class SourceConfig(
     }
 }
 
+internal data class CanvasObservation(val jobId: String, val candidateIds: Set<String>)
+
 internal data class Source(
     val id: String,
     val config: SourceConfig,
@@ -60,6 +62,8 @@ internal data class Source(
     val hasOtherScope: Boolean,
     val hasCredential: Boolean?,
     val warnings: List<String>,
+    val retryAfterSeconds: Long? = null,
+    val observation: CanvasObservation? = null,
 ) {
     val running get() = !config.type.retired && jobStatus == "RUNNING"
     val paused get() = status == "PAUSED"
@@ -138,11 +142,21 @@ private fun JsonObject.source(): Source {
         hasOtherScope = scope.keys.any { it != config.scopeKey && !(config.local && it in setOf("memberIds", "days")) } ||
             ("days" in scope && values("days").singleOrNull()?.toIntOrNull() !in 1..90),
         hasCredential = value("hasCredential")?.toBooleanStrictOrNull(),
+        retryAfterSeconds = value("retryAfterSeconds")?.toLongOrNull()?.coerceIn(0, 86400),
+        observation = (get("canvasObservation") as? JsonObject)?.let { observation ->
+            val ids = observation.getValue("candidateIds").jsonArray.map {
+                val raw = it.jsonPrimitive.content
+                UUID.fromString(raw).toString().also { id -> require(id == raw) }
+            }
+            require(ids.size <= 500 && ids.distinct().size == ids.size)
+            CanvasObservation(observation.uuid("jobId"), ids.toSet())
+        },
         warnings = (get("warnings") as? JsonArray).orEmpty().mapNotNull {
             val item = it as? JsonObject ?: return@mapNotNull null
             val label = when (item.value("resource")) {
                 "quizzes" -> "测验"
                 "announcements" -> "公告"
+                "files" -> "课程文件"
                 else -> return@mapNotNull null
             }
             val status = item.value("status")?.toIntOrNull()?.takeIf { it == 403 || it == 404 } ?: return@mapNotNull null
@@ -200,6 +214,7 @@ internal class SourceRepository(
     internal val canvasDownload: (suspend (String, String, java.io.File) -> Unit)? = null,
     private val send: suspend (String, JsonObject?, String) -> JsonObject,
 ) {
+    internal var sourceEdited: (String, Source?, Boolean) -> Unit = { _, _, _ -> }
     // 挂载身份和协程都要核对，覆盖同一账号重新登录以及不响应取消的迟到回包。
     private suspend fun ensureCurrent() {
         currentCoroutineContext().ensureActive()
@@ -235,6 +250,7 @@ internal class SourceRepository(
 
     suspend fun delete(source: Source) {
         request("/sources/${source.id}", method = "DELETE")
+        sourceEdited(source.id, null, false)
     }
 
     suspend fun status(id: String) = request("/sources/$id/status").source().also { require(it.id == id) }
@@ -298,6 +314,7 @@ internal class SourceRepository(
             if (credential != null || config.memberIds.isNotEmpty()) {
                 require(it.config.type == config.type && it.config.account == config.account)
             }
+            sourceEdited(it.id, it, credential != null)
         }
     }
 
@@ -317,6 +334,7 @@ internal class SourceRepository(
         return result.source().also {
             require(it.id == source.id)
             if (action == SourceAction.RETRIEVE) require(it.running && it.jobId != null)
+            if (action == SourceAction.PAUSE || action == SourceAction.RESUME) sourceEdited(it.id, it, false)
         }
     }
 
@@ -324,6 +342,9 @@ internal class SourceRepository(
         val query = if (id == null) "limit=20" else "sourceId=$id&limit=20"
         return page("/candidates?$query", cursor) { it.candidate(id) }
     }
+
+    suspend fun feedCandidates(id: String, cursor: String?) =
+        page("/candidates?sourceId=$id&limit=100", cursor) { it.candidate(id) }
 
     suspend fun detail(item: Candidate) = request("/candidates/${item.id}").candidate(item.sourceId)
         .also { require(it.id == item.id && it.sourceId == item.sourceId && it.sourceType == item.sourceType) }
