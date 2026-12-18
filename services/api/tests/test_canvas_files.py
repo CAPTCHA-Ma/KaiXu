@@ -150,6 +150,7 @@ async def canvas(api_app, api_client, register_user, monkeypatch):
         COURSE: {"id": 7, "name": "课程"},
         COURSE + "/assignments": [{"id": 1, "name": title, "description": body}],
         COURSE + "/quizzes": [],
+        COURSE + "/files": [],
         "/api/v1/announcements": [],
     }
 
@@ -160,12 +161,12 @@ async def canvas(api_app, api_client, register_user, monkeypatch):
             assert req.headers["Authorization"] == "Bearer " + token
             if req.url.path in pages:
                 return httpx.Response(200, json=pages[req.url.path])
-            assert req.url.path == COURSE + "/files/42"
+            assert req.url.path == COURSE + f"/files/{file['id']}"
             return httpx.Response(
                 state.get("status", 200), json=file, headers={"Set-Cookie": "x=test"}
             )
         assert "authorization" not in req.headers and "cookie" not in req.headers
-        assert req.url.path in (FILE, "/courses/7" + FILE)
+        assert req.url.path in (FILE, "/courses/7" + FILE, "/files/51/download")
         if "response" in state:
             return state["response"](req)
         return httpx.Response(200, content=b"abc", headers={"Content-Type": "text/html"})
@@ -240,13 +241,13 @@ async def test_file_errors_and_real_byte_limit(api_client, canvas):
 
     for status, code in [
         (401, "SOURCE_AUTH_FAILED"),
-        (403, "SOURCE_AUTH_FAILED"),
+        (403, "NOT_FOUND"),
         (404, "NOT_FOUND"),
         (502, "SOURCE_UNAVAILABLE"),
         (302, "INVALID_SOURCE_DATA"),
     ]:
         state["status"] = status
-        await error(code, 404 if status == 404 else 503)
+        await error(code, 404 if status in (403, 404) else 503)
     state["status"] = 200
     for changed in (
         {"id": 43},
@@ -264,7 +265,7 @@ async def test_file_errors_and_real_byte_limit(api_client, canvas):
         meta.update(original)
     for key in ("locked_for_user", "hidden_for_user", "locked", "hidden", "deleted"):
         meta[key] = True
-        await error("SOURCE_AUTH_FAILED")
+        await error("NOT_FOUND", 404)
         del meta[key]
     meta["size"] = MAX_FILE + 1
     await error("SOURCE_LIMIT_EXCEEDED", 413)
@@ -426,3 +427,102 @@ def test_scrub_migration_keeps_identity_and_receipts():
         for table in ("online_receipt", "intake_candidate"):
             row = conn.exec_driver_sql(f"SELECT * FROM {table}").one()
             assert row[0] == identifier and MARKER not in str(row)
+
+
+def test_file_identity_and_stable_version_fields():
+    fixture = Path(__file__).parents[3] / "contracts/examples/120-workspace-source-feeds.json"
+    samples = json.loads(fixture.read_text("utf8"))["canvas"]["fileVersions"]
+    for sample in samples:
+        item = map_record("7", "file", sample["input"], ORIGIN)
+        assert item.version == sample["sourceVersion"]
+        assert item.record_id == "course:7:file:42"
+        assert len(item.attachments) == 1 and item.attachments[0].source_attachment_id == "42"
+    initial = samples[0]["input"]
+    stable = samples[0]["sourceVersion"]
+    for fields in (
+        {"size": 5},
+        {"display_name": "文档.pdf"},
+        {"content-type": "text/plain"},
+        {"updated_at": "2031-01-01T00:00:00Z"},
+        {"modified_at": "2031-01-01T00:00:00Z"},
+        {"id": 43},
+    ):
+        assert map_record("7", "file", dict(initial, **fields), ORIGIN).version != stable
+    extra = dict(initial, url=SIGNED, verifier=MARKER, created_at="2031-01-01T00:00:00Z")
+    rotated = map_record("7", "file", extra, ORIGIN)
+    assert rotated.version == stable and MARKER not in rotated.model_dump_json()
+    fallback = map_record("7", "file", {"id": 42}, ORIGIN)
+    assert fallback.occurred_at is None and fallback.attachments[0].file_name == "canvas-42"
+    assert fallback.attachments[0].size_bytes is fallback.attachments[0].content_type is None
+    for fields in (
+        {"course_id": 8},
+        {"context_code": "course_8"},
+        {"context_type": "Group"},
+        {"context_id": 8},
+        {"locked": True},
+        {"hidden": True},
+        {"hidden_for_user": True},
+        {"deleted": True},
+        {"permissions": {"download": False}},
+    ):
+        with pytest.raises(ValueError):
+            map_record("7", "file", dict(initial, **fields), ORIGIN)
+
+
+async def test_only_standalone_record_authorizes_file(api_client, canvas, register_user, caplog):
+    h, path, meta = canvas["headers"], canvas["path"], canvas["metadata"]
+    meta.update(id=51, url=SIGNED.replace("42", "51"), course_id=7)
+    canvas["pages"][COURSE + "/files"] = [meta, meta]
+    c = api_client
+    url = path + "/files/51"
+    caplog.set_level(logging.DEBUG)
+    assert (await c.post(path + ":retrieve", headers=h)).status_code == 202
+    state = (await c.get(path + "/status", headers=h)).json()
+    assert state["lastErrorCode"] is None and len(state["canvasObservation"]["candidateIds"]) == 3
+    other = (await register_user("other-files@example.com"))["headers"]
+    assert (await c.get(url, headers=other)).status_code == 404
+    r = await c.get(url, headers=h)
+    assert r.status_code == 200 and r.content == b"abc"
+    assert MARKER not in caplog.text + str(r.headers)
+    meta["locked"] = True
+    assert (await c.get(url, headers=h)).status_code == 404
+    meta["locked"] = False
+    canvas["status"] = 429
+    limited = await c.get(url, headers=h)
+    assert limited.status_code == 429 and limited.json()["code"] == "SOURCE_RATE_LIMITED"
+    assert "Retry-After" not in limited.headers
+    await c.patch(path, headers=h, json={"scope": {"courseIds": ["8"]}})
+    assert (await c.get(url, headers=h)).status_code == 404
+
+
+def test_retry_hint_sanitized():
+    from datetime import UTC, datetime, timedelta
+    from email.utils import format_datetime
+
+    from kaixu_api.jobs.canvas_http import retry_seconds
+
+    def parsed(*values):
+        return retry_seconds(httpx.Response(429, headers=[("Retry-After", v) for v in values]))
+
+    assert parsed("21") == 21 and parsed("999999") == 86400
+    assert parsed("21", "22") is parsed("0") is parsed("-1") is parsed("private") is None
+    future = format_datetime(datetime.now(UTC) + timedelta(seconds=300), usegmt=True)
+    assert 0 < parsed(future) <= 300
+
+
+def test_observation_migration_preserves_old_sources():
+    scripts = ScriptDirectory(str(Path(__file__).parents[1] / "migrations"))
+    revision = scripts.get_revision("0016_canvas_observation")
+    assert revision.down_revision == "0015_scrub_source_content"
+    with sa.create_engine("sqlite://").begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE source_connection (id TEXT, warnings JSON)")
+        conn.exec_driver_sql("INSERT INTO source_connection VALUES ('demo','[]')")
+        with Operations.context(MigrationContext.configure(conn)):
+            revision.module.upgrade()
+            row = conn.exec_driver_sql("SELECT * FROM source_connection").one()
+            assert tuple(row) == ("demo", "[]", None, None)
+            revision.module.downgrade()
+        assert tuple(conn.exec_driver_sql("SELECT * FROM source_connection").one()) == (
+            "demo",
+            "[]",
+        )

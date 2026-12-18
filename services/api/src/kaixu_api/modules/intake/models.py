@@ -31,6 +31,8 @@ class Source(Base):
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error_code: Mapped[str | None]
     warnings: Mapped[list | None] = mapped_column(JsonType)
+    retry_after_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    canvas_observation: Mapped[dict | None] = mapped_column(JsonType)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     job_id: Mapped[UUID | None]
     queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

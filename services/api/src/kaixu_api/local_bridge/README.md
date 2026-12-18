@@ -71,5 +71,5 @@ KAIXU_WECHAT_EXPORT 指向由用户授权并核对的 UTF-8 JSON 快照，最大
 ```
 
 - 如需文件，指定 KAIXU_WECHAT_CACHE。按文件名、字节数、sha256 或 md5 匹配唯一缓存，expired:true 明确表示文件已过期。无可信摘要、重名无法唯一核实或目标已存在时拒绝接收。可在原客户端手动下载进入授权缓存，再重试。
-- UI 自动化默认关闭。仅用户明确发起 allowUiDownload=true，且已配置 KAIXU_WECHAT_VISIBLE_PID 指向用户选定的前台 WeChat 或 Weixin 窗口，缓存中没有同名文件时，尝试在该窗口找唯一可见、可用、带文件名和精确大小的下载按钮。仅调用 Invoke，不切换焦点、不输入、不发送。可访问名称必须严格为 “下载 demo.txt (4 B)” 或 “Download demo.txt (4 B)” 这类格式。无法精确核对、控件不支持或脚本受限时报 SOURCE_BLOCKED。实际版本可能不公开这些信息。下载完成后仍执行同一套摘要和唯一性校验。
-- 取消不撤权。已发出的外部下载可能继续进入应用缓存，桥接不会将取消后产生的结果发布到接收目录。只读快照缺失或不可读时请使用获准的导出，不探查其他目录或登录材料。
+- 仅从已授权缓存接收，缺失时请用户手动另存。兼容旧 allowUiDownload 字段，但不控制微信窗口、不自动点击或发消息。
+- status 立即返回授权导出内容的 SHA-256 指纹 snapshotVersion。建议原子替换快照。全群仅在 messages 显式选择，详见[动态增量契约](../../../../../contracts/120-workspace-source-feeds.md)。
