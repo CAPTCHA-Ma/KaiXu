@@ -16,7 +16,12 @@ from kaixu_api.core.pagination import to_shanghai
 from kaixu_api.jobs.simulator import is_simulated
 from kaixu_api.modules.intake.models import Candidate, Source
 from kaixu_api.modules.intake.privacy import locator, redact, scrub
-from kaixu_api.modules.intake.schemas import Acceptance, Decisions, SourceRecord
+from kaixu_api.modules.intake.schemas import (
+    Acceptance,
+    Decisions,
+    SourceRecord,
+    require_active_source,
+)
 from kaixu_api.modules.scheduling.schemas import FixedEventCreateFields, FixedEventPatchFields
 from kaixu_api.modules.scheduling.service import SchedulingService
 from kaixu_api.modules.tasks.schemas import TaskCreateFields, TaskPatchFields
@@ -138,6 +143,7 @@ async def ingest(
     records: list[SourceRecord],
     source_id: UUID | None = None,
 ) -> list[Candidate]:
+    require_active_source(source_type)
     result = []
     for record in records:
         same_record = select(Candidate).where(
@@ -193,7 +199,7 @@ async def ingest(
             "attachments": [item.model_dump(by_alias=True) for item in record.attachments],
         }
         original_text = record.original_text
-        if source_type in ("CANVAS", "QQ", "WECHAT"):
+        if source_type in ("CANVAS", "WECHAT"):
             fields, metadata = scrub(fields), scrub(metadata)
             original_text = redact(original_text)
         candidate = Candidate(
@@ -216,9 +222,7 @@ async def ingest(
             candidate.target_task_id = accepted.target_task_id
             candidate.target_event_id = accepted.target_event_id
             before = (
-                scrub(accepted.fields)
-                if source_type in ("CANVAS", "QQ", "WECHAT")
-                else accepted.fields
+                scrub(accepted.fields) if source_type in ("CANVAS", "WECHAT") else accepted.fields
             )
             candidate.field_changes = [
                 {"field": key, "before": before.get(key), "after": value}

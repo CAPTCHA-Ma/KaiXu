@@ -1,6 +1,6 @@
 import re
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from uuid import UUID
 
 from pydantic import (
@@ -16,11 +16,13 @@ from pydantic import (
 )
 from pydantic.alias_generators import to_camel
 
+from kaixu_api.core.errors import AppError
 from kaixu_api.modules.scheduling.schemas import FixedEventCreateFields
 from kaixu_api.modules.tasks.schemas import DATE_PATTERN, TIMESTAMP_PATTERN, TaskCreateFields
 from kaixu_api.modules.workspaces.schemas import Version
 
-SourceType = Literal["CANVAS", "WECHAT", "QQ", "TIMETABLE"]
+CreatableSourceType = Literal["CANVAS", "WECHAT", "TIMETABLE"]
+ACTIVE_SOURCE_TYPES = get_args(CreatableSourceType)
 CandidateStatus = Literal["PENDING", "NEEDS_REVIEW", "ACCEPTED", "IGNORED", "SUPERSEDED"]
 CandidateType = Literal["NEW", "SUSPECTED_DUPLICATE", "FIELD_CHANGE"]
 
@@ -29,12 +31,30 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", alias_generator=to_camel, str_strip_whitespace=True)
 
 
+def require_active_source(kind: str) -> None:
+    if kind not in ACTIVE_SOURCE_TYPES:
+        raise AppError(
+            status_code=422,
+            code="VALIDATION_FAILED",
+            title="Validation failed",
+            detail="该来源已下线，仅支持查看历史记录或删除来源。",
+        )
+
+
 class SourceCreate(Input):
-    source_type: SourceType
+    source_type: CreatableSourceType
     external_account_id: str = Field(min_length=1, max_length=256)
     display_name: str = Field(min_length=1, max_length=120)
     scope: dict[str, list[str]] = Field(default_factory=dict)
     credential: SecretStr | None = None
+
+    @field_validator("source_type", mode="before")
+    @classmethod
+    def reject_retired_type(cls, value):
+        # #115 指定 422，其他请求格式错误仍由全局处理器返回 400。
+        if value == "QQ":
+            require_active_source(value)
+        return value
 
 
 class SourcePatch(Input):

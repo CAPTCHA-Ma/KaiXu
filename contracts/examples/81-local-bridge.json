@@ -27,7 +27,7 @@
     ]
   },
   "create": {
-    "sourceType": "QQ",
+    "sourceType": "WECHAT",
     "externalAccountId": "10001",
     "displayName": "示例账号",
     "scope": {
@@ -42,10 +42,6 @@
       ]
     }
   },
-  "login": {
-    "request": {"requestId": "00000000-0000-4000-8000-000000000003"},
-    "response": {"state": "INTERACTIVE", "loginUrl": "http://127.0.0.1:6099/webui/qq_login"}
-  },
   "status": {
     "request": {
       "requestId": "00000000-0000-4000-8000-000000000001"
@@ -53,7 +49,7 @@
     "response": {
       "state": "READY",
       "accountId": "10001",
-      "platform": "QQ"
+      "platform": "WECHAT"
     }
   },
   "groups": {
@@ -85,8 +81,8 @@
           "memberId": "30001",
           "nickname": "示例成员",
           "card": "示例名片",
-          "role": "member",
-          "username": null,
+          "role": null,
+          "username": "30001",
           "remark": null
         }
       ],
@@ -157,7 +153,7 @@
   },
   "ingest": {
     "request": {
-      "sourceType": "QQ",
+      "sourceType": "WECHAT",
       "externalAccountId": "10001",
       "groupId": "20001",
       "days": 7,
@@ -188,7 +184,6 @@
   },
   "error": {
     "code": "SOURCE_AUTH_FAILED",
-    "state": "SCAN_REQUIRED",
-    "detail": "请在本机授权窗口完成扫码后重试。"
+    "detail": "请检查本机微信登录状态并刷新只读导出。"
   }
 }

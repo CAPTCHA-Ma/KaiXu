@@ -1,14 +1,10 @@
 """从受控 PowerShell 环境启动，不将凭据放入命令行或日志。"""
 
-import logging
-
 import uvicorn
 
 from .app import create_bridge
 
 if __name__ == "__main__":
-    for name in ("httpx", "httpcore"):
-        logging.getLogger(name).setLevel(logging.WARNING)
     uvicorn.run(
         create_bridge(),
         host="127.0.0.1",
