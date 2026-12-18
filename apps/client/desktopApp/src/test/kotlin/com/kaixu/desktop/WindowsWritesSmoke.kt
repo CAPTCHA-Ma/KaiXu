@@ -19,6 +19,9 @@ import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.ProjectPhase
+import com.kaixu.desktop.presentation.ui.workspaces.CourseTimetableCsv
+import com.kaixu.desktop.presentation.ui.workspaces.importCourses
+import com.kaixu.desktop.presentation.ui.workspaces.reviewCourses
 import com.kaixu.domain.repository.SessionField
 import java.nio.file.Files
 import java.util.UUID
@@ -53,6 +56,13 @@ fun main(args: Array<String>) = runBlocking {
             details = WorkspaceDetails(code = "CS01", teacher = "Lin", credits = "3.5"))
         val space = graph.workspaceUseCases!!.create(WorkspaceKind.PROJECT, "Project", courseId = course.id,
             details = WorkspaceDetails(phase = ProjectPhase.REVIEW, start = "2026-09-01"))
+        val rows = CourseTimetableCsv.parse("""
+            recordId,title,startsAt,endsAt,courseCode
+            one,Systems,2026-09-01T08:00:00+08:00,2026-09-01T09:00:00+08:00,CS01
+            two,Design,2026-09-01T10:00:00+08:00,2026-09-01T11:00:00+08:00,DS02
+        """.trimIndent())
+        val plan = a.reviewCourses(rows)
+        a.importCourses(plan, plan.group(rows), emptySet(), false)
         val personal = a.tasks.createTask("Private")
         val task = graph.taskUseCases.create(Task(title = "Original", workspaceId = space.id, estimatedMinutes = 30))
         val start = 1_900_000_000_000L
@@ -68,6 +78,8 @@ fun main(args: Array<String>) = runBlocking {
         sync(a, first)
         sync(b, second)
         val spaces = AppGraph(b).workspaceUseCases!!
+        val replay = b.reviewCourses(rows)
+        check(replay.check(replay.group(rows), emptySet()).all { it.blocked == "重复" })
         val received = spaces.directory().single { it.id == course.id }
         check(received.details == course.details)
         check(spaces.directory().single { it.id == space.id }.details == space.details)

@@ -22,6 +22,9 @@ class LocalDataSources(
     private val access = SpaceAccess()
     val actorId = context.accountId ?: LOCAL_ACTOR_ID
     val sync = context.accountId?.let { AccountSync(this, database) }
+    suspend fun deletedEventIds(): Set<String> = access.write {
+        database.fixedEventDao().deletedIds(actorId).toSet()
+    }
     val workspaces: WorkspaceDataSource = RoomWorkspaceDataSource(database.workspaceDao(), actorId, access).let { source ->
         sync?.let { AccountWorkspaces(this, database, it, source) } ?: source
     }
