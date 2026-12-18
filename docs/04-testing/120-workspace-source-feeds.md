@@ -2,7 +2,7 @@
 
 2026-12-18 · Refs [#120](https://github.com/CAPTCHA-Ma/KaiXu/issues/120) · Refs [#121](https://github.com/CAPTCHA-Ma/KaiXu/issues/121) · [ADR-120](../adr/ADR-120-workspace-source-feeds.md) · [契约](../../contracts/120-workspace-source-feeds.md) · [样例](../../contracts/examples/120-workspace-source-feeds.json)
 
-Windows、Python 3.13.5，services/api 下设置 KAIXU_ENV=test。基线为 master@9e1b9fc。合成来源通过 httpx MockTransport，登录、路由、后台任务、加密凭据、临时 SQLite 事务和独立 ASGI 桥接均走实际代码。
+Windows、Python 3.13.5，services/api 下设置 KAIXU_ENV=test。从 master@9e1b9fc 开工，后同步 [#119](https://github.com/CAPTCHA-Ma/KaiXu/pull/119) 合入的 master@1212afe。合成来源通过 httpx MockTransport，登录、路由、后台任务、加密凭据、临时 SQLite 事务和独立 ASGI 桥接均走实际代码。
 
 ## 验收证据
 
@@ -18,6 +18,8 @@ Windows、Python 3.13.5，services/api 下设置 KAIXU_ENV=test。基线为 mast
 
 - uv sync --locked、uv lock --check、uv run --locked ruff check . 通过。
 - 初轮 7 个专项文件 80 通过、1 失败，原因是 #115 历史响应少两个新增可空字段。补样例后含该用例、版本回退、独立下载、空集合、迁移与本机范围的 9 项定向复验通过。
+- 文件分页、隐藏重复项、预算边界及 Retry-After 提示的 9 项补测通过。服务端运行时 app.openapi() 导出 81 条路径，openapi-spec-validator 0.7.2 校验通过。
+- 首次本机全量 uv run --locked pytest -q --tb=short --show-capture=no 为 184 通过、1 失败。[首轮 CI](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50260115256/job/155016397151) 复现同一问题。新增文件测试的模拟服务把故意篡改的响应 ID 当作请求 ID，使断言在返回错误元数据前中断。固定请求 ID 后保留原校验，uv run --locked pytest -q tests/test_canvas_files.py 共 14 项通过。最终全量与三项 CI 见 [PR #122](https://github.com/CAPTCHA-Ma/KaiXu/pull/122) 最新提交。Starlette TestClient 的 HTTPX 弃用警告仍存在。
 - uv run --locked python tests/check_canvas_pool.py 首次在启动 Uvicorn 的 5 秒等待内超时。原命令复跑成功。四课共 20 个 HTTPS 请求，串行和并发分别使用 1 与 4 个连接，峰值为 1 与 4，输出一致。
 - uv run --locked python tests/check_wechat_share.py 合成表单取消、确认、附件和清空通过。
 - uv run --locked python ../../scripts/check_stage_b_contract.py 通过，覆盖 8 项 UC14 操作、4 项冻结读取、38 组交互、8 条计划和 9 个无效邀请请求。uvx --from openapi-spec-validator==0.7.2 openapi-spec-validator 分别检查 contracts/openapi-first-integration.yaml 与 contracts/openapi-stage-b.yaml 均通过。

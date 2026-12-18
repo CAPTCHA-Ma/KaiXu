@@ -1,6 +1,6 @@
 # 工作区来源动态后端 AI 使用报告
 
-2026-12-18 · CNnx686 · [#120](https://github.com/CAPTCHA-Ma/KaiXu/issues/120) · [#121](https://github.com/CAPTCHA-Ma/KaiXu/issues/121) · [本分支 PR](https://github.com/CAPTCHA-Ma/KaiXu/pulls?q=is%3Apr+head%3Afeat%2F120-121-workspace-source-feeds)
+2026-12-18 · CNnx686 · [#120](https://github.com/CAPTCHA-Ma/KaiXu/issues/120) · [#121](https://github.com/CAPTCHA-Ma/KaiXu/issues/121) · [PR #122](https://github.com/CAPTCHA-Ma/KaiXu/pull/122)
 
 ## 使用及采用范围
 
