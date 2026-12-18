@@ -42,7 +42,7 @@ flowchart LR
     end
 
     subgraph External[外部不可信]
-        Sources[Canvas/微信/QQ]
+        Sources[Canvas/微信]
     end
 
     Desktop <-->|HTTPS| TLS

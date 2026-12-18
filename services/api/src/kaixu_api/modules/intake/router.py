@@ -203,7 +203,10 @@ async def editable_source(db: Database, actor: Actor, identifier: UUID) -> Sourc
 
 
 @router.patch(
-    "/sources/{sourceId}", operation_id="updateSource", summary="修改来源范围、名称或凭据"
+    "/sources/{sourceId}",
+    operation_id="updateSource",
+    responses=problem_responses(422),
+    summary="修改来源范围、名称或凭据",
 )
 async def patch_source(
     sourceId: UUID, req: SourcePatch, request: Request, actor: Actor, db: Database
@@ -230,7 +233,11 @@ async def patch_source(
     return await source_view(db, row)
 
 
-@router.get("/sources/{sourceId}/courses", operation_id="listActiveCourses")
+@router.get(
+    "/sources/{sourceId}/courses",
+    operation_id="listActiveCourses",
+    responses=problem_responses(422),
+)
 async def courses(sourceId: UUID, request: Request, actor: Actor, db: Database):
     row = await owned(db, Source, actor.user_id, sourceId)
     require_active_source(row.source_type)
@@ -340,18 +347,31 @@ async def change_status(db: Database, actor: Actor, identifier: UUID, status: st
     return await source_view(db, row)
 
 
-@router.post("/sources/{sourceId}:pause", operation_id="pauseSource", summary="暂停检索")
+@router.post(
+    "/sources/{sourceId}:pause",
+    operation_id="pauseSource",
+    responses=problem_responses(422),
+    summary="暂停检索",
+)
 async def pause(sourceId: UUID, actor: Actor, db: Database):
     return await change_status(db, actor, sourceId, "PAUSED")
 
 
-@router.post("/sources/{sourceId}:resume", operation_id="resumeSource", summary="恢复检索")
+@router.post(
+    "/sources/{sourceId}:resume",
+    operation_id="resumeSource",
+    responses=problem_responses(422),
+    summary="恢复检索",
+)
 async def resume(sourceId: UUID, actor: Actor, db: Database):
     return await change_status(db, actor, sourceId, "CONNECTED")
 
 
 @router.post(
-    "/sources/{sourceId}:cancel", operation_id="cancelRetrieval", summary="取消指定的当前检索"
+    "/sources/{sourceId}:cancel",
+    operation_id="cancelRetrieval",
+    responses=problem_responses(422),
+    summary="取消指定的当前检索",
 )
 async def cancel(sourceId: UUID, req: CancelRetrieval, actor: Actor, db: Database):
     row = await editable_source(db, actor, sourceId)
@@ -367,7 +387,10 @@ async def cancel(sourceId: UUID, req: CancelRetrieval, actor: Actor, db: Databas
 
 
 @router.post(
-    "/sources/{sourceId}:revoke", operation_id="revokeSource", summary="撤销来源并删除凭据"
+    "/sources/{sourceId}:revoke",
+    operation_id="revokeSource",
+    responses=problem_responses(422),
+    summary="撤销来源并删除凭据",
 )
 async def revoke(sourceId: UUID, actor: Actor, db: Database):
     return await change_status(db, actor, sourceId, "REVOKED")
@@ -384,6 +407,7 @@ def active_job(row: Source, now: datetime) -> bool:
 @router.post(
     "/sources/{sourceId}:retrieve",
     operation_id="retrieveSource",
+    responses=problem_responses(422),
     status_code=202,
     summary="异步检索来源",
 )

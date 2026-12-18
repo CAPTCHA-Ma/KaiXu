@@ -1,5 +1,17 @@
 # ADR-081 来源发现与本机只读接收
 
+## 2026-12-18 · 当前决策，K12 批次，Refs #81 · Refs #115
+
+**状态已确认。** [产品确认](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7831057232)与[基线变更 #115](https://github.com/CAPTCHA-Ma/KaiXu/issues/115)撤销 #110 和 #112。下文按日期保存历史，涉及 QQ 的早期选择均已失效。
+
+用户在 Windows 验收时发现第三方登录与聊天采集带来账号及隐私风险。仅隐藏入口仍允许旧设置、模拟器、通用适配器与重放任务访问来源。直接删除旧数据则会破坏已经入箱的记录、审核和任务追溯。
+
+因此移除 QQ 桥接、登录、客户端、配置、文件接收和后台获取实现。当前只支持官方 Canvas 与本机只读微信接入，既有课表与手动粘贴保持兼容。新建和后台任务共用可用类型清单，入箱仅接受微信。服务端先核对本人，再拒绝旧来源写入和回执重放。来源与候选读取保留历史类型，只有用户主动删除来源时才解除候选外键并删除来源和凭据。无需迁移，不清理用户文件。
+
+验证见[现行接口](../../contracts/81-local-bridge.md)、[历史响应](../../contracts/examples/115-retired-source.json)及[安全回归](../../services/api/tests/test_retired_source.py)。非作者复核须确认无人能用旧配置、旧任务或凭据恢复获取，并核对候选身份和确认目标。
+
+## 历史背景
+
 2026-12-16，K12/P1 阶段二，Refs [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81)。产品已确认[范围](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767352303)、[五项细则](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767561659)和[外部扫码页](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767726679)。仓库未设 GitHub Milestone。本批补齐既有来源管理能力，K06 确认、正式事项和 HTTPS 基线保持原约定。
 
 ## 背景与约束
@@ -46,8 +58,6 @@ Canvas 按课程并发，共享单次获取的连接池和预算，课程内依�
 
 见[契约与样例](../../contracts/81-local-bridge.md)和[验收追溯及升级步骤](../04-testing/81-confirmed-files.md)。
 
-## 2026-12-17 · K12 QQ 群历史与附件
+## 2026-12-17 · QQ 群历史与附件（已由 #115 取代）
 
-[产品确认](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7808591046)与[基线变更 #110](https://github.com/CAPTCHA-Ma/KaiXu/issues/110)保留 OneBot v11。上游可缩短历史页，文件段可能没有摘要。按实际最早记录续页并去重，设重复游标保护和 100 页上限。沿用回环鉴权和每次接收重查选择范围。
-
-以同名文件猜测身份容易误收。新增 `get_msg` 复核原消息及附件后按 `get_file` 返回的受控路径只读接收，保留白名单 HTTPS 下载。仅这两个来源允许凭合法名称与精确长度接收无上游摘要的附件。提供的摘要仍须全部匹配。接受这一取舍后，无上游摘要时无法独立发现等长内容替换。旧名称搜索和微信校验要求保持不变。见[校验契约](../../contracts/81-local-bridge.md)与[合成回归](../../services/api/tests/test_qq_bridge.py)。
+[#110](https://github.com/CAPTCHA-Ma/KaiXu/issues/110) 曾允许本机 OneBot 只读分页和受控接收。该方案有无上游摘要时无法独立验证等长替换的限制。原实现与验证仅供历史追溯，见[变更前的 ADR](https://github.com/CAPTCHA-Ma/KaiXu/blob/c4a1e228f32fa5a70d5b3fae3e611d6aaea79b76/docs/adr/ADR-081-local-bridge.md)。

@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from kaixu_api.core.config import Settings
 from kaixu_api.core.errors import AppError
 from kaixu_api.core.online import reserve
 from kaixu_api.jobs import retrieve
@@ -144,16 +145,14 @@ async def test_confirmed_task_survives_delete(api_client, legacy):
 async def test_reject_create_and_replay(api_app, api_client, legacy, register_user, monkeypatch):
     h, source, batch = legacy
     settings = api_app.state.settings
-    settings.test_source_enabled = True
-    settings.source_endpoints = {"QQ": "https://retired.example/feed"}
+
     for account in ("10001", "kaixu-test:old"):
         create = {"sourceType": "QQ", "externalAccountId": account, "displayName": "历史"}
         response = await api_client.post(SOURCES, headers=h, json=create)
         assert response.status_code == 422 and response.json()["code"] == "VALIDATION_FAILED"
         assert (await api_client.post(SOURCES, json=create)).status_code == 401
-        with pytest.raises(AppError) as blocked:
-            retrieve.endpoint(settings, "QQ", account)
-        assert blocked.value.code == "SOURCE_BLOCKED"
+    fresh = {**h, "Idempotency-Key": str(uuid4())}
+    assert (await api_client.post(PATH + ":ingest", headers=fresh, json=batch)).status_code == 422
     other = {**h, **(await register_user("other@example.com"))["headers"]}
     for method, suffix, body in [
         ("PATCH", "", {"displayName": "更名"}),
@@ -190,3 +189,44 @@ async def test_reject_create_and_replay(api_app, api_client, legacy, register_us
             await ingest(db, source.user_id, "QQ", source.external_account_id, [], SID)
         assert rejected.value.status_code == 422
     assert len((await api_client.get(INBOX, headers=h)).json()["items"]) == 1
+
+
+def test_old_settings_cannot_activate_retrieval(monkeypatch):
+    monkeypatch.setenv("KAIXU_QQ_EVENT_ENDPOINT", "https://retired.example/events")
+    monkeypatch.setenv("KAIXU_SOURCE_ENDPOINTS", '{"QQ":"https://retired.example/feed"}')
+    settings = Settings(_env_file=None, env="test", test_source_enabled=True)
+    assert "https://retired.example/events" not in settings.model_dump().values()
+    for account in ("10001", "kaixu-test:old"):
+        with pytest.raises(AppError) as blocked:
+            retrieve.endpoint(settings, "QQ", account)
+        assert blocked.value.code == "SOURCE_BLOCKED"
+
+
+async def test_source_type_openapi(api_app):
+    doc = api_app.openapi()
+    source = doc["components"]["schemas"]["SourceCreate"]["properties"]["sourceType"]
+    assert set(source["enum"]) == {"CANVAS", "WECHAT", "TIMETABLE"}
+    route = doc["paths"][SOURCES + "/{sourceId}:ingest"]["post"]
+    content = route["requestBody"]["content"]["application/json"]["schema"]
+    assert content["properties"]["sourceType"]["const"] == "WECHAT"
+    assert (
+        "application/problem+json" in doc["paths"][SOURCES]["post"]["responses"]["422"]["content"]
+    )
+
+
+@pytest.mark.parametrize("state", ["REVOKED", "PAUSED", "ERROR"])
+async def test_retired_source_precedes_state_checks(api_app, api_client, legacy, state):
+    headers, _, batch = legacy
+    async with api_app.state.db.session_factory().begin() as db:
+        source = await db.get(Source, SID)
+        source.status, source.job_id, source.queued_at = state, None, None
+        source.last_error_code = "SOURCE_UNAVAILABLE"
+    status = (await api_client.get(PATH + "/status", headers=headers)).json()
+    assert status["status"] == state and not status["retryable"]
+    for suffix, data in [(":ingest", batch), (":retrieve", None), (":resume", None)]:
+        response = await api_client.post(PATH + suffix, headers=headers, json=data)
+        assert response.status_code == 422 and response.json()["code"] == "VALIDATION_FAILED"
+    deleted = await api_client.delete(PATH, headers=headers)
+    assert deleted.status_code == 204 and deleted.content == b""
+    replay = await api_client.post(PATH + ":ingest", headers=headers, json=batch)
+    assert replay.status_code == 404

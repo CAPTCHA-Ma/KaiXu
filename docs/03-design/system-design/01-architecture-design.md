@@ -60,7 +60,7 @@ flowchart LR
     DB[(PostgreSQL 16)]
     Redis[(Redis 7)]
     Object[(S3 兼容对象存储)]
-    Sources[Canvas / 微信 / QQ<br/>授权范围只读]
+    Sources[Canvas / 微信<br/>授权范围只读]
     AI[用户配置的 AI 服务<br/>OpenAI 兼容]
     Mail[邮件/通知服务<br/>可选]
 
