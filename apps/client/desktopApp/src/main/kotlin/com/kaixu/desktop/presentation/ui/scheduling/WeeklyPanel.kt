@@ -63,6 +63,7 @@ internal fun WeeklyPanel(
     val rules = runCatching { form.rules() }.getOrNull()
     val dirty = rules != plan?.rules || selected != plan?.input?.tasks?.map { it.id }?.toSet()
     val problems = remember(plan) { plan?.violations().orEmpty() }
+    val warnings = remember(plan) { plan?.lockWarnings().orEmpty() }
     val slot = plan?.let { (it.proposed + it.existing).find { s -> s.id == active } }
     fun run(action: suspend () -> Unit) {
         if (busy) return
@@ -217,13 +218,15 @@ internal fun WeeklyPanel(
                         Spacer(Modifier.weight(1f))
                         Text("灰色为已有日程  ·  点击日期展开  ·  拖动草案改期", color = p.muted, fontSize = 12.sp)
                     }
-                    WeekTimeline(plan, rows, focused, active, problems, Modifier.weight(1f),
+                    WeekTimeline(plan, rows, focused, active, warnings + problems, Modifier.weight(1f),
                         { active = it.id; focused = it.taskId }, ::edit)
                     if (slot != null) {
-                        WeekInspector(plan, slot, rows, problems[slot.id], busy, ::edit)
+                        WeekInspector(plan, slot, rows, problems[slot.id] ?: warnings[slot.id], busy, ::edit)
                     } else {
                         val issue = problems.entries.firstOrNull()
                         if (issue != null) DesktopPillButton("处理冲突 · ${issue.value}", { active = issue.key })
+                        else if (warnings.isNotEmpty()) DesktopPillButton("${warnings.size} 段锁定安排有冲突 · 查看",
+                            { active = warnings.keys.first() })
                         else Text(if (dirty) "条件已变更，重算后核对新安排" else
                             "每天 ${endClock(plan.rules.from)} – ${endClock(plan.rules.until)}   ·   每段最多 ${plan.rules.block} 分   ·   休息 ${plan.rules.rest} 分",
                             color = p.muted, fontSize = 13.sp)

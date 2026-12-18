@@ -106,6 +106,12 @@ class WeeklyPlanTest {
         assertEquals(b.id, next.proposed.last().stageId)
         assertTrue(next.proposed.last().startsAt >= lock.endsAt + 10 * MINUTE_MS)
         assertTrue(next.violations().isEmpty())
+        val prior = first.copy(id = id())
+        val later = plan.proposed.last().copy(id = id(), startsAt = monday.plusDays(1).atMinute(540),
+            endsAt = monday.plusDays(1).atMinute(585))
+        val booked = WeeklyPlan(input.copy(sessions = listOf(prior, later)), rules, RecordZone)
+        val reversed = booked.change(prior, lock.copy(id = prior.id, isLocked = false))
+        assertTrue(reversed.violations().getValue(prior.id).contains("后续阶段"))
     }
 
     @Test fun repeatableCapacityAndStaleReview() = runBlocking {
@@ -132,8 +138,11 @@ class WeeklyPlanTest {
         val task = seed().first()
         val existing = local.workSessions.createWorkSession(WorkSession(id(), task.id, monday.atMinute(540), monday.atMinute(570), isLocked = true))
         val plan = planner.preview(setOf(task.id), rules, now, RecordZone)
+        assertTrue(plan.lockWarnings().getValue(existing.id).contains("交互设计"))
+        assertTrue(plan.violations().isEmpty())
         val unlocked = existing.copy(isLocked = false)
         val next = plan.change(existing, unlocked)
+        assertTrue(next.lockWarnings().isEmpty())
         assertTrue(next.violations().isEmpty())
         val moved = unlocked.copy(startsAt = monday.atMinute(950), endsAt = monday.atMinute(980))
         planner.apply(next.change(unlocked, moved), now)

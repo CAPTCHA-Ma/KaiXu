@@ -110,8 +110,27 @@ data class WeeklyPlan(
                 other.taskId == task.id && other.status == WorkSessionStatus.PLANNED &&
                     task.stages.indexOfFirst { it.id == other.stageId } in 0 until index && other.endsAt > slot.startsAt
             }) return "请先安排前置阶段"
+        if (index >= 0 && (existing + proposed).any { other ->
+                other.taskId == task.id && other.status == WorkSessionStatus.PLANNED &&
+                    task.stages.indexOfFirst { it.id == other.stageId } > index && other.startsAt < slot.endsAt
+            }) return "不能晚于后续阶段，请一并调整"
         return null
     }
+
+    // Newly arrived events can collide with protected plans. Keep those warnings
+    // separate from validation of the edits the user actually intends to save.
+    fun lockWarnings(): Map<String, String> = visible.filter {
+        it.isLocked && it.status == WorkSessionStatus.PLANNED && it in existing
+    }.mapNotNull { slot ->
+        val event = input.events.firstOrNull { it.startsAt < slot.endsAt && it.endsAt > slot.startsAt }
+        val other = existing.any { it.id != slot.id && it.status != WorkSessionStatus.CANCELLED &&
+            it.startsAt < slot.endsAt && it.endsAt > slot.startsAt }
+        when {
+            event != null -> slot.id to "原计划与「${event.title}」冲突，可保留或解锁调整"
+            other -> slot.id to "原计划与其他时段重叠，可保留或解锁调整"
+            else -> null
+        }
+    }.toMap()
 
     fun timedEdits() = edits.values.filterNotNull().filter { slot ->
         input.sessions.none { it.id == slot.id && it.startsAt == slot.startsAt && it.endsAt == slot.endsAt }
