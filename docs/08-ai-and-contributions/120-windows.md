@@ -1,6 +1,6 @@
 # Windows 工作区来源动态 AI 使用报告
 
-关联 [#120](https://github.com/CAPTCHA-Ma/KaiXu/issues/120) 与 [#121](https://github.com/CAPTCHA-Ma/KaiXu/issues/121)，负责人 CNnx686，交付批次为工作区来源动态。见 [Windows 综合 PR](https://github.com/CAPTCHA-Ma/KaiXu/pulls?q=is%3Apr+head%3Afeat%2F120-121-windows-source-feeds)、[后端 PR #122](https://github.com/CAPTCHA-Ma/KaiXu/pull/122) 和 [UI 使用报告](120-feed-ui.md)。
+关联 [#120](https://github.com/CAPTCHA-Ma/KaiXu/issues/120) 与 [#121](https://github.com/CAPTCHA-Ma/KaiXu/issues/121)，负责人 CNnx686，交付批次为工作区来源动态。见 [Windows 综合 PR #123](https://github.com/CAPTCHA-Ma/KaiXu/pull/123)、[后端 PR #122](https://github.com/CAPTCHA-Ma/KaiXu/pull/122) 和 [UI 使用报告](120-feed-ui.md)。
 
 ## 使用工具及采用范围
 

@@ -23,7 +23,18 @@
 
 ## 复跑
 
-首轮 Gradle 专项 46 项有 1 项失败，旧版纯 QQ 配置被迁移重写。现仅有活跃平台旧绑定时才迁移写盘，纯 QQ 打开保持原字节。初次回放把失败轮缺失的版本误作预期值，已改为核对上次成功的版本和完整观察。后端 d007ff9 的两个桌面回环及固定样例用例均通过，复跑使用下方脚本，客户端由 Kotlin 2.2.20 编译并用 JBR 21.0.9 JUnitCore 4.13.2 调用同一组用例。
+首轮 Gradle 专项 46 项有 1 项失败，旧版纯 QQ 配置被迁移重写。现仅有活跃平台旧绑定时才迁移写盘，纯 QQ 打开保持原字节。初次回放把失败轮缺失的版本误作预期值，已改为核对上次成功的版本和完整观察。增量验证曾误用旧版 Source 构造函数对应的测试字节码，换成本工作区重新编译的类后 JUnitCore 54 项通过。
+
+apps/client/desktopApp/src/main/kotlin/com/kaixu/desktop/ 固定版验证
+
+| 版本 | 执行与结果 |
+| --- | --- |
+| [Windows 9179eea](https://github.com/CAPTCHA-Ma/KaiXu/commit/9179eea6cb52428b0fcb267e44fb57d6b7d554c4) 与 [后端 d007ff9](https://github.com/CAPTCHA-Ma/KaiXu/commit/d007ff96823c91e8b13be59bfa553291dd5c8dbf) | 下方 verify.py 调用 Gradle，构建完整桌面模块。55 项通过，零失败、零跳过。含 WorkspaceFeedTest 11、WorkspaceFeedUiTest 6、Live 与 Replay 各 1、ChatInboxTest 10、ChatUiTest 5、SourceDiscoveryTest 7、SourceRepositoryTest 14。用时 9 分 49 秒。首版 [push](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50263188099) 与 [pull_request](https://github.com/CAPTCHA-Ma/KaiXu/actions/runs/50263271552) 均通过。 |
+| [固定契约 bba0b9af](https://github.com/CAPTCHA-Ma/KaiXu/blob/bba0b9affffb099b81bd226f7298bdc4362f7538/contracts/examples/120-workspace-source-feeds.json) | 逐轮校验 fileObservationSequence。首次 A 已读，B 更新，失败保留 B，回退复用 A 的候选 ID 并提示一次，随后重复 A 不重置标记。仅对变更读取详情，共三次。另验缺字段、null、成功空集合、仅课程根和旧版状态。 |
+| SQLite 隔离迁移 | 临时库从当前模型建表，alembic stamp 0016_canvas_observation 后 downgrade 0015_scrub_source_content，核对两列已移除。实际执行 alembic upgrade head 和 alembic current，得到 0016_canvas_observation (head)，核对 canvas_observation 与 retry_after_at 均存在。未操作现用库。 |
+| 真实协议、合成上下游 | 202 RUNNING 只登记 jobId，200 IDLE 后核对观察 ID，首轮作业和独立文件各一项，第二次取回同版本零变化。文件代理返回合成四字节，另一个账号无法读该来源。微信 status 同尺寸同时间戳替换后版本改变，六种无效模式均为 400，显式全群可本机读取且接收回执为 VERIFIED。越群 confirmedIngestDenied 返回 403 SOURCE_SCOPE_MISMATCH，候选列表仍为空。未见与固定契约不符的回包。 |
+
+之后保留 UI 分支原作者，追加 9039532 的收窄选课和测验回归。最终提交的检查与非作者复核以 [Windows PR #123](https://github.com/CAPTCHA-Ma/KaiXu/pull/123) 为准。
 
 [界面验证与七张截图](../120-feed-ui/README.md) 使用合成数据。真实学校和微信环境、外部模型、原生文件选择器与安装包未实测。人工复核和合并由非作者完成。
 

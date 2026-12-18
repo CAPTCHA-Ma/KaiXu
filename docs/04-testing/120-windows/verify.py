@@ -8,7 +8,9 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import sqlite3
 import subprocess
+import sys
 import tempfile
 from datetime import datetime, timedelta
 from unittest.mock import patch
@@ -63,6 +65,22 @@ async def run(root):
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     await engine.dispose()
+    # Earlier migrations depend on PostgreSQL. Reconstruct 0015 in this temporary SQLite database.
+    migration_env = dict(os.environ, KAIXU_ENV="test", KAIXU_DATABASE_URL=url)
+    for args in (("stamp", "0016_canvas_observation"), ("downgrade", "0015_scrub_source_content"),
+                 ("upgrade", "head"), ("current",)):
+        subprocess.run([sys.executable, "-m", "alembic", *args], check=True, env=migration_env)
+        db = sqlite3.connect(root / "test.db")
+        try:
+            revision, = db.execute("select version_num from alembic_version").fetchone()
+            columns = {r[1] for r in db.execute("pragma table_info(source_connection)")}
+            additions = {"canvas_observation", "retry_after_at"}
+            if args[0] == "downgrade":
+                assert revision == "0015_scrub_source_content" and not columns.intersection(additions)
+            else:
+                assert revision == "0016_canvas_observation" and columns.issuperset(additions)
+        finally:
+            db.close()
     api = create_app(settings)
     token = secrets.token_urlsafe(32)
     cache, out = root / "cache", root / "received"
@@ -130,8 +148,9 @@ async def run(root):
                        "-Pkotlin.compiler.execution.strategy=in-process",
                        "-Dorg.gradle.jvmargs=-Xmx1850m -XX:ActiveProcessorCount=3 -Dfile.encoding=UTF-8",
                        "--build-cache", "-PjbrHome=" + env["JBR_HOME"], "-PdesktopOnly=true",
-                       ":desktopApp:test", "--rerun", "--tests", "*WorkspaceFeedLiveTest",
-                       "--tests", "*WorkspaceFeedReplayTest"]
+                       ":desktopApp:test", "--rerun", "--tests", "*WorkspaceFeed*",
+                       "--tests", "*ChatInboxTest", "--tests", "*ChatUiTest",
+                       "--tests", "*SourceDiscoveryTest", "--tests", "*SourceRepositoryTest"]
             original = httpx.AsyncClient
             with patch.object(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(upstream), **kw)):
                 await asyncio.to_thread(subprocess.run, command, cwd=client, env=env, check=True)

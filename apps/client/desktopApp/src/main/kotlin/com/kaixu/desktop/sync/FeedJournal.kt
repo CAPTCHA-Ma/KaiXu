@@ -53,7 +53,10 @@ private const val LIMIT = 24 * 1024 * 1024
 /** Each file belongs to one account and one binding. A changed filter starts a different consent epoch. */
 internal class FeedStore(private val directory: File, private val owner: String) {
     private fun file(rule: FeedRule) = directory.resolve("${rule.id}.dat")
-    private fun key(rule: FeedRule) = digest(rule.identity + owner + rule.account + rule.id + rule.since.toString())
+    private fun key(rule: FeedRule) = with(rule.binding) {
+        digest(rule.identity + listOf(owner, rule.account, rule.id, rule.since.toString(), type.name,
+            allMembers.toString(), ai.toString()) + members.sorted() + kinds.map { it.name }.sorted())
+    }
 
     fun read(rule: FeedRule): FeedJournal {
         val file = file(rule)

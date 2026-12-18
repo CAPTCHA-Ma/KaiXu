@@ -74,10 +74,17 @@ internal class ChatInbox(
             maxOf(start, since, enabledSince ?: start)
         }
         var failed = false
+        var verified = filter.until
         for (row in rows) {
             if (!filter.contains(row) || row.senderId !in watch.senders || row.at.isBefore(first)) continue
             val id = digest(listOf(watch.key, row.id))
             if (edits.withLock { store.seen(id) }) continue
+            if (clock().isAfter(verified.plusMinutes(1))) {
+                verify()
+                val refreshed = authorized(watch)
+                check(refreshed.days == filter.days)
+                verified = refreshed.until
+            }
             val item = try {
                 repository.guarded { verify(); classify(watch, id, row) }
             } catch (cancelled: CancellationException) { throw cancelled }

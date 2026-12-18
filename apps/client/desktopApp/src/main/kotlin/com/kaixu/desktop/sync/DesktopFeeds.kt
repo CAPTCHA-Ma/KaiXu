@@ -272,7 +272,7 @@ internal class DesktopFeeds(
     }
 
     private fun tick() {
-        if (!current()) return
+        if (!current() || schedules.isEmpty()) return
         val time = elapsed()
         for ((id, plan) in schedules.toMap()) {
             if (plan.due(time, frequency(plan.type), background())) launchSource(id)
@@ -301,7 +301,7 @@ internal class DesktopFeeds(
         }
         val batch = active(id).toSet()
         if (batch.isEmpty()) return null
-        if (initial && batch.all { it.journal?.checkedAt != null } && plan.last != null) return null
+        if (initial && batch.all { it.inScope && it.journal?.checkedAt != null } && plan.last != null) return null
         val debounced = plan.pendingAt != null
         plan.pendingAt = null
         pending[id] = batch
@@ -310,6 +310,7 @@ internal class DesktopFeeds(
                 check(repository.secureSources)
                 val source = repository.status(id)
                 checkScope(id, source)
+                publish()
                 source.checkFeed(plan.type, batch.first().rule.account)
                 check(batch.all { it.rule.account == source.config.account })
                 if (batch.none { it.enabled() }) return@launch
