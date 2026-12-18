@@ -76,6 +76,7 @@ internal fun CandidatePanel(
                         Modifier.fillMaxWidth().animateItem().testTag("suggestion-${item.id}")) {
                         DesktopRecordGlyph(draft.kind.glyph(), accent, modifier = Modifier.size(11.dp))
                         Column(Modifier.weight(1f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            if (item.watch.type.retired) Text("QQ 来源已下线 · 只读", color = p.muted, fontSize = 12.sp)
                             Text(draft.title, fontWeight = FontWeight.SemiBold, color = p.ink, fontSize = 14.sp,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(listOfNotNull(if (event) "事件" else "任务", time, names[item.watch.workspaceId] ?: item.message.senderName)
@@ -96,6 +97,7 @@ internal fun CandidateDetail(
 ) {
     val p = currentKaiXuPalette
     val scope = rememberCoroutineScope()
+    val retired = item.watch.type.retired
     val original = item.draft
     var title by remember { mutableStateOf(original.title) }
     var description by remember { mutableStateOf(original.description) }
@@ -149,11 +151,13 @@ internal fun CandidateDetail(
         }
     }
     RecordThreePanelScaffold(
-        entranceKey = item.id, accentAuraColor = accent, editing = true,
+        entranceKey = item.id, accentAuraColor = accent, editing = !retired,
         banner = {
             RecordHeroBanner(kind.glyph(), "候选事项", accent, original.title, { if (!busy) onBack() },
-                workspaceName = workspace, editingTitle = true, titleDraft = title,
+                workspaceName = workspace, editingTitle = !retired, titleDraft = title,
+                readOnlyNotice = if (retired) "QQ 来源已下线，历史候选仅供查看。" else null,
                 onTitleDraftChange = { if (!busy) title = it }, actions = {
+                    if (retired) return@RecordHeroBanner
                     DesktopPillButton("忽略", { submit(true) }, Modifier.testTag("suggestion-ignore"),
                         DesktopPillTone.GHOST, enabled = !busy)
                     DesktopPillButton(if (busy) "处理中…" else "确认加入", { submit(false) },
@@ -162,6 +166,14 @@ internal fun CandidateDetail(
         },
         leftPanel = {
             RecordSectionTitle("事项类型")
+            if (retired) {
+                Text(if (kind == AgendaKind.EVENT) "固定事件" else "任务", color = p.ink)
+                val dates = if (kind == AgendaKind.EVENT) listOfNotNull(original.startsAt, original.endsAt)
+                    else listOf(deadline, time)
+                RecordTextBlock("时间", dates.joinToString(" "), accent)
+                RecordTextBlock("描述", description, accent)
+                return@RecordThreePanelScaffold
+            }
             RecordOptionChipRow(listOf(AgendaKind.TASK to "任务", AgendaKind.EVENT to "固定事件"),
                 kind, { kind = it }, !busy, "suggestion-kind")
             AnimatedContent(kind, label = "suggestion-time") { selected ->
@@ -191,11 +203,14 @@ internal fun CandidateDetail(
                     RecordSectionTitle("相关文件", item.message.files.size.toString())
                     item.message.files.forEach { file ->
                         DesktopSubSurface(Modifier.fillMaxWidth()) {
-                            Text(file.name, Modifier.padding(12.dp), color = p.ink, fontSize = 13.sp)
+                            val label = if (retired) listOfNotNull(file.name, file.contentType,
+                                file.size.takeIf { it >= 0 }?.let { "$it 字节" }).joinToString(" · ") else file.name
+                            Text(label, Modifier.padding(12.dp), color = p.ink, fontSize = 13.sp)
                         }
                     }
                 }
-                Text("确认后将保存到此工作区。附件仅关联来源信息，不会自动上传文件。", color = p.muted,
+                Text(if (retired) "仅保留附件信息，无法接收或下载文件。"
+                    else "确认后将保存到此工作区。附件仅关联来源信息，不会自动上传文件。", color = p.muted,
                     fontSize = 12.sp, lineHeight = 19.sp)
             }
         },

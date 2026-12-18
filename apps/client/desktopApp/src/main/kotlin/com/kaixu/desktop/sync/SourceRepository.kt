@@ -15,7 +15,10 @@ internal val courseId = Regex("[1-9][0-9]{0,19}")
 
 internal enum class SourceType(val label: String, val scopeKey: String) {
     CANVAS("Canvas", "courseIds"), WECHAT("微信", "groupIds"), QQ("QQ", "groupIds"),
-    TIMETABLE("课表", "calendarIds")
+    TIMETABLE("课表", "calendarIds");
+
+    // 保留旧来源与本机绑定的枚举值，仅用于回读。
+    val retired get() = this == QQ
 }
 
 internal data class SourceConfig(
@@ -26,7 +29,7 @@ internal data class SourceConfig(
     val memberIds: List<String> = emptyList(),
     val days: Int = 7,
 ) {
-    val local get() = type == SourceType.QQ || type == SourceType.WECHAT
+    val local get() = type == SourceType.WECHAT
     val demo get() = account.startsWith("kaixu-test:")
     val scopeKey get() = if (demo) "scenario" else type.scopeKey
 
@@ -58,10 +61,10 @@ internal data class Source(
     val hasCredential: Boolean?,
     val warnings: List<String>,
 ) {
-    val running get() = jobStatus == "RUNNING"
+    val running get() = !config.type.retired && jobStatus == "RUNNING"
     val paused get() = status == "PAUSED"
     val revoked get() = status == "REVOKED"
-    val canRetrieve get() = !running && status in setOf("CONNECTED", "ERROR") &&
+    val canRetrieve get() = !config.type.retired && !running && status in setOf("CONNECTED", "ERROR") &&
         (config.type != SourceType.CANVAS || isTest || (config.valid(false) && hasCredential != false)) &&
         (lastErrorCode == null || retryable)
 }
@@ -92,7 +95,10 @@ internal data class Candidate(
     val target: ConfirmedAgenda? = null,
     val fields: JsonObject = buildJsonObject {},
     val changes: List<CandidateChange> = emptyList(),
-)
+) {
+    // 删除来源后 sourceId 为空，仍须按候选自身的来源类型判断。
+    val retired get() = sourceType == SourceType.QQ.name
+}
 
 internal data class Page<T>(val items: List<T>, val next: String? = null)
 internal enum class SourceAction(val path: String) {
@@ -233,7 +239,7 @@ internal class SourceRepository(
 
     suspend fun status(id: String) = request("/sources/$id/status").source().also { require(it.id == id) }
 
-    fun enabled(source: Source) = !source.revoked && (!source.isTest ||
+    fun enabled(source: Source) = !source.config.type.retired && !source.revoked && (!source.isTest ||
         allowTest && source.config.type == SourceType.CANVAS && source.config.account == DEMO_ACCOUNT)
 
     fun canStart(source: Source) = enabled(source) && source.canRetrieve && !source.config.local
@@ -320,13 +326,13 @@ internal class SourceRepository(
     }
 
     suspend fun detail(item: Candidate) = request("/candidates/${item.id}").candidate(item.sourceId)
-        .also { require(it.id == item.id && it.sourceId == item.sourceId) }
+        .also { require(it.id == item.id && it.sourceId == item.sourceId && it.sourceType == item.sourceType) }
 
     suspend fun reviewTarget(id: String, sourceId: String) =
         request("/candidates/${UUID.fromString(id)}").candidate(sourceId).also { require(it.id == id) }
 
     private suspend fun review(item: Candidate, action: String, body: JsonObject): JsonObject = guarded {
-        require(secureSources)
+        require(secureSources && !item.retired)
         val path = "/candidates/${UUID.fromString(item.id)}$action"
         val key = UUID.nameUUIDFromBytes("k06:$path:$body".toByteArray())
         requireNotNull(ingest)(path, body, key.toString())

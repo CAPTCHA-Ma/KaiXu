@@ -1,7 +1,6 @@
 package com.kaixu.desktop.sync
 
 import com.kaixu.data.datasource.local.sync.SyncProblem
-import java.net.URI
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import kotlinx.serialization.json.*
@@ -25,7 +24,7 @@ internal data class MessageFilter(
     val until: OffsetDateTime = OffsetDateTime.now(shanghai),
 ) {
     init {
-        require(source.config.type in setOf(SourceType.QQ, SourceType.WECHAT))
+        require(source.config.local)
         require(groupId == source.config.range.single() && members.size in 1..200 && members.none(String::isBlank))
         require(members == source.config.memberIds.toSet() && days == source.config.days)
         require(days in 1..90)
@@ -66,10 +65,9 @@ internal enum class FileState(val label: String) {
 
 /** 严格以本机协议划分能力，接收目录由桥接持有。 */
 internal interface LocalBridge {
-    suspend fun status(type: SourceType): String
-    suspend fun login(): URI
-    suspend fun groups(type: SourceType, account: String, cursor: String?, query: String = ""): Page<Group>
-    suspend fun members(type: SourceType, account: String, groupId: String, query: String, cursor: String?): Page<GroupMember>
+    suspend fun status(): String
+    suspend fun groups(account: String, cursor: String?, query: String = ""): Page<Group>
+    suspend fun members(account: String, groupId: String, query: String, cursor: String?): Page<GroupMember>
     suspend fun messages(filter: MessageFilter, cursor: String?): Page<LocalMessage>
     suspend fun receive(filter: MessageFilter, row: LocalMessage, file: LocalFile, auto: Boolean): FileState
 }

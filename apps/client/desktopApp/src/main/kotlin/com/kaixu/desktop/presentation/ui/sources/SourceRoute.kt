@@ -45,7 +45,7 @@ internal fun SourceRoute(repository: SourceRepository?, active: Boolean = true, 
     }
     val model = viewModel<SourceViewModel> { SourceViewModel(repository) }
     val ui by model.state.collectAsStateWithLifecycle()
-    // 切走时立即停止本机请求，不等导航退出动画结束，也不因浏览器获得焦点而中断。
+    // 切走时立即停止本机请求，不等导航退出动画结束。
     if (active) DisposableEffect(model) { onDispose { model.chat.close(); model.files.close() } }
     Row(Modifier.fillMaxSize().testTag("source-management")) {
         Directory(ui, model)
@@ -92,6 +92,7 @@ private fun DemoLabel() {
 }
 
 private val Source.label: String get() = when {
+    config.type.retired -> "已下线"
     revoked -> "已撤销"
     paused -> "已暂停"
     running -> "排队或获取中"
@@ -197,7 +198,7 @@ private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source,
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Heading(config.name, Modifier.weight(1f))
                 if (source.isTest) DemoLabel()
-                DesktopPillButton(if (config.local) "群成员与文件" else "修改配置", { model.edit(false) },
+                if (!config.type.retired) DesktopPillButton(if (config.local) "群成员与文件" else "修改配置", { model.edit(false) },
                     enabled = canAct && enabled && !source.hasOtherScope && config.type != SourceType.TIMETABLE &&
                         !(config.local && (source.running || source.paused)))
             }
@@ -210,6 +211,12 @@ private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source,
                     Note("账号  ${config.account}")
                     Note("$rangeLabel  ${config.range.joinToString("、").ifEmpty { "未指定" }}")
                     Note("上次成功  ${source.lastSuccessAt?.display() ?: "暂无记录"}")
+                    if (config.type.retired) {
+                        Note("QQ 来源已下线，仅可查看历史记录。删除来源后，仍可在「全部候选」查看原文和附件信息。")
+                        ui.notice?.let { Note(it, true) }
+                        DeleteSourceButton(source, model, canAct)
+                        return@Column
+                    }
                     ui.progress?.let { RetrievalFeedback(it) }
                     source.warnings.forEach { Note(it) }
                     if (config.local) Note("已选 ${config.memberIds.size} 位成员 · 近 ${config.days} 天 · 本机预览，确认后导入")
@@ -261,7 +268,9 @@ private fun LazyListScope.candidatePreview(ui: SourceState, model: SourceViewMod
             Heading(if (ui.allCandidates) "全部候选预览" else "候选预览", Modifier.weight(1f))
             DesktopPillButton("刷新候选", { model.preview() }, tone = DesktopPillTone.GHOST, enabled = enabled)
         }
-        Note("仅供核对，确认与入库请在收件箱中完成。")
+        if (ui.selected?.config?.type?.retired != true && ui.candidates.items.none { it.retired }) {
+            Note("仅供核对，确认与入库请在收件箱中完成。")
+        }
         if (ui.previewLoading) Note("正在读取…")
         else if (ui.previewError != null) Note(ui.previewError, true)
         else if (ui.candidates.items.isEmpty()) Note(if (ui.allCandidates) "暂无候选。" else "此来源暂无候选。")
@@ -293,6 +302,7 @@ private fun CandidateRow(item: Candidate, ui: SourceState, files: CandidateFileM
             if (row.isTest) DemoLabel()
             DesktopPillButton(if (row.senderId == null) "查看原文" else "查看详情", onRead, tone = DesktopPillTone.SOFT)
         }
+        if (row.retired) Note("QQ 来源已下线，历史候选仅供查看。")
         Note("${candidateLabels[row.type] ?: "候选"}  ·  ${candidateLabels[row.status] ?: "待核对"}  ·  来源版本 ${row.sourceVersion ?: "未知"}  ·  候选版本 ${row.version}")
         row.senderId?.let { Note("发送者  ${row.senderName.orEmpty()} · $it · 群 ${row.groupId.orEmpty()}") }
         Note(when {
@@ -304,7 +314,7 @@ private fun CandidateRow(item: Candidate, ui: SourceState, files: CandidateFileM
             DesktopSubSurface(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), Arrangement.spacedBy(6.dp)) {
                     val original = remember(detail.sourceType, detail.text, detail.title) {
-                        if (detail.sourceType == "QQ" || detail.sourceType == "WECHAT") {
+                        if (detail.retired || detail.sourceType == "WECHAT") {
                             chatOriginal(detail.text, detail.title)
                         } else candidateText(detail.text)
                     }

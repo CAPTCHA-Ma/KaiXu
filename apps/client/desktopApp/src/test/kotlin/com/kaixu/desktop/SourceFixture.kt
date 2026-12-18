@@ -64,7 +64,50 @@ internal class SourceFixture : AutoCloseable {
             putJsonObject("scope") { putJsonArray("courseIds") { add("1"); add("8") } }
         }
     }
-    val bridge = LoopbackBridge(localToken, 6099, port)
+    private val retiredId = uuid()
+    val bridgeRequests = CopyOnWriteArrayList<String>()
+    val historyRequests = CopyOnWriteArrayList<String>()
+
+    fun savedHistory() {
+        sources[retiredId] = buildJsonObject {
+            put("sourceId", retiredId)
+            put("hasCredential", true)
+            put("externalAccountId", "sample")
+            put("displayName", "往期课程群")
+            put("sourceType", "QQ")
+            put("status", "CONNECTED")
+            putJsonObject("scope") {
+                putJsonArray("groupIds") { add("g1") }
+                putJsonArray("memberIds") { add("u1") }
+                putJsonArray("days") { add("7") }
+            }
+        }
+        chatCandidate = buildJsonObject {
+            put("candidateId", candidateId)
+            put("candidateVersion", 1)
+            put("sourceId", retiredId)
+            put("sourceType", "QQ")
+            put("type", "NEW")
+            put("status", "PENDING")
+            put("title", "往期实验安排")
+            put("originalText", "周五提交报告。请查阅附件。")
+            put("groupId", "g1")
+            put("senderId", "u1")
+            put("senderName", "示例甲")
+            put("sourceMessageId", "m1")
+            put("occurredAt", OffsetDateTime.now(shanghai).minusHours(1).toString())
+            putJsonArray("attachments") {
+                addJsonObject {
+                    put("sourceAttachmentId", "f1")
+                    put("fileName", "往期练习.pdf")
+                    put("sizeBytes", 123)
+                    put("contentType", "application/pdf")
+                }
+            }
+        }
+    }
+
+    val bridge = LoopbackBridge(localToken, port)
     val api = DesktopApi("http://127.0.0.1:$port/api/v1", bridge, syntheticSources = true) { uuid() }
     val delayed = CountDownLatch(1)
     val cancelled = CountDownLatch(1)
@@ -74,11 +117,6 @@ internal class SourceFixture : AutoCloseable {
     @Volatile var courseError = false
     @Volatile var empty = false
     @Volatile var slow = false
-    @Volatile var loginCount = 0
-    @Volatile var loginReply = """{"state":"INTERACTIVE","loginUrl":"http://127.0.0.1:6099/webui/qq_login"}"""
-    @Volatile var statusReply: Pair<Int, String>? = null
-    @Volatile var holdStatus = false
-    val statusRequests = CopyOnWriteArrayList<String>()
     @Volatile var userReady = false
     @Volatile var writes = 0
     @Volatile var fileError: String? = null
@@ -93,6 +131,7 @@ internal class SourceFixture : AutoCloseable {
             exchange.use {
                 try {
                     val path = it.requestURI.path
+                    if (path.startsWith("/v1/")) bridgeRequests += path
                     val body = it.requestBody.reader(Charsets.UTF_8).readText()
                     val json = if (body.isEmpty()) buildJsonObject {} else Json.parseToJsonElement(body).jsonObject
                     check(localToken !in body && bearer !in body)
@@ -118,26 +157,14 @@ internal class SourceFixture : AutoCloseable {
         check(x.requestHeaders.getFirst("X-KaiXu-Bridge-Token") == localToken)
         check(pat !in data.toString())
         val id = UUID.fromString(data.value("requestId")).toString()
-        val platform = path.split('/')[2]
+        check(path.startsWith("/v1/WECHAT/"))
         when (path.substringAfterLast('/')) {
             "status" -> {
                 check(data.keys == setOf("requestId"))
-                statusRequests += platform
-                if (holdStatus) {
-                    originalId = id
-                    delayed.countDown()
-                    release.await(15, TimeUnit.SECONDS)
-                }
                 val issue = error
-                statusReply?.let { (status, json) -> return x.respond(json, status) }
                 if (issue != null) x.respond("""{"code":"$issue","detail":"untrusted"}""", 503)
-                else if (!userReady) x.respond("""{"code":"SOURCE_AUTH_FAILED","state":"SCAN_REQUIRED"}""", 401)
-                else x.respond("""{"state":"READY","platform":"$platform","accountId":"demo"}""")
-            }
-            "login" -> {
-                check(platform == "QQ" && data.keys == setOf("requestId"))
-                loginCount++
-                x.respond(loginReply)
+                else if (!userReady) x.respond("""{"code":"SOURCE_AUTH_FAILED"}""", 401)
+                else x.respond("""{"state":"READY","platform":"WECHAT","accountId":"demo"}""")
             }
             "groups" -> {
                 check(data.value("accountId") == "demo")
@@ -189,7 +216,6 @@ internal class SourceFixture : AutoCloseable {
                 check(data.keys == setOf("requestId", "accountId", "groupId", "memberIds", "days",
                     "messageId", "sourceAttachmentId", "allowUiDownload"))
                 lastAuto = data.value("allowUiDownload").toBoolean()
-                check(!lastAuto || platform == "WECHAT")
                 val code = fileError
                 if (code != null && code != "size") x.respond("""{"code":"$code"}""", 409)
                 else x.respond("""{"status":"VERIFIED","fileName":"练习.pdf","sizeBytes":${if (code == null) 123 else 321},"sha256":"${"a".repeat(64)}"}""")
@@ -207,6 +233,7 @@ internal class SourceFixture : AutoCloseable {
         check(x.requestHeaders.getFirst("X-KaiXu-Bridge-Token") == null)
         if (path != "/auth/login") check(x.requestHeaders.getFirst("Authorization") == "Bearer $bearer")
         val id = path.removePrefix("/sources/").substringBefore('/').substringBefore(':')
+        if (id == retiredId) historyRequests += x.requestMethod
         val raw = data.toString()
         check("仅本机" !in raw && "private-url" !in raw && "sha256" !in raw)
         if ("credential" in data) {
@@ -220,11 +247,12 @@ internal class SourceFixture : AutoCloseable {
             path.startsWith("/sync/") -> x.respond("""{"scopes":[]}""")
             path == "/sources" && x.requestMethod == "GET" ->
                 x.respond("""{"items":[${sources.values.joinToString()}]}""")
-            path == "/sources/$canvas" && x.requestMethod == "DELETE" -> {
+            id in setOf(canvas, retiredId) && path == "/sources/$id" && x.requestMethod == "DELETE" -> {
                 check(data.isEmpty() && x.requestHeaders["Idempotency-Key"] == null)
                 deletes++
                 if (denyDelete) return x.respond("""{"code":"FORBIDDEN"}""", 403)
-                check(sources.remove(canvas) != null)
+                check(sources.remove(id) != null)
+                if (id == retiredId) chatCandidate = JsonObject(checkNotNull(chatCandidate) + ("sourceId" to JsonNull))
                 deleted = true
                 x.sendResponseHeaders(204, -1)
             }
@@ -275,7 +303,7 @@ internal class SourceFixture : AutoCloseable {
                 val key = UUID.fromString(x.requestHeaders.getFirst("Idempotency-Key")).toString()
                 val record = data.getValue("records").jsonArray.single().jsonObject
                 check(data.keys == setOf("confirmed", "sourceType", "externalAccountId", "groupId", "days", "records"))
-                check(data.value("sourceType") == sources.getValue(id).value("sourceType"))
+                check(data.value("sourceType") == "WECHAT" && sources.getValue(id).value("sourceType") == "WECHAT")
                 check(data["confirmed"] == JsonPrimitive(true) && data.value("groupId") == "g1")
                 check(record.value("messageId") == "m1" && record.value("title") == "提交说明")
                 check(record.value("content") == chatText.replace('\n', '\u2028'))
@@ -308,7 +336,8 @@ internal class SourceFixture : AutoCloseable {
                 val sourceId = x.requestURI.query.substringAfter("sourceId=", "").substringBefore('&')
                 val item = when {
                     (sourceId.isEmpty() || sourceId == canvas && !deleted) && canvasRequests > 0 -> currentCandidate().toString()
-                    chatCandidate?.value("sourceId") == sourceId -> JsonObject(chatCandidate!! - "originalText").toString()
+                    chatCandidate != null && (sourceId.isEmpty() || chatCandidate?.value("sourceId") == sourceId) ->
+                        JsonObject(chatCandidate!! - "originalText").toString()
                     else -> ""
                 }
                 x.respond("""{"items":[$item]}""")

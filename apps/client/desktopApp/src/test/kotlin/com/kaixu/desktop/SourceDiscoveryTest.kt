@@ -14,25 +14,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SourceDiscoveryTest {
-    private val config = SourceConfig(SourceType.QQ, "demo", "小组", listOf("g1"), listOf("u1"))
+    private val config = SourceConfig(SourceType.WECHAT, "demo", "小组", listOf("g1"), listOf("u1"))
     private val source = Source(UUID.randomUUID().toString(), config, false, "CONNECTED", "IDLE", null,
         null, null, false, false, false, emptyList())
     private val window = MessageFilter(source, "g1", setOf("u1"), 7)
     private val row = LocalMessage("m1", "demo", "g1", "u1", "示例甲", window.until.minusMinutes(1),
         "只在本机", listOf(LocalFile("f1", "课堂.pdf", 123, FileState.AVAILABLE)))
-
-    @Test
-    fun canonicalLocalLoginOnly() {
-        val url = "http://127.0.0.1:6099/webui/qq_login"
-        assertEquals(url, loginPage(url, 6099).toString())
-        for (bad in listOf("$url?key=bad", "$url#bad", "$url/", url.replace("6099", "6098"),
-            url.replace("http:", "https:"), url.replace("127.0.0.1", "example.test"),
-            url.replace("127", "user@127"), url.replace("webui", "a/../webui"),
-            url.replace("127.0.0.1", "localhost"))) {
-            assertThrows(SyncProblem::class.java) { loginPage(bad, 6099) }
-        }
-        assertThrows(SyncProblem::class.java) { loginPage(url, null) }
-    }
 
     @Test
     fun credentialsOnlyOnExplicitSecureWriteAndNoMixedScope() = runBlocking {
@@ -124,32 +111,26 @@ class SourceDiscoveryTest {
     }
 
     @Test
-    fun localLoginDoesNotGrantReadAndErrorsAreSafe() = runBlocking {
+    fun weChatRequiresAuthorizationAndErrorsAreSafe() = runBlocking {
         SourceFixture().use { server ->
             val repo = SourceRepository(false, { true }, true, server.bridge) { _, _, _ -> error("Unexpected") }
             val chat = LocalSourceModel(this, repo, { emptySet() }) { _, _ -> }
             suspend fun idle() = withTimeout(15_000) { while (chat.state.value.busy) delay(10) }
-            chat.open(SourceType.QQ, null)
+            chat.open(null)
             idle()
-            assertTrue("SCAN_REQUIRED" in chat.state.value.notice.orEmpty())
-            assertEquals(0, server.loginCount)
-            var opened = false
-            chat.login { opened = true }
-            idle()
-            assertTrue(opened)
-            assertEquals(1, server.loginCount)
+            assertTrue("SOURCE_AUTH_FAILED" in chat.state.value.notice.orEmpty())
             assertFalse(chat.state.value.ready)
             assertNull(chat.state.value.groups)
             for (code in listOf("SOURCE_NOT_CONFIGURED", "SOURCE_AUTH_FAILED", "SOURCE_UNAVAILABLE", "SOURCE_BLOCKED")) {
                 server.error = code
-                chat.open(SourceType.QQ, null)
+                chat.open(null)
                 idle()
                 assertTrue(code in chat.state.value.notice.orEmpty())
                 assertFalse("untrusted" in chat.state.value.toString())
             }
             server.error = null
             server.userReady = true
-            chat.open(SourceType.QQ, null)
+            chat.open(null)
             idle()
             assertTrue(chat.state.value.ready)
             assertEquals(2, chat.state.value.groups!!.items.size)
@@ -168,7 +149,7 @@ class SourceDiscoveryTest {
                 chat.state.value
             }
             server.groupMode = "pages"
-            chat.open(SourceType.WECHAT, null)
+            chat.open(null)
             idle()
             chat.groupQuery("  lab  ")
             chat.searchGroups()
@@ -214,24 +195,24 @@ class SourceDiscoveryTest {
     }
 
     @Test
-    fun lateGroupPageDoesNotOverwriteANewQueryOrPlatform() = runBlocking {
+    fun lateGroupPageDoesNotOverwriteANewQueryOrRefresh() = runBlocking {
         SourceFixture().use { server ->
             server.userReady = true
             lateinit var pending: Continuation<Page<Group>>
             val bridge = object : LocalBridge by server.bridge {
-                override suspend fun groups(type: SourceType, account: String, cursor: String?, query: String): Page<Group> =
-                    if (query == "old") suspendCoroutine { pending = it } else Page(listOf(Group("new", type.name)))
+                override suspend fun groups(account: String, cursor: String?, query: String): Page<Group> =
+                    if (query == "old") suspendCoroutine { pending = it } else Page(listOf(Group("new", "课程讨论")))
             }
             val repo = SourceRepository(false, { true }, true, bridge) { _, _, _ -> error("Unexpected") }
             val chat = LocalSourceModel(this, repo, { emptySet() }) { _, _ -> }
             suspend fun idle() = withTimeout(10_000) { while (chat.state.value.busy) delay(10) }
-            chat.open(SourceType.WECHAT, null)
+            chat.open(null)
             idle()
             for (switch in listOf(false, true)) {
                 chat.groupQuery("old")
                 chat.searchGroups()
                 yield()
-                if (switch) chat.open(SourceType.QQ, null) else {
+                if (switch) chat.open(null) else {
                     chat.groupQuery("new")
                     chat.searchGroups()
                 }
@@ -241,7 +222,7 @@ class SourceDiscoveryTest {
                 val state = chat.state.value
                 assertEquals(if (switch) "" else "new", state.groupQuery)
                 val groups = checkNotNull(state.groups)
-                assertEquals(if (switch) "QQ" else "WECHAT", groups.items.single().name)
+                assertEquals("课程讨论", groups.items.single().name)
                 assertNull(groups.next)
             }
         }
@@ -256,11 +237,10 @@ class SourceDiscoveryTest {
                 "FILE_AMBIGUOUS" to FileState.AMBIGUOUS, "FILE_EXPIRED" to FileState.EXPIRED,
                 "FILE_MISSING" to FileState.MISSING, "size" to FileState.INVALID, null to FileState.VERIFIED)) {
                 server.fileError = code
-                assertEquals(state, bridge.receive(window, first, first.files.single(), true))
+                assertEquals(state, bridge.receive(window, first, first.files.single(), false))
                 assertFalse(server.lastAuto)
             }
-            val wechat = window.copy(source = source.copy(config = config.copy(type = SourceType.WECHAT)))
-            bridge.receive(wechat, first, first.files.single(), true)
+            bridge.receive(window, first, first.files.single(), true)
             assertTrue(server.lastAuto)
             server.slow = true
             val job = launch(Dispatchers.Default) { bridge.messages(window, null) }
@@ -282,7 +262,7 @@ class SourceDiscoveryTest {
             val repo = SourceRepository(false, { current }, true, fake) { _, _, _ -> error("Unexpected") }
             val chat = LocalSourceModel(this, repo, { emptySet() }) { _, _ -> }
             suspend fun idle() = withTimeout(15_000) { while (chat.state.value.busy) delay(10) }
-            chat.open(SourceType.QQ, source)
+            chat.open(source)
             idle()
             val groups = chat.state.value.groups!!.items
             for (action in 1..4) {
@@ -301,7 +281,7 @@ class SourceDiscoveryTest {
                 assertNull(chat.state.value.messages)
                 chat.close()
                 if (current) {
-                    chat.open(SourceType.QQ, source)
+                    chat.open(source)
                     idle()
                 }
             }

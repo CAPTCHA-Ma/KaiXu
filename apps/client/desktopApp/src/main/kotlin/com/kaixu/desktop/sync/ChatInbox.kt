@@ -32,7 +32,7 @@ internal class ChatInbox(
     val problems = failures.asStateFlow()
 
     private suspend fun authorized(watch: ChatWatch): MessageFilter = repository.guarded {
-        check(repository.secureSources && workspaceActive(watch.workspaceId))
+        check(watch.type == SourceType.WECHAT && repository.secureSources && workspaceActive(watch.workspaceId))
         val source = repository.status(watch.sourceId)
         check(watch.permits(source))
         MessageFilter(source, watch.groupId, source.config.memberIds.toSet(), source.config.days, clock())
@@ -58,6 +58,15 @@ internal class ChatInbox(
             for ((watch, store) in stores) {
                 var stage = WatchProblem.STORAGE
                 try {
+                    if (watch.type.retired) {
+                        val history = repository.guarded {
+                            if (repository.secureSources && workspaceActive(watch.workspaceId)) store.history()
+                            else emptyList()
+                        }
+                        edits.withLock { publish(watch, history) }
+                        failures.value = failures.value - watch.sourceId
+                        continue
+                    }
                     // Keep existing candidates, but never submit backlog from before the latest opt-in.
                     val firstWatch = edits.withLock { store.open(clock()) }
                     val since = enabledSince?.takeIf { it.isAfter(firstWatch) } ?: firstWatch
@@ -86,7 +95,7 @@ internal class ChatInbox(
     ): Boolean {
         val watch = store.watch
         stage(WatchProblem.BRIDGE)
-        check(repository.local { status(watch.type) } == watch.externalAccount)
+        check(repository.local { status() } == watch.externalAccount)
         val restricted = filter.source.copy(config = filter.source.config.copy(memberIds = watch.senders.toList()))
         val selection = filter.copy(source = restricted, members = watch.senders)
         var cursor: String? = null
@@ -143,7 +152,7 @@ internal class ChatInbox(
         return HomeSuggestion(id, watch, message, result.draft)
     }
 
-    private fun pending(id: String) = home.value.single { it.id == id }
+    private fun pending(id: String) = home.value.single { it.id == id && !it.watch.type.retired }
 
     private fun remove(item: HomeSuggestion) {
         stores.getValue(item.watch).dismiss(item.id, item.message.at)

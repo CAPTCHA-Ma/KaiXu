@@ -101,7 +101,7 @@ internal class SourceViewModel(
     private var previewJob: Job? = null
     val secureSources get() = repository.secureSources
     val files = CandidateFileModel(viewModelScope, repository) { ui }
-    val chat = LocalSourceModel(viewModelScope, repository, { ui.candidates.items.map { it.id }.toSet() }, clock) { origin, result ->
+    val chat = LocalSourceModel(viewModelScope, repository, { ui.candidates.items.map { it.id }.toSet() }) { origin, result ->
         if (ui.selected?.id == origin.id) {
             ui = ui.copy(notice = result)
             preview()
@@ -157,7 +157,7 @@ internal class SourceViewModel(
     }
 
     fun edit(create: Boolean) {
-        if (ui.busy || ui.listing) return
+        if (ui.busy || ui.listing || !create && ui.selected?.config?.type?.retired == true) return
         files.close()
         chat.close()
         if (ui.allCandidates) {
@@ -238,7 +238,7 @@ internal class SourceViewModel(
 
     fun act(source: Source, action: SourceAction) {
         // 点击与轮询回包可能同帧发生。只能操作用户看到的任务，不能取新任务的 ID 代替。
-        if (ui.editing || source != ui.selected) return
+        if (ui.editing || source != ui.selected || source.config.type.retired) return
         if (action == SourceAction.RETRIEVE && !repository.canStart(source)) return
         change(source, action = action) { repository.act(source, action) }
     }
@@ -250,7 +250,7 @@ internal class SourceViewModel(
 
     private fun change(previous: Source?, keepEditor: Boolean = false, action: SourceAction? = null,
                        operation: suspend () -> Source) {
-        if (ui.busy || ui.listing) return
+        if (ui.busy || ui.listing || previous?.config?.type?.retired == true) return
         files.close()
         statusJob?.cancel()
         val submitting = action == SourceAction.RETRIEVE

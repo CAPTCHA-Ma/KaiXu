@@ -16,7 +16,7 @@ class ChatInboxTest {
     private val source = UUID.randomUUID().toString()
     private val target = UUID.randomUUID().toString()
     private val candidate = UUID.randomUUID().toString()
-    private val watch = ChatWatch(workspace, source, SourceType.QQ, "account", "g", setOf("teacher"))
+    private val watch = ChatWatch(workspace, source, SourceType.WECHAT, "account", "g", setOf("teacher"))
     private var now = OffsetDateTime.parse("2026-12-17T10:00:00+08:00")
     private val row = LocalMessage("m", "account", "g", "teacher", "李老师", now,
         "提交报告，原消息", listOf(LocalFile("f", "报告.pdf", 123, FileState.AVAILABLE),
@@ -33,10 +33,9 @@ class ChatInboxTest {
     private val writes = mutableListOf<Triple<String, JsonObject, String>>()
     private val draft = AgendaDraft(AgendaKind.TASK, "报告", "完成报告")
     private val bridge = object : LocalBridge {
-        override suspend fun status(type: SourceType) = "account"
-        override suspend fun login() = error("unexpected")
-        override suspend fun groups(type: SourceType, account: String, cursor: String?, query: String) = error("unexpected")
-        override suspend fun members(type: SourceType, account: String, groupId: String, query: String, cursor: String?) =
+        override suspend fun status() = "account"
+        override suspend fun groups(account: String, cursor: String?, query: String) = error("unexpected")
+        override suspend fun members(account: String, groupId: String, query: String, cursor: String?) =
             error("unexpected")
         override suspend fun messages(filter: MessageFilter, cursor: String?): Page<LocalMessage> {
             check(filter.members == setOf("teacher"))
@@ -62,7 +61,7 @@ class ChatInboxTest {
         check(method == "GET")
         buildJsonObject {
             put("sourceId", source)
-            put("sourceType", "QQ")
+            put("sourceType", "WECHAT")
             when (path) {
                 "/sources/$source/status" -> {
                     put("displayName", "班级")
@@ -94,6 +93,40 @@ class ChatInboxTest {
         check(!failModel)
         if (text == "闲聊") null else ChatSuggestion(draft, names.indices.take(1).toSet())
     }, enabledSince), repo, { it == workspace && active }, { refreshed++ }, { now })
+
+    @Test fun retiredWatchReadsOnlyItsExistingJournalAndDoesNotAffectWeChat() = runBlocking {
+        val legacy = watch.copy(workspaceId = UUID.randomUUID().toString(), sourceId = UUID.randomUUID().toString(),
+            type = SourceType.QQ)
+        val parsed = parseWatches(Json.parseToJsonElement("""[{"workspaceId":"${legacy.workspaceId}",
+            "sourceId":"${legacy.sourceId}","sourceType":"QQ","externalAccountId":"account",
+            "groupId":"g","memberIds":["teacher"]}]""").jsonArray).single()
+        assertEquals(legacy, parsed)
+        val prefs = ChatPreferences(temp.root, workspace)
+        assertTrue(runCatching { prefs.bind(legacy.workspaceId, parsed) }.isFailure)
+        val store = ChatInboxStore(temp.root, parsed)
+        store.open(now.minusDays(90))
+        val old = HomeSuggestion("old", parsed, row.copy(at = now.minusDays(60)), draft)
+        store.save(old)
+        val log = temp.root.resolve(parsed.key + ".json")
+        val bytes = log.readBytes()
+        val settings = ChatSettings(listOf(parsed, watch), ChatExtractor { text, _, _ ->
+            inputs += text
+            ChatSuggestion(draft, emptySet())
+        })
+        val mixed = ChatInbox(temp.root, settings, repo, { active }, {}, { now })
+        repeat(2) { mixed.poll() }
+        assertTrue(mixed.problems.value.isEmpty())
+        assertEquals(listOf(row.text), inputs)
+        assertEquals(setOf(watch, parsed), mixed.suggestions.value.map { it.watch }.toSet())
+        assertEquals(old, mixed.suggestions.value.single { it.watch == parsed })
+        assertTrue(runCatching { mixed.confirm(old.id, draft) }.isFailure)
+        assertTrue(runCatching { mixed.ignore(old.id) }.isFailure)
+        assertTrue(writes.isEmpty())
+        assertArrayEquals(bytes, log.readBytes())
+        active = false
+        mixed.poll()
+        assertTrue(mixed.suggestions.value.isEmpty())
+    }
 
     @Test fun enablingAgainSkipsDisabledIntervalButKeepsPendingAndNormalOfflineMessages() = runBlocking {
         fun prefs() = ChatPreferences(temp.root, workspace) { now }
@@ -179,7 +212,7 @@ class ChatInboxTest {
         val env = mapOf("KAIXU_AI_ACCOUNT" to "mine", "KAIXU_AI_ENABLED" to "true",
             "KAIXU_AI_MODEL" to "synthetic", "KAIXU_AI_API_KEY" to "synthetic",
             "KAIXU_AI_ENDPOINT" to "https://example.invalid/v1/chat/completions",
-            "KAIXU_AI_WATCHES" to """[{"workspaceId":"$workspace","sourceId":"$source","sourceType":"QQ",
+            "KAIXU_AI_WATCHES" to """[{"workspaceId":"$workspace","sourceId":"$source","sourceType":"WECHAT",
                 "externalAccountId":"account","groupId":"g","memberIds":["teacher"]}]""")
         assertEquals(watch, ChatSettings.configured("mine", env::get)!!.watches.single())
         val invalid = env + ("KAIXU_AI_ENDPOINT" to "http://example.invalid")
