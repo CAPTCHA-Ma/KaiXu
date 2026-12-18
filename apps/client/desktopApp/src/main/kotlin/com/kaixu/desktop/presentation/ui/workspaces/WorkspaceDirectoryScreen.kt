@@ -94,6 +94,7 @@ internal enum class WorkspaceSortOption(val label: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun WorkspaceDirectoryPanel(
+    onWeekly: (() -> Unit)? = null,
     sources: com.kaixu.data.datasource.local.LocalDataSources? = null,
     onCalendar: ((String, String) -> Unit)? = null,
     state: WorkspaceUiState,
@@ -207,6 +208,7 @@ internal fun WorkspaceDirectoryPanel(
                                 },
                             )
                         }
+                        if (onWeekly != null) DesktopPillButton("周计划", onWeekly, Modifier.testTag("workspace-week"))
                         if (sources != null) DesktopPillButton("导入课表", { importing = true },
                             Modifier.testTag("directory-import"))
                         DesktopPillButton(

@@ -39,6 +39,28 @@ async def test_devices_and_draft(api_client, register_user):
     r = await c.post(path, headers=k, json={"sessions": [item]})
     assert r.status_code == 200, r.text
     assert (await c.post(path, headers=k, json={"sessions": [item]})).json() == r.json()
+    change = {
+        "id": item["id"],
+        "taskId": t,
+        "update": {"baseVersion": 1, "startsAt": END, "endsAt": "2031-05-01T11:00:00+08:00"},
+    }
+    added = {**item, "id": str(uuid4())}
+    body = {"changes": [change], "taskVersions": {t: 1}, "sessions": [added]}
+    stale = await c.post(path, headers=keyed(h), json={**body, "taskVersions": {t: 2}})
+    assert stale.status_code == 409
+    overlap = {**added, "startsAt": END, "endsAt": "2031-05-01T10:30:00+08:00"}
+    rejected = await c.post(path, headers=keyed(h), json={**body, "sessions": [overlap]})
+    assert rejected.status_code == 409
+    retry_key = keyed(h)
+    ok = await c.post(path, headers=retry_key, json=body)
+    assert ok.status_code == 200, ok.text
+    assert (await c.post(path, headers=retry_key, json=body)).json() == ok.json()
+    assert [row["version"] for row in ok.json()["items"]] == [2, 1]
+    remove = {**change, "update": {"baseVersion": 2, "action": "REMOVE"}}
+    removed = await c.post(
+        path, headers=keyed(h), json={"changes": [remove], "taskVersions": {t: 1}}
+    )
+    assert removed.status_code == 200, removed.text
     device = (await c.get(BASE + "/devices", headers=h)).json()["items"][0]
     assert device["current"]
     assert (await c.delete(BASE + "/devices/" + device["deviceId"], headers=h)).status_code == 204
