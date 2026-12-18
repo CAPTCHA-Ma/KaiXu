@@ -163,7 +163,6 @@ internal fun WorkSessionRecordView(
     val today = remember(nowMillis) { RecordZone.localDateOf(nowMillis) }
 
     val sessionExt = extensions.sessionStateFor(session.id)
-    val taskExt = linkedTask?.let { extensions.taskStateFor(it) }
     val inherited = RecordLinks(workspaceIds = content.linkedResourceIds).resolve(content.workspaceResources)
 
     val editor = remember(session.id) { RecordEditState(SessionEditFormState.from(session, sessionExt)) }
@@ -462,7 +461,7 @@ internal fun WorkSessionRecordView(
                         }
                     }
 
-                    taskExt?.stages?.firstOrNull { it.id == sessionExt.selectedStageId }?.let { stage ->
+                    linkedTask?.stages?.firstOrNull { it.id == sessionExt.selectedStageId }?.let { stage ->
                         Text("阶段 · ${stage.name}", fontSize = 13.sp, color = palette.muted)
                     }
                 }
@@ -522,8 +521,8 @@ internal fun WorkSessionRecordView(
                         )
                     }
 
-                    if (taskExt != null && taskExt.stages.isNotEmpty()) {
-                        RecordStageSelector(taskExt.stages, form.extras.selectedStageId, !busy, "session-stage") {
+                    if (linkedTask != null && linkedTask.stages.isNotEmpty()) {
+                        RecordStageSelector(linkedTask.stages, form.extras.selectedStageId, !busy, "session-stage") {
                             form = form.copy(extras = form.extras.copy(selectedStageId = it))
                         }
                     }

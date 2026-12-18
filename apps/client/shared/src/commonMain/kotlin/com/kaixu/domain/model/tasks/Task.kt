@@ -21,6 +21,17 @@ data class Task(
     val sourceUrl: String? = null,
     /** 只读的本人视图，不进入 TaskEntity 或共享任务的网络载荷。 */
     val personalEstimate: PersonalEstimate = PersonalEstimate(),
+    val stages: List<TaskStage> = emptyList(),
+)
+
+data class TaskStep(val id: String, val text: String, val done: Boolean)
+
+data class TaskStage(
+    val id: String,
+    val name: String,
+    val estimatedMinutes: Int?,
+    val status: TaskStatus,
+    val steps: List<TaskStep> = emptyList(),
 )
 
 data class PersonalEstimate(

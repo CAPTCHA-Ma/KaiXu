@@ -4,6 +4,7 @@ import com.kaixu.data.datasource.local.entity.TaskEntity
 import com.kaixu.domain.model.tasks.Task
 
 internal fun TaskEntity.toDomain(): Task = Task(
+    stages = decodeTaskStages(stagesJson),
     id = id,
     title = title,
     description = description,
@@ -40,6 +41,7 @@ internal fun Task.toEntity(original: TaskEntity? = null): TaskEntity =
         sourceExcerpt = sourceExcerpt,
         sourceUrl = sourceUrl,
     )).copy(
+        stagesJson = encodeTaskStages(stages),
         id = id,
         title = title,
         description = description,

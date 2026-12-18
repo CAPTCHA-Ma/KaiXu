@@ -284,8 +284,20 @@ internal class DesktopSession(private val api: DesktopApi, response: JsonObject)
         idempotencyKey = UUID.randomUUID().toString(),
     )
 
-    suspend fun listMembers(workspaceId: String): JsonObject =
-        authed(path = "/workspaces/$workspaceId/members", method = "GET")
+    suspend fun listMembers(workspaceId: String): JsonObject {
+        val path = "/workspaces/$workspaceId/members"
+        val members = mutableListOf<JsonElement>()
+        val seen = mutableSetOf<String>()
+        var query = ""
+        while (true) {
+            val page = authed(path = path + query, method = "GET")
+            members.addAll(page.getValue("items").jsonArray)
+            val cursor = page["nextCursor"]?.jsonPrimitive?.contentOrNull ?: break
+            check(seen.add(cursor)) { "项目成员列表分页异常，请刷新后重试" }
+            query = "?cursor=${URLEncoder.encode(cursor, Charsets.UTF_8)}"
+        }
+        return buildJsonObject { put("items", JsonArray(members)) }
+    }
 
     suspend fun listInvitations(workspaceId: String): JsonObject =
         authed(path = "/workspaces/$workspaceId/invitations", method = "GET")

@@ -96,6 +96,7 @@ async def create_task(
         estimated_minutes=req.estimated_minutes,
         assignee_user_id=req.assignee_user_id,
         blocked_note=req.blocked_note,
+        stages=req.stages,
     )
     executor = CommandExecutor(db_session)
     result = await executor.execute_for_rest(
@@ -153,6 +154,7 @@ async def update_task(
         estimated_minutes=req.estimated_minutes,
         assignee_user_id=req.assignee_user_id,
         blocked_note=req.blocked_note,
+        stages=req.stages,
     )
     executor = CommandExecutor(db_session)
     result = await executor.execute_for_rest(

@@ -445,8 +445,8 @@ class RecordCardDetailTest {
         compose.onNodeWithText("仅我", substring = true).assertDoesNotExist()
         compose.onNodeWithText("未同步", substring = true).assertDoesNotExist()
 
-        // 扩展模块展示与交互核验：阶段拆分、个人剩余估时、协作负责人、关联资料、来源原文与 AI 建议
-        compose.onNodeWithTag("task-stage-row-1").assertExists()
+        // 扩展模块展示与交互核验：阶段拆分、个人剩余估时、协作负责人、关联资料、来源原文
+        compose.onNodeWithTag("task-stage-row-1").assertDoesNotExist()
         compose.onNodeWithTag("task-remaining-metric").assertExists()
         compose.onNodeWithTag("task-assignee-metric").assertExists()
         clickTag("task-source-toggle-excerpt")
@@ -454,19 +454,32 @@ class RecordCardDetailTest {
         compose.onNodeWithText("原始事项要求").assertExists()
         compose.onNodeWithText("本地已保存", substring = true).assertDoesNotExist()
         clickTag("edit-record")
-        clickTag("task-assignee-member-chen")
+        clickTag("task-add-stage-btn")
+        compose.onNodeWithTag("task-stage-name-0").performTextReplacement("不保存的改动")
+        clickTag("task-edit-cancel")
+        awaitTag("task-assignee-metric")
+        compose.onNodeWithTag("task-stage-row-1").assertDoesNotExist()
+        clickTag("edit-record")
+        clickTag("task-assignee-${sources.actorId}")
+        clickTag("task-add-stage-btn")
+        clickTag("task-steps-0-add")
+        compose.onNodeWithTag("task-steps-0-text-0").performTextReplacement("对照验收项")
         compose.onNodeWithTag("task-stage-name-0").performTextReplacement("核对交付清单")
         compose.onNodeWithTag("task-edit-remaining").performTextReplacement("45")
         clickTag("task-resources-add-note")
         compose.onNodeWithTag("task-resources-name-0").performTextReplacement("任务参考笔记")
         clickTag("task-edit-save")
         awaitTag("task-assignee-metric")
-        compose.onNodeWithText("陈楠").assertExists()
+        val saved = runBlocking { requireNotNull(sources.tasks.findTaskById(task.id)) }
+        assertEquals(sources.actorId, saved.assigneeUserId)
+        val stage = saved.stages.single()
+        assertEquals("对照验收项", stage.steps.single().text)
         compose.onNodeWithText("核对交付清单").assertExists()
         compose.onNodeWithText("任务参考笔记").assertExists()
-        clickTag("task-ai-suggest-btn")
-        awaitTag("task-ai-adopt-confirm")
-        clickTag("task-ai-adopt-confirm")
+        clickTag("task-steps-0-item-${stage.steps.single().id}")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.tasks.findTaskById(task.id)?.stages?.single()?.steps?.single()?.done == true }
+        }
 
         // 顶部三个点精致悬浮菜单核验
         clickTag("record-overflow-menu")
@@ -492,7 +505,7 @@ class RecordCardDetailTest {
         compose.onNodeWithTag("new-session-date").performTextReplacement("2026-12-18")
         compose.onNodeWithTag("new-session-start").performTextReplacement("19:00")
         compose.onNodeWithTag("new-session-end").performTextReplacement("20:30")
-        clickTag("new-session-stage-${task.id}-stg-1")
+        clickTag("new-session-stage-${stage.id}")
         compose.onNodeWithTag("new-session-note").assertTextEquals("核对交付清单")
         compose.onNodeWithTag("new-session-note").performTextReplacement("完成 UI 联调")
         clickTag("task-new-session-save")
@@ -502,7 +515,7 @@ class RecordCardDetailTest {
         }
         val createdSession = runBlocking { sources.workSessions.listWorkSessionsByTask(task.id).single() }
         awaitTag("task-session-row-${createdSession.id}")
-        assertEquals("${task.id}-stg-1", RecordExtensionStore.forSources(sources).sessionStateFor(createdSession.id).selectedStageId)
+        assertEquals(stage.id, RecordExtensionStore.forSources(sources).sessionStateFor(createdSession.id).selectedStageId)
         assertEquals("完成 UI 联调", createdSession.note)
     }
 
