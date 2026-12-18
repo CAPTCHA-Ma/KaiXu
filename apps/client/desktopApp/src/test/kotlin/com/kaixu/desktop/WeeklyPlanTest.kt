@@ -2,6 +2,8 @@ package com.kaixu.desktop
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asSkiaBitmap
@@ -60,8 +62,9 @@ class WeeklyPlanTest {
 
     @Test fun weeklySelectionReplanUndoAndExplicitSave() {
         runBlocking { seed() }
+        val narrow = mutableStateOf(false)
         compose.setContent {
-            if (open.value) Box(Modifier.fillMaxSize()) { WeeklyPanel(local, graph.workSessionUseCases, { now }) {} }
+            if (open.value) Box(if (narrow.value) Modifier.width(760.dp) else Modifier.fillMaxSize()) { WeeklyPanel(local, graph.workSessionUseCases, { now }) {} }
         }
         fun tag(s: String) = compose.onNodeWithTag(s)
         fun wait(s: String) = compose.waitUntil(10000) { compose.onAllNodesWithTag(s).fetchSemanticsNodes().isNotEmpty() }
@@ -82,14 +85,47 @@ class WeeklyPlanTest {
         tag("week-replan").performClick()
         wait("week-adopt")
         capture("week-diff")
+        tag("compare-$monday").performClick()
+        tag("week-kept").performClick()
         tag("week-adopt").performClick()
         wait("bar-draft-1")
         capture("week-plan")
+        tag("week-task-rail").assertWidthIsAtLeast(220.dp)
+        narrow.value = true
+        tag("week-task-rail").assertWidthIsAtLeast(220.dp)
+        val total = tag("week-total").fetchSemanticsNode().boundsInRoot
+        assertTrue(total.height * 2 < total.width)
+        capture("week-compact")
+        narrow.value = false
+        tag("week-day-$monday").performClick()
+        tag("week-day-$monday").performClick()
+        tag("week-settings").performClick()
+        tag("week-end").performTextReplacement("11:00")
+        tag("week-replan").performClick()
+        wait("week-adopt")
+        tag("week-adopt").performClick()
+        wait("week-undo")
+        compose.onNodeWithText("还需安排").assertIsDisplayed()
+        capture("week-short")
+        tag("week-undo").performClick()
         assertTrue(runBlocking { local.workSessions.listWorkSessions().isEmpty() })
         tag("week-review").performClick()
         tag("week-save").performClick()
         compose.waitUntil(10000) { compose.onAllNodesWithText("已写入本机日历").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(615L, runBlocking { local.workSessions.listWorkSessions().sumOf { (it.endsAt - it.startsAt) / MINUTE_MS } })
+    }
+
+    @Test fun focusedTaskSeparatesSavedAndDraftTime() = runBlocking {
+        val task = seed().first()
+        local.workSessions.createWorkSession(WorkSession(id(), task.id, monday.atMinute(750), monday.atMinute(780), local.actorId))
+        compose.setContent {
+            if (open.value) Box(Modifier.width(760.dp)) { WeeklyPanel(local, graph.workSessionUseCases, { now }) {} }
+        }
+        compose.waitUntil(10000) { compose.onAllNodesWithTag("bar-draft-1").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("week-focus-${task.id}").performClick()
+        listOf("需 120分", "已排 30分", "草案 90分", "缺口 0分").forEach {
+            compose.onNodeWithText(it).assertIsDisplayed()
+        }
     }
 
     @Test fun stagedTaskUsesExactBudgetsAndRespectsFuturePredecessor() {
@@ -169,6 +205,25 @@ class WeeklyPlanTest {
         val moved = draft.change(session, session.copy(startsAt = monday.atMinute(940), endsAt = monday.atMinute(970)))
         assertEquals("injected failure", runCatching { failing.apply(moved, now) }.exceptionOrNull()?.message)
         assertEquals(listOf(session), local.workSessions.listWorkSessions())
+    }
+
+    @Test fun capacityExplainsOnlyRelevantLocksAndStageLimits() {
+        val task = Task(title = "周一截止", estimatedMinutes = 45, deadlineAt = monday.atMinute(720))
+        val event = ScheduleOccurrence("key", id(), "课程", monday.atMinute(540), monday.atMinute(720), createdBy = local.actorId)
+        val friday = monday.plusDays(4)
+        val lock = WorkSession(id(), id(), friday.atMinute(540), friday.atMinute(720), local.actorId, isLocked = true)
+        val input = WeekInput(local.actorId, listOf(task), emptyMap(), listOf(lock), listOf(event), now)
+        fun explain(data: WeekInput, target: Task = task) =
+            WeeklyPlan(data, rules, RecordZone).recalculate().workload(target).reason.orEmpty()
+        assertTrue(explain(input).contains("截止前容量不足"))
+        assertTrue(explain(input.copy(events = listOf(event.copy(endsAt = monday.atMinute(715))))).contains("连续空档不足"))
+        val early = lock.copy(startsAt = monday.atMinute(540), endsAt = monday.atMinute(720))
+        assertTrue(explain(input.copy(events = emptyList(), sessions = listOf(early))).contains("锁定"))
+        val staged = task.copy(stages = listOf(TaskStage(id(), "准备", 15, TaskStatus.TODO),
+            TaskStage(id(), "汇报", 30, TaskStatus.TODO)))
+        val prior = early.copy(taskId = staged.id, stageId = staged.stages.first().id, startsAt = monday.atMinute(705))
+        assertTrue(explain(input.copy(tasks = listOf(staged), events = emptyList(), sessions = listOf(prior)), staged)
+            .contains("阶段顺序"))
     }
 
     @Test fun priorityPersonalEstimateExpiredAndLockedCapacity() {

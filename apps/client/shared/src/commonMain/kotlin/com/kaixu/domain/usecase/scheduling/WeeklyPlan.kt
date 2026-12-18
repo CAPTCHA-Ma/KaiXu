@@ -74,9 +74,10 @@ data class WeeklyPlan(
     }
 
     fun workload(task: Task): WeekGap {
-        val load = task.planningWorkload(existing, input.owner, input.now, zone)
-        val added = proposed.filter { it.taskId == task.id }.sumOf { (it.endsAt - it.startsAt) / MINUTE }.toInt()
-        val missing = load.remainingMinutes?.let { (it - added).coerceAtLeast(0) }
+        val load = sessionWorkload(task.estimatedMinutes, existing.forPlanning(task.id, input.owner),
+            proposed.forPlanning(task.id, input.owner).map { WorkSessionSlot(it.startsAt, it.endsAt) },
+            input.now, task.deadline.cutoff(zone), task.personalEstimate.minutes)
+        val missing = load.remainingMinutes
         val deadline = task.deadline.cutoff(zone)
         val reason = when {
             missing == null -> "请先填写预估"
@@ -84,11 +85,66 @@ data class WeeklyPlan(
             !task.blockedNote.isNullOrBlank() -> "任务受阻，先处理依赖"
             deadline != null && deadline <= maxOf(input.now, rules.window(rules.date, zone).start) -> "截止前已无可用时间"
             proposed.size >= 100 -> "已达单批 100 段，请分批安排"
-            proposed.any { it.isLocked } || existing.any { it.isLocked && it in visible } -> "锁定占用，试调整日期或解锁"
-            deadline != null && deadline <= rules.window(rules.dates.last(), zone).end -> "截止前容量不足，试提前开始"
-            else -> "连续空档不足，试延长可用时间"
+            else -> capacityReason(task, missing)
         }
         return WeekGap(load, missing, reason)
+    }
+
+    private data class StageWindow(val stage: TaskStage?, val quota: Int, val earliest: Long, val latest: Long)
+
+    private fun nextStage(task: Task, need: Int, bookings: List<WorkSession>, first: Long): StageWindow {
+        val active = task.stages.filter { it.status != TaskStatus.COMPLETED }
+        val work = bookings.filter { it.taskId == task.id && it.status != WorkSessionStatus.CANCELLED &&
+            (it.status == WorkSessionStatus.COMPLETED || it.endsAt > input.now) }
+        val budgets = active.map { stage ->
+            val booked = work.filter { it.stageId == stage.id }.sumOf { (it.endsAt - it.startsAt) / MINUTE }
+            stage.estimatedMinutes?.let { (it - booked).coerceAtLeast(0).toInt() } ?: need
+        }
+        val index = budgets.indexOfFirst { it > 0 }
+        val stage = active.getOrNull(index)
+        val quota = minOf(need, budgets.getOrNull(index) ?: need)
+        val prior = if (index < 0) active else active.take(index)
+        val earliest = work.filter { s -> prior.any { it.id == s.stageId } }.maxOfOrNull { it.endsAt } ?: first
+        val latest = if (index < 0) Long.MAX_VALUE else work.filter { s ->
+            s.status == WorkSessionStatus.PLANNED && active.drop(index + 1).any { it.id == s.stageId }
+        }.minOfOrNull { it.startsAt } ?: Long.MAX_VALUE
+        return StageWindow(stage, quota, earliest, latest)
+    }
+
+    private fun capacityReason(task: Task, missing: Int): String {
+        val first = ((input.now / (5 * MINUTE)) + 1) * 5 * MINUTE
+        val cutoff = task.deadline.cutoff(zone) ?: Long.MAX_VALUE
+        val bookings = (existing + proposed).filter { it.status != WorkSessionStatus.CANCELLED }
+        val step = nextStage(task, missing, bookings, first)
+        val minLength = minOf(step.quota, if (rules.pace == WeekPace.FOCUS) rules.block else 10) * MINUTE
+        val rest = rules.rest * MINUTE
+        val fixed = input.events.map { WeekRange(it.startsAt, it.endsAt) }
+        val ranges = rules.dates.map { rules.window(it, zone) }
+        // Only attribute a shortage to a lock if taking it out actually opens a usable gap.
+        fun longest(ignoreLocks: Boolean = false, stages: Boolean = true): Long {
+            val busy = (fixed + bookings.filterNot { ignoreLocks && it.isLocked && it.status == WorkSessionStatus.PLANNED }
+                .map { WeekRange(it.startsAt - rest, it.endsAt + rest) }).sortedBy { it.start }
+            return ranges.maxOf { window ->
+                var cursor = maxOf(window.start, if (stages) step.earliest else first, first)
+                val end = minOf(window.end, cutoff, if (stages) step.latest else Long.MAX_VALUE)
+                var gap = 0L
+                for (block in busy) {
+                    if (block.start >= end || cursor >= end) break
+                    gap = maxOf(gap, block.start - cursor)
+                    cursor = maxOf(cursor, block.end)
+                }
+                maxOf(gap, end - cursor)
+            }
+        }
+        val gap = longest()
+        return when {
+            gap >= minLength -> "有可用时间，可重新计算"
+            longest(stages = false) >= minLength -> "阶段顺序受限，调整前后阶段"
+            longest(ignoreLocks = true) >= minLength -> "锁定时段占用，试解锁调整"
+            gap > 0 -> "连续空档不足，试缩短单段或休息"
+            cutoff <= ranges.last().end -> "截止前容量不足，试提前开始"
+            else -> "可用时间不足，试延长排期"
+        }
     }
 
     fun problem(slot: WorkSession): String? {
@@ -192,21 +248,7 @@ data class WeeklyPlan(
             for (task in ordered) {
                 val need = remaining.getValue(task)
                 if (need <= 0) continue
-                val active = task.stages.filter { it.status != TaskStatus.COMPLETED }
-                val work = (saved + result).filter { it.taskId == task.id && it.status != WorkSessionStatus.CANCELLED &&
-                    (it.status == WorkSessionStatus.COMPLETED || it.endsAt > input.now) }
-                val budgets = active.map { stage ->
-                    val booked = work.filter { it.stageId == stage.id }.sumOf { (it.endsAt - it.startsAt) / MINUTE }
-                    stage.estimatedMinutes?.let { (it - booked).coerceAtLeast(0).toInt() } ?: need
-                }
-                val index = budgets.indexOfFirst { it > 0 }
-                val stage = active.getOrNull(index)
-                val quota = minOf(need, budgets.getOrNull(index) ?: need)
-                val prior = if (index < 0) active else active.take(index)
-                val earliest = work.filter { s -> prior.any { it.id == s.stageId } }.maxOfOrNull { it.endsAt } ?: first
-                val latest = if (index < 0) Long.MAX_VALUE else work.filter { s ->
-                    s.status == WorkSessionStatus.PLANNED && active.drop(index + 1).any { it.id == s.stageId }
-                }.minOfOrNull { it.startsAt } ?: Long.MAX_VALUE
+                val (stage, quota, earliest, latest) = nextStage(task, need, saved + result, first)
                 val options = windows.mapNotNull { candidate(task, it, quota, earliest, latest) }
                 val chosen = if (rules.pace == WeekPace.EVEN) options.minByOrNull { range ->
                     result.filter { zone.localDateOf(it.startsAt) == zone.localDateOf(range.start) }
