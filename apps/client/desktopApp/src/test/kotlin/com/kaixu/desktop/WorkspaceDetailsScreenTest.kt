@@ -17,7 +17,8 @@ import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.desktop.app.DesktopApp
-import com.kaixu.desktop.presentation.ui.workspaces.LocalTimetablePicker
+import com.kaixu.desktop.presentation.ui.workspaces.*
+import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.desktop.presentation.ui.workspaces.workspaceToday
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.workspaces.*
@@ -276,6 +277,82 @@ class WorkspaceDetailsScreenTest {
             assertTrue(event.isRecurring)
         } finally {
             reopened.close()
+        }
+    }
+
+    private val semester = """
+        recordId,courseName,courseCode,term,teacher,classroom,title,startsAt,endsAt
+        a,系统分析与设计,CS301,秋季,林老师,理科楼 A302,需求建模,2026-09-07T08:00:00+08:00,2026-09-07T09:40:00+08:00
+        b,系统分析与设计,CS301,秋季,林老师,理科楼 A302,用例分析,2026-09-14T08:00:00+08:00,2026-09-14T09:40:00+08:00
+        c,系统分析与设计,CS301,秋季,林老师,理科楼 A302,用例分析,2026-09-14T08:00:00+08:00,2026-09-14T09:40:00+08:00
+        d,交互设计,DS201,秋季,周老师,设计楼,交互原型,2026-09-08T14:00:00+08:00,2026-09-08T15:30:00+08:00
+        e,数据库原理,CS302,秋季,王老师,主楼,关系模型,2026-09-09T14:00:00+08:00,2026-09-09T15:30:00+08:00
+    """.trimIndent()
+
+    @Test fun semesterPreviewCancelSelectAndRetry() {
+        timetable.writeText(semester)
+        val rows = CourseTimetableCsv.parse(semester)
+        runBlocking {
+            sources.workspaces.createWorkspace(WorkspaceKind.COURSE, courseName, details = rows.first().course.details)
+            val time = rows.first().draft
+            sources.fixedEvents.createEvent(FixedEvent(java.util.UUID.randomUUID().toString(), "实验室例会", time.startsAt, time.endsAt))
+        }
+        start()
+        fun preview() {
+            tag("directory-import").performClick()
+            tag("import-pick").performClick()
+            waitFor("lesson-a")
+        }
+        preview()
+        tag("import-confirm").assertIsNotEnabled()
+        screenshot("semester", "import-review")
+        tag("import-back").performClick()
+        assertEquals(1, runBlocking { sources.workspaces.listWorkspaces().size })
+        preview()
+        tag("lesson-a").performClick()
+        tag("import-confirm").performClick()
+        compose.waitUntil(8000) { compose.onAllNodesWithText("已导入 3 次课").fetchSemanticsNodes().isNotEmpty() }
+        runBlocking {
+            val result = sources.reviewCourses(rows)
+            assertEquals(3, result.courses.size)
+            assertEquals(4, result.events.size)
+            // Both rows for the same meeting are duplicates on re-import.
+            assertEquals(4, result.check(result.group(rows), emptySet()).count { it.blocked == "重复" })
+            val moved = CourseTimetableCsv.parse(semester.replace("用例分析", "课程调整"))
+            assertTrue(result.check(result.group(moved), emptySet()).any { it.blocked?.startsWith("来源已变") == true })
+        }
+    }
+
+    @Test fun ambiguousAndArchivedCoursesNeedExplicitSelection() = runBlocking {
+        val rows = CourseTimetableCsv.parse(semester)
+        val first = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, courseName,
+            details = WorkspaceDetails(term = "春季"))
+        val second = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "交互设计",
+            details = rows[3].course.details)
+        AppGraph(sources).workspaceUseCases!!.archive(second.id)
+        val current = sources.reviewCourses(rows)
+        val groups = current.group(rows)
+        assertNull(groups[0].target)
+        assertNull(groups[1].target)
+        assertTrue(groups[1].reason.contains("归档"))
+        assertEquals("春季", first.details.term)
+    }
+
+    @Test fun laterCourseFailureRollsBackBothTablesAndAccountQueue() {
+        val local = LocalDataSources(database, SpaceContext.account("38c14f52-e1c7-4577-8963-de334f6db5b1", 1))
+        val rows = CourseTimetableCsv.parse(semester)
+        runBlocking {
+            val before = local.reviewCourses(rows)
+            val groups = before.group(rows).toMutableList()
+            groups[1] = groups[1].copy(newName = groups.first().newName)
+            val result = runCatching { local.importCourses(before, groups, emptySet(), false) }
+            assertTrue(result.isFailure)
+            assertEquals(before, local.reviewCourses(rows))
+            assertTrue(database.syncDao().outstanding().isEmpty())
+            local.importCourses(before, before.group(rows), emptySet(), false)
+            assertEquals(7, database.syncDao().outstanding().size)
+            assertTrue(runCatching { local.importCourses(before, before.group(rows), emptySet(), false) }.isFailure)
+            assertEquals(7, database.syncDao().outstanding().size)
         }
     }
 

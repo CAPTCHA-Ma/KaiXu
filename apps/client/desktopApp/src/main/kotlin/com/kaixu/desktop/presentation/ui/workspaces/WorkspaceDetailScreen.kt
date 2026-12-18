@@ -221,7 +221,7 @@ internal fun WorkspaceDetailScaffold(
     } else null
     val tools = if (sources != null && fixedEventUseCases != null && onOpenRecord != null) {
         remember(sources, fixedEventUseCases, onOpenRecord, overviewViewModel, accountHost) {
-            WorkspaceTools(sources.actorId, fixedEventUseCases, onOpenRecord, allowImport = !accountSpace,
+            WorkspaceTools(sources.actorId, fixedEventUseCases, onOpenRecord, allowImport = true,
                 groupBinding = if (accountHost == null) null else { workspace ->
                     CourseGroupBinding(workspace, accountHost, sources, onOpenSettings)
                 }) { overviewViewModel?.refresh(it) }

@@ -94,6 +94,8 @@ internal enum class WorkspaceSortOption(val label: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun WorkspaceDirectoryPanel(
+    sources: com.kaixu.data.datasource.local.LocalDataSources? = null,
+    onCalendar: ((String) -> Unit)? = null,
     state: WorkspaceUiState,
     vm: WorkspaceViewModel,
     gridState: LazyGridState,
@@ -112,6 +114,11 @@ internal fun WorkspaceDirectoryPanel(
 ) {
     val palette = currentKaiXuPalette
     var joinBarOpen by remember { mutableStateOf(false) }
+    var importing by remember(sources) { mutableStateOf(false) }
+    if (sources != null && importing) {
+        CourseImportPanel(sources, { importing = false }, vm::refresh, onJoinedWorkspace, onCalendar)
+        return
+    }
 
     val sortedWorkspaces = remember(state.visibleWorkspaces, sortOption) {
         when (sortOption) {
@@ -199,6 +206,8 @@ internal fun WorkspaceDirectoryPanel(
                                 },
                             )
                         }
+                        if (sources != null) DesktopPillButton("导入课表", { importing = true },
+                            Modifier.testTag("directory-import"))
                         DesktopPillButton(
                             text = "新建工作区",
                             tone = DesktopPillTone.PRIMARY,

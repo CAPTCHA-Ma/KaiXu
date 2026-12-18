@@ -141,6 +141,8 @@ fun WorkspaceRoute(
                 }
                 WorkspaceRootPage.Directory -> {
                     WorkspaceDirectoryPanel(
+                        sources = sources,
+                        onCalendar = onOpenScheduleForWorkspace,
                         state = state,
                         vm = viewModel,
                         gridState = gridState,
