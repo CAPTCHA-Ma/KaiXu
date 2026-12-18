@@ -232,6 +232,7 @@ internal fun RecordCompactInput(
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
     inputTag: String? = null,
+    visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
 ) {
     val palette = currentKaiXuPalette
     var focused by remember { mutableStateOf(false) }
@@ -272,6 +273,7 @@ internal fun RecordCompactInput(
             BasicTextField(
                 value = value,
                 onValueChange = { if (enabled) onValueChange(it) },
+                visualTransformation = visualTransformation,
                 singleLine = true,
                 enabled = enabled,
                 cursorBrush = SolidColor(palette.primary),

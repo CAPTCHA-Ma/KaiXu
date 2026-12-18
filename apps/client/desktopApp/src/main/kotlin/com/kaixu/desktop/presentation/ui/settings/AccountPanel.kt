@@ -10,36 +10,35 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.kaixu.data.datasource.local.sync.SyncResult
 import com.kaixu.desktop.app.DesktopAppContainer
+import androidx.compose.ui.unit.sp
+import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.components.*
 
 @Composable
 internal fun AccountPanel(host: DesktopAppContainer, accountSpace: Boolean) {
     val state by host.accountStatus.collectAsState()
     var show by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(if (accountSpace) "账号空间" else "独立本地", style = MaterialTheme.typography.titleMedium)
+    val p = currentKaiXuPalette
+    val space = host.state.collectAsState().value as? com.kaixu.desktop.app.DesktopSpace
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        val sync = space?.sources?.sync
+        if (accountSpace && sync != null) {
+            val revision by sync.changes.collectAsState()
+            val refreshed by produceState<Long?>(null, sync, revision) { value = sync.lastRefresh() }
+            Text("账号 " + space.context.accountId, fontSize = 13.sp, color = p.ink)
+            Text("最近刷新 " + (refreshed?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) }
+                ?: "尚未刷新"), fontSize = 13.sp, color = p.muted)
+        } else Text("独立本地 · 当前数据仅保存在此设备", color = p.muted, fontSize = 13.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            DesktopPillButton(if (accountSpace) "重新登录或换号" else "登录账号", { show = true },
+                tone = DesktopPillTone.PRIMARY, enabled = !state.signingIn)
             if (accountSpace) {
                 SyncControls(host)
-                TextButton(onClick = host::logout) { Text("退出账号") }
-            }
-            Button(onClick = { show = true }, enabled = !state.signingIn) {
-                Text(if (accountSpace) "重新登录或换号" else "登录账号")
+                if (sync != null) RecordPanel(sync, host)
+                DesktopPillButton("退出账号", host::logout, tone = DesktopPillTone.GHOST)
             }
         }
-        if (accountSpace) {
-            val space = host.state.collectAsState().value as? com.kaixu.desktop.app.DesktopSpace
-            space?.sources?.sync?.let { sync ->
-                val revision by sync.changes.collectAsState()
-                val refreshed by produceState<Long?>(null, sync, revision) { value = sync.lastRefresh() }
-                Text("账号 " + space.context.accountId + " · 最近刷新 " +
-                    (refreshed?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "尚未刷新"))
-                RecordPanel(sync, host)
-            }
-            Text("任务预估、工作区事件与资料会同步给有权成员。个人时段仅本人可见。")
-            Text("固定事件的重复规则、单次改期和取消、提醒提前量会同步。提醒在应用运行时显示。本机文件、专注历史与时段锁定状态不上传。")
-        }
-        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Text("登录后打开独立的账号数据库。退出后，本机将保留该账号尚未同步的更改。")
+        state.error?.let { Text(it, color = p.liveAccent) }
     }
     if (show) {
         var email by remember { mutableStateOf("") }
@@ -52,9 +51,8 @@ internal fun AccountPanel(host: DesktopAppContainer, accountSpace: Boolean) {
             title = { Text(if (register) "注册开序" else "登录开序") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextButton(onClick = { register = !register }, enabled = !state.signingIn) {
-                        Text(if (register) "已有账号，去登录" else "注册新账号")
-                    }
+                    DesktopPillButton(if (register) "已有账号，去登录" else "注册新账号",
+                        { register = !register }, enabled = !state.signingIn)
                     if (register) OutlinedTextField(name, { name = it }, label = { Text("显示名（1–80 字）") },
                         singleLine = true, enabled = !state.signingIn, modifier = Modifier.testTag("account-name"))
                     OutlinedTextField(email, { email = it }, label = { Text("邮箱") }, singleLine = true,
@@ -69,16 +67,15 @@ internal fun AccountPanel(host: DesktopAppContainer, accountSpace: Boolean) {
                 }
             },
             confirmButton = {
-                Button(onClick = {
+                DesktopPillButton(if (state.signingIn) "正在核对账号…" else if (register) "注册并登录" else "登录",
+                    tone = DesktopPillTone.PRIMARY, onClick = {
                     host.login(email, password, name.takeIf { register })
                     password = ""
                 }, enabled = !state.signingIn && email.isNotBlank() && password.isNotEmpty() &&
                     (!register || (password.codePointCount(0, password.length) in 8..128 &&
-                        name.trim().let { it.codePointCount(0, it.length) } in 1..80 && validEmail))) {
-                    Text(if (state.signingIn) "正在核对账号…" else if (register) "注册并登录" else "登录")
-                }
+                        name.trim().let { it.codePointCount(0, it.length) } in 1..80 && validEmail)))
             },
-            dismissButton = { TextButton(onClick = { show = false }, enabled = !state.signingIn) { Text("取消") } },
+            dismissButton = { DesktopPillButton("取消", { show = false }, enabled = !state.signingIn) },
         )
     }
 }
@@ -96,15 +93,13 @@ internal fun SyncControls(host: DesktopAppContainer) {
         else -> null
     }
     if (message != null) Text(message, style = MaterialTheme.typography.bodySmall)
-    TextButton(onClick = host::synchronize, enabled = !state.syncing) {
-        Text(if (message == null || state.syncing) "立即同步" else "重试同步")
-    }
+    DesktopPillButton(if (message == null || state.syncing) "立即同步" else "重试同步", host::synchronize, enabled = !state.syncing)
 }
 
 @Composable
 private fun RecordPanel(sync: com.kaixu.data.datasource.local.sync.AccountSync, host: DesktopAppContainer) {
     var show by remember { mutableStateOf(false) }
-    TextButton(onClick = { show = true }) { Text("逐条查看保存状态") }
+    DesktopPillButton("逐条查看保存状态", { show = true })
     if (!show) return
     val revision by sync.changes.collectAsState()
     val records by produceState(emptyList<com.kaixu.data.datasource.local.sync.AccountSync.Record>(), sync, revision) {
@@ -120,11 +115,11 @@ private fun RecordPanel(sync: com.kaixu.data.datasource.local.sync.AccountSync, 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(record.kind + " · " + record.title, Modifier.weight(1f), maxLines = 2)
                         com.kaixu.desktop.presentation.ui.workspaces.WorkspaceSyncBadge(record.id, record.state)
-                        if (record.state.name == "FAILED") TextButton(onClick = host::synchronize) { Text("重试") }
+                        if (record.state.name == "FAILED") DesktopPillButton("重试", host::synchronize)
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { show = false }) { Text("关闭") } },
+        confirmButton = { DesktopPillButton("关闭", { show = false }) },
     )
 }

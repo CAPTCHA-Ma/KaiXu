@@ -47,6 +47,7 @@ class WorkspaceTools(
     val events: FixedEventUseCases,
     val openRecord: (LocalRecordTarget) -> Unit,
     val allowImport: Boolean = true,
+    val groupBinding: (@Composable (Workspace) -> Unit)? = null,
     val onSaved: (String) -> Unit,
 )
 
@@ -108,7 +109,8 @@ internal fun WorkspaceProfile(
     val fields = remember(space) { space.facts() }
     val showCourseCalendar = course && tools != null
 
-    if (fields.isEmpty() && !showCourseCalendar && !course) return
+    val binding = tools?.groupBinding?.takeIf { space.status == WorkspaceStatus.ACTIVE }
+    if (fields.isEmpty() && !showCourseCalendar && !course && binding == null) return
 
     Column(
         modifier = Modifier
@@ -119,6 +121,7 @@ internal fun WorkspaceProfile(
         WorkspaceSectionHeader(
             title = if (course) "课程档案" else "项目档案",
         )
+        binding?.invoke(space)
 
         if (fields.isNotEmpty()) {
             DesktopSubSurface(Modifier.fillMaxWidth()) {

@@ -134,7 +134,7 @@ fun DesktopNavigation(
                             taskUseCases = graph.taskUseCases,
                             fixedEventUseCases = graph.fixedEventUseCases,
                             zone = LocalZone.of("Asia/Shanghai"),
-                        )
+                        ).apply { candidateInbox = accountHost?.chatInbox(sources) }
                     }
                     HomeRoute(home, onOpenRecord = openRecord,
                         onOpenSchedule = { navigator.open(DesktopDestination.Schedule) })

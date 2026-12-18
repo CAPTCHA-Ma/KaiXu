@@ -70,6 +70,42 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun candidateDecisionsRequireAllFieldsAndBothVersions() = runBlocking {
+        val changed = buildJsonObject {
+            include(item())
+            put("type", "FIELD_CHANGE")
+            put("status", "NEEDS_REVIEW")
+            put("targetTaskId", job)
+            putJsonObject("fields") { put("title", "新标题") }
+            putJsonArray("fieldChanges") {
+                addJsonObject { put("field", "title"); put("before", "旧标题"); put("after", "新标题") }
+                addJsonObject { put("field", "deadlineDate"); put("after", "2031-05-08") }
+            }
+        }
+        val sent = mutableListOf<Triple<String, JsonObject, String>>()
+        val repo = SourceRepository(true, { true }, true, ingest = { path, body, key ->
+            sent += Triple(path, body, key)
+            buildJsonObject { include(changed); put("status", if (path.endsWith(":ignore")) "IGNORED" else "ACCEPTED") }
+        }) { _, _, _ -> error("unexpected") }
+        val candidate = changed.candidate(id)
+        assertEquals("新标题", candidate.fields.value("title"))
+        assertEquals("旧标题", candidate.changes.first().before?.jsonPrimitive?.content)
+        assertTrue(runCatching { repo.decide(candidate, 7, mapOf("title" to false)) }.isFailure)
+        assertTrue(sent.isEmpty())
+        val choices = mapOf("title" to false, "deadlineDate" to true)
+        assertEquals("ACCEPTED", repo.decide(candidate, 7, choices).status)
+        repo.decide(candidate, 7, choices.toSortedMap())
+        assertEquals(sent.first(), sent.last())
+        val (path, body) = sent.first()
+        assertEquals("/candidates/$candidateId/field-decisions", path)
+        assertEquals("7", body.value("targetVersion"))
+        assertEquals("4", body.value("candidateVersion"))
+        assertEquals("REJECT", body.getValue("decisions").jsonObject.value("title"))
+        assertEquals("IGNORED", repo.ignore(candidate).status)
+        assertEquals("/candidates/$candidateId:ignore", sent.last().first)
+    }
+
+    @Test
     fun fieldsAliasesTimesAndAttachmentsAreBoundToTheRequestedSource() {
         val old = item().candidate(id)
         assertEquals(4L, old.version)

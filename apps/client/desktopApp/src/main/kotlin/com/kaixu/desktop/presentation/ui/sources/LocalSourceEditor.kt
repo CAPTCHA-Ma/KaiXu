@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kaixu.desktop.presentation.components.*
+import com.kaixu.desktop.presentation.ui.records.RecordCompactInput
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.viewmodel.sources.*
 import com.kaixu.desktop.sync.*
@@ -31,8 +32,29 @@ internal fun LocalSourceEditor(type: SourceType, name: String, ui: SourceState, 
     val chat = model.chat
     val view by chat.state.collectAsStateWithLifecycle()
     val previous = ui.selected?.takeUnless { ui.creating }
-    val ready = view.ready && view.type == type
+    LocalGroupPicker(type, previous, chat, ui.busy, ui.notice)
+    if (!view.ready || view.type != type || view.group == null) return
     val idle = !ui.busy && !view.busy
+    if (!model.secureSources) Note("连接 KaiXu HTTPS 服务后可保存范围并导入候选。", true)
+    val config = view.config(name)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        DesktopPillButton("保存群与成员范围", { config?.let(model::save) },
+            enabled = idle && model.secureSources && config?.valid(false) == true)
+        DesktopPillButton("预览消息与文件", { chat.preview() }, tone = DesktopPillTone.PRIMARY,
+            enabled = idle && view.saved)
+        if (view.busy) DesktopPillButton("取消本机操作", chat::cancel, tone = DesktopPillTone.DANGER)
+    }
+    if (!view.saved) Note("保存名称、账号、群与成员 ID 及天数后可预览。")
+    if (view.messages != null) MessageList(view, chat, model.secureSources)
+}
+
+@Composable
+internal fun LocalGroupPicker(
+    type: SourceType, previous: Source?, chat: LocalSourceModel, busy: Boolean, notice: String? = null,
+) {
+    val view by chat.state.collectAsStateWithLifecycle()
+    val ready = view.ready && view.type == type
+    val idle = !busy && !view.busy
     val browse = LocalQqLoginBrowser.current
     DesktopSubSurface(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), Arrangement.spacedBy(8.dp)) {
@@ -65,15 +87,14 @@ internal fun LocalSourceEditor(type: SourceType, name: String, ui: SourceState, 
                 }
             }
             view.notice?.let { Note(it, true) }
-            ui.notice?.takeUnless { it == view.notice || !view.saved && it == "范围已保存。" }?.let { Note(it) }
+            notice?.takeUnless { it == view.notice || !view.saved && it == "范围已保存。" }?.let { Note(it) }
         }
     }
     if (!ready) return
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(view.groupQuery, chat::groupQuery, Modifier.weight(1f).testTag("group-query"),
-            label = { Text("群名称或群 ID") }, singleLine = true, enabled = !ui.busy)
+        RecordCompactInput("", view.groupQuery, chat::groupQuery, "群名称或群 ID", !busy, Modifier.weight(1f), "group-query")
         DesktopPillButton("搜索群", chat::searchGroups, enabled = idle)
-        if (view.groupQuery.isNotEmpty()) DesktopPillButton("清空", { chat.groupQuery("") }, enabled = !ui.busy)
+        if (view.groupQuery.isNotEmpty()) DesktopPillButton("清空", { chat.groupQuery("") }, enabled = !busy)
     }
     val groups = view.groups ?: return
     if (groups.items.isEmpty()) Note(when {
@@ -85,7 +106,7 @@ internal fun LocalSourceEditor(type: SourceType, name: String, ui: SourceState, 
         Note("选择一个群 · 搜索或切换群将清除预览与未提交的选择")
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 144.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(groups.items) { group ->
-                DesktopPillButton("${group.name}  ·  ${group.id}", { chat.choose(group) }, enabled = !ui.busy,
+                DesktopPillButton("${group.name}  ·  ${group.id}", { chat.choose(group) }, enabled = !busy,
                     tone = if (group == view.group) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY)
             }
         }
@@ -95,11 +116,12 @@ internal fun LocalSourceEditor(type: SourceType, name: String, ui: SourceState, 
     DesktopHairlineDivider()
     Heading("${group.name} · 成员")
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(view.query, { chat.query(it.take(256)) }, Modifier.weight(1f).testTag("member-query"),
-            label = { Text("昵称、名片、备注或 ID") }, singleLine = true, enabled = !ui.busy)
+        RecordCompactInput("", view.query, { chat.query(it.take(256)) }, "昵称、名片、备注或 ID",
+            !busy, Modifier.weight(1f), "member-query")
         DesktopPillButton("搜索", { chat.search() }, enabled = idle)
-        OutlinedTextField(view.days, chat::days, Modifier.width(132.dp).testTag("member-days"),
-            label = { Text("近几天") }, singleLine = true, isError = !view.validDays, enabled = !ui.busy)
+        Text("近", color = currentKaiXuPalette.muted, fontSize = 12.sp)
+        RecordCompactInput("", view.days, chat::days, "7", !busy, Modifier.width(52.dp), "member-days")
+        Text("天", color = currentKaiXuPalette.muted, fontSize = 12.sp)
     }
     if (!view.validDays) Note("请输入 1–90 的整数，时间按上海时区计算。", true)
     val members = view.members
@@ -110,7 +132,8 @@ internal fun LocalSourceEditor(type: SourceType, name: String, ui: SourceState, 
                 val checked = member.id in view.selected
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked, { chat.member(member.id) }, Modifier.testTag("member-${member.id}"),
-                        enabled = !ui.busy && (checked || view.selected.size < 200))
+                        colors = androidx.compose.material3.CheckboxDefaults.colors(checkedColor = currentKaiXuPalette.primary),
+                        enabled = !busy && (checked || view.selected.size < 200))
                     Text(listOf(member.nickname, member.card, member.remark, member.id, member.username, member.role)
                         .filter(String::isNotBlank).distinct().joinToString("  ·  "), color = currentKaiXuPalette.ink)
                 }
@@ -119,17 +142,6 @@ internal fun LocalSourceEditor(type: SourceType, name: String, ui: SourceState, 
         if (members.next != null) DesktopPillButton("更多成员", { chat.search(true) }, enabled = idle)
     }
     Note("已选 ${view.selected.size} / 200 人  " + view.selected.joinToString("、"))
-    if (!model.secureSources) Note("连接 KaiXu HTTPS 服务后可保存范围并导入候选。", true)
-    val config = view.config(name)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        DesktopPillButton("保存群与成员范围", { config?.let(model::save) },
-            enabled = idle && model.secureSources && config?.valid(false) == true)
-        DesktopPillButton("预览消息与文件", { chat.preview() }, tone = DesktopPillTone.PRIMARY,
-            enabled = idle && view.saved)
-        if (view.busy) DesktopPillButton("取消本机操作", chat::cancel, tone = DesktopPillTone.DANGER)
-    }
-    if (!view.saved) Note("保存名称、账号、群与成员 ID 及天数后可预览。")
-    if (view.messages != null) MessageList(view, chat, model.secureSources)
 }
 
 @Composable

@@ -4,7 +4,17 @@
 
 客户端行为、依赖版本或数据库结构发生变化时，在同一个 PR 更新本文件。每条写明日期、涉及范围、改动及原因、升级影响和已完成的验证，并链接到 PR、提交或验收记录。编号只递增，已有编号不改号、不复用。回退或替换时追加条目并引用原编号。数据库升级须同时提交新结构快照、迁移及旧库升级验证。
 
-**下一条编号为 V30。**
+**下一条编号为 V35。**
+
+- **V34 · 2026-12-18 · AI 重新启用**。设置页重新启用 AI 时记录启用时间，排除停用期间的群消息，保留已有候选。正常重启与修改模型不会重置启用时间。兼容旧配置，无 Room 变更。ChatInboxTest 与 ChatUiTest 共 12 项通过。
+
+- **V33 · 2026-12-18 · Windows 主线合并**。合入 [#108](https://github.com/CAPTCHA-Ma/KaiXu/pull/108)、[#111](https://github.com/CAPTCHA-Ma/KaiXu/pull/111) 和 [#113](https://github.com/CAPTCHA-Ma/KaiXu/pull/113)。课程群绑定与来源管理共用 QQ 扫码等待和取消操作。个人剩余估时沿用主线 Room v12 及迁移。回归覆盖扫码后选群、绑定成员、候选确认与个人估时。
+
+- **V32 · 2026-12-18 · Windows 工作区资料**。账号与本地工作区共用资料卡片、搜索筛选、概览新建入口和文件导入区。账号附件支持拖放、粘贴和选择，仍限单次一个文件、最大 20 MiB。保留在线授权、引用保护与版本操作。Room v11 无变更。工作区资料专项 5 项通过，包含临时 SQLite 双实例的上传、恢复、离线和删除验证。
+
+- **V31 · 2026-12-17 · Windows 候选事项与设置**。[#95](https://github.com/CAPTCHA-Ma/KaiXu/issues/95) 首页右侧上半区展示候选，可打开详情核对原文、修改、确认或忽略。工作区支持绑定课程群并选择关注成员。设置页整合账号、AI 配置与配色下拉菜单。新增 JNA Platform 5.17.0，用 Windows DPAPI 保护当前账号配置，Room v11 无变更。[操作与验证](docs/04-testing/95-chat-inbox.md)
+
+- **V30 · 2026-12-17 · Windows 群消息 AI 候选业务逻辑**。[#95](https://github.com/CAPTCHA-Ma/KaiXu/issues/95) 支持为指定账号绑定工作区、群组和关注成员，启用后轮询本机桥接并提取候选任务与事件。首页 ViewModel 提供候选流，确认后通过既有来源接口创建正式事项。默认关闭，暂未接入界面。候选按账号存入本机 JSON，沿用 Room v11，无新增依赖。[配置与验证](docs/04-testing/95-chat-inbox.md)
 
 - **V29 · 2026-12-17 · Windows QQ 扫码授权**。[#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) 按[变更 #112](https://github.com/CAPTCHA-Ma/KaiXu/issues/112)补充扫码准备提示。用户点击并成功打开本机授权页后，每 2 秒检查一次登录状态，最多等待 120 秒。就绪时自动加载群，取消、切换或离页停止等待。沿用本机只读桥接与 Room v11，无新增依赖、配置或迁移。[Windows 回环验证与截图](docs/04-testing/112-qq-auth/README.md)
 

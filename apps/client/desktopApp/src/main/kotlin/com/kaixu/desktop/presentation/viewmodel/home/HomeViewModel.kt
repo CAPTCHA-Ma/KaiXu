@@ -3,6 +3,7 @@ package com.kaixu.desktop.presentation.viewmodel.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kaixu.core.platform.LocalZone
+import com.kaixu.desktop.sync.ChatInbox
 import com.kaixu.domain.model.scheduling.FixedEventDraft
 import com.kaixu.domain.model.tasks.TaskDeadline
 import com.kaixu.domain.model.tasks.TaskDraft
@@ -73,6 +74,8 @@ class HomeViewModel(
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(HomeUiState(now = clock()))
     val uiState = mutableState.asStateFlow()
+    // Separate from the official agenda: unreviewed items must never affect time slots or reminders.
+    internal var candidateInbox: kotlinx.coroutines.flow.StateFlow<ChatInbox?>? = null
 
     private val reloadTrigger = MutableStateFlow(
         HomeReloadRequest(today = zone.localDateOf(mutableState.value.now), token = 0L),
