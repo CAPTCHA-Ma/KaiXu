@@ -185,10 +185,55 @@ class SourceRepositoryTest {
         assertEquals(setOf("displayName", "scope"), writes.last().keys)
         assertEquals(listOf("7"), created.config.range)
         assertFalse(writes.toString().contains("credential"))
-        for (type in listOf(SourceType.WECHAT, SourceType.QQ)) {
-            repo.save(real.copy(type = type), null)
-            assertTrue("groupIds" in writes.last().getValue("scope").jsonObject)
+        repo.save(real.copy(type = SourceType.WECHAT), null)
+        assertTrue("groupIds" in writes.last().getValue("scope").jsonObject)
+        assertTrue(runCatching { repo.save(real.copy(type = SourceType.QQ), null) }.isFailure)
+        assertEquals(3, writes.size)
+    }
+
+    @Test
+    fun retiredSourceRejectsEveryActionEvenWithStaleRunningState() = runBlocking(Dispatchers.Main) {
+        val history = buildJsonObject {
+            include(source(job))
+            put("sourceType", "QQ")
+            put("externalAccountId", "legacy")
+            putJsonObject("scope") {
+                putJsonArray("groupIds") { add("g") }
+                putJsonArray("memberIds") { add("m") }
+            }
         }
+        val calls = mutableListOf<String>()
+        val repo = SourceRepository(false, { true }, true, ingest = { _, _, _ -> error("unexpected ingest") }) { path, _, method ->
+            calls += "$method $path"
+            when (path) {
+                "/sources?limit=20" -> page(history)
+                "/candidates?sourceId=$id&limit=20" -> page(buildJsonObject {
+                    include(item())
+                    put("sourceType", "QQ")
+                })
+                else -> error(path)
+            }
+        }
+        val model = SourceViewModel(repo)
+        val old = checkNotNull(model.state.value.selected)
+        val candidate = model.state.value.candidates.items.single()
+        assertFalse(repo.enabled(old))
+        assertFalse(old.canRetrieve)
+        assertNull(model.state.value.progress)
+        model.edit(false)
+        assertFalse(model.state.value.editing)
+        model.refresh()
+        model.chat.open(old)
+        assertFalse(model.chat.state.value.busy)
+        assertNull(model.chat.state.value.source)
+        assertTrue(runCatching { MessageFilter(old, "g", setOf("m"), 7) }.isFailure)
+        for (action in SourceAction.entries) {
+            model.act(old, action)
+            assertTrue(runCatching { repo.act(old, action) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        assertTrue(runCatching { repo.save(old.config, old) }.isFailure)
+        assertTrue(runCatching { repo.ignore(candidate) }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(listOf("GET /sources?limit=20", "GET /candidates?sourceId=$id&limit=20"), calls)
     }
 
     @Test

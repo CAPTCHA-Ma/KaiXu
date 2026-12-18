@@ -38,6 +38,7 @@ internal fun CandidateAttachments(detail: Candidate, model: CandidateFileModel, 
                     feedback != null -> Note(feedback.text, warning = !feedback.success)
                 }
             }
+            if (detail.retired) return@Row
             if (active) {
                 DesktopPillButton("取消", model::cancel, tone = DesktopPillTone.GHOST)
             } else {

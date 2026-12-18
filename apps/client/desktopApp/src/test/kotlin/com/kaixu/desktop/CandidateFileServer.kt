@@ -23,7 +23,7 @@ internal class CandidateFileServer(val platform: String = "CANVAS") : AutoClosea
     val sourceId = UUID.randomUUID().toString()
     private val candidateId = UUID.randomUUID().toString()
     val base = "http://127.0.0.1:$port/api/v1"
-    private val bridge = LoopbackBridge(token, null, port)
+    private val bridge = LoopbackBridge(token, port)
     private val session = DesktopSession(DesktopApi(base, bridge, syntheticSources = true), buildJsonObject {
         put("accessToken", bearer)
         put("refreshToken", UUID.randomUUID().toString())
@@ -136,12 +136,12 @@ internal class CandidateFileServer(val platform: String = "CANVAS") : AutoClosea
             val data = Json.parseToJsonElement(body).jsonObject
             UUID.fromString(data.value("requestId"))
             when (path) {
-                "/v1/$platform/status" -> {
+                "/v1/WECHAT/status" -> {
                     check(data.keys == setOf("requestId"))
-                    if (bridgeStatus == 200) json("""{"state":"READY","platform":"$platform","accountId":"$account"}""")
+                    if (bridgeStatus == 200) json("""{"state":"READY","platform":"WECHAT","accountId":"$account"}""")
                     else json("""{"code":"FORBIDDEN","detail":"PRIVATE"}""", bridgeStatus)
                 }
-                "/v1/$platform/receive" -> {
+                "/v1/WECHAT/receive" -> {
                     receipts += data
                     json(receipt, receiptStatus)
                 }

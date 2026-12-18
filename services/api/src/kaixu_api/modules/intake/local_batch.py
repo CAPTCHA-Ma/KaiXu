@@ -103,7 +103,7 @@ class Selected(Input):
 
 
 class LocalBatch(Input):
-    source_type: Literal["WECHAT", "QQ"]
+    source_type: Literal["WECHAT"]
     external_account_id: Identifier
     group_id: Identifier
     days: int = Field(7, strict=True, ge=1, le=90)
@@ -174,12 +174,16 @@ def distinct_fields(pairs):
     return values
 
 
-async def read_batch(request: Request):
+async def read_batch(request: Request) -> bytearray:
     data = bytearray()
     async for chunk in request.stream():
         if len(data) + len(chunk) > 2097152:
             raise too_large()
         data.extend(chunk)
+    return data
+
+
+def parse_batch(data: bytearray):
     try:
         obj = json.loads(data.decode("utf-8"), object_pairs_hook=distinct_fields)
         if (

@@ -1,5 +1,7 @@
 # Windows 来源管理阶段二
 
+> [#115 下线说明](../115-windows-retire-qq/README.md)已取代下文的 QQ 接入与接收流程。本文保留当时的验证结果，当前 Windows 只支持连接 Canvas 和微信。
+
 2026-12-16 · Refs [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · CNnx686 · K12/P1，GitHub 未设 Milestone
 
 [产品范围](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767352303) · [五项细则](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767561659) · [扫码决策](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767726679) · [固定接口](https://github.com/CAPTCHA-Ma/KaiXu/blob/c69ff84eeaf7c437e06129e9398497bceb00d6b8/contracts/81-local-bridge.md) · [本机配置](https://github.com/CAPTCHA-Ma/KaiXu/blob/fb57f26537c74d11b67578ceb93100e88721e3eb/services/api/src/kaixu_api/local_bridge/README.md)
@@ -15,7 +17,7 @@
 | 来源 | 操作与核对点 |
 | --- | --- |
 | Canvas | 连接来源，填写显示名、账号和新 PAT。点击「连接并保存令牌」后可暂不选课。非空范围才可拉取。修改配置时单独更新令牌。服务端合并课程，客户端每页展示 6 门，跨页勾选或手填 1–20 个不同的正整数 ID 再保存。授权失效时更新令牌，超限时缩小范围。[分页与手填](courses.png) |
-| QQ | 选择 QQ，刷新本机状态。提示未扫码时由用户主动打开 NapCat 授权页，在该页刷新二维码并扫码。返回后再次刷新，只有 READY 才能选群。[未登录](scan.png) · [成员筛选](members.png) |
+| QQ | 已下线，旧来源仅供查看或确认删除。历史候选可查看原文和附件信息。 |
 | 微信 | 使用获准的本机 JSON 导出和指定缓存。就绪状态只代表导出可用。接收时可选择是否允许微信自动下载当前附件，默认关闭。[微信接收](wechat.png) |
 | 群与文件 | 选择单个群，按昵称、名片、备注、账号或 ID 搜索，跨页选择 1–200 人。保存后按上海时区向前取 1–90 天，默认 7 天。消息、卡片和引用摘要只渲染为纯文本。用户在桥接中配置接收目录，桌面不传路径。桥接核验后排他创建目标文件，桌面核对 VERIFIED、文件名、字节数和 SHA-256 格式。[本地预览](files.png) |
 | 同步 | 逐条勾选，标题默认“群消息”。用户核对标题、发送者和附件后再次确认。按当前来源入箱，每批最多 200 条、2 MiB。相同选择失败重试沿用 UUID，成功后新提交使用新 UUID。接口只返回候选 ID，界面“已知重复”按加载过的候选和本次打开期间已返回的 ID 计算，未加载的旧候选可能不在计数内。[候选预览](candidate.png) |
@@ -35,7 +37,7 @@ Windows、JBR 21.0.9、Python 3.13.5。所有账号、消息、文件、凭据�
 
 ## Windows 复验
 
-以下命令对应阶段二历史版本。K12 第三轮已改用动态端口、0015 迁移和详情接收附件，当前分支请按[第三轮复验步骤](../windows-candidate-preview/README.md)运行 `verify.py`。要复现本节结果，请同时检出 [PR #91](https://github.com/CAPTCHA-Ma/KaiXu/pull/91) 对应的客户端与脚本。
+以下命令对应阶段二历史版本。K12 第三轮已改用动态端口、0015 迁移和详情接收附件，当前分支请按[#115 复验步骤](../115-windows-retire-qq/README.md)运行 `verify.py`。要复现本节结果，请同时检出 [PR #91](https://github.com/CAPTCHA-Ma/KaiXu/pull/91) 对应的客户端与脚本。
 
 在仓库根目录用 PowerShell 运行。先配置 JBR_HOME、JAVA_HOME 并缓存客户端 Gradle 依赖。只对全新隔离的测试环境执行，关闭既有桥接后再运行。测试脚本先绑定 127.0.0.1 的 17881 和 58182 端口，绑定失败即停止。没有真实上游回退。脚本只为测试子进程生成随机本机令牌，结束后关闭两项服务。无需提供个人凭据。
 

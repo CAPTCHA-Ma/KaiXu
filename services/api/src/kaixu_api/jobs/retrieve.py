@@ -19,10 +19,9 @@ from kaixu_api.core.config import Settings
 from kaixu_api.core.errors import AppError, service_unavailable
 from kaixu_api.jobs.canvas import CANVAS_CONCURRENCY, CanvasLimit, discover_courses, fetch_canvas
 from kaixu_api.jobs.canvas_http import private_canvas_request
-from kaixu_api.jobs.qq import group_records
 from kaixu_api.jobs.simulator import is_simulated, simulate
 from kaixu_api.modules.intake.models import Credential, Source
-from kaixu_api.modules.intake.schemas import SourceRecord
+from kaixu_api.modules.intake.schemas import ACTIVE_SOURCE_TYPES, SourceRecord
 from kaixu_api.modules.intake.service import ingest
 
 ERROR_MESSAGES = {
@@ -61,23 +60,23 @@ def unavailable(code: str) -> AppError:
 
 
 def endpoint(settings: Settings, source_type: str, account: str) -> str:
+    if source_type not in ACTIVE_SOURCE_TYPES:
+        raise unavailable("SOURCE_BLOCKED")
     if is_simulated(account):
         if settings.test_source_enabled and settings.env != "production":
             return "TEST"
         raise unavailable("SOURCE_NOT_CONFIGURED")
     url = settings.source_endpoints.get(source_type, "")
-    native = {"CANVAS": settings.canvas_base_url, "QQ": settings.qq_event_endpoint}.get(source_type)
+    native = settings.canvas_base_url if source_type == "CANVAS" else None
     if native:
         if url:
             # 不能让同一凭据在两种不同的授权目标间静默切换。
             raise unavailable("SOURCE_NOT_CONFIGURED")
         # 原始配置只允许管理员指定的单个 HTTPS origin；在 URL 规范化前拒绝路径等。
-        if source_type == "CANVAS" and not re.fullmatch(
-            r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/?", native
-        ):
+        if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/?", native):
             raise unavailable("SOURCE_NOT_CONFIGURED")
-        url = native.removesuffix("/") if source_type == "CANVAS" else native
-    if not url and source_type in ("WECHAT", "QQ"):
+        url = native.removesuffix("/")
+    if not url and source_type == "WECHAT":
         raise unavailable("SOURCE_BLOCKED")
     try:
         parsed = httpx.URL(url)
@@ -85,7 +84,7 @@ def endpoint(settings: Settings, source_type: str, account: str) -> str:
         raise unavailable("SOURCE_NOT_CONFIGURED") from exc
     if parsed.scheme != "https" or not parsed.host or parsed.userinfo or parsed.fragment:
         raise unavailable("SOURCE_NOT_CONFIGURED")
-    if native and source_type == "CANVAS" and parsed.raw_path != b"/":
+    if native and parsed.raw_path != b"/":
         raise unavailable("SOURCE_NOT_CONFIGURED")
     return url
 
@@ -141,11 +140,8 @@ async def fetch_records(
         return await simulate(source.scope)
     headers = credential_headers(settings, source, credential)
     canvas = source.source_type == "CANVAS" and settings.canvas_base_url
-    qq = source.source_type == "QQ" and settings.qq_event_endpoint
-    if (canvas or qq) and not credential:
+    if canvas and not credential:
         raise PermissionError
-    if qq and not source.scope.get("groupIds"):
-        raise ValueError("select a group")
     payload = {"externalAccountId": source.external_account_id, "scope": source.scope}
     # 仅在同一次获取中共享池，避免跨来源、账号共享 Cookie 或授权上下文。
     limits = httpx.Limits(
@@ -169,11 +165,7 @@ async def fetch_records(
                     if len(data) + len(chunk) > 4194304:
                         raise ValueError("feed too large")
                     data.extend(chunk)
-            records = (
-                group_records(data, source.scope)
-                if qq
-                else TypeAdapter(list[SourceRecord]).validate_json(data)
-            )
+            records = TypeAdapter(list[SourceRecord]).validate_json(data)
     if len(records) > 500 or len({record.record_id for record in records}) != len(records):
         raise ValueError("invalid record count or repeated ID")
     return records
@@ -183,7 +175,10 @@ async def retrieve(
     factory: async_sessionmaker[AsyncSession], settings: Settings, source_id: UUID, job_id: UUID
 ):
     query = select(Source).where(
-        Source.id == source_id, Source.job_id == job_id, Source.status == "CONNECTED"
+        Source.id == source_id,
+        Source.job_id == job_id,
+        Source.status == "CONNECTED",
+        Source.source_type.in_(ACTIVE_SOURCE_TYPES),
     )
 
     async def active() -> bool:

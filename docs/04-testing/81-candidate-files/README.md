@@ -1,5 +1,7 @@
 # Windows 候选详情附件复验
 
+> [#115 下线说明](../115-windows-retire-qq/README.md)已取代下文的 QQ 接入与接收流程。本文保留当时的验证结果，当前 Windows 只支持连接 Canvas 和微信。
+
 2026-12-17 · K12 · CNnx686 · Refs [#81 第三轮](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7796925569) · Refs [#99 验收条件 2](https://github.com/CAPTCHA-Ma/KaiXu/issues/99)
 
 基于 [638c7eb](https://github.com/CAPTCHA-Ma/KaiXu/commit/638c7ebce262219ca775e69e210c1f5761857825)，按 [7e98a68 的契约](https://github.com/CAPTCHA-Ma/KaiXu/blob/7e98a684463816ac699db44d7c731646db4dc835/contracts/81-local-bridge.md) 和 [合成样例](https://github.com/CAPTCHA-Ma/KaiXu/blob/7e98a684463816ac699db44d7c731646db4dc835/contracts/examples/81-candidate-files.json) 设计。自动化只用临时目录、合成凭据和显式注入的随机回环端口。未连接既有桥接或真实来源。

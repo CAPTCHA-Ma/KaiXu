@@ -9,16 +9,15 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.desktop.app.DesktopApp
 import com.kaixu.desktop.app.DesktopAppContainer
 import com.kaixu.desktop.app.DesktopSpace
 import com.kaixu.desktop.presentation.ui.sources.LocalCandidateSaveAs
-import com.kaixu.desktop.presentation.ui.sources.LocalQqLoginBrowser
 import com.kaixu.desktop.sync.*
 import kotlinx.serialization.json.*
 import org.junit.Assume.assumeTrue
 import java.io.File
-import java.net.URI
 import java.nio.file.Files
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -75,7 +74,6 @@ class SourceSidebarTest {
 
     private fun withHost(
         api: DesktopApi, email: String, password: String,
-        browse: (URI) -> Unit = { throw AssertionError("Unexpected browser request") },
         actions: (DesktopAppContainer) -> Unit,
     ) {
         val root = Files.createTempDirectory("source-ui").toFile()
@@ -85,7 +83,6 @@ class SourceSidebarTest {
         try {
             compose.setContent {
                 CompositionLocalProvider(LocalLifecycleOwner provides owner,
-                    LocalQqLoginBrowser provides browse,
                     LocalCandidateSaveAs provides { name ->
                         check(name == "练习.txt")
                         root.resolve("canvas.txt").also { canvasTarget = it }
@@ -118,66 +115,73 @@ class SourceSidebarTest {
     }
 
     @Test
-    fun qqGuideWaitAndReadyFromSidebar() {
+    fun connectOffersOnlyCanvasAndWeChat() {
         SourceFixture().use { stub ->
-            val opened = mutableListOf<URI>()
-            withHost(stub.api, "example@example.test", UUID.randomUUID().toString(), { opened.add(it) }) {
+            withHost(stub.api, "example@example.test", UUID.randomUUID().toString()) {
                 click("＋  连接来源")
-                click("QQ")
-                shown("手动启动已获授权的 NapCat")
-                shown("退出电脑端同一账号的 QQ，保持手机 QQ 在线")
-                capture("qq-guide", hasText("打开扫码授权页"))
-                Thread.sleep(2_200) // 留出一个完整节拍，确认进入 QQ 不会启动轮询。
-                check(opened.isEmpty() && stub.loginCount == 0 && stub.statusRequests.isEmpty())
-                click("打开扫码授权页")
-                shown("等待手机 QQ 扫码")
-                check(opened.single().toString() == "http://127.0.0.1:6099/webui/qq_login")
-                check(stub.loginCount == 1 && stub.groupRequests.isEmpty())
-                capture("qq-wait", hasText("取消等待"))
-                compose.waitUntil(10_000) { stub.statusRequests.isNotEmpty() }
-                waitFor(hasText("立即刷新状态") and isEnabled())
-                check(stub.groupRequests.isEmpty())
-                stub.userReady = true
-                shown("课程讨论  ·  g1")
-                compose.onNodeWithText("取消等待").assertDoesNotExist()
-                check(stub.statusRequests.all { it == "QQ" } && stub.groupRequests.size == 1)
-                capture("qq-ready", hasText("课程讨论  ·  g1"))
+                shown("连接来源")
+                compose.onAllNodes(hasAnyAncestor(hasTestTag("source-types")) and hasClickAction()).assertCountEquals(2)
+                compose.onNodeWithText("Canvas").assertIsEnabled()
+                compose.onNodeWithText("微信").assertIsEnabled()
+                compose.onNodeWithText("QQ").assertDoesNotExist()
+                compose.onNodeWithText("课表").assertDoesNotExist()
+                capture("connect", hasText("Canvas"))
+                click("微信")
+                shown("请在本机桥接配置已授权的微信导出")
+                click("Canvas")
+                waitFor(hasTestTag("canvas-pat"))
             }
+            check(stub.bridgeRequests.isEmpty())
         }
     }
 
+    private fun verifyRetiredHistory(prefix: String = "", afterCancel: () -> Unit = {}) {
+        shown("QQ  ·  已下线")
+        shown("QQ   /   已下线")
+        shown("往期实验安排")
+        capture(prefix + "source", hasText("删除来源"))
+        for (label in listOf("修改配置", "群成员与文件", "暂停", "恢复", "刷新状态", "获取", "预览消息与文件"))
+            compose.onNodeWithText(label).assertDoesNotExist()
+        fun verifyHistory() {
+            shown("QQ 来源已下线，历史候选仅供查看。")
+            click("查看详情")
+            waitFor(hasTestTag("candidate-original"))
+            tag("candidate-original").assertTextEquals("周五提交报告。请查阅附件。")
+            shown("往期练习.pdf  ·  application/pdf  ·  123 字节")
+            shown(FileRestriction.RETIRED.label)
+            compose.onNodeWithText("接收文件").assertDoesNotExist()
+            compose.onNodeWithText("下载附件").assertDoesNotExist()
+            check(canvasTarget == null)
+        }
+        verifyHistory()
+        capture(prefix + "detail", hasText(FileRestriction.RETIRED.label))
+        click("删除来源")
+        shown("确认删除来源？")
+        click("取消")
+        afterCancel()
+        click("删除来源")
+        shown("确认删除来源？")
+        capture(prefix + "delete", hasText("确认删除"), dialog = true)
+        click("确认删除")
+        shown("来源已删除。已导入的候选和已有任务均保留。")
+        compose.onNodeWithText("往期课程群").assertDoesNotExist()
+        click("全部候选")
+        shown("往期实验安排")
+        waitFor(hasText("来源已删除"))
+        compose.onNodeWithText("仅供核对，确认与入库请在收件箱中完成。").assertDoesNotExist()
+        verifyHistory()
+        capture(prefix + "detached", hasText(FileRestriction.RETIRED.label))
+    }
+
     @Test
-    fun qqBrowserFailureCancelSwitchAndLeaveFromSidebar() {
+    fun retiredHistoryIsReadOnlyBeforeAndAfterConfirmedDelete() {
         SourceFixture().use { stub ->
-            var blocked = true
-            withHost(stub.api, "example@example.test", UUID.randomUUID().toString(), {
-                if (blocked) throw java.io.IOException("private detail")
-            }) {
-                click("＋  连接来源")
-                click("QQ")
-                click("打开扫码授权页")
-                shown("无法打开扫码授权页")
-                compose.onNodeWithText("取消等待").assertDoesNotExist()
-                blocked = false
-                click("打开扫码授权页")
-                click("取消等待")
-                shown("已取消等待")
-                click("打开扫码授权页")
-                shown("取消等待")
-                click("微信")
-                shown("已授权的微信导出")
-                click("QQ")
-                stub.holdStatus = true
-                click("打开扫码授权页")
-                click("立即刷新状态")
-                compose.waitUntil(10_000) { stub.delayed.count == 0L }
-                compose.onNodeWithText("立即刷新状态").assertIsNotEnabled()
-                tap(hasTestTag("nav-home"))
-                compose.waitUntil(10_000) { stub.cancelled.count == 0L }
-                stub.userReady = true
-                stub.release.countDown()
-                check(stub.loginCount == 4 && stub.statusRequests == listOf("QQ") && stub.groupRequests.isEmpty())
+            stub.savedHistory()
+            withHost(stub.api, "example@example.test", UUID.randomUUID().toString()) {
+                verifyRetiredHistory { check(stub.deletes == 0) }
             }
+            check(stub.detailRequests == 2 && stub.deleted && stub.historyRequests == listOf("DELETE"))
+            check(stub.bridgeRequests.isEmpty() && stub.ingestAttempts == 0)
         }
     }
 
@@ -295,7 +299,7 @@ class SourceSidebarTest {
         check(port in 1024..65535 && local in 1024..65535 && local != 17881)
         val base = "http://127.0.0.1:$port/api/v1"
         check(System.getenv("KAIXU_API_URL") == base)
-        val bridge = LoopbackBridge(checkNotNull(System.getenv("KAIXU_BRIDGE_TOKEN")), null, local)
+        val bridge = LoopbackBridge(checkNotNull(System.getenv("KAIXU_BRIDGE_TOKEN")), local)
         val api = DesktopApi(base, bridge, syntheticSources = true) { UUID.randomUUID().toString() }
         val email = "test-${UUID.randomUUID()}@example.test"
         val password = UUID.randomUUID().toString()
@@ -308,6 +312,27 @@ class SourceSidebarTest {
             })).logout()
         }
         withHost(api, email, password) { host ->
+            val repo = compose.runOnIdle {
+                checkNotNull(host.sourceRepository((host.state.value as DesktopSpace).sources))
+            }
+            shown("往期课程群")
+            val before = runBlocking(Dispatchers.Main) {
+                val source = repo.sources(null).items.single()
+                check(source.config.type.retired && source.status == "CONNECTED" && source.hasCredential == true)
+                check(!repo.enabled(source) && !repo.canStart(source))
+                repo.detail(repo.candidates(source.id, null).items.single())
+            }
+            check(before.retired && before.sourceMessageId == "m1" && before.attachments.single().bytes == 123L)
+            verifyRetiredHistory("fixed-")
+            runBlocking(Dispatchers.Main) {
+                val id = requireNotNull(before.sourceId)
+                val error = runCatching { repo.status(id) }.exceptionOrNull() as SyncProblem
+                check(error.status == 404)
+                check(repo.candidates(id, null).items.isEmpty())
+                val after = repo.detail(repo.candidates(null, null).items.single())
+                check(after.id == before.id && after.sourceId == null && after.retired)
+                check(after.text == before.text && after.attachments == before.attachments)
+            }
             click("＋  连接来源")
             input("source-name", "课程发现")
             input("source-account", "school")
@@ -334,49 +359,44 @@ class SourceSidebarTest {
             capture("fixed-canvas", hasText("附件已保存。"))
             click("下载附件")
             shown("目标已有同名文件")
-            for (platform in listOf("QQ", "微信")) {
-                click("＋  连接来源")
-                click(platform)
-                input("source-name", "联调 $platform")
-                click("刷新本机状态")
-                click("课程讨论  ·  g1")
-                tap(hasTestTag("member-u1"))
-                click("保存群与成员范围")
-                shown("范围已保存")
-                click("预览消息与文件")
-                val body = "$platform 提交说明\n请查阅练习。"
-                shown("$platform 提交说明")
-                repeat(2) { attempt ->
-                    tap(hasTestTag("message-m1"))
-                    click("导入所选到候选箱（1）")
-                    waitFor(hasTestTag("confirm-body-m1"))
-                    tag("confirm-body-m1").assertTextEquals(body)
-                    click("确认导入")
-                    shown("已知重复 $attempt 条")
-                }
-                click("返回候选")
-                shown("发送者  示例甲")
-                click("查看详情")
-                waitFor(hasTestTag("candidate-original"))
-                tag("candidate-original").assertTextEquals(body)
-                if (platform == "QQ") {
-                    click("接收文件")
-                    shown("目标磁盘需可写且支持硬链接")
-                }
-                click("接收文件")
-                shown("已接收，大小和摘要校验通过。")
-                capture(if (platform == "QQ") "fixed-qq" else "fixed-wechat", hasText("已接收，大小和摘要校验通过。"))
-                click("接收文件")
-                shown("目录已有同名文件，内容未核验")
-                runBlocking(Dispatchers.Main) {
-                    val repo = checkNotNull(host.sourceRepository((host.state.value as DesktopSpace).sources))
-                    val source = repo.sources(null).items.single { it.config.name == "联调 $platform" }
-                    check(!source.hasOtherScope && source.lastSuccessAt != null && source.hasCredential == false)
-                    val item = repo.detail(repo.candidates(source.id, null).items.single())
-                    check(item.text == body.replace('\n', '\u2028') && item.senderId == "u1" && item.groupId == "g1")
-                    check(item.sourceMessageId == "m1")
-                    check(item.attachments.single().bytes == 9L)
-                }
+            click("＋  连接来源")
+            click("微信")
+            input("source-name", "联调 微信")
+            click("刷新本机状态")
+            click("课程讨论  ·  g1")
+            tap(hasTestTag("member-u1"))
+            click("保存群与成员范围")
+            shown("范围已保存")
+            click("预览消息与文件")
+            val body = "微信 提交说明\n请查阅练习。"
+            shown("微信 提交说明")
+            repeat(2) { attempt ->
+                tap(hasTestTag("message-m1"))
+                click("导入所选到候选箱（1）")
+                waitFor(hasTestTag("confirm-body-m1"))
+                tag("confirm-body-m1").assertTextEquals(body)
+                click("确认导入")
+                shown("已知重复 $attempt 条")
+            }
+            click("返回候选")
+            shown("发送者  示例甲")
+            click("查看详情")
+            waitFor(hasTestTag("candidate-original"))
+            tag("candidate-original").assertTextEquals(body)
+            click("接收文件")
+            shown("目标磁盘需可写且支持硬链接")
+            click("接收文件")
+            shown("已接收，大小和摘要校验通过。")
+            capture("fixed-wechat", hasText("已接收，大小和摘要校验通过。"))
+            click("接收文件")
+            shown("目录已有同名文件，内容未核验")
+            runBlocking(Dispatchers.Main) {
+                val source = repo.sources(null).items.single { it.config.name == "联调 微信" }
+                check(!source.hasOtherScope && source.lastSuccessAt != null && source.hasCredential == false)
+                val item = repo.detail(repo.candidates(source.id, null).items.single())
+                check(item.text == body.replace('\n', '\u2028') && item.senderId == "u1" && item.groupId == "g1")
+                check(item.sourceMessageId == "m1")
+                check(item.attachments.single().bytes == 9L)
             }
             compose.runOnIdle { host.logout() }
         }
@@ -415,12 +435,10 @@ class SourceSidebarTest {
                 shown("课程  1、8")
                 check(stub.writes == 1)
                 click("＋  连接来源")
-                click("QQ")
+                click("微信")
                 input("source-name", "班级群")
                 click("刷新本机状态")
-                shown("SCAN_REQUIRED")
-                check(stub.loginCount == 0)
-                capture("scan", hasText("打开扫码授权页"))
+                shown("SOURCE_AUTH_FAILED")
                 stub.userReady = true
                 click("刷新本机状态")
                 click("课程讨论  ·  g1")

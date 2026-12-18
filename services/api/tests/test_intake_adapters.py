@@ -8,8 +8,6 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from kaixu_api.jobs.qq import group_records
-
 API = "/api/v1"
 ORIGIN = "https://canvas.example"
 COURSE = "/api/v1/courses/7"
@@ -25,8 +23,6 @@ async def connected(api_app, api_client, register_user, monkeypatch):
     async def connect(handler, kind="CANVAS", scope=None, token=True):
         if kind == "CANVAS":
             settings.canvas_base_url = ORIGIN
-        elif kind == "QQ":
-            settings.qq_event_endpoint = "https://qq-relay.example/read"
         else:
             settings.source_endpoints = {kind: "https://adapter.example/read"}
         data = {
@@ -210,46 +206,6 @@ async def test_cancel_stops_next_page(api_client, connected):
         release.set()
         result = await job
     assert result["jobStatus"] == "IDLE" and len(calls) == 1
-
-
-async def test_qq_scoped_relay(api_client, connected):
-    event = {
-        "t": "GROUP_AT_MESSAGE_CREATE",
-        "d": {
-            "id": "m1",
-            "group_openid": "g1",
-            "content": "群通知",
-            "timestamp": "2031-05-01T08:00:00Z",
-            "author": {"id": "not-returned"},
-            "attachments": [
-                {
-                    "filename": "a.pdf",
-                    "size": 3,
-                    "content_type": "application/pdf",
-                    "url": "https://private.example/not-returned",
-                }
-            ],
-        },
-    }
-    scope = {"groupIds": ["g1"]}
-
-    def handler(request):
-        assert (
-            request.method == "POST"
-            and request.headers["Authorization"] == "Bearer mock-credential"
-        )
-        assert json.loads(request.content)["scope"] == scope
-        return httpx.Response(200, json=[event, {**event, "t": "GROUP_MESSAGE_CREATE"}])
-
-    h, path = await connected(handler, "QQ", scope)
-    state = await retrieve(api_client, h, path)
-    assert state["lastSuccessAt"]
-    items = (await api_client.get(API + "/candidates", headers=h)).json()["items"]
-    assert len(items) == 1 and items[0]["title"] == "群通知"
-    assert items[0]["attachments"][0]["fileName"] == "a.pdf"
-    assert "not-returned" not in str(items)
-    with pytest.raises(ValueError):
-        group_records(json.dumps([event]).encode(), {"groupIds": ["g2"]})
 
 
 async def test_date_only_external_record(api_client, connected):

@@ -14,7 +14,6 @@ import com.kaixu.desktop.app.DesktopSpace
 import com.kaixu.desktop.presentation.components.*
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.records.RecordModalShell
-import com.kaixu.desktop.presentation.ui.records.RecordOptionChipRow
 import com.kaixu.desktop.presentation.ui.sources.LocalGroupPicker
 import com.kaixu.desktop.presentation.ui.sources.Note
 import com.kaixu.desktop.presentation.viewmodel.sources.LocalSourceModel
@@ -40,7 +39,7 @@ internal fun CourseGroupBinding(
             })
         if (current != null) Text(
             "${current.type.label} · ${profile.names[workspace.id] ?: current.groupId} · 关注 ${current.senders.size} 人" +
-                if (profile.enabled) "" else " · AI 未启用",
+                if (current.type.retired) " · 已下线" else if (profile.enabled) "" else " · AI 未启用",
             fontSize = 12.sp, color = currentKaiXuPalette.muted,
         )
     }
@@ -62,25 +61,25 @@ internal fun CourseGroupDialog(
     val profile by prefs.profile.collectAsState()
     val bound = profile.bindings[workspaceId]
     val scope = rememberCoroutineScope()
-    var type by remember { mutableStateOf(bound?.type ?: SourceType.QQ) }
-    val chat = remember(repo, type) { LocalSourceModel(scope, repo, { emptySet() }) { _, _ -> } }
+    val chat = remember(repo) { LocalSourceModel(scope, repo, { emptySet() }) { _, _ -> } }
     val view by chat.state.collectAsState()
     var busy by remember { mutableStateOf(false) }
-    var error by remember(type) { mutableStateOf<String?>(null) }
-    var previous by remember(type) { mutableStateOf<Source?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var previous by remember { mutableStateOf<Source?>(null) }
     DisposableEffect(chat) { onDispose { chat.close() } }
     LaunchedEffect(chat) {
+        if (bound?.type?.retired == true) return@LaunchedEffect
         try {
-            previous = bound?.takeIf { it.type == type }?.let { repo.status(it.sourceId) }
+            previous = bound?.let { repo.status(it.sourceId) }
             if (previous?.let { it.paused || it.revoked || it.running } == true) {
                 error = "请在来源管理中恢复可用状态，或解除当前绑定。"
-            } else chat.open(type, previous)
+            } else chat.open(previous)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = "无法读取已绑定的来源，请检查连接或解除绑定。" }
     }
     LaunchedEffect(view.groups, previous) {
         if (view.group == null && view.groupQuery.isEmpty()) {
-            view.groups?.items?.find { it.id == bound?.groupId && type == bound.type }?.let(chat::choose)
+            view.groups?.items?.find { it.id == bound?.groupId }?.let(chat::choose)
         }
     }
     fun save(unlink: Boolean) {
@@ -100,7 +99,7 @@ internal fun CourseGroupDialog(
                         return@launch
                     }
                     val saved = repo.save(config.copy(name = existing?.config?.name ?: config.name), existing)
-                    val watch = ChatWatch(workspaceId, saved.id, type, config.account, config.range.single(), config.memberIds.toSet())
+                    val watch = ChatWatch(workspaceId, saved.id, config.type, config.account, config.range.single(), config.memberIds.toSet())
                     check(watch.permits(saved))
                     prefs.bind(workspaceId, watch, requireNotNull(view.group).name)
                 }
@@ -111,9 +110,16 @@ internal fun CourseGroupDialog(
         }
     }
     RecordModalShell(if (bound == null) "绑定课程群" else "管理课程群", name, close, dismissEnabled = !busy) {
-        RecordOptionChipRow(listOf(SourceType.QQ to "QQ", SourceType.WECHAT to "微信"), type, { type = it },
-            !busy, "chat-platform")
-        LocalGroupPicker(type, previous, chat, busy)
+        if (bound?.type?.retired == true) {
+            Note("QQ 来源已下线。解除绑定后可改绑微信，首页将不再展示此群的本地候选。")
+            error?.let { Note(it, true) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DesktopPillButton("解除绑定", { save(true) }, enabled = !busy)
+                DesktopPillButton("取消", close, enabled = !busy)
+            }
+            return@RecordModalShell
+        }
+        LocalGroupPicker(previous, chat, busy)
         if (!repo.secureSources) Note("连接 KaiXu HTTPS 服务后才能保存群与成员范围。", true)
         Note(if (profile.enabled) "保存后，将所选成员的新消息交给已配置的 AI 服务提取候选事项。"
             else "可先保存关注范围，稍后在设置中启用 AI 辅助。")

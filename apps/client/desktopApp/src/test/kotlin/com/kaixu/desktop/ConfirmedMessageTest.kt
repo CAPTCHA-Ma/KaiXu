@@ -124,7 +124,7 @@ class ConfirmedMessageTest {
             }) { _, _, _ -> error("Unexpected request") }
             val model = LocalSourceModel(this, api, { emptySet() }) { _, _ -> error("No success") }
             suspend fun idle() = withTimeout(10_000) { while (model.state.value.busy) delay(10) }
-            model.open(SourceType.WECHAT, source)
+            model.open(source)
             idle()
             model.choose(model.state.value.groups!!.items.first())
             idle()

@@ -5,6 +5,7 @@ import java.time.OffsetDateTime
 import java.util.UUID
 
 internal enum class FileRestriction(val label: String) {
+    RETIRED("QQ 来源已下线，无法接收或下载附件。"),
     DETACHED("来源已删除，附件仅供查看。"),
     DEMO("模拟来源无法下载附件。"),
     UNSUPPORTED("此来源不支持下载附件。"),
@@ -19,9 +20,10 @@ internal enum class FileRestriction(val label: String) {
 }
 
 internal fun Candidate.fileRestriction(file: Attachment, source: Source?): FileRestriction? {
+    if (retired) return FileRestriction.RETIRED
     if (sourceId == null) return FileRestriction.DETACHED
     if (isTest || source?.isTest == true) return FileRestriction.DEMO
-    if (sourceType !in setOf("CANVAS", "WECHAT", "QQ")) return FileRestriction.UNSUPPORTED
+    if (sourceType !in setOf("CANVAS", "WECHAT")) return FileRestriction.UNSUPPORTED
     if (runCatching { UUID.fromString(sourceId).toString() }.getOrNull() != sourceId ||
         file !in attachments || file.sourceId == null || !safeIdentifier(file.sourceId) ||
         attachments.count { it.sourceId == file.sourceId } != 1) return FileRestriction.MISSING_ID
@@ -70,7 +72,7 @@ internal suspend fun SourceRepository.transferCandidateFile(
     val current = status(sourceId)
     candidate.fileRestriction(file, current)?.let { throw RestrictedFile(it) }
     val config = current.config
-    val account = local { status(config.type) }
+    val account = local { status() }
     if (account != config.account) throw RestrictedFile(FileRestriction.SCOPE)
     val filter = MessageFilter(current, requireNotNull(candidate.groupId), config.memberIds.toSet(), config.days)
     val selected = LocalFile(requireNotNull(file.sourceId), file.name, requireNotNull(file.bytes), FileState.UNVERIFIED)

@@ -13,17 +13,9 @@ import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
-internal fun loginPage(url: String, port: Int?): URI {
-    if (port == null || port !in 1..65535) throw SyncProblem(503, "SOURCE_NOT_CONFIGURED")
-    val expected = URI("http://127.0.0.1:$port/webui/qq_login")
-    if (url != expected.toASCIIString()) throw SyncProblem(403, "INVALID_LOGIN_PAGE")
-    return expected
-}
-
 /** Native POST only. The test constructor varies the port, never the host or scheme. */
 internal class LoopbackBridge(
     private val token: String,
-    private val webPort: Int?,
     port: Int = 17881,
 ) : LocalBridge {
     companion object {
@@ -32,19 +24,18 @@ internal class LoopbackBridge(
                 it.matches(Regex("[A-Za-z0-9_-]{43,128}")) && it.toSet().size >= 12
             }
                 ?: return null
-            return LoopbackBridge(token, System.getenv("KAIXU_NAPCAT_WEBUI_PORT")?.toIntOrNull())
+            return LoopbackBridge(token)
         }
     }
 
-    private val root = "http://127.0.0.1:$port/v1"
+    private val root = "http://127.0.0.1:$port/v1/WECHAT"
     private val client by lazy {
         HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).proxy(ProxySelector.of(null))
             .followRedirects(HttpClient.Redirect.NEVER).connectTimeout(Duration.ofSeconds(4)).build()
     }
 
-    private fun post(type: SourceType, action: String, id: String, body: JsonObjectBuilder.() -> Unit): JsonObject {
-        require(type == SourceType.QQ || type == SourceType.WECHAT)
-        val request = HttpRequest.newBuilder(URI("$root/${type.name}/$action"))
+    private fun post(action: String, id: String, body: JsonObjectBuilder.() -> Unit): JsonObject {
+        val request = HttpRequest.newBuilder(URI("$root/$action"))
             .header("X-KaiXu-Bridge-Token", token).header("Content-Type", "application/json")
             .timeout(Duration.ofSeconds(if (action == "receive") 90L else if (action == "cancel") 3L else 15L))
             .POST(HttpRequest.BodyPublishers.ofString(buildJsonObject {
@@ -55,8 +46,6 @@ internal class LoopbackBridge(
         val data = runCatching { Json.parseToJsonElement(response.body()).jsonObject }.getOrNull()
         if (response.statusCode() !in 200..299 || data == null) {
             val code = when {
-                response.statusCode() == 401 && data?.value("code") == "SOURCE_AUTH_FAILED" &&
-                    data.value("state") == "SCAN_REQUIRED" -> "SCAN_REQUIRED"
                 response.statusCode() == 401 -> "SOURCE_AUTH_FAILED"
                 else -> data?.value("code") ?: "SOURCE_UNAVAILABLE"
             }
@@ -65,39 +54,32 @@ internal class LoopbackBridge(
         return data
     }
 
-    private suspend fun call(type: SourceType, action: String, body: JsonObjectBuilder.() -> Unit = {}): JsonObject {
+    private suspend fun call(action: String, body: JsonObjectBuilder.() -> Unit = {}): JsonObject {
         val id = UUID.randomUUID().toString()
         try {
-            return runInterruptible(Dispatchers.IO) { post(type, action, id, body) }
+            return runInterruptible(Dispatchers.IO) { post(action, id, body) }
         } catch (error: Exception) {
             if (error is CancellationException || error is IOException) {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { post(type, "cancel", id) {} }
+                    runCatching { post("cancel", id) {} }
                 }
             }
             throw error
         }
     }
 
-    override suspend fun status(type: SourceType): String {
-        val data = call(type, "status")
-        if (data.value("state") != "READY" || data.value("platform") != type.name)
+    override suspend fun status(): String {
+        val data = call("status")
+        if (data.value("state") != "READY" || data.value("platform") != SourceType.WECHAT.name)
             throw SyncProblem(401, "SOURCE_AUTH_FAILED")
         return data.required("accountId")
     }
 
-    override suspend fun login(): URI {
-        if (webPort == null || webPort !in 1..65535) throw SyncProblem(503, "SOURCE_NOT_CONFIGURED")
-        val data = call(SourceType.QQ, "login")
-        if (data.value("state") != "INTERACTIVE") throw SyncProblem(403, "INVALID_LOGIN_PAGE")
-        return loginPage(data.value("loginUrl").orEmpty(), webPort)
-    }
-
     private suspend fun <T> page(
-        type: SourceType, account: String, action: String, cursor: String?,
+        account: String, action: String, cursor: String?,
         scope: JsonObjectBuilder.() -> Unit = {}, read: (JsonObject) -> T,
     ): Page<T> {
-        val response = call(type, action) {
+        val response = call(action) {
             put("accountId", account)
             put("limit", 50)
             if (cursor != null) put("cursor", cursor)
@@ -108,13 +90,13 @@ internal class LoopbackBridge(
         return Page(response.getValue("items").jsonArray.map { read(it.jsonObject) }, next)
     }
 
-    override suspend fun groups(type: SourceType, account: String, cursor: String?, query: String) =
-        page(type, account, "groups", cursor, {
+    override suspend fun groups(account: String, cursor: String?, query: String) =
+        page(account, "groups", cursor, {
             if (query.isNotEmpty()) put("query", query)
         }) { Group(it.required("groupId"), it.required("groupName")) }
 
-    override suspend fun members(type: SourceType, account: String, groupId: String, query: String, cursor: String?) =
-        page(type, account, "members", cursor, {
+    override suspend fun members(account: String, groupId: String, query: String, cursor: String?) =
+        page(account, "members", cursor, {
             put("groupId", groupId)
             if (query.isNotEmpty()) put("query", query)
         }) {
@@ -130,7 +112,7 @@ internal class LoopbackBridge(
 
     override suspend fun messages(filter: MessageFilter, cursor: String?): Page<LocalMessage> {
         val config = filter.source.config
-        return page(config.type, config.account, "messages", cursor, { selection(filter) }) { item ->
+        return page(config.account, "messages", cursor, { selection(filter) }) { item ->
             LocalMessage(item.required("messageId"), item.value("accountId") ?: config.account,
                 item.value("groupId") ?: filter.groupId, item.required("senderId"), item.required("senderName"),
                 OffsetDateTime.parse(item.required("occurredAt")), item.value("text").orEmpty(),
@@ -153,12 +135,12 @@ internal class LoopbackBridge(
         require(filter.contains(row) && file in row.files && safeFileName(file.name))
         if (file.state == FileState.EXPIRED) return FileState.EXPIRED
         val receipt = try {
-            call(config.type, "receive") {
+            call("receive") {
                 put("accountId", config.account)
                 selection(filter, setOf(row.senderId))
                 put("messageId", row.id)
                 put("sourceAttachmentId", file.id)
-                put("allowUiDownload", auto && config.type == SourceType.WECHAT)
+                put("allowUiDownload", auto)
             }
         } catch (problem: SyncProblem) {
             return when (problem.code) {

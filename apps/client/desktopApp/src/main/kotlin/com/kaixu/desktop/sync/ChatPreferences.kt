@@ -82,7 +82,7 @@ internal class ChatPreferences(
                 bindings.remove(workspaceId)
                 names.remove(workspaceId)
             } else {
-                require(workspaceId == watch.workspaceId && bindings.values.none {
+                require(watch.type == SourceType.WECHAT && workspaceId == watch.workspaceId && bindings.values.none {
                     it.workspaceId != workspaceId && it.sourceId == watch.sourceId
                 })
                 bindings[workspaceId] = watch
