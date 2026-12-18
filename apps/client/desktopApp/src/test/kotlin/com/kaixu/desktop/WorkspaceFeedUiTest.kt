@@ -94,11 +94,11 @@ class WorkspaceFeedUiTest {
             ) { DesktopApp(graph, localDataSources = sources) }
         }
     }
-    private fun open() {
+    private fun open(expectedUnread: Int = 2) {
         app()
         tap("nav-workspaces")
         waitFor("workspace-card-$a")
-        compose.onNodeWithTag("feed-unread-$a", useUnmergedTree = true).assertTextEquals("2")
+        compose.onNodeWithTag("feed-unread-$a", useUnmergedTree = true).assertTextEquals(expectedUnread.toString())
         tap("workspace-card-$a")
         waitFor("workspace-open-feed")
         tag("workspace-open-feed").assertIsDisplayed().performClick()
@@ -264,6 +264,54 @@ class WorkspaceFeedUiTest {
         tap("feed-only-files")
         tap("feed-download-file-99")
         assertEquals("file:$a:file:99:false:revision", engine.operations.last())
+    }
+
+    @Test fun authorizedCacheSurvivesFailureButCourseWithdrawalRejectsOldFileActions() {
+        open()
+        tap("feed-filter-course")
+        tap("feed-only-files")
+        engine.replace(a) { it.copy(message = "连接中断，将稍后重试。") }
+        waitFor("feed-download-file-99")
+        val download = tag("feed-download-file-99").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        tap("feed-upload-file-99")
+        val upload = tag("feed-upload-confirm").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        engine.state.update { it.copy(notice = notice.copy(sourceLabel = course.name)) }
+        waitFor("feed-notice-open")
+        val navigate = tag("feed-notice-open").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        engine.state.update { state ->
+            val narrowed = feed.copy(entries = listOf(message), message = "课程不在当前选课范围。")
+            state.copy(workspaces = state.workspaces + (a to narrowed), notice = null)
+        }
+        waitFor("feed-list")
+        tag("feed-upload-confirm").assertDoesNotExist()
+        tag("feed-entry-file").assertDoesNotExist()
+        tag("feed-notice").assertDoesNotExist()
+        compose.runOnIdle { upload(); download(); navigate() }
+        tap("feed-filter-group")
+        tag("feed-entry-chat").assertExists()
+        assertTrue(engine.operations.isEmpty())
+        assertEquals(feed, engine.state.value.workspaces[b])
+    }
+
+    @Test fun quizUsesOnlyReportedDeadlineAndUpdatesFollowSourceVersion() {
+        val quiz = task.copy(kind = FeedKind.QUIZ, title = "图形学小测", version = "B", updated = false, deadlineAt = null)
+        engine.replace(a) { it.copy(entries = listOf(quiz)) }
+        open(expectedUnread = 1)
+        compose.onNodeWithText("已更新").assertDoesNotExist()
+        tap("feed-task-task")
+        tag("workspace-quick-task-title").assertTextEquals(quiz.title)
+        tag("workspace-quick-task-date").assertDoesNotExist()
+        compose.onNodeWithText("没有可核实的 Canvas 截止时间", substring = true).assertExists()
+        engine.replace(a) { it.copy(entries = listOf(quiz.copy(version = "A", updated = true, deadlineAt = deadline))) }
+        waitFor("feed-list")
+        compose.onNodeWithText("已更新").assertExists()
+        tap("feed-task-task")
+        tag("workspace-quick-task-time").assertTextEquals("14:30")
+        engine.replace(a) { it.copy(canWrite = false) }
+        waitFor("feed-list")
+        tag("feed-task-task").assertIsNotEnabled()
+        assertTrue(engine.operations.isEmpty())
+        assertTrue(runBlocking { sources.tasks.listTasks().isEmpty() })
     }
 
     @Test fun multipleBindingsAreIndependentAllMembersExplicitAndCanvasLimitedToSelectedCourses() {

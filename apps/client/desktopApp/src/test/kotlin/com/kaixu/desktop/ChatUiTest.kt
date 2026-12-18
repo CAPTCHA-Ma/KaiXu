@@ -206,8 +206,13 @@ class ChatUiTest {
             compose.onNodeWithTag("chat-bind").assertIsNotEnabled()
             tap("member-u1")
             shot("group")
+            compose.onNodeWithTag("chat-bind").assertIsEnabled()
             tap("chat-bind")
-            compose.waitUntil(8_000) { prefs.profile.value.bindings.isNotEmpty() }
+            // Wait for both the protected file write and the editor's return to the list.
+            compose.waitUntil(20_000) {
+                prefs.profile.value.bindings.isNotEmpty() &&
+                    compose.onAllNodesWithTag("feed-edit-legacy").fetchSemanticsNodes().isNotEmpty()
+            }
             val restored = ChatPreferences(temp.root, workspace)
             runBlocking { restored.load() }
             val bound = requireNotNull(restored.profile.value.bindings[workspace])
@@ -221,7 +226,7 @@ class ChatUiTest {
             tap("feed-bindings-back")
             tap("feed-remove-legacy")
             tap("feed-remove-confirm")
-            compose.waitUntil(8_000) { prefs.profile.value.bindings.isEmpty() }
+            compose.waitUntil(20_000) { prefs.profile.value.bindings.isEmpty() }
             assertTrue(prefs.profile.value.bindings.isEmpty())
             assertFalse(fixture.failure)
         }

@@ -51,14 +51,14 @@ internal fun FeedUnreadBadge(workspaceId: String, count: Int) {
 internal fun WorkspaceFeedNotice(feeds: WorkspaceFeeds, onOpen: (String) -> Unit) {
     val state by key(feeds) { feeds.state.collectAsState() }
     val notice = state.notice?.takeIf { it.workspaceId in state.workspaces } ?: return
-    val scope = key(feeds, notice.id) { rememberCoroutineScope() }
+    val scope = key(feeds, notice) { rememberCoroutineScope() }
     fun dismiss(open: Boolean) {
         val current = feeds.state.value
         if (!scope.isActive || current.notice != notice || notice.workspaceId !in current.workspaces) return
         feeds.dismissNotice(notice.id)
         if (open) onOpen(notice.workspaceId)
     }
-    LaunchedEffect(feeds, notice.id) {
+    LaunchedEffect(feeds, notice) {
         delay(10_000)
         dismiss(false)
     }
