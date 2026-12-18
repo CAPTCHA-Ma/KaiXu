@@ -1,5 +1,7 @@
 # #81 Windows 来源管理联调
 
+> [#115 下线说明](../115-windows-retire-qq/README.md)已取代下文的 QQ 接入与接收流程。本文保留当时的验证结果，当前 Windows 只支持连接 Canvas 和微信。
+
 2026-12-16 · K12/P1 · [产品规则](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7762354249) · [已合入的来源契约](https://github.com/CAPTCHA-Ma/KaiXu/blob/91b0aa112e831ce89b2b3a095aaa5fefb6d1d7cf/services/api/src/kaixu_api/modules/intake/README.md) · [后端 PR #84](https://github.com/CAPTCHA-Ma/KaiXu/pull/84)
 
 [#84](https://github.com/CAPTCHA-Ma/KaiXu/pull/84) 已合入 `master`。本次从合并提交 [91b0aa1](https://github.com/CAPTCHA-Ma/KaiXu/commit/91b0aa112e831ce89b2b3a095aaa5fefb6d1d7cf) 导出服务端，`services/api` 与后端提交 `b584ef4` 的 Git 目录哈希相同。同步主线时只有 AI 台账冲突，已保留 #84、#87 两行。客户端与前次提交 `0085023` 一致，没有 Room 变动或迁移。K06 继续负责确认、变更审阅和入库，尚未验收该链路。

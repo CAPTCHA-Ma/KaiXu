@@ -1,5 +1,7 @@
 # Windows 第二轮实盘反馈复验
 
+> [#115 下线说明](../115-windows-retire-qq/README.md)已取代下文的 QQ 接入与接收流程。本文保留当时的验证结果，当前 Windows 只支持连接 Canvas 和微信。
+
 2026-12-16 · CNnx686 · [K12 来源](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7793235214) · [K11 资料](https://github.com/CAPTCHA-Ma/KaiXu/issues/80#issuecomment-7793236226) · [K10 固定事件](https://github.com/CAPTCHA-Ma/KaiXu/issues/79#issuecomment-7793237423) · 三项均未设 GitHub Milestone
 
 ## 复验范围
