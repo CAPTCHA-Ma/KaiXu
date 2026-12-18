@@ -4,7 +4,31 @@
 
 客户端行为、依赖版本或数据库结构发生变化时，在同一个 PR 更新本文件。每条写明日期、涉及范围、改动及原因、升级影响和已完成的验证，并链接到 PR、提交或验收记录。编号只递增，已有编号不改号、不复用。回退或替换时追加条目并引用原编号。数据库升级须同时提交新结构快照、迁移及旧库升级验证。
 
-**下一条编号为 V28。**
+**下一条编号为 V40。**
+
+- **V39 · 2026-12-18 · Windows 课表核对**。[课表复核](https://github.com/CAPTCHA-Ma/KaiXu/commit/2c79730) 将冲突置顶、折叠重复课次，保留不同地点的改选入口。用来源记录核实无编号的同名跨学期课程，导入结果可定位到首个已选课次。沿用 Room v12 和原有同步协议，无新增依赖。课表与工作区专项 19 项通过，双实例验证拒绝冲突、重启恢复和反序复导。
+
+- **V38 · 2026-12-18 · Windows 多任务周计划**。[#77](https://github.com/CAPTCHA-Ma/KaiXu/issues/77) 从工作区和日历选择任务，按截止时间、阶段和个人剩余估时生成草案。周历支持跨日拖动、聚焦工时、按天对比及按任务核对变更。容量提示区分截止、阶段和实际占用空档的锁定。手动调整、锁定、重算、撤销与逐项核对后才写入。沿用 Room v12 和现有账号队列，无新增依赖。服务端兼容原有新建草案，增加带版本的移动和移除。WeeklyPlanTest 与在线草案测试覆盖冲突、重复确认及事务回滚。
+
+- **V37 · 2026-12-18 · Windows 课表导入**。[课程批量核对](https://github.com/CAPTCHA-Ma/KaiXu/commit/486e6f9) 支持在目录选择多课程 CSV、核对学期、逐行取舍、检查冲突后一次写入课程、课次与账号队列。保留原单课表格式，沿用 Room v12，无新增依赖。工作区界面、失败回滚、离线重启及跨端重复导入验证通过。
+
+- **V36 · 2026-12-18 · Windows 账号工作区档案**。[#125](https://github.com/CAPTCHA-Ma/KaiXu/pull/125) 复用课程与项目表单，按字段同步修改和清空，冲突时对照两端值。沿用 Room v12，无新增依赖。服务端需先升级至 0017，旧记录按空档案读取。共享层、工作区界面、旧库升级与 Windows 双实例回读验证通过。
+
+- **V35 · 2026-12-18 · Windows QQ 来源下线**。按[安全变更 #115](https://github.com/CAPTCHA-Ma/KaiXu/issues/115)移除 V29 授权及 V33 课程群中的 QQ 入口，停止 QQ 拉取、入箱和文件接收。仅可新建 Canvas 与微信来源。旧来源可查看或确认删除，删除后可在「全部候选」回看原文与附件信息。本地旧绑定与候选保留原格式。沿用 Room v12，无新增依赖或迁移。Windows 专项和固定后端隔离联调通过，见[验证记录与截图](docs/04-testing/115-windows-retire-qq/README.md)。
+
+- **V34 · 2026-12-18 · AI 重新启用**。设置页重新启用 AI 时记录启用时间，排除停用期间的群消息，保留已有候选。正常重启与修改模型不会重置启用时间。兼容旧配置，无 Room 变更。ChatInboxTest 与 ChatUiTest 共 12 项通过。
+
+- **V33 · 2026-12-18 · Windows 主线合并**。合入 [#108](https://github.com/CAPTCHA-Ma/KaiXu/pull/108)、[#111](https://github.com/CAPTCHA-Ma/KaiXu/pull/111) 和 [#113](https://github.com/CAPTCHA-Ma/KaiXu/pull/113)。课程群绑定与来源管理共用 QQ 扫码等待和取消操作。个人剩余估时沿用主线 Room v12 及迁移。回归覆盖扫码后选群、绑定成员、候选确认与个人估时。
+
+- **V32 · 2026-12-18 · Windows 工作区资料**。账号与本地工作区共用资料卡片、搜索筛选、概览新建入口和文件导入区。账号附件支持拖放、粘贴和选择，仍限单次一个文件、最大 20 MiB。保留在线授权、引用保护与版本操作。Room v11 无变更。工作区资料专项 5 项通过，包含临时 SQLite 双实例的上传、恢复、离线和删除验证。
+
+- **V31 · 2026-12-17 · Windows 候选事项与设置**。[#95](https://github.com/CAPTCHA-Ma/KaiXu/issues/95) 首页右侧上半区展示候选，可打开详情核对原文、修改、确认或忽略。工作区支持绑定课程群并选择关注成员。设置页整合账号、AI 配置与配色下拉菜单。新增 JNA Platform 5.17.0，用 Windows DPAPI 保护当前账号配置，Room v11 无变更。[操作与验证](docs/04-testing/95-chat-inbox.md)
+
+- **V30 · 2026-12-17 · Windows 群消息 AI 候选业务逻辑**。[#95](https://github.com/CAPTCHA-Ma/KaiXu/issues/95) 支持为指定账号绑定工作区、群组和关注成员，启用后轮询本机桥接并提取候选任务与事件。首页 ViewModel 提供候选流，确认后通过既有来源接口创建正式事项。默认关闭，暂未接入界面。候选按账号存入本机 JSON，沿用 Room v11，无新增依赖。[配置与验证](docs/04-testing/95-chat-inbox.md)
+
+- **V29 · 2026-12-17 · Windows QQ 扫码授权**。按[变更 #112](https://github.com/CAPTCHA-Ma/KaiXu/issues/112)实现，记录见 [PR #113](https://github.com/CAPTCHA-Ma/KaiXu/pull/113)。V35 已下线。
+
+- **V28 · 2026-12-17 · Windows 候选预览**。[#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) 按[变更 #99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99)允许用户逐条核对、修改并二次确认微信和 QQ 正文，候选详情按纯文本显示。可从详情受控下载 Canvas 附件或通过本机桥接接收群文件，保护同名文件。需配套第三轮服务端，沿用 Room v11，无新增客户端依赖或迁移。[Windows 验证](docs/04-testing/windows-candidate-preview/README.md) · [附件专项](docs/04-testing/81-candidate-files/README.md)
 
 - **V27 · 2026-12-16 · Windows 第二轮实盘反馈**。[#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) 写请求独立建连，限制丢回执后的同键重试。支持确认删除来源、查看历史候选、搜索群和微信名片，导入前说明提交范围。[#80](https://github.com/CAPTCHA-Ma/KaiXu/issues/80) 展示附件恢复来源及引用任务。[#79](https://github.com/CAPTCHA-Ma/KaiXu/issues/79) 调整重复日期联动与错误提示。沿用 Room v11，无新增依赖或迁移。[Windows 测试与合成截图](docs/04-testing/windows-round2/README.md)
 

@@ -25,14 +25,22 @@ import com.kaixu.app.di.AppGraph
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.core.session.SpaceContext
 import com.kaixu.desktop.presentation.ui.scheduling.SessionManagementDialog
+import com.kaixu.desktop.presentation.ui.scheduling.SessionConflictDialog
+import com.kaixu.domain.model.scheduling.WorkSessionDeadlineWarning
+import com.kaixu.domain.model.tasks.TaskDeadline
 import com.kaixu.desktop.presentation.ui.scheduling.SessionRequest
 import com.kaixu.domain.model.workspaces.SyncState
 import com.kaixu.domain.repository.SessionSyncStatus
+import com.kaixu.domain.repository.SessionField
+import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
+import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
 import com.kaixu.domain.repository.SessionVersion
 import com.kaixu.domain.repository.WorkSessionSync
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.kaixu.domain.model.scheduling.FixedEventTarget
 import com.kaixu.data.datasource.local.LocalDataSources
+import com.kaixu.data.datasource.local.entity.TaskEntity
+import com.kaixu.data.datasource.local.entity.WorkspaceEntity
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
 import com.kaixu.data.datasource.local.entity.newLocalId
@@ -1005,6 +1013,168 @@ class WorkspaceOverviewScreenTest {
 
     private data class SessionFixture(val task: Task, val first: WorkSession, val next: WorkSession, val last: WorkSession)
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun personalEstimateExplainsGapKeepsDraftAndRecomputesAfterReset() {
+        val day = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
+        val task = openPlanner("整理访谈记录，提炼核心需求", 180, day)
+        compose.onNodeWithTag("plan-start").performTextReplacement("1000")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("45")
+        compose.onNodeWithTag("plan-note").performTextReplacement("核对录音和访谈笔记")
+        clickTag("plan-save")
+        gone("plan-dialog")
+        awaitTagText("overview-task-${task.id}", "待排 135 分钟")
+        clickTag("overview-task-${task.id}", scroll = true)
+        awaitTag("personal-open")
+        clickTag("personal-open")
+        compose.onNodeWithTag("personal-auto").assertIsOn()
+        compose.onNodeWithTag("personal-input").performTextReplacement("100001")
+        compose.onNodeWithTag("personal-save").assertIsNotEnabled()
+        compose.onNodeWithTag("personal-input").performTextReplacement("45")
+        awaitTagText("personal-gap", "已排满")
+        compose.onNodeWithTag("personal-input").performKeyInput { pressKey(Key.DirectionUp) }
+        awaitTagText("personal-gap", "还需安排 1 分钟")
+        compose.onNodeWithTag("personal-input").performKeyInput { pressKey(Key.DirectionDown) }
+        clickTag("personal-input-up")
+        awaitTagText("personal-gap", "还需安排 5 分钟")
+        clickTag("personal-auto")
+        compose.onNodeWithTag("personal-input").assertTextContains("180")
+        clickTag("personal-auto")
+        compose.onNodeWithTag("personal-input").assertTextContains("50")
+        clickTag("personal-120")
+        compose.onNodeWithTag("personal-auto").assertIsOff()
+        awaitTagText("personal-gap", "还需安排 75 分钟")
+        screenshot("personal-estimate", compose.onNodeWithTag("personal-editor"))
+        clickTag("personal-save")
+        gone("personal-editor")
+        awaitTagText("personal-open", "还需 120 分钟  ·  手动")
+        clickTag("task-plan-batch")
+        awaitTag("plan-duration")
+        compose.onNodeWithTag("plan-duration").assertTextContains("75")
+        clickTag("plan-day-$day")
+        compose.onNodeWithTag("plan-start").performTextReplacement("1500")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("30")
+        compose.onNodeWithTag("plan-note").performTextReplacement("整理三条高频反馈")
+        awaitTagText("plan-budget", "还可安排 45 分钟")
+        screenshot("personal-plan", compose.onNodeWithTag("plan-dialog"))
+        clickTag("plan-personal-open")
+        awaitTagText("personal-gap", "还需安排 45 分钟")
+        screenshot("personal-draft", compose.onNodeWithTag("personal-editor"))
+        clickTag("personal-0")
+        awaitTagText("personal-gap", "超出预估 75 分钟")
+        clickTag("personal-save")
+        awaitTagText("plan-budget", "超出预估 75 分钟")
+        compose.onNodeWithTag("plan-note").assertTextContains("整理三条高频反馈")
+        clickTag("plan-personal-open")
+        clickTag("personal-auto")
+        awaitTagText("personal-gap", "还需安排 105 分钟")
+        screenshot("personal-auto", compose.onNodeWithTag("personal-editor"))
+        clickTag("personal-save")
+        awaitTagText("plan-budget", "还可安排 105 分钟")
+        assertEquals(1, runBlocking { sources.workSessions.listWorkSessionsByTask(task.id).size })
+        assertEquals(180, runBlocking { sources.tasks.findTaskById(task.id)?.estimatedMinutes })
+    }
+
+    private fun sharedTask(): TaskEntity = runBlocking {
+        sources = LocalDataSources(database, SpaceContext.account(newLocalId(), 1))
+        val project = WorkspaceEntity(
+            ownerUserId = newLocalId(), kind = WorkspaceKind.PROJECT, visibility = "SHARED",
+            name = "用户研究小组", serverVersion = 2, syncState = SyncState.SYNCED,
+        )
+        val task = TaskEntity(
+            workspaceId = project.id, createdBy = project.ownerUserId, title = "整理访谈记录，提炼核心需求",
+            estimatedMinutes = 90, serverVersion = 1, syncState = SyncState.SYNCED,
+        )
+        database.authorizeSharedProject(sources, project, task)
+        requireNotNull(database.syncDao().task(task.id))
+    }
+
+    @Test
+    fun personalEstimateConflictRequiresExplicitChoiceAndKeepsPublicEstimate() {
+        val task = sharedTask()
+        val dao = database.syncDao()
+        runBlocking {
+            dao.merge(com.kaixu.data.datasource.local.entity.PersonalEstimateEntity(
+                sources.actorId, task.id, 35, 2, SyncState.CONFLICT, version = 1,
+                remoteMinutes = 55, remoteVersion = 2,
+            ))
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${task.workspaceId}")
+        clickTag("workspace-card-${task.workspaceId}")
+        awaitTag("overview-plan-${task.id}")
+        clickTag("overview-plan-${task.id}", scroll = true)
+        awaitTagText("plan-personal-open", "还需 35 分钟  ·  核对估时")
+        clickTag("plan-personal-open")
+        awaitTag("personal-remote")
+        awaitTagText("personal-remote-value", "账号估时已更新为 55 分钟")
+        screenshot("personal-conflict", compose.onNodeWithTag("personal-editor"))
+        clickTag("personal-close")
+        gone("personal-editor")
+        assertEquals(35, runBlocking { dao.estimate(sources.actorId, task.id)?.minutes })
+        awaitTag("plan-personal-open")
+        clickTag("plan-personal-open")
+        awaitTag("personal-remote")
+        clickTag("personal-remote")
+        awaitTagText("plan-personal-open", "还需 55 分钟  ·  手动")
+        compose.onNodeWithTag("plan-duration").assertTextContains("55")
+        assertEquals(task, runBlocking { dao.task(task.id) })
+    }
+
+    @Test
+    fun memberCanPlanFromCalendarWithoutEditingSharedTask() {
+        val task = sharedTask()
+        startApp()
+        clickTag("nav-schedule")
+        val plan = "schedule-task-plan-${task.id}"
+        awaitTag(plan)
+        clickTag(plan)
+        awaitTag("plan-start")
+        compose.onNodeWithTag("estimate-open").assertIsEnabled()
+        clickTag("plan-dismiss")
+        clickTag("schedule-task-schedule-${task.id}")
+        awaitTag("schedule-editor-save")
+    }
+
+    @Test
+    fun memberPlansTwoPrivateSlotsInWorkspaceAndReopensThemInSharedTask() {
+        val task = sharedTask()
+        val day = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
+        startApp()
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${task.workspaceId}")
+        clickTag("workspace-card-${task.workspaceId}")
+        awaitTag("overview-plan-${task.id}")
+        compose.onNodeWithTag("overview-toggle-task-${task.id}").assertDoesNotExist()
+        clickTag("overview-plan-${task.id}", scroll = true)
+        awaitTag("plan-start")
+        compose.onNodeWithTag("estimate-open").assertIsEnabled()
+        clickTag("plan-day-$day")
+        compose.onNodeWithTag("plan-start").performTextReplacement("1000")
+        compose.onNodeWithTag("plan-duration").performTextReplacement("45")
+        compose.onNodeWithTag("plan-note").performTextReplacement("核对原始录音")
+        clickTag("plan-add")
+        compose.onNodeWithTag("plan-note").performTextReplacement("标出三条高频反馈")
+        compose.onNodeWithTag("plan-summary").assertTextContains("时段和备注仅自己可见", substring = true)
+        screenshot("member-personal-plan", compose.onNodeWithTag("plan-dialog"))
+        clickTag("plan-save")
+        gone("plan-dialog")
+        awaitTagText("overview-task-${task.id}", "已排 2 段")
+        screenshot("member-workspace", compose.onNodeWithTag("workspace-detail-scaffold"))
+        clickTag("overview-task-${task.id}", scroll = true)
+        awaitTag("task-plan-batch")
+        compose.onNodeWithTag("edit-record").assertIsEnabled()
+        compose.onNodeWithTag("task-schedule-session").assertExists()
+        val rows = runBlocking { sources.workSessions.listWorkSessionsByTask(task.id) }
+        assertEquals(2, rows.size)
+        rows.forEach {
+            assertEquals(sources.actorId, it.ownerUserId)
+            awaitTag("task-session-row-${it.id}")
+        }
+        assertEquals(task, runBlocking { database.syncDao().task(task.id) })
+    }
+
     private fun createAccountSlot(): WorkSession = runBlocking {
         sources = LocalDataSources(database, SpaceContext.account(newLocalId(), 1))
         val task = sources.tasks.createTask("整理用户访谈，提炼核心需求")
@@ -1034,12 +1204,18 @@ class WorkspaceOverviewScreenTest {
     }
 
     @Test
-    fun accountSessionConflictRequiresExplicitConfirmation() {
+    fun accountSessionConflictRequiresExplicitConfirmation() = reviewSessionVersions(false)
+
+    @Test
+    fun combineLocalNoteAndRemoteTimeInOneStep() = reviewSessionVersions(true)
+
+    private fun reviewSessionVersions(merge: Boolean) {
         val local = createAccountSlot()
         val remote = SessionVersion(local.copy(startsAt = local.startsAt + 3600000, endsAt = local.endsAt + 3600000,
             isLocked = true, note = "先对照访谈录音，再汇总小组反馈"), 2, false)
         val status = MutableStateFlow(SessionSyncStatus(SyncState.FAILED))
         var accepted = false
+        var resolved: WorkSession? = null
         val sync = object : WorkSessionSync {
             override fun observe(id: String) = status
             override fun request() { status.value = SessionSyncStatus(SyncState.CONFLICT, true, remote) }
@@ -1047,6 +1223,14 @@ class WorkspaceOverviewScreenTest {
                 assertEquals(local, expected)
                 assertEquals(remote, reviewed)
                 accepted = true
+            }
+            override suspend fun resolve(expected: WorkSession, reviewed: SessionVersion,
+                fromLocal: Set<SessionField>, confirmed: WorkSessionConfirmation?,
+                zone: LocalZone): WorkSessionSaveResult {
+                assertEquals(setOf(SessionField.NOTE), fromLocal)
+                val saved = reviewed.combine(expected, fromLocal)
+                resolved = saved
+                return WorkSessionSaveResult.Saved(listOf(saved))
             }
         }
         val cases = AppGraph(sources.tasks, sources.fixedEvents, workSessions = sources.workSessions,
@@ -1061,14 +1245,135 @@ class WorkspaceOverviewScreenTest {
         awaitTag("session-sync-adopt")
         compose.waitForIdle()
         screenshot("session-sync-review", compose.onNodeWithTag("session-manager"))
+        if (merge) {
+            clickTag("session-local-TIME")
+            clickTag("session-lock-choice")
+            clickTag("session-remote-TIME")
+            clickTag("session-lock-choice")
+            clickTag("session-local-NOTE")
+            awaitTagText("session-sync-adopt", "保存合并")
+            compose.waitForIdle()
+            screenshot("session-merge-selection", compose.onNodeWithTag("session-manager"))
+            assertTrue(!accepted && resolved == null)
+            clickTag("session-sync-adopt")
+            compose.waitUntil(5_000) { !visible.value }
+            assertEquals(remote.session.copy(note = local.note), resolved)
+            assertTrue(!accepted)
+            return
+        }
         clickTag("session-sync-adopt")
         awaitTagText("session-sync-adopt", "确认采用")
+        compose.waitForIdle()
+        screenshot("session-merge-adopt", compose.onNodeWithTag("session-manager"))
         assertTrue(!accepted)
         click("返回")
         clickTag("session-sync-adopt")
         clickTag("session-sync-adopt")
         compose.waitUntil(5_000) { !visible.value }
         assertTrue(accepted)
+    }
+
+    @Test
+    fun refreshedAccountVersionResetsChoicesAndDeadlineCanBeDeclined() {
+        val local = createAccountSlot()
+        val title = "整理用户访谈，提炼核心需求"
+        val peer = mutableStateOf(SessionVersion(local.copy(note = "校对已完成"), 2, false))
+        var submitted = false
+        compose.setContent {
+            SessionConflictDialog(local, peer.value, title, false, null, false, {}) { fields, confirmed, warn ->
+                if (confirmed != null) submitted = true
+                val candidate = peer.value.combine(local, fields)
+                val deadline = TaskDeadline.ExactTime(local.endsAt - 15 * 60_000)
+                warn(WorkSessionConfirmation("deadline", listOf(candidate), emptyList(), listOf(
+                    WorkSessionDeadlineWarning(local.id, requireNotNull(local.taskId), title, deadline, candidate.endsAt)
+                )))
+            }
+        }
+        clickTag("session-local-NOTE")
+        awaitTagText("session-sync-adopt", "同步本机版本")
+        compose.runOnIdle { peer.value = SessionVersion(local.copy(note = "补充时间戳"), 3, false) }
+        awaitTagText("session-sync-adopt", "采用账号版本")
+        clickTag("session-sync-adopt")
+        awaitTagText("session-sync-adopt", "确认采用")
+        click("返回")
+        clickTag("session-local-NOTE")
+        clickTag("session-sync-adopt")
+        awaitTag("record-conflict-confirm")
+        awaitTagText("session-deadline-risk", "10:00 截止，超出 15 分钟")
+        compose.waitForIdle()
+        screenshot("session-merge-deadline", compose.onNodeWithTag("session-review"))
+        click("返回选择")
+        awaitTagText("session-sync-adopt", "同步本机版本")
+        assertTrue(!submitted)
+    }
+
+    @Test
+    fun crossDayReviewKeepsBothDatesAndOneLongNoteReadable() {
+        val local = createAccountSlot().copy(note = "核对访谈录音，把三位同学提到的相同问题放在一起，保留各自的原话。")
+        val start = Instant.parse("2026-12-19T15:30:00Z").toEpochMilli()
+        val peer = SessionVersion(local.copy(startsAt = start, endsAt = start + 3600000, note = null), 3, false)
+        var saved: Set<SessionField>? = null
+        compose.setContent {
+            SessionConflictDialog(local, peer, "整理用户访谈，提炼核心需求", false, null, false, {}) { fields, _, _ ->
+                saved = fields
+            }
+        }
+        clickTag("session-local-NOTE")
+        compose.waitForIdle()
+        screenshot("session-merge-cross-day", compose.onNodeWithTag("session-manager"))
+        clickTag("session-sync-adopt")
+        compose.waitForIdle()
+        assertEquals(setOf(SessionField.NOTE), saved)
+    }
+
+    @Test
+    fun lockOnlyConflictShowsOneSwitchAndSavesTheChosenState() {
+        val local = createAccountSlot()
+        val peer = SessionVersion(local.copy(isLocked = true), 2, false)
+        var saved: WorkSession? = null
+        compose.setContent {
+            SessionConflictDialog(local, peer, "整理用户访谈，提炼核心需求", false, null, false, {}) { fields, _, _ ->
+                saved = peer.combine(local, fields)
+            }
+        }
+        compose.onNodeWithTag("session-lock-choice").assertIsOn()
+        clickTag("session-lock-choice")
+        compose.onNodeWithTag("session-lock-choice").assertIsOff()
+        awaitTagText("session-sync-adopt", "同步本机版本")
+        compose.waitForIdle()
+        screenshot("session-merge-lock", compose.onNodeWithTag("session-manager"))
+        clickTag("session-sync-adopt")
+        compose.waitForIdle()
+        assertEquals(local, saved)
+    }
+
+    @Test
+    fun cancelledPeerOnlyShowsStatusAndRequiresExplicitAdoption() {
+        val local = createAccountSlot()
+        val peer = SessionVersion(local.copy(status = WorkSessionStatus.CANCELLED), 2, false)
+        val status = MutableStateFlow(SessionSyncStatus(SyncState.CONFLICT, true, peer))
+        var adopted = false
+        val sync = object : WorkSessionSync {
+            override fun observe(id: String) = status
+            override fun request() = Unit
+            override suspend fun acceptServer(expected: WorkSession, reviewed: SessionVersion) { adopted = true }
+            override suspend fun resolve(expected: WorkSession, reviewed: SessionVersion, fromLocal: Set<SessionField>,
+                confirmed: WorkSessionConfirmation?, zone: LocalZone): WorkSessionSaveResult = error("不可恢复已取消时段")
+        }
+        val cases = AppGraph(sources.tasks, sources.fixedEvents, workSessions = sources.workSessions,
+            ownerUserId = sources.actorId, transaction = sources.transaction, sessionSync = sync).workSessionUseCases
+        compose.setContent {
+            SessionManagementDialog(SessionRequest(local), cases, onDismiss = {}) { _, _ -> }
+        }
+        awaitTag("session-sync-adopt")
+        compose.onAllNodesWithText(requireNotNull(local.note)).assertCountEquals(1)
+        compose.waitForIdle()
+        screenshot("session-merge-cancelled", compose.onNodeWithTag("session-manager"))
+        clickTag("session-sync-adopt")
+        awaitTagText("session-sync-adopt", "确认采用")
+        assertTrue(!adopted)
+        clickTag("session-sync-adopt")
+        compose.waitUntil(5_000) { adopted }
     }
 
     private fun openSessionProject(): SessionFixture {
@@ -1265,19 +1570,47 @@ class WorkspaceOverviewScreenTest {
     }
 
     @Test
+    fun lifecycleFocusStartedDuringReviewRequiresAnotherDecision() {
+        val (task, first) = openSessionProject()
+        clickTag("overview-toggle-task-${task.id}", scroll = true)
+        awaitTag("task-future-summary")
+        clickTag("future-release")
+        val timer = runBlocking { graph.focusUseCases.start(first.id, System.currentTimeMillis()) }
+        clickTag("task-complete-cancel-future")
+        awaitTag("task-decision-refreshed")
+        compose.onNodeWithTag("future-retain").assertIsSelected()
+        compose.onNodeWithTag("future-impact").assertTextContains("当前专注将继续计时", substring = true)
+        clickTag("future-release")
+        compose.onNodeWithTag("future-impact").assertTextContains("当前专注将中断", substring = true)
+        compose.onNodeWithText("正在专注").assertExists()
+        screenshot("completion-focus", compose.onNodeWithTag("completion-dialog"))
+        clickTag("task-complete-cancel-future")
+        gone("overview-plan-${task.id}")
+        assertEquals(FocusSessionStatus.INTERRUPTED,
+            runBlocking { graph.focusUseCases.findSessionById(timer.id)?.status })
+    }
+
+    @Test
     fun lifecycleCompletionRechecksThePreviewAndReopeningDoesNotReviveCancelledTime() {
         val (task, first, next, last) = openSessionProject()
         val toggle = "overview-toggle-task-${task.id}"
         clickTag(toggle, scroll = true)
         awaitTag("task-future-summary")
-        screenshot("lifecycle-future", compose.onNodeWithTag("task-future-actions").onParent().onParent())
+        compose.onNodeWithTag("future-retain").assertIsSelected()
+        screenshot("lifecycle-future", compose.onNodeWithTag("completion-dialog"))
         clickTag("task-complete-dismiss")
         assertEquals(task, runBlocking { sources.tasks.findTaskById(task.id) })
         clickTag(toggle)
         awaitTag("task-future-summary")
+        clickTag("future-release")
+        compose.onNodeWithTag("future-impact").assertTextContains("1 段已锁定", substring = true)
+        screenshot("completion-release", compose.onNodeWithTag("completion-dialog"))
         runBlocking { sources.workSessions.updateWorkSession(next.copy(note = "更新后的安排")) }
         clickTag("task-complete-cancel-future")
         awaitTag("task-decision-refreshed")
+        compose.onNodeWithTag("future-retain").assertIsSelected()
+        compose.onNodeWithTag("task-complete-cancel-future").assertDoesNotExist()
+        clickTag("future-release")
         compose.onNodeWithText("更新后的安排").assertExists()
         assertEquals(first, stored(first))
         assertEquals(task, runBlocking { sources.tasks.findTaskById(task.id) })

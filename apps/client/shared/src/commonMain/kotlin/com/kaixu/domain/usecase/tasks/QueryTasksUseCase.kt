@@ -1,6 +1,8 @@
 package com.kaixu.domain.usecase.tasks
 
 import com.kaixu.core.platform.LocalZone
+import com.kaixu.domain.usecase.scheduling.isPlannableTask
+import com.kaixu.domain.usecase.scheduling.planningWorkload
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.tasks.TaskDeadline
 import com.kaixu.domain.model.tasks.TaskDetail
@@ -56,6 +58,8 @@ class QueryTasksUseCase(
                     workspaceName = workspace?.name,
                     workspaceArchived = workspace?.status == WorkspaceStatus.ARCHIVED,
                     canEdit = canEditTask(task, repository.ownerUserId, workspace),
+                    canPlan = isPlannableTask(task, repository.ownerUserId, workspace),
+                    unplannedMinutes = task.planningWorkload(sessions, repository.ownerUserId, nowMillis, zone).remainingMinutes,
                     scheduleState = scheduleState,
                     activeSessionCount = sessions.size,
                     isOverdue = task.isOverdueAt(nowMillis, zone),

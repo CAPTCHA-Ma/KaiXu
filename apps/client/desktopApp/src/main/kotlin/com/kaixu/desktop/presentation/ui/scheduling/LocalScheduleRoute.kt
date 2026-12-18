@@ -328,7 +328,13 @@ internal fun LocalScheduleRoute(
     editor.Dialogs(onSaved = ::closeEditorToList)
     val errorMessage = calendarResult?.exceptionOrNull()?.let { "读取日程失败，请重试。" }
 
+    var weekOpen by remember(sources) { mutableStateOf(false) }
+    if (weekOpen) {
+        WeeklyPanel(sources, activeSessions) { weekOpen = false }
+        return
+    }
     CalendarWorkspaceScreen(
+        onWeekly = { weekOpen = true },
         scopeMode = scopeMode,
         presentationMode = presentationMode,
         anchorDate = anchorDate,
@@ -349,7 +355,7 @@ internal fun LocalScheduleRoute(
         selectedBlockKey = selectedBlockKey,
         selectedSlot = selectedSlot,
         editor = editor,
-        availableTasks = remember(incompleteTasks) { incompleteTasks.filter { it.canEdit } },
+        availableTasks = remember(incompleteTasks) { incompleteTasks.filter { it.canPlan } },
         onScopeModeChange = { scopeMode = it },
         onPresentationModeChange = { next ->
             editor.leave {
@@ -431,7 +437,7 @@ internal fun LocalScheduleRoute(
         onScheduleTask = { task ->
             editor.leave {
                 selectedBlockKey = null
-                val duration = task.estimatedMinutes?.takeIf { it > 0 } ?: 60
+                val duration = task.unplannedMinutes?.takeIf { it > 0 } ?: 60
                 val startMin = 19 * 60
                 val endMin = (startMin + duration).coerceAtMost(23 * 60 + 45)
                 openEditorWith(

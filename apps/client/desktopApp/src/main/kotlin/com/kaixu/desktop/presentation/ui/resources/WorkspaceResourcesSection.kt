@@ -154,15 +154,16 @@ fun WorkspaceResourcesSection(
     summary: Boolean,
     refreshSignal: Int = 0,
 ) {
-    if (sources.sync != null) {
-        AccountResourcesSection(workspace, sources, summary, refreshSignal, onOpenAll, onOpenResource)
-        return
-    }
-    val palette = currentKaiXuPalette
     val model = viewModel<ResourceListViewModel>(key = "workspace-resources-${workspace.id}") {
         ResourceListViewModel(sources)
     }
     val state by model.uiState.collectAsState()
+    if (sources.sync != null) {
+        AccountResourcesSection(workspace, sources, summary, refreshSignal, onOpenAll, onOpenResource,
+            state.creating, model::setCreating)
+        return
+    }
+    val palette = currentKaiXuPalette
     val active = workspace.status == WorkspaceStatus.ACTIVE
 
     LaunchedEffect(workspace.id, refreshSignal) {
@@ -172,15 +173,7 @@ fun WorkspaceResourcesSection(
     val directory = LocalResourceDirectory.current
     val library = remember(sources, directory) { WorkspaceFiles(sources, directory) }
     val shown = remember(state.records, state.filter, state.query, summary) {
-        if (summary) {
-            state.records.take(3)
-        } else {
-            state.records.filter {
-                (state.filter == null || state.filter == it.kind) &&
-                    (it.name.contains(state.query.trim(), ignoreCase = true) ||
-                        it.file?.originalName?.contains(state.query.trim(), ignoreCase = true) == true)
-            }
-        }
+        visibleResources(state.records, summary, state.filter, state.query)
     }
     val listScroll = rememberScrollState()
     var deleting by remember(workspace.id, state.query, state.filter, summary) { mutableStateOf<Resource?>(null) }
@@ -192,70 +185,8 @@ fun WorkspaceResourcesSection(
             .testTag("workspace-resources"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = if (state.loaded) "资料 · ${state.records.size}" else "资料",
-                style = TextStyle(fontSize = 14.5.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
-                color = palette.ink,
-                modifier = Modifier.weight(1f).testTag("resource-count"),
-            )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (summary) {
-                    if (active) {
-                        DesktopPillButton(
-                            text = "新建",
-                            tone = DesktopPillTone.SOFT,
-                            padding = PaddingValues(horizontal = 10.dp, vertical = 4.5.dp),
-                            onClick = {
-                                model.setCreating(true)
-                                onOpenAll()
-                            },
-                            modifier = Modifier.testTag("resource-create-summary"),
-                            leading = {
-                                WorkspaceVectorIcon(
-                                    kind = WorkspaceIconKind.PLUS,
-                                    color = palette.primary,
-                                    modifier = Modifier.size(11.dp),
-                                )
-                            },
-                        )
-                    }
-                    DesktopPillButton(
-                        text = "全部资料",
-                        tone = DesktopPillTone.GHOST,
-                        padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                        onClick = {
-                            model.setCreating(false)
-                            onOpenAll()
-                        },
-                        modifier = Modifier.testTag("resource-open-all"),
-                    )
-                } else if (active) {
-                    DesktopPillButton(
-                        text = "新建资料",
-                        tone = if (state.creating) DesktopPillTone.PRIMARY else DesktopPillTone.SOFT,
-                        padding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
-                        onClick = { model.setCreating(!state.creating) },
-                        modifier = Modifier.testTag("resource-create"),
-                        leading = {
-                            WorkspaceVectorIcon(
-                                kind = WorkspaceIconKind.PLUS,
-                                color = if (state.creating) Color.White else palette.primary,
-                                modifier = Modifier.size(11.5.dp),
-                            )
-                        },
-                    )
-                }
-            }
-        }
+        ResourceListHeader(state.records.size.takeIf { state.loaded }, summary, active, state.creating,
+            model::setCreating, onOpenAll)
 
         if (!summary) {
             if (active) {
@@ -351,10 +282,100 @@ fun WorkspaceResourcesSection(
 }
 
 @Composable
-private fun ResourceListItemCard(
+internal fun ResourceListHeader(
+    count: Int?, summary: Boolean, active: Boolean, creating: Boolean,
+    setCreating: (Boolean) -> Unit, onOpenAll: () -> Unit,
+    enabled: Boolean = true, refresh: (() -> Unit)? = null,
+) {
+    val palette = currentKaiXuPalette
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = if (count != null) "资料 · ${count}" else "资料",
+            style = TextStyle(fontSize = 14.5.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+            color = palette.ink,
+            modifier = Modifier.weight(1f).testTag("resource-count"),
+        )
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (summary) {
+                if (active) {
+                    DesktopPillButton(
+                        text = "新建",
+                        tone = DesktopPillTone.SOFT,
+                        padding = PaddingValues(horizontal = 10.dp, vertical = 4.5.dp),
+                        onClick = {
+                            setCreating(true)
+                            onOpenAll()
+                        },
+                        modifier = Modifier.testTag("resource-create-summary"),
+                        leading = {
+                            WorkspaceVectorIcon(
+                                kind = WorkspaceIconKind.PLUS,
+                                color = palette.primary,
+                                modifier = Modifier.size(11.dp),
+                            )
+                        },
+                    )
+                }
+                DesktopPillButton(
+                    text = "全部资料",
+                    tone = DesktopPillTone.GHOST,
+                    padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                    onClick = {
+                        setCreating(false)
+                        onOpenAll()
+                    },
+                    modifier = Modifier.testTag("resource-open-all"),
+                )
+            } else {
+                if (refresh != null) DesktopPillButton(
+                    "刷新资料", refresh, tone = DesktopPillTone.GHOST, enabled = enabled,
+                    padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                )
+                if (active) DesktopPillButton(
+                    text = "新建资料",
+                    enabled = enabled,
+                    tone = if (creating) DesktopPillTone.PRIMARY else DesktopPillTone.SOFT,
+                    padding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
+                    onClick = { setCreating(!creating) },
+                    modifier = Modifier.testTag("resource-create"),
+                    leading = {
+                        WorkspaceVectorIcon(
+                            kind = WorkspaceIconKind.PLUS,
+                            color = if (creating) Color.White else palette.primary,
+                            modifier = Modifier.size(11.5.dp),
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+internal fun visibleResources(records: List<Resource>, summary: Boolean, filter: ResourceKind?, query: String): List<Resource> {
+    if (summary) return records.take(3)
+    val search = query.trim()
+    return records.filter {
+        (filter == null || filter == it.kind) && (it.name.contains(search, ignoreCase = true) ||
+            it.file?.originalName?.contains(search, ignoreCase = true) == true)
+    }
+}
+
+@Composable
+internal fun ResourceListItemCard(
     resource: Resource,
-    onClick: () -> Unit,
-    onDelete: (() -> Unit)?,
+    onClick: (() -> Unit)?,
+    onDelete: (() -> Unit)? = null,
+    tag: String = "resource-${resource.id}",
+    metadata: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val palette = currentKaiXuPalette
     val (accent, iconKind) = remember(resource, palette) { resourceAccentAndIcon(resource, palette) }
@@ -377,7 +398,7 @@ private fun ResourceListItemCard(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("resource-${resource.id}"),
+            .testTag(tag),
     ) {
         WorkspaceTintedIconBadge(accent = accent, size = 28.dp) {
             WorkspaceVectorIcon(
@@ -397,7 +418,9 @@ private fun ResourceListItemCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!subtitle.isNullOrBlank()) {
+            if (metadata != null) Text(metadata, color = palette.muted, fontSize = 11.5.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+            if (onClick != null && !subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
                     style = TextStyle(fontSize = 11.5.sp, fontFeatureSettings = "tnum"),
@@ -422,7 +445,8 @@ private fun ResourceListItemCard(
                 modifier = Modifier.testTag("resource-delete-${resource.id}"),
             )
         }
-        WorkspaceVectorIcon(
+        trailing?.invoke()
+        if (onClick != null) WorkspaceVectorIcon(
             kind = WorkspaceIconKind.ARROW_UP_RIGHT,
             color = palette.subtle,
             modifier = Modifier.size(12.dp),

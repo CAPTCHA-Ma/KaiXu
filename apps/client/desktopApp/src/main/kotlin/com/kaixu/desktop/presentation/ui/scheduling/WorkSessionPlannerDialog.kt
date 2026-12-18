@@ -69,6 +69,7 @@ internal fun WorkSessionPlannerDialog(
     var onlyEstimate by remember { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
     var editingEstimate by remember { mutableStateOf(false) }
+    var editingPersonal by remember { mutableStateOf(false) }
     var allocationRequest by remember { mutableStateOf<AllocationRequest?>(null) }
     var confirmation by remember { mutableStateOf<WorkSessionConfirmation?>(null) }
     val revision by useCases.revision.collectAsState()
@@ -182,6 +183,15 @@ internal fun WorkSessionPlannerDialog(
         )
         data != null && data.task.estimatedMinutes != planner.originalEstimate ->
             EstimateReview(planner, data, fullScreen = fullScreen, onClose = ::close)
+        editingPersonal && data != null -> PersonalEstimateEditor(
+            data.task, data.workload(if (planner.keepsDraftOnRefresh) planner.parts.mapNotNull { it.slot } else emptyList()),
+            useCases, fullScreen,
+            onClose = { editingPersonal = false },
+            onSaved = {
+                editingPersonal = false
+                retry++
+            },
+        )
         editingEstimate && data != null -> {
             val current = data.copy(task = data.task.copy(estimatedMinutes = planner.estimate))
             EstimateEditor(planner, current, fullScreen = fullScreen) { editingEstimate = false }
@@ -211,6 +221,7 @@ internal fun WorkSessionPlannerDialog(
                         onClose = ::close,
                         onSubmit = ::submit,
                         onOpenEstimate = { editingEstimate = true },
+                        onOpenPersonal = { editingPersonal = true },
                         onOpenAllocation = { allocationRequest = it },
                         refresh = if (revision != loadedRevision) ({ retry++ }) else null,
                     ) { onlyEstimate = true }
@@ -261,6 +272,7 @@ private fun PlannerContent(
     onClose: () -> Unit,
     onSubmit: () -> Unit,
     onOpenEstimate: () -> Unit,
+    onOpenPersonal: () -> Unit,
     onOpenAllocation: (AllocationRequest) -> Unit,
     refresh: (() -> Unit)?,
     onEstimateOnly: () -> Unit,
@@ -278,10 +290,18 @@ private fun PlannerContent(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(data.task.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.ink,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(listOfNotNull(if (planner.original == null) "安排工作时段" else "调整工作时段", deadline?.label ?: "无截止时间", deadline?.hint).joinToString("   ·   "), fontSize = 12.sp,
+                val context = when {
+                    planner.original != null -> "调整工作时段"
+                    data.sharedProjectName != null -> "我的排期"
+                    else -> "安排工作时段"
+                }
+                Text(listOfNotNull(context, deadline?.label ?: "无截止时间", deadline?.hint, data.sharedProjectName)
+                    .joinToString("   ·   "), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (deadline?.isOverdue == true) palette.liveAccent else palette.muted)
             }
             EstimateButton(data, planner.estimateChanged, !saving, onOpenEstimate)
+            if (planner.original == null) PersonalEstimateButton(data.task, data.workload(),
+                !saving && !planner.estimateChanged, "plan-personal-open", onOpenPersonal)
         }
         DesktopHairlineDivider()
         val bodyMod = if (fullScreen) {
@@ -313,7 +333,16 @@ private fun PlannerContent(
             val tip = planner.message ?: planner.warning(planner.displayed, data)
             if (refresh != null) DesktopPillButton("刷新空档", refresh, Modifier.testTag("plan-refresh"),
                 DesktopPillTone.SOFT, enabled = !saving)
-            Text(tip ?: if (refresh != null) "日程有更新，刷新会保留草稿" else if (planner.estimateChanged) "预估与时段将在保存时一起更新" else if (account) "保存后同步到个人账号   ·   上海时间" else "个人时段仅自己可见   ·   上海时间",
+            if (data.sharedProjectName != null && tip == null && refresh == null && !planner.estimateChanged) {
+                RecordVectorIcon(RecordMenuIconKind.LOCK, palette.sessionAccent, Modifier.size(15.dp))
+            }
+            Text(tip ?: when {
+                refresh != null -> "日程有更新，刷新会保留草稿"
+                planner.estimateChanged -> "预估与时段将在保存时一起更新"
+                data.sharedProjectName != null -> "时段和备注仅自己可见   ·   上海时间"
+                account -> "保存后同步到个人账号   ·   上海时间"
+                else -> "个人时段仅自己可见   ·   上海时间"
+            },
                 modifier = Modifier.weight(1f).testTag(if (planner.message != null) "plan-error" else "plan-summary"),
                 color = if (tip != null) palette.liveAccent else palette.muted, fontSize = 12.sp)
             if (planner.estimateChanged) DesktopPillButton("只保存预估", onEstimateOnly,

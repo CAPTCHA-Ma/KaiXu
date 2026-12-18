@@ -123,7 +123,8 @@ class DesktopWriteHttpTest {
             val filter = MessageFilter(chat, "g", setOf("u"), 7)
             val row = LocalMessage("m", "demo", "g", "u", "示例甲", filter.until, "仅本机", emptyList())
             server.reply = """{"candidateIds":["$id"]}"""
-            assertEquals(listOf(id), repository.syncSelected(chat, filter, listOf(row), mapOf("m" to "标题"), UUID.fromString(key)))
+            val checked = mapOf("m" to MessageDraft("标题", row.text, sendBody = false))
+            assertEquals(listOf(id), repository.syncSelected(chat, filter, listOf(row), checked, UUID.fromString(key)))
             server.idle()
             server.reply = """{"invitationId":"$id","token":"test-only"}"""
             assertEquals("test-only", session.createInvitation(id).value("token"))

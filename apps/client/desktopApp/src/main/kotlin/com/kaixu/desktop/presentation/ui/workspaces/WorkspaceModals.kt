@@ -352,9 +352,7 @@ internal fun WorkspaceCreateScreen(
                             testTag = "workspace-description",
                         )
 
-                        if (!accountSpace) {
-                            WorkspaceFields(draft.kind, draft.details, !state.isSaving, vm::onDraftDetailsChanged)
-                        }
+                        WorkspaceFields(draft.kind, draft.details, !state.isSaving, vm::onDraftDetailsChanged)
 
                         WorkspaceCourseInlineSelector(
                             state = state,
@@ -465,9 +463,35 @@ internal fun WorkspaceInlineEditFields(
             testTag = "workspace-description",
         )
 
-        if (!accountSpace) {
-            WorkspaceFields(draft.kind, draft.details, !state.isSaving, vm::onDraftDetailsChanged)
+        if (draft.correct) draft.original?.let { original ->
+            original.issue?.profile?.let { profile ->
+                profile.conflicts.forEach { field ->
+                    Text(field.label + if (field in draft.resolved) " · 已选择" else " · 两端均有修改",
+                        color = palette.ink, fontWeight = FontWeight.SemiBold)
+                    listOf(false, true).forEach { remote ->
+                        val value = field.read(if (remote) profile.remote else original.details)
+                        val chosen = field in draft.resolved && field.read(draft.details) == value
+                        val side = if (remote) "另一端" else "本机"
+                        val label = when (value) {
+                            null -> "清空此项"
+                            is com.kaixu.domain.model.workspaces.Assessment -> assessmentOptions.toMap().getValue(value)
+                            is com.kaixu.domain.model.workspaces.ProjectPhase -> phaseOptions.toMap().getValue(value)
+                            else -> value.toString()
+                        }
+                        Column(Modifier.fillMaxWidth().testTag("resolve-${field.name}-$remote")
+                            .background(if (chosen) palette.primarySoft else palette.muted.copy(alpha = .06f),
+                                RoundedCornerShape(10.dp))
+                            .clickable(enabled = !state.isSaving) { vm.resolveField(field, remote) }
+                            .padding(12.dp)) {
+                            Text(if (chosen) "✓ $side" else side, fontSize = 12.sp,
+                                color = if (chosen) palette.primary else palette.muted)
+                            Text(label, color = palette.ink, fontSize = 14.sp, lineHeight = 21.sp)
+                        }
+                    }
+                }
+            }
         }
+        WorkspaceFields(draft.kind, draft.details, !state.isSaving, vm::onDraftDetailsChanged)
 
         WorkspaceCourseInlineSelector(
             state = state,
@@ -568,15 +592,17 @@ internal fun WorkspaceInlineTaskComposer(
     taskUseCases: TaskUseCases,
     onCreated: (Task) -> Unit,
     onDismiss: () -> Unit,
+    review: FeedDraft? = null,
 ) {
     val palette = currentKaiXuPalette
     val today = remember { LocalDate.now(ComposerZone) }
-    var title by remember { mutableStateOf("") }
+    val due = remember { review?.deadlineAt?.let { Instant.ofEpochMilli(it).atZone(ComposerZone) } }
+    var title by remember { mutableStateOf(review?.title.orEmpty()) }
     var description by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf(TaskPriority.NORMAL) }
-    var deadlineMode by remember { mutableStateOf(QuickDeadlineMode.NONE) }
-    var dateText by remember { mutableStateOf(today.plusDays(1).toString()) }
-    var timeText by remember { mutableStateOf("23:59") }
+    var deadlineMode by remember { mutableStateOf(if (due == null) QuickDeadlineMode.NONE else QuickDeadlineMode.EXACT_TIME) }
+    var dateText by remember { mutableStateOf((due?.toLocalDate() ?: today.plusDays(1)).toString()) }
+    var timeText by remember { mutableStateOf(due?.toLocalTime()?.toString() ?: "23:59") }
     var minutes by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -596,6 +622,7 @@ internal fun WorkspaceInlineTaskComposer(
             .testTag("workspace-quick-task-modal"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (review != null) FeedReviewHint(workspace, review)
         WorkspaceFormField(
             label = "任务标题",
             value = title,
@@ -769,11 +796,12 @@ internal fun WorkspaceInlineTaskComposer(
                 onClick = onDismiss,
             )
             DesktopPillButton(
-                text = if (saving) "创建中…" else "创建任务",
+                text = if (saving) "创建中…" else if (review == null) "创建任务" else "确认创建任务",
                 tone = DesktopPillTone.PRIMARY,
                 enabled = !saving,
                 modifier = Modifier.testTag("workspace-quick-task-save"),
                 onClick = {
+                    if (saving || review?.maySubmit?.invoke() == false) return@DesktopPillButton
                     if (title.isBlank()) {
                         error = "请输入任务标题。"
                         return@DesktopPillButton
@@ -798,6 +826,7 @@ internal fun WorkspaceInlineTaskComposer(
                     error = null
                     scope.launch {
                         try {
+                            if (review?.maySubmit?.invoke() == false) return@launch
                             val created = taskUseCases.createFromDraft(
                                 TaskDraft(
                                     title = title.trim(),
@@ -822,7 +851,8 @@ internal fun WorkspaceInlineTaskComposer(
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (failure: Throwable) {
-                            error = failure.message ?: "创建任务失败，草稿已保留。"
+                            error = if (review != null) "创建任务失败，请检查输入和工作区权限。"
+                                else failure.message ?: "创建任务失败，草稿已保留。"
                         } finally {
                             saving = false
                         }
@@ -842,10 +872,11 @@ internal fun WorkspaceInlineEventPanel(
     fixedEventUseCases: FixedEventUseCases,
     onCreated: () -> Unit,
     onBack: () -> Unit,
+    review: FeedDraft? = null,
 ) {
     val palette = currentKaiXuPalette
     val today = remember { LocalDate.now(ComposerZone) }
-    var title by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf(review?.title.orEmpty()) }
     var dateText by remember { mutableStateOf(today.toString()) }
     var startText by remember { mutableStateOf("14:00") }
     var endText by remember { mutableStateOf("15:00") }
@@ -889,11 +920,13 @@ internal fun WorkspaceInlineEventPanel(
     }
 
     fun submit(confirmed: FixedEventConfirmation? = null) {
+        if (saving || review?.maySubmit?.invoke() == false) return
         val draft = buildDraftOrSetError() ?: return
         saving = true
         error = null
         scope.launch {
             try {
+                if (review?.maySubmit?.invoke() == false) return@launch
                 when (val result = fixedEventUseCases.create(draft, confirmed = confirmed, zone = ComposerLocalZone)) {
                     is FixedEventSaveResult.Saved -> onCreated()
                     is FixedEventSaveResult.NeedsConfirmation -> pendingConfirmation = result.confirmation
@@ -901,7 +934,9 @@ internal fun WorkspaceInlineEventPanel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
-                error = failure.message ?: "创建日程失败，输入已保留。"
+                pendingConfirmation = null
+                error = if (review != null) "创建固定事件失败，请检查输入和工作区权限。"
+                    else failure.message ?: "创建日程失败，输入已保留。"
             } finally {
                 saving = false
             }
@@ -922,7 +957,7 @@ internal fun WorkspaceInlineEventPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             WorkspaceBackPill(
-                label = "← 返回概览",
+                label = if (review == null) "← 返回概览" else "← 返回来源动态",
                 enabled = !saving,
                 onClick = onBack,
             )
@@ -933,6 +968,7 @@ internal fun WorkspaceInlineEventPanel(
             )
         }
 
+        if (review != null) FeedReviewHint(workspace, review)
         AnimatedContent(
             targetState = pendingConfirmation,
             transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(110))) },
@@ -1101,7 +1137,7 @@ internal fun WorkspaceInlineEventPanel(
                             onClick = onBack,
                         )
                         DesktopPillButton(
-                            text = if (saving) "创建中…" else "创建日程",
+                            text = if (saving) "创建中…" else if (review == null) "创建日程" else "确认创建固定事件",
                             tone = DesktopPillTone.PRIMARY,
                             enabled = !saving,
                             padding = PaddingValues(horizontal = 14.dp, vertical = 6.5.dp),

@@ -1,7 +1,6 @@
 package com.kaixu.desktop.sync
 
 import com.kaixu.data.datasource.local.sync.SyncProblem
-import java.net.URI
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import kotlinx.serialization.json.*
@@ -23,17 +22,20 @@ internal data class MessageFilter(
     val members: Set<String>,
     val days: Int,
     val until: OffsetDateTime = OffsetDateTime.now(shanghai),
+    val allMembers: Boolean = false,
 ) {
     init {
-        require(source.config.type in setOf(SourceType.QQ, SourceType.WECHAT))
-        require(groupId == source.config.range.single() && members.size in 1..200 && members.none(String::isBlank))
+        require(source.config.local)
+        require(groupId == source.config.range.single() && safeIdentifier(groupId))
+        require(if (allMembers) members.isEmpty() else members.size in 1..200 && members.all(::safeIdentifier))
         require(members == source.config.memberIds.toSet() && days == source.config.days)
         require(days in 1..90)
     }
     val from = until.minusDays(days.toLong())
 
     fun contains(row: LocalMessage): Boolean =
-        row.account == source.config.account && row.groupId == groupId && row.senderId in members &&
+        row.account == source.config.account && row.groupId == groupId && safeIdentifier(row.senderId) &&
+            (allMembers || row.senderId in members) &&
             !row.at.isBefore(from) && !row.at.isAfter(until) && row.id.isNotBlank()
 }
 
@@ -65,13 +67,18 @@ internal enum class FileState(val label: String) {
 }
 
 /** 严格以本机协议划分能力，接收目录由桥接持有。 */
+internal data class BridgeSnapshot(val account: String, val version: String? = null)
+internal data class ReceivedFile(val state: FileState, val sha256: String? = null)
+
 internal interface LocalBridge {
-    suspend fun status(type: SourceType): String
-    suspend fun login(): URI
-    suspend fun groups(type: SourceType, account: String, cursor: String?, query: String = ""): Page<Group>
-    suspend fun members(type: SourceType, account: String, groupId: String, query: String, cursor: String?): Page<GroupMember>
+    suspend fun status(): String
+    suspend fun snapshot(): BridgeSnapshot = BridgeSnapshot(status())
+    suspend fun groups(account: String, cursor: String?, query: String = ""): Page<Group>
+    suspend fun members(account: String, groupId: String, query: String, cursor: String?): Page<GroupMember>
     suspend fun messages(filter: MessageFilter, cursor: String?): Page<LocalMessage>
     suspend fun receive(filter: MessageFilter, row: LocalMessage, file: LocalFile, auto: Boolean): FileState
+    suspend fun receipt(filter: MessageFilter, row: LocalMessage, file: LocalFile) =
+        ReceivedFile(receive(filter, row, file, false))
 }
 
 private val deviceName = Regex("(?i)(CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|COM[0-9¹²³]|LPT[0-9¹²³])")
@@ -86,12 +93,13 @@ internal fun safeFileName(name: String) = name.length in 1..255 && name.isNotBla
 
 /** 构造全新的白名单载荷，禁止透传桥接响应或本机文件信息。 */
 internal fun selectedBatch(
-    source: Source, filter: MessageFilter, rows: List<LocalMessage>, titles: Map<String, String>,
+    source: Source, filter: MessageFilter, rows: List<LocalMessage>, checked: Map<String, MessageDraft>,
 ): JsonObject {
-    require(source == filter.source && rows.isNotEmpty() && rows.all(filter::contains))
-    require(safeIdentifier(source.config.account) && safeIdentifier(filter.groupId))
+    require(!filter.allMembers && source == filter.source && rows.isNotEmpty() && rows.all(filter::contains))
+    fun locator(value: String) = safeIdentifier(value) && safeSelectionText(value, identifier = true)
+    require(locator(source.config.account) && locator(filter.groupId))
     if (rows.size > 200) throw SyncProblem(413, "SOURCE_LIMIT_EXCEEDED")
-    require(rows.map { it.id }.toSet() == titles.keys && rows.size == titles.size)
+    require(rows.map { it.id }.toSet() == checked.keys && rows.size == checked.size)
     val body = buildJsonObject {
         put("confirmed", true)
         put("sourceType", source.config.type.name)
@@ -100,18 +108,20 @@ internal fun selectedBatch(
         put("days", filter.days)
         putJsonArray("records") {
             for (row in rows) addJsonObject {
-                val title = titles.getValue(row.id).trim()
-                require(validTitle(title) && row.files.size <= 50)
-                require(safeIdentifier(row.id) && safeIdentifier(row.senderId) && safeIdentifier(row.senderName))
+                val draft = checked.getValue(row.id)
+                require(draft.valid && row.files.size <= 50)
+                require(locator(row.id) && locator(row.senderId))
+                require(safeIdentifier(row.senderName) && safeSelectionText(row.senderName))
                 put("messageId", row.id)
                 put("senderId", row.senderId)
                 put("senderName", row.senderName)
                 put("occurredAt", row.at.atZoneSameInstant(shanghai).toOffsetDateTime()
                     .format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME))
-                put("title", title)
+                put("title", draft.title.trim())
+                draft.content?.let { put("content", it) }
                 putJsonArray("attachments") {
                     for (file in row.files) addJsonObject {
-                        require(safeIdentifier(file.id) && safeFileName(file.name) && file.size >= 0)
+                        require(locator(file.id) && safeFileName(file.name) && safeSelectionText(file.name) && file.size >= 0)
                         require(file.contentType == null || file.contentType.length <= 128 && mime.matches(file.contentType))
                         put("sourceAttachmentId", file.id)
                         put("fileName", file.name)
@@ -125,6 +135,3 @@ internal fun selectedBatch(
     if (body.toString().toByteArray().size > 2 * 1024 * 1024) throw SyncProblem(413, "SOURCE_LIMIT_EXCEEDED")
     return body
 }
-
-internal fun validTitle(title: String) = title.isNotBlank() && title.length <= 120 &&
-    title.none { it.isISOControl() || it == '\\' } && "://" !in title && !title.startsWith("/")

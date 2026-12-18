@@ -398,13 +398,13 @@
 
 ### 3.12 `source_connection` 外部来源连接
 
-用途：Canvas/微信/QQ/课表的授权范围、状态、最近检索结果。凭据单独存 `source_credential`。
+用途：Canvas、微信和课表的授权范围、状态与最近检索结果。按 [#115](../../../contracts/81-local-bridge.md) 保留历史 QQ 类型，禁止新建和重新获取。凭据单独存 `source_credential`。
 
 | 字段 | 类型 | 空 | 默认 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | uuid | 否 | app UUIDv7 | 主键 |
 | `user_id` | uuid | 否 | — | FK `app_user.id`，`ON DELETE CASCADE` |
-| `source_type` | source_type | 否 | — | `CANVAS` / `WECHAT` / `QQ` / `TIMETABLE`；不含 MANUAL |
+| `source_type` | source_type | 否 | — | `CANVAS` / `WECHAT` / `QQ`（仅历史） / `TIMETABLE`；不含 MANUAL |
 | `display_name` | varchar(120) | 否 | `''` | 展示名 |
 | `status` | source_status | 否 | `CONNECTED` | `CONNECTED` / `PAUSED` / `REVOKED` / `ERROR` |
 | `external_account_id` | text | 否 | `''` | 外部账号标识；可为空 |
@@ -453,7 +453,7 @@
 | `id` | uuid | 否 | app UUIDv7 | 主键 |
 | `user_id` | uuid | 否 | — | FK `app_user.id`，`ON DELETE CASCADE` |
 | `source_connection_id` | uuid | 是 | null | FK `source_connection.id`；手工粘贴或已删除来源为 null，删除连接前同事务解除关联 |
-| `source_type` | source_type | 否 | — | `CANVAS` / `WECHAT` / `QQ` / `TIMETABLE` / `MANUAL` |
+| `source_type` | source_type | 否 | — | `CANVAS` / `WECHAT` / `QQ`（仅历史） / `TIMETABLE` / `MANUAL` |
 | `external_account_id` | text | 否 | `''` | 外部账号标识 |
 | `external_record_id` | text | 是 | null | 来源记录稳定 ID；手工粘贴可为 null |
 | `source_version` | text | 否 | `'1'` | 来源内容版本 |
@@ -785,7 +785,7 @@
 | 字段 | 类型 | 空 | 默认 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | TEXT | 否 | — | 主键；UUID |
-| `source_type` | TEXT | 否 | — | `CANVAS` / `WECHAT` / `QQ` / `TIMETABLE` / `MANUAL` |
+| `source_type` | TEXT | 否 | — | `CANVAS` / `WECHAT` / `QQ`（仅历史） / `TIMETABLE` / `MANUAL` |
 | `external_account_id` | TEXT | 否 | `''` | 外部账号标识 |
 | `external_record_id` | TEXT | 是 | null | 来源记录稳定 ID |
 | `source_version` | TEXT | 否 | `'1'` | 来源内容版本 |

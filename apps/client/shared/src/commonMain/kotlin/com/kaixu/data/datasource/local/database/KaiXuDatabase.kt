@@ -1,6 +1,7 @@
 package com.kaixu.data.datasource.local.database
 
 import com.kaixu.data.datasource.local.dao.SyncDao
+import com.kaixu.data.datasource.local.entity.PersonalEstimateEntity
 import com.kaixu.data.datasource.local.entity.ResourceEventLink
 import com.kaixu.data.datasource.local.entity.ResourceTaskLink
 import androidx.room.AutoMigration
@@ -29,9 +30,11 @@ import com.kaixu.data.datasource.local.database.migrations.Migration4To5Spec
 @Database(
     entities = [TaskEntity::class, FixedEventEntity::class, WorkSessionEntity::class, WorkspaceEntity::class,
         ResourceEntity::class, ResourceTaskLink::class, ResourceEventLink::class, FocusSessionEntity::class, FocusSegmentEntity::class,
-        SyncOutboxEntity::class, SyncScopeStateEntity::class],
-    version = 11,
+        SyncOutboxEntity::class, SyncScopeStateEntity::class, PersonalEstimateEntity::class],
+    version = 13,
     autoMigrations = [
+        AutoMigration(from = 12, to = 13),
+        AutoMigration(from = 11, to = 12),
         AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11),
         AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9),
         AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),

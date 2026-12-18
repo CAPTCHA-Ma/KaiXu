@@ -29,6 +29,8 @@ import com.kaixu.desktop.presentation.viewmodel.home.HomeViewModel
 import com.kaixu.presentation.viewmodel.workspaces.WorkspaceViewModel
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceRoute
+import com.kaixu.desktop.presentation.ui.workspaces.LocalWorkspaceFeeds
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceFeedNotice
 import com.kaixu.desktop.presentation.ui.workspaces.currentWorkspaceWindow
 import com.kaixu.desktop.presentation.ui.records.LocalRecordRoute
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
@@ -63,6 +65,8 @@ fun DesktopNavigation(
     LaunchedEffect(accountHost, history.current.destination) { accountHost?.synchronize() }
     var preview by remember { mutableStateOf<Pair<String, DesktopDestination>?>(null) }
     var pendingWorkspaceId by remember { mutableStateOf<String?>(null) }
+    val feeds = LocalWorkspaceFeeds.current
+    var pendingFeedId by remember(feeds) { mutableStateOf<String?>(null) }
     var scheduleFocusSeq by remember { mutableLongStateOf(0L) }
     var scheduleFocusDate by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var scheduleWorkspaceSeq by remember { mutableLongStateOf(0L) }
@@ -80,6 +84,7 @@ fun DesktopNavigation(
     }
     val openWorkspaceById: (String) -> Unit = { workspaceId ->
         if (workspaces != null) {
+            pendingFeedId = null
             pendingWorkspaceId = workspaceId
             navigator.open(DesktopDestination.Workspaces)
         }
@@ -134,7 +139,7 @@ fun DesktopNavigation(
                             taskUseCases = graph.taskUseCases,
                             fixedEventUseCases = graph.fixedEventUseCases,
                             zone = LocalZone.of("Asia/Shanghai"),
-                        )
+                        ).apply { candidateInbox = accountHost?.chatInbox(sources) }
                     }
                     HomeRoute(home, onOpenRecord = openRecord,
                         onOpenSchedule = { navigator.open(DesktopDestination.Schedule) })
@@ -142,7 +147,9 @@ fun DesktopNavigation(
             }
             composable(DesktopDestination.SOURCES) {
                 val repository = remember(accountHost, sources) { accountHost?.sourceRepository(sources) }
-                SourceRoute(repository) { navigator.open(DesktopDestination.Settings) }
+                SourceRoute(repository, active = history.current.destination == DesktopDestination.Sources) {
+                    navigator.open(DesktopDestination.Settings)
+                }
             }
             composable(DesktopDestination.SETTINGS) {
                 // 纯说明页没有业务状态，不需要空壳 ViewModel。
@@ -175,6 +182,9 @@ fun DesktopNavigation(
                     } else null
                     WorkspaceRoute(
                         viewModel = workspaceViewModel,
+                        openFeedId = pendingFeedId,
+                        onFeedOpened = { pendingFeedId = null },
+                        onOpenSources = { navigator.open(DesktopDestination.Sources) },
                         overviewViewModel = overviewViewModel,
                         sources = sources,
                         taskUseCases = if (sources != null) graph.taskUseCases else null,
@@ -184,6 +194,11 @@ fun DesktopNavigation(
                         accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,
                         onOpenRecord = if (sources != null) openRecord else null,
                         onOpenScheduleForWorkspace = if (sources != null) locateWorkspaceInSchedule else null,
+                        onImportedCalendar = { workspaceId, date ->
+                            scheduleFocusSeq += 1L
+                            scheduleFocusDate = scheduleFocusSeq to date
+                            locateWorkspaceInSchedule(workspaceId)
+                        },
                         onOpenSettings = { navigator.open(DesktopDestination.Settings) },
                         resourcesContent = sources?.let { localSources ->
                             { space, summary, refreshSignal, openAll ->
@@ -245,6 +260,7 @@ fun DesktopNavigation(
                         )
                     }
                     LocalRecordRoute(
+                        accountHost = accountHost,
                         target = target,
                         sources = sources,
                         onBack = navigator::back,
@@ -261,5 +277,10 @@ fun DesktopNavigation(
             }
         }
         if (sources != null) FixedEventReminderHost(graph.fixedEventUseCases, openRecord)
+        if (feeds != null && workspaces != null) WorkspaceFeedNotice(feeds) { workspaceId ->
+            pendingWorkspaceId = null
+            pendingFeedId = workspaceId
+            navigator.open(DesktopDestination.Workspaces)
+        }
     }
 }

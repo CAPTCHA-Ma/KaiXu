@@ -90,32 +90,31 @@ class DefaultWorkSessionRepository(
 
     override suspend fun findWorkspaceById(id: String): Workspace? {
         SchedulingInput.requireId(id)
-        return workspaces?.findWorkspaceById(id)?.takeIf { it.ownerUserId == ownerUserId }
+        return workspaces?.findWorkspaceById(id)?.takeIf { workspaces.canRead(it, ownerUserId) }
     }
 
     override suspend fun listWorkspaces(status: WorkspaceStatus?): List<Workspace> =
         workspaces?.listWorkspaces(status)
-            ?.filter { it.ownerUserId == ownerUserId }
+            ?.filter { workspaces.canRead(it, ownerUserId) }
             .orEmpty()
 
     override suspend fun listFixedEventsInRange(start: Long, end: Long): List<FixedEvent> {
         SchedulingInput.requireRange(start, end)
-        return events?.listEventsInRange(ownerUserId, start, end)
-            ?.filter { it.createdBy == ownerUserId && it.startsAt < end && it.endsAt > start }
-            ?.sortedEvents()
-            .orEmpty()
+        return listAllFixedEvents().filter { it.startsAt < end && it.endsAt > start }
+    }
+
+    private suspend fun visibleEvents(rows: List<FixedEvent>): List<FixedEvent> {
+        val shared = if (workspaces?.account == true) listWorkspaces(null)
+            .filter { it.visibility == "SHARED" && it.allowsPersonalSchedule(ownerUserId) }
+            .mapTo(mutableSetOf()) { it.id } else emptySet()
+        return rows.filter { it.createdBy == ownerUserId || it.workspaceId in shared }
     }
 
     override suspend fun listAllFixedEvents(): List<FixedEvent> =
-        events?.listEvents()
-            ?.filter { it.createdBy == ownerUserId }
-            ?.sortedEvents()
-            .orEmpty()
+        visibleEvents(events?.listEvents().orEmpty()).sortedEvents()
 
     override suspend fun listFixedEventOverridesIncludingDeleted(): List<FixedEvent> =
-        events?.listOverridesIncludingDeleted()
-            ?.filter { it.createdBy == ownerUserId }
-            .orEmpty()
+        visibleEvents(events?.listOverridesIncludingDeleted().orEmpty())
 
     override suspend fun listFocusSessions(workSessionId: String): List<FocusSession> {
         SchedulingInput.requireId(workSessionId)
@@ -135,6 +134,8 @@ class DefaultWorkSessionRepository(
         val scope = object : WorkSessionWriteScope {
             override val ownerUserId: String
                 get() = this@DefaultWorkSessionRepository.ownerUserId
+
+            override suspend fun planningVersion(id: String) = tasks?.planningVersion(id)
 
             override suspend fun findById(id: String): WorkSession? =
                 this@DefaultWorkSessionRepository.findById(id)

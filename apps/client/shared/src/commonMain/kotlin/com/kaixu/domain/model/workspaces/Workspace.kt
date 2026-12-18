@@ -20,7 +20,13 @@ data class Workspace(
     val allowedActions: Set<String>? = null,
     val issue: SyncIssue? = null,
     val details: WorkspaceDetails = WorkspaceDetails(),
-)
+    /** 仅在当前账号已获准读取的共享项目快照中赋值，不写入共享请求或本机工作区表。 */
+    val sharedWithUserId: String? = null,
+) {
+    fun allowsPersonalSchedule(actorId: String): Boolean =
+        ownerUserId == actorId || (kind == WorkspaceKind.PROJECT && visibility == "SHARED" &&
+            sharedWithUserId == actorId && serverVersion != null)
+}
 
 enum class SyncState { LOCAL_ONLY, PENDING, SYNCING, SYNCED, CONFLICT, FAILED }
 enum class RelationAction { KEEP, CLEAR, SET }
@@ -31,6 +37,7 @@ data class SyncIssue(
     val serverName: String?,
     val serverDescription: String?,
     val canCorrect: Boolean,
+    val profile: ProfileReview? = null,
 )
 
 enum class CourseRelationState {

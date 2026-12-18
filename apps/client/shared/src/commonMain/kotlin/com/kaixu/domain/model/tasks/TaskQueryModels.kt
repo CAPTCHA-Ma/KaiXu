@@ -93,6 +93,8 @@ data class TaskListItem(
     val scheduleState: TaskScheduleState = TaskScheduleState.UNSCHEDULED,
     val activeSessionCount: Int = 0,
     val isOverdue: Boolean = false,
+    val canPlan: Boolean = false,
+    val unplannedMinutes: Int? = null,
 )
 
 data class TaskListCounts(

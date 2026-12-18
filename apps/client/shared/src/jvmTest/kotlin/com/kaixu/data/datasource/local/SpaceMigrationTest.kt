@@ -55,6 +55,11 @@ class SpaceMigrationTest {
                 created_at, updated_at, updated_by, local_revision, sync_state)
             VALUES ('r','p','$owner','资料','TEXT','之前的正文',40,41,'$owner',1,'LOCAL_ONLY')
         """)
+        execSQL("""
+            INSERT INTO tasks (id, title, created_by, assignee_user_id, status, priority, estimated_minutes,
+                created_at, updated_at, updated_by, local_revision, sync_state)
+            VALUES ('t','旧任务','$owner','$owner','TODO','NORMAL',45,10,10,'$owner',1,'LOCAL_ONLY')
+        """)
         execSQL("PRAGMA user_version = 6")
     }
 
@@ -66,6 +71,10 @@ class SpaceMigrationTest {
             file.createV6()
             val db = openDesktopDatabase(file)
             try {
+                val task = requireNotNull(db.taskDao().findById("t"))
+                assertNull(task.stagesJson)
+                assertEquals(owner, task.assigneeUserId)
+                assertEquals(45, task.estimatedMinutes)
                 val course = requireNotNull(db.workspaceDao().findById("c"))
                 assertEquals(ARCHIVED, course.status)
                 assertEquals(WorkspaceDetails(), course.details)
@@ -146,14 +155,14 @@ class SpaceMigrationTest {
                 val structure = mutableListOf<String>()
                 file.sqlite {
                     prepare("PRAGMA foreign_key_check").use { assertTrue(!it.step()) }
-                    prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(11L, it.getLong(0)) }
+                    prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(13L, it.getLong(0)) }
                     prepare("SELECT status, depends_on_json, revision FROM sync_outbox, sync_scope_state WHERE operation_id='op'").use {
                         assertTrue(it.step())
                         assertEquals("PENDING", it.getText(0))
                         assertEquals("[]", it.getText(1))
                         assertEquals("90071992547409930001", it.getText(2))
                     }
-                    for (table in listOf("workspaces", "sync_scope_state", "sync_outbox")) {
+                    for (table in listOf("tasks", "workspaces", "sync_scope_state", "sync_outbox")) {
                         for (pragma in listOf("table_info", "index_list", "foreign_key_list")) {
                             prepare("PRAGMA $pragma($table)").use { rows ->
                                 while (rows.step()) {

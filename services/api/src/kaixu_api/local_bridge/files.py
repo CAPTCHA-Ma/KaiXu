@@ -1,4 +1,4 @@
-"""按平台和可信元数据匹配文件。临时文件、原子创建和取消都在本机完成。"""
+"""按微信导出中的元数据匹配文件。临时文件、原子创建和取消都在本机完成。"""
 
 import asyncio
 import contextlib
@@ -28,28 +28,38 @@ def valid_name(name):
     )
 
 
-def expected(item, platform):
+def add_digests(checks, item):
+    # 同一文件的所有已知摘要均须匹配。
+    for key, length in (("sha256", 64), ("md5", 32)):
+        for name in (key, "file_" + key):
+            value = item.get(name)
+            if value is None:
+                continue
+            if (
+                not isinstance(value, str)
+                or not re.fullmatch(rf"[a-fA-F0-9]{{{length}}}", value)
+                or checks.setdefault(key, value.lower()) != value.lower()
+            ):
+                raise Failure("FILE_INVALID", 409)
+
+
+def expected(item):
     size = item.get("sizeBytes")
     if not valid_name(item.get("fileName")) or type(size) is not int or size < 0:
         raise Failure("FILE_INVALID", 409)
     checks = {}
-    for key, length in (("sha256", 64), ("md5", 32)):
-        value = item.get(key)
-        if value is not None:
-            if not isinstance(value, str) or not re.fullmatch(rf"[a-fA-F0-9]{{{length}}}", value):
-                raise Failure("FILE_INVALID", 409)
-            checks[key] = value.lower()
-    if not checks or (platform == "QQ" and "sha256" not in checks):
+    add_digests(checks, item)
+    if not checks:
         raise Failure("FILE_INVALID", 409)
     return checks
 
 
-def public_file(item, platform):
+def public_file(item):
     data = {k: item.get(k) for k in ("sourceAttachmentId", "fileName", "sizeBytes", "contentType")}
     if not isinstance(data["sourceAttachmentId"], str) or not data["sourceAttachmentId"]:
         raise Failure()
     try:
-        expected(item, platform)
+        expected(item)
         status = "AVAILABLE"
     except Failure:
         status = "UNVERIFIED"
@@ -109,74 +119,23 @@ async def verify(chunks, stream, item, checks):
     return hashes["sha256"].hexdigest()
 
 
-async def visible_download(env, item, root):
-    # 只对用户已指定的前台微信进程、唯一且可见的下载按钮调用 Invoke。
-    # UI 缺少可核实的文件元数据时不进行任何操作。
-    if os.name != "nt" or not env.get("KAIXU_WECHAT_VISIBLE_PID", "").isdigit():
-        raise Failure()
-    system = Path(os.environ["SystemRoot"])
-    program = system / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    script = Path(__file__).with_name("receive.ps1")
-    if not script.is_file():
-        raise Failure()
-    child_env = {
-        "SystemRoot": str(system),
-        "WINDIR": str(system),
-        "TEMP": tempfile.gettempdir(),
-        "TMP": tempfile.gettempdir(),
-        "KX_PID": env["KAIXU_WECHAT_VISIBLE_PID"],
-        "KX_NAME": item["fileName"],
-        "KX_SIZE": str(item["sizeBytes"]),
-    }
-    process = await asyncio.create_subprocess_exec(
-        str(program),
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        str(script),
-        env=child_env,
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
-        creationflags=0x08000000,
-    )
-    try:
-        code = await asyncio.wait_for(process.wait(), timeout=10)
-    finally:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
-    if code == 2:
-        raise Failure("FILE_AMBIGUOUS", 409)
-    if code:
-        raise Failure()
-    for _ in range(30):
-        await asyncio.sleep(1)
-        paths = await asyncio.to_thread(matching_names, root, item["fileName"])
-        if any(p.stat().st_size == item["sizeBytes"] for p in paths):
-            return paths
-    raise Failure("FILE_MISSING", 409)
-
-
-async def receive(env, platform, provider, cmd, item, check_account):
+async def receive(env, cmd, item, check_account):
     if item.get("expired"):
         raise Failure("FILE_EXPIRED", 409)
-    checks = expected(item, platform)
+    checks = expected(item)
     name = item["fileName"]
     output = local_path(env.get("KAIXU_RECEIVE_DIR"))
     if not output.is_dir() or output.is_symlink() or output.is_junction():
         raise Failure()
     target = output / name
-    if target.exists():
+    if os.path.lexists(target):
         raise Failure("FILE_EXISTS", 409)
-    location = env.get(f"KAIXU_{platform}_CACHE")
+    location = env.get("KAIXU_WECHAT_CACHE")
     paths = []
     if location:
         root = local_path(location)
         paths = await asyncio.to_thread(matching_names, root, name)
-        if not paths and platform == "WECHAT" and cmd.allow_ui_download:
-            await check_account()
-            paths = await visible_download(env, item, root)
-    if not paths and platform == "WECHAT":
+    if not paths:
         if cmd.allow_ui_download:
             raise Failure()
         raise Failure("FILE_MISSING", 409)
@@ -190,12 +149,12 @@ async def receive(env, platform, provider, cmd, item, check_account):
                 matches.append(candidate)
         if len(matches) > 1:
             raise Failure("FILE_AMBIGUOUS", 409)
-        if paths and not matches:
+        if not matches:
             raise Failure("FILE_AMBIGUOUS" if len(paths) > 1 else "FILE_INVALID", 409)
         await check_account()
+        chunks = cached(matches[0])
         with tempfile.NamedTemporaryFile(dir=output, delete=False, suffix=".part") as tmp:
             path = Path(tmp.name)
-            chunks = cached(matches[0]) if matches else provider.download(cmd, item)
             async with contextlib.aclosing(chunks):
                 digest = await verify(chunks, tmp, item, checks)
             if not digest:

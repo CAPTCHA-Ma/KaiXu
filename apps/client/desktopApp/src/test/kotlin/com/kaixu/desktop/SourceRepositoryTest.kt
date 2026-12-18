@@ -70,6 +70,42 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun candidateDecisionsRequireAllFieldsAndBothVersions() = runBlocking {
+        val changed = buildJsonObject {
+            include(item())
+            put("type", "FIELD_CHANGE")
+            put("status", "NEEDS_REVIEW")
+            put("targetTaskId", job)
+            putJsonObject("fields") { put("title", "新标题") }
+            putJsonArray("fieldChanges") {
+                addJsonObject { put("field", "title"); put("before", "旧标题"); put("after", "新标题") }
+                addJsonObject { put("field", "deadlineDate"); put("after", "2031-05-08") }
+            }
+        }
+        val sent = mutableListOf<Triple<String, JsonObject, String>>()
+        val repo = SourceRepository(true, { true }, true, ingest = { path, body, key ->
+            sent += Triple(path, body, key)
+            buildJsonObject { include(changed); put("status", if (path.endsWith(":ignore")) "IGNORED" else "ACCEPTED") }
+        }) { _, _, _ -> error("unexpected") }
+        val candidate = changed.candidate(id)
+        assertEquals("新标题", candidate.fields.value("title"))
+        assertEquals("旧标题", candidate.changes.first().before?.jsonPrimitive?.content)
+        assertTrue(runCatching { repo.decide(candidate, 7, mapOf("title" to false)) }.isFailure)
+        assertTrue(sent.isEmpty())
+        val choices = mapOf("title" to false, "deadlineDate" to true)
+        assertEquals("ACCEPTED", repo.decide(candidate, 7, choices).status)
+        repo.decide(candidate, 7, choices.toSortedMap())
+        assertEquals(sent.first(), sent.last())
+        val (path, body) = sent.first()
+        assertEquals("/candidates/$candidateId/field-decisions", path)
+        assertEquals("7", body.value("targetVersion"))
+        assertEquals("4", body.value("candidateVersion"))
+        assertEquals("REJECT", body.getValue("decisions").jsonObject.value("title"))
+        assertEquals("IGNORED", repo.ignore(candidate).status)
+        assertEquals("/candidates/$candidateId:ignore", sent.last().first)
+    }
+
+    @Test
     fun fieldsAliasesTimesAndAttachmentsAreBoundToTheRequestedSource() {
         val old = item().candidate(id)
         assertEquals(4L, old.version)
@@ -149,10 +185,55 @@ class SourceRepositoryTest {
         assertEquals(setOf("displayName", "scope"), writes.last().keys)
         assertEquals(listOf("7"), created.config.range)
         assertFalse(writes.toString().contains("credential"))
-        for (type in listOf(SourceType.WECHAT, SourceType.QQ)) {
-            repo.save(real.copy(type = type), null)
-            assertTrue("groupIds" in writes.last().getValue("scope").jsonObject)
+        repo.save(real.copy(type = SourceType.WECHAT), null)
+        assertTrue("groupIds" in writes.last().getValue("scope").jsonObject)
+        assertTrue(runCatching { repo.save(real.copy(type = SourceType.QQ), null) }.isFailure)
+        assertEquals(3, writes.size)
+    }
+
+    @Test
+    fun retiredSourceRejectsEveryActionEvenWithStaleRunningState() = runBlocking(Dispatchers.Main) {
+        val history = buildJsonObject {
+            include(source(job))
+            put("sourceType", "QQ")
+            put("externalAccountId", "legacy")
+            putJsonObject("scope") {
+                putJsonArray("groupIds") { add("g") }
+                putJsonArray("memberIds") { add("m") }
+            }
         }
+        val calls = mutableListOf<String>()
+        val repo = SourceRepository(false, { true }, true, ingest = { _, _, _ -> error("unexpected ingest") }) { path, _, method ->
+            calls += "$method $path"
+            when (path) {
+                "/sources?limit=20" -> page(history)
+                "/candidates?sourceId=$id&limit=20" -> page(buildJsonObject {
+                    include(item())
+                    put("sourceType", "QQ")
+                })
+                else -> error(path)
+            }
+        }
+        val model = SourceViewModel(repo)
+        val old = checkNotNull(model.state.value.selected)
+        val candidate = model.state.value.candidates.items.single()
+        assertFalse(repo.enabled(old))
+        assertFalse(old.canRetrieve)
+        assertNull(model.state.value.progress)
+        model.edit(false)
+        assertFalse(model.state.value.editing)
+        model.refresh()
+        model.chat.open(old)
+        assertFalse(model.chat.state.value.busy)
+        assertNull(model.chat.state.value.source)
+        assertTrue(runCatching { MessageFilter(old, "g", setOf("m"), 7) }.isFailure)
+        for (action in SourceAction.entries) {
+            model.act(old, action)
+            assertTrue(runCatching { repo.act(old, action) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        assertTrue(runCatching { repo.save(old.config, old) }.isFailure)
+        assertTrue(runCatching { repo.ignore(candidate) }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(listOf("GET /sources?limit=20", "GET /candidates?sourceId=$id&limit=20"), calls)
     }
 
     @Test

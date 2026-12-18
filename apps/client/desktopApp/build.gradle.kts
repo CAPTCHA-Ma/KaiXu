@@ -27,6 +27,7 @@ val configuredJbrHome = providers.gradleProperty("jbrHome")
     }
 
 dependencies {
+    implementation("net.java.dev.jna:jna-platform:5.17.0")
     implementation(libs.jbr.api)
     implementation(libs.jsoup)
     implementation(project(":shared"))
@@ -37,6 +38,7 @@ dependencies {
     implementation(libs.navigation.compose)
     implementation(libs.coroutines.swing)
     testImplementation(compose.desktop.uiTestJUnit4)
+    testImplementation(libs.coroutines.test)
 }
 compose.desktop {
     application {

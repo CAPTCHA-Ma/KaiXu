@@ -118,6 +118,19 @@ async def test_task_patch_complete_reopen_delete_and_session_isolation(
         )
         assert resp.status_code == 201, resp.text
 
+    # 旧预览漏掉新时段、版本过期、混入他人时段，都不能修改任务或时段。
+    for reviewed in ({}, {owner_future: 2}, {owner_future: 1, member_future: 1}):
+        refused = await api_client.post(
+            f"{BASE}/tasks/{task_id}:complete",
+            json={
+                "baseVersion": 2, "sessionPolicy": "CANCEL_FUTURE", "reviewedSessions": reviewed,
+            },
+            headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
+        )
+        assert refused.status_code == 409, refused.text
+        assert "VERSION_CONFLICT" in refused.text
+        assert member_future not in refused.text
+
     # 所有者完成任务（CANCEL_FUTURE）：只取消所有者自己的未来时段，历史时段与成员时段不动
     complete_key = str(uuid4())
     completed = await api_client.post(
@@ -581,3 +594,343 @@ async def test_private_session_lock_complete_and_remove(api_client, register_use
         url, params={"includeCancelled": True}, headers=member["headers"]
     )
     assert listing.status_code == 200 and listing.json()["items"] == []
+
+
+async def test_session_reconciliation_binds_overlap_to_reviewed_time(api_client, register_user):
+    owner, member, project = await _setup_shared_project(api_client, register_user, "resolve")
+
+    def headers(user):
+        return {**user["headers"], "Idempotency-Key": str(uuid4())}
+
+    task_id, slot_id = str(uuid4()), str(uuid4())
+    task = await api_client.post(
+        f"{BASE}/tasks",
+        json={"id": task_id, "workspaceId": project, "title": "核对排期"},
+        headers=headers(owner),
+    )
+    assert task.status_code == 201
+    url = f"{BASE}/work-sessions"
+    start = datetime.now(UTC) + timedelta(days=1)
+    created = await api_client.post(
+        url,
+        json={
+            "id": slot_id,
+            "taskId": task_id,
+            "startsAt": start.isoformat(),
+            "endsAt": (start + timedelta(hours=1)).isoformat(),
+            "isLocked": True,
+            "overlapConfirmed": True,
+            "note": "原备注",
+        },
+        headers=headers(member),
+    )
+    assert created.status_code == 201
+    item = f"{url}/{slot_id}"
+    moved = await api_client.patch(
+        item,
+        json={"baseVersion": 1, "endsAt": (start + timedelta(hours=2)).isoformat()},
+        headers=headers(member),
+    )
+    assert moved.status_code == 200 and not moved.json()["overlapConfirmed"]
+    stale = await api_client.patch(
+        item, json={"baseVersion": 1, "note": "过期草稿"}, headers=headers(member)
+    )
+    assert stale.status_code == 409
+    checked = await api_client.patch(
+        item, json={"baseVersion": 2, "overlapConfirmed": True}, headers=headers(member)
+    )
+    assert checked.status_code == 200 and checked.json()["note"] == "原备注"
+    key = headers(member)
+    for _ in range(2):
+        merged = await api_client.patch(item, json={"baseVersion": 3, "note": None}, headers=key)
+        assert merged.status_code == 200
+        row = merged.json()
+        assert row["note"] is None and row["version"] == 4
+        assert row["isLocked"] and row["overlapConfirmed"]
+        assert row["endsAt"] == moved.json()["endsAt"]
+    assert (await api_client.get(url, headers=owner["headers"])).json()["items"] == []
+
+
+async def test_member_planning_checks_task_state_membership_and_detached_history(
+    api_client, register_user
+):
+    owner, member, project = await _setup_shared_project(api_client, register_user, "member-plan")
+    guest = await register_user("plan-guest@example.com", "访客")
+    task_id = str(uuid4())
+    url = f"{BASE}/work-sessions"
+    project_url = f"{BASE}/workspaces/{project}"
+
+    def headers(user):
+        return {**user["headers"], "Idempotency-Key": str(uuid4())}
+
+    created = await api_client.post(
+        f"{BASE}/tasks",
+        json={"id": task_id, "workspaceId": project, "title": "未指派的任务"},
+        headers=headers(owner),
+    )
+    assert created.status_code == 201
+
+    async def plan(user, note):
+        return await api_client.post(
+            url,
+            json={
+                "id": str(uuid4()),
+                "taskId": task_id,
+                "note": note,
+                "startsAt": "2030-04-15T09:00:00+08:00",
+                "endsAt": "2030-04-15T09:45:00+08:00",
+            },
+            headers=headers(user),
+        )
+
+    assert (await plan(guest, "无权限")).status_code == 404
+    invitation = await api_client.post(
+        project_url + "/invitations", json={}, headers=headers(owner)
+    )
+    joined = await api_client.post(
+        f"{BASE}/invitations:accept",
+        json={"token": invitation.json()["token"]},
+        headers=headers(guest),
+    )
+    assert joined.status_code == 200
+    peer = await plan(guest, "另一位成员")
+    theirs = await plan(owner, "组长安排")
+    mine = await plan(member, "成员私人笔记")
+    assert mine.status_code == theirs.status_code == peer.status_code == 201
+    item = f"{url}/{mine.json()['id']}"
+    for user, own, other in [(owner, theirs, mine), (member, mine, peer), (guest, peer, mine)]:
+        listing = await api_client.get(url, headers=user["headers"])
+        assert listing.json()["items"] == [own.json()]
+        assert other.json()["id"] not in listing.text and other.json()["note"] not in listing.text
+        foreign = f"{url}/{other.json()['id']}"
+        denied = await api_client.patch(
+            foreign, json={"baseVersion": 1, "note": "越权修改"}, headers=headers(user)
+        )
+        assert denied.status_code == 404
+        assert (await api_client.delete(foreign, headers=headers(user))).status_code == 404
+
+    completed = await api_client.post(
+        f"{BASE}/tasks/{task_id}:complete",
+        json={"baseVersion": 1, "sessionPolicy": "KEEP_FUTURE"},
+        headers=headers(owner),
+    )
+    assert completed.status_code == 200
+    assert (await plan(member, "已完成")).status_code == 409
+    edit = await api_client.patch(
+        item, json={"baseVersion": 1, "isLocked": True}, headers=headers(member)
+    )
+    assert edit.status_code == 409
+    reopened = await api_client.post(
+        f"{BASE}/tasks/{task_id}:reopen", json={"baseVersion": 2}, headers=headers(owner)
+    )
+    assert reopened.status_code == 200
+    members = (await api_client.get(project_url + "/members", headers=owner["headers"])).json()[
+        "items"
+    ]
+    membership = next(m["membershipId"] for m in members if m["userId"] == member["user"]["id"])
+    left = await api_client.post(
+        project_url + ":leave", params={"membershipId": membership}, headers=headers(member)
+    )
+    assert left.status_code == 204
+    assert (await plan(member, "已退出")).status_code in (403, 404)
+    history = (await api_client.get(url, headers=member["headers"])).json()["items"][0]
+    assert history["taskId"] is None and history["note"] == "成员私人笔记"
+    edit = await api_client.patch(
+        item, json={"baseVersion": history["version"], "note": "禁止调整"}, headers=headers(member)
+    )
+    assert edit.status_code == 409
+    removed = await api_client.patch(
+        item, json={"baseVersion": history["version"], "action": "REMOVE"}, headers=headers(member)
+    )
+    assert removed.status_code == 200
+    assert (await api_client.get(url, headers=owner["headers"])).json()["items"] == [theirs.json()]
+    assert (await api_client.get(url, headers=guest["headers"])).json()["items"] == [peer.json()]
+
+
+async def test_personal_estimate_sync_versions_privacy_and_reset(api_client, register_user):
+    owner, member, project = await _setup_shared_project(api_client, register_user, "budget")
+    task_id = str(uuid4())
+    created = await api_client.post(
+        f"{BASE}/tasks",
+        json={"id": task_id, "workspaceId": project, "title": "整理访谈", "estimatedMinutes": 180},
+        headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
+    )
+    assert created.status_code == 201
+    url = f"{BASE}/tasks/{task_id}"
+
+    async def push(minutes, version=None, op=None):
+        command = {
+            "operationId": op or str(uuid4()),
+            "type": "TASK_USER_STATE_CREATE" if version is None else "TASK_USER_STATE_UPDATE",
+            "entityId": task_id,
+            "payload": {"remainingMinutes": minutes},
+        }
+        if version is not None:
+            command["baseVersion"] = version
+        response = await api_client.post(
+            f"{BASE}/sync/push", json={"operations": [command]}, headers=member["headers"]
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["results"][0]
+
+    op = str(uuid4())
+    assert (await push(90, op=op))["entityVersion"] == 1
+    assert (await push(90, op=op))["entityVersion"] == 1
+    assert (await push(40))["status"] == "CONFLICT"
+    assert (await push(0, 1))["entityVersion"] == 2
+    assert (await push(30, 1))["status"] == "CONFLICT"
+    assert (await push(-1, 2))["status"] == "REJECTED"
+    for user, minutes in [(owner, None), (member, 0)]:
+        state = await api_client.get(url + "/my-state", headers=user["headers"])
+        assert state.json()["remainingMinutes"] == minutes
+        public = (await api_client.get(url, headers=user["headers"])).json()
+        assert public["estimatedMinutes"] == 180 and public["version"] == 1
+        assert "remainingMinutes" not in public
+    assert (await push(None, 2))["entityVersion"] == 3
+    reset = await api_client.get(url + "/my-state", headers=member["headers"])
+    assert reset.json()["remainingMinutes"] is None
+    assert (await push(55, 3))["entityVersion"] == 4
+
+    async def personal_snapshot():
+        scopes = await api_client.post(
+            f"{BASE}/sync/scopes", json={"knownScopeKeys": ["me"]}, headers=member["headers"]
+        )
+        revision = next(s["revision"] for s in scopes.json()["scopes"] if s["scopeKey"] == "me")
+        page = await api_client.get(
+            f"{BASE}/sync/pull",
+            params={"scopeKey": "me", "revision": revision, "limit": 50},
+            headers=member["headers"],
+        )
+        return revision, page.json()["items"]
+
+    before, states = await personal_snapshot()
+    assert states[0]["record"]["remainingMinutes"] == 55
+    project_url = f"{BASE}/workspaces/{project}"
+    members = await api_client.get(project_url + "/members", headers=owner["headers"])
+    membership = next(
+        m["membershipId"] for m in members.json()["items"] if m["userId"] == member["user"]["id"]
+    )
+    left = await api_client.post(
+        project_url + ":leave",
+        params={"membershipId": membership},
+        headers={**member["headers"], "Idempotency-Key": str(uuid4())},
+    )
+    assert left.status_code == 204
+    after, states = await personal_snapshot()
+    assert after != before and states == []
+
+
+async def test_shared_task_details_round_trip(api_client, register_user) -> None:
+    owner, member, project = await _setup_shared_project(api_client, register_user, "task-details")
+    task_id = str(uuid4())
+    stage = {
+        "id": str(uuid4()),
+        "name": "复核",
+        "estimatedMinutes": 25,
+        "status": "IN_PROGRESS",
+        "steps": [{"id": str(uuid4()), "text": "核对附件", "done": False}],
+    }
+    created = await api_client.post(
+        f"{BASE}/tasks",
+        json={
+            "id": task_id,
+            "workspaceId": project,
+            "title": "整理访谈",
+            "assigneeUserId": member["user"]["id"],
+            "stages": [stage],
+        },
+        headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["stages"] == [stage]
+    assert created.json()["assigneeUserId"] == member["user"]["id"]
+    stage["steps"][0]["done"] = True
+
+    async def update(version, **fields):
+        command = {
+            "operationId": str(uuid4()),
+            "type": "TASK_UPDATE",
+            "entityId": task_id,
+            "baseVersion": version,
+            "payload": fields,
+        }
+        response = await api_client.post(
+            f"{BASE}/sync/push", json={"operations": [command]}, headers=member["headers"]
+        )
+        return response.json()["results"][0]["status"]
+
+    assert await update(1, stages=[stage], blockedNote="待确认", status="IN_PROGRESS") == "APPLIED"
+    assert await update(1, stages=[]) == "CONFLICT"
+    url = f"{BASE}/tasks/{task_id}"
+    detail = (await api_client.get(url, headers=owner["headers"])).json()
+    assert detail["stages"] == [stage]
+    assert detail["blockedNote"] == "待确认"
+    assert detail["status"] == "IN_PROGRESS"
+    stages = (await api_client.get(url + "/stages", headers=member["headers"])).json()
+    assert stages["items"][0]["steps"] == stage["steps"]
+    assert await update(2, stages=[], assigneeUserId=None) == "APPLIED"
+    cleared = (await api_client.get(url, headers=owner["headers"])).json()
+    assert not cleared.get("stages")
+    assert cleared.get("assigneeUserId") is None
+
+    project_url = f"{BASE}/workspaces/{project}"
+    members = await api_client.get(project_url + "/members", headers=member["headers"])
+    membership = next(
+        m["membershipId"] for m in members.json()["items"] if m["userId"] == member["user"]["id"]
+    )
+    left = await api_client.post(
+        project_url + ":leave",
+        params={"membershipId": membership},
+        headers={**member["headers"], "Idempotency-Key": str(uuid4())},
+    )
+    assert left.status_code == 204
+    invalid = await api_client.patch(
+        url,
+        json={"baseVersion": 3, "assigneeUserId": member["user"]["id"]},
+        headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
+    )
+    assert invalid.status_code == 400
+    assert invalid.json()["code"] == "VALIDATION_FAILED"
+
+
+async def test_task_sync_removes_only_deleted_stage_dependencies(api_client, register_user) -> None:
+    owner, member, project = await _setup_shared_project(api_client, register_user, "stage-sync")
+    task_id = str(uuid4())
+    url = f"{BASE}/tasks/{task_id}"
+    created = await api_client.post(
+        f"{BASE}/tasks",
+        json={"id": task_id, "workspaceId": project, "title": "交付复核"},
+        headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
+    )
+    assert created.status_code == 201, created.text
+    ids = []
+    for version, name in enumerate(["调研", "设计", "实现", "复核"], 1):
+        stage = await api_client.post(
+            url + "/stages",
+            json={"baseVersion": version, "name": name, "dependsOn": ids},
+            headers=owner["headers"],
+        )
+        assert stage.status_code == 201, stage.text
+        ids.append(stage.json()["stage"]["id"])
+
+    # 桌面端只回传保留阶段的可编辑字段。删除调研、实现，复核仍应依赖设计。
+    command = {
+        "operationId": str(uuid4()),
+        "type": "TASK_UPDATE",
+        "entityId": task_id,
+        "baseVersion": 5,
+        "payload": {
+            "stages": [
+                {"id": ids[1], "name": "设计", "status": "COMPLETED"},
+                {"id": ids[3], "name": "复核", "status": "TODO"},
+            ]
+        },
+    }
+    response = await api_client.post(
+        f"{BASE}/sync/push", json={"operations": [command]}, headers=member["headers"]
+    )
+    assert response.json()["results"][0]["status"] == "APPLIED", response.text
+    saved = await api_client.get(url + "/stages", headers=owner["headers"])
+    items = saved.json()["items"]
+    assert [item["id"] for item in items] == [ids[1], ids[3]]
+    assert [item["dependsOn"] for item in items] == [[], [ids[1]]]

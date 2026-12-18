@@ -163,7 +163,6 @@ internal fun WorkSessionRecordView(
     val today = remember(nowMillis) { RecordZone.localDateOf(nowMillis) }
 
     val sessionExt = extensions.sessionStateFor(session.id)
-    val taskExt = linkedTask?.let { extensions.taskStateFor(it) }
     val inherited = RecordLinks(workspaceIds = content.linkedResourceIds).resolve(content.workspaceResources)
 
     val editor = remember(session.id) { RecordEditState(SessionEditFormState.from(session, sessionExt)) }
@@ -250,10 +249,7 @@ internal fun WorkSessionRecordView(
     }
 
     val readOnlyNotice = when {
-        detail.isDetached -> {
-            val reason = session.detachReason?.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
-            "已与原任务解除关联$reason"
-        }
+        detail.isDetached -> "原任务已不可用，个人记录仍可查看或删除"
         detail.workspaceArchived -> "工作区已归档，任务内容只读"
         else -> null
     }
@@ -263,7 +259,7 @@ internal fun WorkSessionRecordView(
     val effectiveTargetMillis = (session.focusTargetSeconds?.times(1_000L) ?: session.plannedDurationMillis).coerceAtLeast(60_000L)
     val targetPercent = ((liveFocusElapsedMillis.toFloat() / effectiveTargetMillis.toFloat()) * 100f).toInt().coerceAtLeast(0)
 
-    val titleText = linkedTask?.title ?: if (detail.isDetached) "已脱链工作时段" else "工作时段"
+    val titleText = linkedTask?.title ?: if (detail.isDetached) "个人时段记录" else "工作时段"
 
     val overflowActions = buildList {
         if (detail.canCancel) {
@@ -465,7 +461,7 @@ internal fun WorkSessionRecordView(
                         }
                     }
 
-                    taskExt?.stages?.firstOrNull { it.id == sessionExt.selectedStageId }?.let { stage ->
+                    linkedTask?.stages?.firstOrNull { it.id == sessionExt.selectedStageId }?.let { stage ->
                         Text("阶段 · ${stage.name}", fontSize = 13.sp, color = palette.muted)
                     }
                 }
@@ -525,8 +521,8 @@ internal fun WorkSessionRecordView(
                         )
                     }
 
-                    if (taskExt != null && taskExt.stages.isNotEmpty()) {
-                        RecordStageSelector(taskExt.stages, form.extras.selectedStageId, !busy, "session-stage") {
+                    if (linkedTask != null && linkedTask.stages.isNotEmpty()) {
+                        RecordStageSelector(linkedTask.stages, form.extras.selectedStageId, !busy, "session-stage") {
                             form = form.copy(extras = form.extras.copy(selectedStageId = it))
                         }
                     }

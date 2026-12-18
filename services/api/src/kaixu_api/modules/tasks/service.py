@@ -42,6 +42,7 @@ from kaixu_api.modules.tasks.schemas import (
     TaskResponse,
     TaskStageCreateRequest,
     TaskStageDependenciesRequest,
+    TaskStageEdit,
     TaskStageItem,
     TaskStageListResponse,
     TaskStageMutationResponse,
@@ -49,7 +50,7 @@ from kaixu_api.modules.tasks.schemas import (
     TaskStageUpdateRequest,
     TaskStatus,
 )
-from kaixu_api.modules.tasks.stages import validate_stages_dag
+from kaixu_api.modules.tasks.stages import remove_deleted_dependencies, validate_stages_dag
 from kaixu_api.modules.workspaces import policy as ws_policy
 from kaixu_api.modules.workspaces.models import Workspace
 from kaixu_api.modules.workspaces.repository import WorkspaceRepository
@@ -245,6 +246,7 @@ class TaskService:
             deadline_at=as_utc(fields.deadline_at) if fields.deadline_at is not None else None,
             estimated_minutes=fields.estimated_minutes,
             blocked_note=fields.blocked_note,
+            stages=self._merge_stage_edits([], fields.stages),
             version=1,
             last_modified_by=user_id,
             created_at=now,
@@ -280,6 +282,8 @@ class TaskService:
             task.priority = fields.priority
         if "estimated_minutes" in provided:
             task.estimated_minutes = fields.estimated_minutes
+        if "stages" in provided:
+            task.stages = self._merge_stage_edits(task.stages or [], fields.stages)
         if "blocked_note" in provided:
             task.blocked_note = fields.blocked_note
         if "assignee_user_id" in provided:
@@ -316,6 +320,7 @@ class TaskService:
         task_id: UUID,
         base_version: int,
         session_policy: CompleteSessionPolicy,
+        reviewed_sessions: dict[UUID, int] | None = None,
     ) -> tuple[Task, TaskCompleteSessionsSummary]:
         """原子完成任务，并按策略处理操作者本人的未来工作时段（绝不改动他人时段）。"""
         task, _ = await self._load_for_write(
@@ -324,16 +329,27 @@ class TaskService:
         if task.status == "COMPLETED":
             raise policy.invalid_state("任务已完成，无需重复完成。")
 
+        sessions = await self._repo.list_actor_active_sessions_for_task(
+            task.id, user_id, for_update=True
+        )
         now = datetime.now(UTC)
+        # 只比较本人当前仍未开始的计划。改期、锁定、跨过开始时间均需重新核对。
+        if reviewed_sessions is not None:
+            future = {s.id: s.version for s in sessions if as_utc(s.starts_at) > now}
+            if future != reviewed_sessions:
+                raise AppError(
+                    status_code=409,
+                    code="VERSION_CONFLICT",
+                    title="Version conflict",
+                    detail="未来时段已变化，请刷新后重新确认。",
+                    extra={"currentVersion": task.version},
+                )
         task.status = "COMPLETED"
         task.completed_at = now
         task.version += 1
         task.last_modified_by = user_id
         task.updated_at = now
 
-        sessions = await self._repo.list_actor_active_sessions_for_task(
-            task.id, user_id, for_update=True
-        )
         retained = 0
         cancelled = 0
         historical_retained = 0
@@ -447,13 +463,29 @@ class TaskService:
         base_version: int | None = None,
     ) -> TaskUserState:
         task = await self._ensure_task_readable_or_revoked(user_id, task_id)
-        if task.workspace_id is not None:
-            await self._workspaces.ensure_write_access(
-                user_id,
-                task.workspace_id,
-                ws_policy.ACTION_UPDATE,
-                for_update=False,
-            )
+        workspace_id = task.workspace_id
+        ws = role = None
+        if workspace_id is not None:
+            ws, role = await self._workspaces.find_readable(user_id, workspace_id, for_update=True)
+            if ws is None:
+                raise policy.not_found()
+            if ws.status == "ARCHIVED":
+                raise AppError(
+                    status_code=409,
+                    code="WORKSPACE_ARCHIVED",
+                    title="Workspace archived",
+                    detail="归档后不能修改个人剩余估时。",
+                )
+        # 与删除和完成任务采用相同锁序，也串行化个人估时的首次写入。
+        task = await self._repo.get(task_id, for_update=True)
+        if (
+            task is None
+            or task.workspace_id != workspace_id
+            or not policy.can_read(task, user_id, workspace=ws, member_role=role)
+        ):
+            raise policy.not_found()
+        if task.status == "COMPLETED":
+            raise policy.invalid_state("已完成任务不能修改个人剩余估时。")
 
         now = datetime.now(UTC)
         state = await self._repo.get_user_state(task.id, user_id, for_update=True)
@@ -509,6 +541,27 @@ class TaskService:
         return TaskMyStateResponse.from_model(state)
 
     # ------------------------------------------------------------------ 任务阶段（task.stages）
+
+    @staticmethod
+    def _merge_stage_edits(
+        current: list[dict[str, Any]], edits: list[TaskStageEdit]
+    ) -> list[dict[str, Any]]:
+        # 客户端只编辑展示字段。保留阶段 API 写入的目标、依赖和原完成时间。
+        previous = {row["id"]: row for row in current}
+        result = []
+        for order, edit in enumerate(edits, 1):
+            row = dict(previous.get(str(edit.id), {"goal": None, "dependsOn": []}))
+            row.update(edit.model_dump(mode="json", by_alias=True))
+            row["sortOrder"] = order
+            if edit.status != "COMPLETED":
+                row["completedAt"] = None
+            elif not row.get("completedAt"):
+                row["completedAt"] = datetime.now(UTC).isoformat()
+            result.append(row)
+        deleted_ids = previous.keys() - {str(edit.id) for edit in edits}
+        remove_deleted_dependencies(result, deleted_ids)
+        validate_stages_dag(result)
+        return result
 
     def _serialize_stages(self, stages: list[dict[str, Any]]) -> list[TaskStageItem]:
         ordered = sorted(stages, key=lambda item: (int(item.get("sortOrder", 0)), str(item["id"])))
@@ -632,15 +685,12 @@ class TaskService:
                 title="Not found",
                 detail="目标任务阶段不存在。",
             )
-        target_str = str(stage_id)
+        remove_deleted_dependencies(remaining, {str(stage_id)})
         for idx, item in enumerate(
             sorted(remaining, key=lambda s: (int(s.get("sortOrder", 0)), str(s["id"]))),
             start=1,
         ):
             item["sortOrder"] = idx
-            item["dependsOn"] = [
-                str(dep) for dep in (item.get("dependsOn") or []) if str(dep) != target_str
-            ]
 
         task.stages = remaining
         task.version += 1

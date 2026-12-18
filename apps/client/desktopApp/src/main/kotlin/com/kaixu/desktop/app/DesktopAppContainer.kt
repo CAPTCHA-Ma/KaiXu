@@ -6,6 +6,15 @@ import com.kaixu.data.datasource.local.sync.SyncResult
 import com.kaixu.desktop.sync.DesktopApi
 import com.kaixu.desktop.sync.DesktopSession
 import com.kaixu.desktop.sync.SourceRepository
+import com.kaixu.desktop.sync.ChatInbox
+import com.kaixu.desktop.sync.ChatPreferences
+import com.kaixu.desktop.sync.FeedAccess
+import com.kaixu.desktop.sync.FeedFiles
+import com.kaixu.desktop.sync.FeedStore
+import com.kaixu.desktop.sync.DesktopFeeds
+import com.kaixu.desktop.sync.ResourceClient
+import com.kaixu.domain.model.workspaces.WorkspaceStatus
+import com.kaixu.desktop.sync.value
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonPrimitive
@@ -82,8 +91,13 @@ class DesktopSpace internal constructor(val sources: LocalDataSources) : Desktop
     val graph = AppGraph(sources)
     override val viewModelStore = ViewModelStore()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val chatInbox = MutableStateFlow<ChatInbox?>(null)
+    internal var chatPreferences: ChatPreferences? = null
+    internal var feeds: DesktopFeeds? = null
+    internal var invalidChatSettings = false
 
     internal fun invalidate() {
+        feeds?.close()
         sources.invalidate()
         scope.cancel()
         viewModelStore.clear()
@@ -172,6 +186,30 @@ class DesktopAppContainer(
     private fun connect(space: DesktopSpace) {
         val sync = space.sources.sync ?: return
         val remote = session?.takeIf { it.account == space.context.accountId } ?: return
+        space.chatPreferences?.takeUnless { space.invalidChatSettings }?.let { prefs ->
+            fun mounted() = current.value === space && session === remote
+            val repo = remote.sourceRepository(::mounted)
+            val directory = root.resolve("accounts/${remote.account}")
+            val feeds = DesktopFeeds(space.scope, prefs, repo,
+                FeedStore(directory.resolve("feeds"), remote.account), directory.resolve("chat-inbox"),
+                space.chatInbox, ::mounted,
+                granted = { sync.resourceScopes.value[it]?.workspace?.status == WorkspaceStatus.ACTIVE },
+                sync = sync::request,
+                files = FeedFiles(repo, { id, upload, valid ->
+                    ResourceClient(space.sources, remote) {
+                        mounted() && valid() && sync.resourceScopes.value[id]?.writable == true
+                    }.upload(id, upload)
+                }),
+                background = { java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow == null })
+            space.feeds = feeds
+            space.scope.launch {
+                sync.resourceScopes.collect { scopes ->
+                    feeds.permissions(scopes.filterValues { it.workspace.status == WorkspaceStatus.ACTIVE }
+                        .mapValues { (_, grant) -> FeedAccess(grant.workspace.name,
+                            "CREATE_TASK" in grant.workspace.allowedActions.orEmpty(), grant.writable) })
+                }
+            }
+        }
         space.scope.launch {
             sync.requests.collect {
                 delay(250)
@@ -205,6 +243,9 @@ class DesktopAppContainer(
 
     fun synchronize() { (current.value as? DesktopSpace)?.sources?.sync?.request() }
 
+    internal fun chatInbox(sources: LocalDataSources) =
+        (current.value as? DesktopSpace)?.takeIf { it.sources === sources }?.chatInbox
+
     internal fun resourceClient(sources: LocalDataSources): com.kaixu.desktop.sync.ResourceClient? {
         val space = current.value as? DesktopSpace ?: return null
         val active = session ?: return null
@@ -224,7 +265,11 @@ class DesktopAppContainer(
         val space = current.value as? DesktopSpace ?: return null
         if (space.sources !== sources) return null
         val active = session?.takeIf { it.account == space.context.accountId } ?: return null
-        return active.sourceRepository { current.value === space && session === active }
+        return active.sourceRepository { current.value === space && session === active }.also { repo ->
+            repo.sourceEdited = { id, source, credential ->
+                space.scope.launch { space.feeds?.sourceEdited(id, source, credential) }
+            }
+        }
     }
 
     private fun requireOnlineSession(): Pair<DesktopSpace, DesktopSession> {
@@ -402,6 +447,7 @@ class DesktopAppContainer(
         val (space, active) = requireOnlineSession()
         try {
             active.leaveWorkspace(workspaceId, membershipId)
+            space.feeds?.revoke(workspaceId)
             syncImmediately(space, active)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -459,7 +505,19 @@ class DesktopAppContainer(
                     recoverPendingDeletes()
                 }
             }
-            return DesktopSpace(sources)
+            return DesktopSpace(sources).also { space ->
+                context.accountId?.let { id ->
+                    val prefs = ChatPreferences(root.resolve("accounts/$id"), id)
+                    try {
+                        prefs.load()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        space.invalidChatSettings = true
+                    }
+                    space.chatPreferences = prefs
+                }
+            }
         } catch (error: Throwable) {
             database.close()
             throw error

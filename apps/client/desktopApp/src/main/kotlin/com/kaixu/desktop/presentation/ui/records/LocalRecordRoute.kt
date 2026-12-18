@@ -104,6 +104,7 @@ fun LocalRecordRoute(
     onOpenResource: (String) -> Unit = {},
     onLocateInSchedule: (String) -> Unit = {},
     recordViewModel: RecordDetailViewModel? = null,
+    accountHost: com.kaixu.desktop.app.DesktopAppContainer? = null,
 ) {
     val activeTaskUseCases = taskUseCases ?: remember(sources) { localTaskUseCases(sources) }
     val activeFixedEventUseCases = fixedEventUseCases ?: remember(sources) { localFixedEventUseCases(sources) }
@@ -173,6 +174,8 @@ fun LocalRecordRoute(
                         }
                         CompositionLocalProvider(LocalAccountTaskLinks provides links) {
                             TaskRecordView(
+                                actorId = sources.actorId,
+                                accountHost = accountHost.takeIf { sources.sync != null },
                                 content = content,
                                 workSessionUseCases = activeWorkSessionUseCases,
                                 nowMillis = state.nowMillis,

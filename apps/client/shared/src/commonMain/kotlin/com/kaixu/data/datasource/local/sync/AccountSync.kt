@@ -11,7 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 
-enum class SyncResult { COMPLETE, NEED_LOGIN, UNAVAILABLE, FORBIDDEN, REVIEW, EVENT_CONFLICT, REVOKED }
+enum class SyncResult { COMPLETE, NEED_LOGIN, UNAVAILABLE, FORBIDDEN, REVIEW, EVENT_CONFLICT, COMPLETION_CONFLICT, REVOKED }
 
 /** 一次挂载一个串行调度器。失败、退出、进程中止均不依赖内存来判定命令是否已发送。 */
 class AccountSync internal constructor(private val local: LocalDataSources, private val db: KaiXuDatabase) {
@@ -28,8 +28,6 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
     private val resources = MutableStateFlow<Map<String, ResourceScope>>(emptyMap())
     val resourceScopes = resources.asStateFlow()
     internal fun clearResourceAccess() { resources.value = emptyMap() }
-    private val personal = MutableStateFlow<Map<String, Int?>>(emptyMap())
-    val remainingMinutes = personal.asStateFlow()
     private var personalLoaded = false
     val requests = wake.receiveAsFlow()
     fun request() { wake.trySend(Unit) }
@@ -108,9 +106,19 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
             SyncIssue(it.lastErrorCode, version, server?.name, server?.description,
                 it.status in terminalErrors && it.lastErrorCode != "MEMBERSHIP_REVOKED" &&
                     (it.operationType == "WORKSPACE_CREATE" ||
-                        it.operationType == "WORKSPACE_UPDATE" && server?.status == WorkspaceStatus.ACTIVE))
+                        it.operationType == "WORKSPACE_UPDATE" && server?.status == WorkspaceStatus.ACTIVE),
+                profile = if (server != null && it.operationType == "WORKSPACE_UPDATE") {
+                    val base = it.basePayloadJson?.let { raw ->
+                        Json.parseToJsonElement(raw).jsonObject.workspaceDetails(row.kind)
+                    }
+                    ProfileReview.compare(base, row.details, server.details)
+                } else null)
         }
-        return row.copy(syncState = state, allowedActions = actions, issue = detail)
+        return row.copy(syncState = state, allowedActions = actions, issue = detail,
+            sharedWithUserId = account.takeIf {
+                row.kind == WorkspaceKind.PROJECT && row.visibility == "SHARED" &&
+                    row.serverVersion != null && row.ownerUserId != account
+            })
     }
 
     private suspend fun revoke(keys: Set<String>) {
@@ -283,7 +291,6 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
             val eventConflict = store.merge(complete)
             complete.firstOrNull { it.key == "me" }?.let {
                 sessions.review(it.sessions, failures)
-                personal.value = it.remaining
                 personalLoaded = true
             }
             // 每次挂载（含旧全零创建者库）或断线重连都从空游标拉全。
@@ -362,12 +369,15 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
             if (remote.verify() != account) throw SyncProblem(401, "UNAUTHENTICATED")
             val scopes = reconcile(remote)
             val paused = recover(remote, scopes)
+            store.releaseBlockedCompletions()
             submit(remote, scopes, paused)
+            store.releaseBlockedCompletions()
             // 重新对账获得新建范围及写入后的 revision；批内拒绝本身绝不清库。
             val eventConflict = download(remote, reconcile(remote), limit)
             when {
                 revoked.value != before -> SyncResult.REVOKED
                 eventConflict -> SyncResult.EVENT_CONFLICT
+                store.takeCompletionReview() -> SyncResult.COMPLETION_CONFLICT
                 store.outstanding().isNotEmpty() -> SyncResult.REVIEW
                 resources.value.values.any { scope -> scope.records.values.any { it.deleteRejected } } -> SyncResult.REVIEW
                 else -> SyncResult.COMPLETE

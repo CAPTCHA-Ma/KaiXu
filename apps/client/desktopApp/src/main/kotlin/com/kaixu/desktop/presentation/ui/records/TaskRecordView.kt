@@ -1,6 +1,7 @@
 package com.kaixu.desktop.presentation.ui.records
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -33,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +66,9 @@ import com.kaixu.desktop.presentation.ui.scheduling.SessionManagementDialog
 import com.kaixu.desktop.presentation.ui.scheduling.SessionOperation
 import com.kaixu.desktop.presentation.ui.scheduling.SessionRequest
 import com.kaixu.desktop.presentation.ui.scheduling.WorkSessionPlannerDialog
+import com.kaixu.desktop.presentation.ui.scheduling.PersonalEstimateEditor
+import com.kaixu.desktop.presentation.ui.scheduling.PersonalEstimateButton
+import com.kaixu.domain.usecase.scheduling.SessionWorkload
 import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailContent
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailViewModel
@@ -77,6 +82,7 @@ import com.kaixu.domain.model.tasks.FutureSessionPolicy
 import com.kaixu.domain.model.resources.isResourceHttpUrl
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.tasks.TaskDeadline
+import com.kaixu.domain.model.tasks.TaskDetails
 import com.kaixu.domain.model.tasks.TaskDraft
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.tasks.TaskStatus
@@ -105,13 +111,14 @@ private data class TaskEditFormState(
     val estimatedMinutesText: String,
     val blockedNote: String,
     val remaining: String,
-    val assignee: PreviewCollaborator,
+    val original: Task,
+    val assignee: String?,
     val stages: List<PreviewTaskStage>,
     val links: RecordLinks,
     val originalIds: Set<String>,
 ) {
     companion object {
-        fun from(task: Task, today: String, extras: TaskExtensionState, ids: Set<String>): TaskEditFormState {
+        fun from(task: Task, today: String, ids: Set<String>): TaskEditFormState {
             val (mode, date, clock) = when (val dl = task.deadline) {
                 TaskDeadline.None -> Triple(TaskDeadlineMode.NONE, today, "23:00")
                 is TaskDeadline.DateOnly -> Triple(TaskDeadlineMode.DATE, dl.date, "23:00")
@@ -132,15 +139,20 @@ private data class TaskEditFormState(
                 deadlineClock = clock,
                 estimatedMinutesText = task.estimatedMinutes?.toString().orEmpty(),
                 blockedNote = task.blockedNote.orEmpty(),
-                remaining = extras.personalRemainingMinutes.toString(),
-                assignee = extras.assignee,
-                stages = extras.stages,
+                remaining = task.personalEstimate.minutes?.toString().orEmpty(),
+                original = task,
+                assignee = task.assigneeUserId,
+                stages = task.stages,
                 links = RecordLinks(workspaceIds = ids),
                 originalIds = ids,
             )
         }
     }
 }
+
+private fun TaskEditFormState.withNewStage() = copy(
+    stages = stages + PreviewTaskStage(UUID.randomUUID().toString(), "", 30, TaskStatus.TODO),
+)
 
 private data class NewSessionFormState(
     val time: RecordTimeInput,
@@ -156,6 +168,8 @@ private data class NewSessionFormState(
 @Composable
 internal fun TaskRecordView(
     content: RecordDetailContent.TaskContent,
+    actorId: String,
+    accountHost: com.kaixu.desktop.app.DesktopAppContainer?,
     workSessionUseCases: WorkSessionUseCases,
     nowMillis: Long,
     busy: Boolean,
@@ -176,12 +190,46 @@ internal fun TaskRecordView(
     val today = remember(nowMillis) { RecordZone.localDateOf(nowMillis) }
     val isCompleted = task.status == TaskStatus.COMPLETED
 
-    val focusedMins = (sessions.totalFocusDuration.totalMillis / 60_000L).toInt()
-    val extState = extensions.taskStateFor(task, focusedMinutes = focusedMins)
-    fun currentDraft() = TaskEditFormState.from(task, today, extState, content.linkedResourceIds)
+    val work = workSessionUseCases.workload(task, sessions.items.map { it.session }, nowMillis, RecordZone)
+    var editingPersonal by remember(task.id) { mutableStateOf(false) }
+    if (editingPersonal) PersonalEstimateEditor(task, work, workSessionUseCases,
+        onClose = { editingPersonal = false }, onSaved = {
+            editingPersonal = false
+            viewModel.refresh()
+        })
+    fun currentDraft() = TaskEditFormState.from(task, today, content.linkedResourceIds)
     val editor = remember(task.id) { RecordEditState(currentDraft()) }
     var form by editor.draft
     val editing = editor.editing
+    val selectedSpace = if (editing && form.workspaceId != workspace?.id) {
+        content.activeWorkspaces.firstOrNull { it.id == form.workspaceId }
+    } else workspace
+    val shared = selectedSpace?.visibility == "SHARED"
+    val online = accountHost?.hasOnlineSession == true
+    var memberRequest by remember(task.id) { mutableStateOf(0) }
+    var members by remember(selectedSpace?.id, shared, online, editing, memberRequest) {
+        mutableStateOf<List<Pair<String, String>>?>(if (shared) null else listOf(actorId to "本人"))
+    }
+    LaunchedEffect(selectedSpace?.id, shared, online, editing, memberRequest) {
+        if (shared && online) {
+            members = try {
+                val active = accountHost.loadProjectCollaboration(selectedSpace.id, includeInvitations = false)
+                    .first.distinctBy { it.userId }
+                val counts = active.groupingBy { it.displayName }.eachCount()
+                active.map {
+                    val label = if (counts[it.displayName] == 1) it.displayName else "${it.displayName} · ${it.userId.take(6)}"
+                    it.userId to label
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+    val assigneeName = task.assigneeUserId?.let { id ->
+        members?.firstOrNull { it.first == id }?.second ?: if (id == actorId) "本人" else "成员 · ${id.take(8)}"
+    } ?: "未分配"
 
     var rightView by remember(task.id) { mutableStateOf(TaskRightView.LIST) }
     var showCancelled by remember(task.id) { mutableStateOf(false) }
@@ -191,9 +239,6 @@ internal fun TaskRecordView(
     var futureSessionsPrompt by remember(task.id) { mutableStateOf<CompleteTaskResult.NeedsFutureSessionDecision?>(null) }
     var pendingSessionConflict by remember(task.id) { mutableStateOf<Pair<WorkSessionDraft, WorkSessionConfirmation>?>(null) }
     var confirmDeleteTask by remember(task.id) { mutableStateOf(false) }
-
-    var aiModalOpen by remember(task.id) { mutableStateOf(false) }
-    var aiItems by remember(task.id) { mutableStateOf(extensions.buildAiSuggestions()) }
 
     var sessionRequest by remember(task.id) { mutableStateOf<SessionRequest?>(null) }
     sessionRequest?.let { request ->
@@ -244,15 +289,20 @@ internal fun TaskRecordView(
             v
         }
         val remaining = form.remaining.toIntOrNull()
-        if (remaining == null || remaining < 0) {
-            onToast("剩余估时需为非负整数")
+        if (form.remaining.isNotEmpty() && (remaining == null || remaining !in 0..100_000)) {
+            onToast("剩余估时应在 0 至 100000 分钟之间")
             return
         }
-        if (form.stages.any { it.name.isBlank() || it.estimatedMinutes <= 0 }) {
-            onToast("请填写阶段名称和有效分钟数")
+        if (form.assignee != null && form.assignee != form.original.assigneeUserId &&
+            members.orEmpty().none { it.first == form.assignee }) {
+            onToast("请刷新成员列表后重新选择负责人")
             return
         }
-        form.links.error()?.let { onToast(it); return }
+        if (form.stages.any { it.name.isBlank() }) {
+            onToast("请填写阶段名称")
+            return
+        }
+        validateStepsAndLinks(form.stages.flatMap { it.steps }, form.links)?.let { onToast(it); return }
         editor.clearErrors()
         val draft = TaskDraft(
             title = form.title,
@@ -262,22 +312,20 @@ internal fun TaskRecordView(
             deadline = parsedDeadline,
             estimatedMinutes = estimatedMinutes,
             blockedNote = form.blockedNote,
+            details = TaskDetails(form.assignee, form.stages.map { stage ->
+                stage.copy(name = stage.name.trim(), steps = stage.steps.normalizedSteps())
+            }),
         )
         scope.launch {
             val links = form.links.normalized()
             val outcome = viewModel.saveTaskDraft(
                 draft, form.status, form.originalIds, links.workspaceIds,
                 links.custom.map { RecordDetailViewModel.NewResource(it.name, it.urlOrPreview, it.isLink) },
+                original = form.original,
+                personalChange = if (remaining != form.original.personalEstimate.minutes) form.original to remaining else null,
             )
             when (outcome) {
                 is RecordActionOutcome.Success -> {
-                    extensions.updateTaskState(task.id, extState) {
-                        it.copy(
-                            stages = form.stages.map { stage -> stage.copy(name = stage.name.trim()) },
-                            personalRemainingMinutes = remaining,
-                            assignee = form.assignee,
-                        )
-                    }
                     editor.close()
                     outcome.message?.let(onToast)
                 }
@@ -350,6 +398,7 @@ internal fun TaskRecordView(
     val readOnlyNotice = when {
         detail.canEdit -> null
         workspace?.status == WorkspaceStatus.ARCHIVED -> "工作区已归档，任务只读"
+        sessions.canScheduleMore -> "任务只读，可安排个人时间"
         else -> "只读"
     }
     val deadlineDisplay = remember(task.deadline, isCompleted, nowMillis) {
@@ -549,7 +598,10 @@ internal fun TaskRecordView(
                         },
                     )
                 }
-                TaskExtrasEditor(form, !busy, isCompleted) { form = it }
+                TaskExtrasEditor(
+                    form, !busy, isCompleted, members,
+                    refreshMembers = if (shared && online) ({ memberRequest++ }) else null,
+                ) { form = it }
                 if (form.originalIds.isNotEmpty() && task.workspaceId != form.workspaceId) {
                     Text("保存后将解除原工作区的资料关联，资料仍会保留。", color = palette.muted, fontSize = 12.sp)
                 }
@@ -586,14 +638,16 @@ internal fun TaskRecordView(
                         ),
                         RecordMetricItem(
                             label = "个人剩余估时",
-                            value = if (isCompleted) "0 分钟" else RecordTimeFormatter.formatDurationMinutes(extState.personalRemainingMinutes),
+                            value = if (isCompleted) "0 分钟" else work.requiredMinutes?.let {
+                                RecordTimeFormatter.formatDurationMinutes(it)
+                            } ?: "未设置",
                             icon = RecordMenuIconKind.CLOCK,
                             valueColor = palette.primary,
                             tag = "task-remaining-metric",
                         ),
                         RecordMetricItem(
                             label = "负责人",
-                            value = extState.assignee.name,
+                            value = assigneeName,
                             icon = RecordMenuIconKind.USER,
                             tag = "task-assignee-metric",
                         ),
@@ -607,11 +661,13 @@ internal fun TaskRecordView(
                 )
 
                 TaskStagesDecompositionSection(
-                    stages = extState.stages,
-                    canEdit = detail.canEdit,
-                    onOpenAiSuggest = { aiModalOpen = true },
-                    onToggleStage = { stageId ->
-                        extensions.updateTaskState(task.id, extState) { it.toggleStage(stageId) }
+                    stages = task.stages,
+                    canEdit = detail.canEdit && !busy,
+                    onAddStage = { editor.begin(currentDraft().withNewStage()) },
+                    onChange = { stages ->
+                        scope.launchRecordAction(onToast) {
+                            viewModel.saveTaskDraft(task.copy(stages = stages).toDraft(), original = task)
+                        }
                     },
                 )
                 RecordLinkedResourcesSection(
@@ -632,7 +688,8 @@ internal fun TaskRecordView(
                     TaskRightView.LIST -> TaskSessionsListPanel(
                         task = task,
                         sessions = sessions,
-                        personalRemainingMinutes = if (isCompleted) 0 else extState.personalRemainingMinutes,
+                        work = work,
+                        onPersonal = { editingPersonal = true },
                         canEdit = detail.canEdit,
                         busy = busy || editing,
                         showCancelled = showCancelled,
@@ -652,7 +709,7 @@ internal fun TaskRecordView(
                     )
                     TaskRightView.SCHEDULE_NEW -> TaskScheduleNewSessionPanel(
                         form = newSessionForm,
-                        stages = extState.stages,
+                        stages = task.stages,
                         busy = busy || editing,
                         onFormChange = { newSessionForm = it },
                         onBack = { rightView = TaskRightView.LIST },
@@ -662,93 +719,6 @@ internal fun TaskRecordView(
             }
         },
     )
-
-    if (aiModalOpen) {
-        RecordModalShell(
-            title = "AI 辅助拆解与建议",
-            onDismiss = { aiModalOpen = false },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                aiItems.forEach { item ->
-                    val interaction = remember { MutableInteractionSource() }
-                    val hovered by interaction.collectIsHoveredAsState()
-                    val bg by animateColorAsState(
-                        when {
-                            item.selected -> palette.primarySoft
-                            hovered -> DesktopSurfaceTokens.SubCardBg
-                            else -> Color.White
-                        },
-                        DesktopSurfaceTokens.colorTween(140),
-                        label = "ai-item-bg-${item.id}",
-                    )
-                    val bd by animateColorAsState(
-                        if (item.selected) palette.primaryBorder else DesktopSurfaceTokens.NeutralBorder,
-                        DesktopSurfaceTokens.colorTween(140),
-                        label = "ai-item-bd-${item.id}",
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(bg)
-                            .border(1.dp, bd, RoundedCornerShape(12.dp))
-                            .desktopInteractive(interaction, role = Role.Checkbox, pressScale = .985f) {
-                                aiItems = aiItems.map {
-                                    if (it.id == item.id) it.copy(selected = !it.selected) else it
-                                }
-                            }
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .size(17.dp)
-                                .clip(CircleShape)
-                                .background(if (item.selected) palette.primary else Color.White)
-                                .border(1.2.dp, if (item.selected) palette.primary else DesktopSurfaceTokens.StrongNeutralBorder, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (item.selected) {
-                                RecordVectorIcon(RecordMenuIconKind.CHECK, color = Color.White, modifier = Modifier.size(10.dp))
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                text = item.category,
-                                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                                color = palette.primary,
-                            )
-                            Text(
-                                text = item.title,
-                                style = TextStyle(fontSize = 12.8.sp, fontWeight = FontWeight.SemiBold),
-                                color = palette.ink,
-                            )
-                        }
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            ) {
-                DesktopPillButton(text = "取消", tone = DesktopPillTone.GHOST, onClick = { aiModalOpen = false })
-                DesktopPillButton(
-                    text = "采纳所选建议",
-                    tone = DesktopPillTone.PRIMARY,
-                    enabled = aiItems.any { it.selected },
-                    onClick = {
-                        val chosen = aiItems.filter { it.selected }.map { it.id }.toSet()
-                        extensions.updateTaskState(task.id, extState) { it.adoptSuggestions(task.id, chosen) }
-                        aiModalOpen = false
-                        onToast("已采纳 ${chosen.size} 项 AI 规划建议")
-                    },
-                    modifier = Modifier.testTag("task-ai-adopt-confirm"),
-                )
-            }
-        }
-    }
 
     // L4：UC11 未来时段去留决策弹窗
     futureSessionsPrompt?.let { decision ->
@@ -787,12 +757,12 @@ internal fun TaskRecordView(
 private fun TaskStagesDecompositionSection(
     stages: List<PreviewTaskStage>,
     canEdit: Boolean,
-    onOpenAiSuggest: () -> Unit,
-    onToggleStage: (String) -> Unit,
+    onAddStage: () -> Unit,
+    onChange: (List<PreviewTaskStage>) -> Unit,
 ) {
     val palette = currentKaiXuPalette
     val completedCount = remember(stages) { stages.count { it.status == TaskStatus.COMPLETED } }
-    val totalStageMinutes = remember(stages) { stages.sumOf { it.estimatedMinutes } }
+    val totalStageMinutes = remember(stages) { stages.sumOf { it.estimatedMinutes ?: 0 } }
     val stageProgress = if (stages.isNotEmpty()) completedCount.toFloat() / stages.size.toFloat() else 0f
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -802,17 +772,19 @@ private fun TaskStagesDecompositionSection(
             trailing = if (canEdit) {
                 {
                     DesktopPillButton(
-                        text = "AI 建议",
+                        text = "添加阶段",
                         tone = DesktopPillTone.SOFT,
                         padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                        onClick = onOpenAiSuggest,
-                        modifier = Modifier.testTag("task-ai-suggest-btn"),
+                        onClick = onAddStage,
+                        modifier = Modifier.testTag("task-stage-create"),
                     )
                 }
             } else null,
         )
 
-        RecordProgressBar(progress = stageProgress, color = palette.primary)
+        if (stages.isEmpty()) {
+            Text("还没有阶段。添加阶段后，可逐步勾选完成进度。", color = palette.muted, fontSize = 12.sp)
+        } else RecordProgressBar(progress = stageProgress, color = palette.primary)
 
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             stages.forEachIndexed { index, stage ->
@@ -844,7 +816,12 @@ private fun TaskStagesDecompositionSection(
                         .then(
                             if (canEdit) {
                                 Modifier.desktopInteractive(fx.interaction, pressScale = .988f) {
-                                    onToggleStage(stage.id)
+                                    val next = when (stage.status) {
+                                        TaskStatus.TODO -> TaskStatus.IN_PROGRESS
+                                        TaskStatus.IN_PROGRESS -> TaskStatus.COMPLETED
+                                        TaskStatus.COMPLETED -> TaskStatus.TODO
+                                    }
+                                    onChange(stages.map { if (it.id == stage.id) it.copy(status = next) else it })
                                 }
                             } else Modifier,
                         )
@@ -904,7 +881,7 @@ private fun TaskStagesDecompositionSection(
                     )
 
                     Text(
-                        text = "${stage.estimatedMinutes}m",
+                        text = stage.estimatedMinutes?.let { "${it}m" } ?: "—",
                         style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
                         color = palette.muted,
                     )
@@ -934,6 +911,11 @@ private fun TaskStagesDecompositionSection(
                                 else -> palette.muted
                             },
                         )
+                    }
+                }
+                key(stage.id) {
+                    RecordSteps(stage.steps, palette.primary, "task-steps-$index", canEdit, false) { steps ->
+                        onChange(stages.map { if (it.id == stage.id) it.copy(steps = steps) else it })
                     }
                 }
             }
@@ -1055,7 +1037,7 @@ private fun TaskInlineAttributesEditor(
                     selectedWorkspaceId = form.workspaceId,
                     onSelect = { id ->
                         val links = if (id == null) RecordLinks() else form.links.forWorkspace(id != form.workspaceId)
-                        onFormChange(form.copy(workspaceId = id, links = links))
+                        onFormChange(form.copy(workspaceId = id, links = links, assignee = form.assignee.takeIf { id == form.workspaceId }))
                     },
                     enabled = !busy,
                 )
@@ -1079,7 +1061,8 @@ private fun TaskInlineAttributesEditor(
 private fun TaskSessionsListPanel(
     task: Task,
     sessions: com.kaixu.domain.model.scheduling.TaskWorkSessionsSnapshot,
-    personalRemainingMinutes: Int,
+    work: SessionWorkload,
+    onPersonal: () -> Unit,
     canEdit: Boolean,
     busy: Boolean,
     showCancelled: Boolean,
@@ -1129,11 +1112,11 @@ private fun TaskSessionsListPanel(
                     }
                 }
             }
-            if (sessions.canScheduleMore && canEdit) {
+            if (sessions.canScheduleMore) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     DesktopPillButton("单段安排", onOpenNewSession, Modifier.testTag("task-schedule-session"),
                         enabled = !busy, padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp))
-                    DesktopPillButton("智能排期", onPlan, Modifier.testTag("task-plan-batch"), DesktopPillTone.SOFT,
+                    DesktopPillButton(if (canEdit) "智能排期" else "为我排期", onPlan, Modifier.testTag("task-plan-batch"), DesktopPillTone.SOFT,
                         enabled = !busy, padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp))
                 }
             }
@@ -1160,21 +1143,29 @@ private fun TaskSessionsListPanel(
                 )
                 Box(Modifier.width(1.dp).fillMaxHeight().background(DesktopSurfaceTokens.HairlineDivider))
                 RecordSummaryCell(
-                    label = "剩余估时",
-                    value = "${personalRemainingMinutes}m",
+                    label = "待排工时",
+                    value = if (task.status == TaskStatus.COMPLETED) "0m" else work.remainingMinutes?.let { "${it}m" } ?: "—",
                     color = palette.primary,
                     modifier = Modifier.weight(1f),
                 )
             }
-            val denominatorMinutes = task.estimatedMinutes?.takeIf { it > 0 }
-                ?: ((sessions.totalPlannedMillis / 60_000L).toInt() + personalRemainingMinutes).takeIf { it > 0 }
+            val denominatorMinutes = work.requiredMinutes?.takeIf { it > 0 && sessions.canScheduleMore }
             if (denominatorMinutes != null) {
-                val ratio = sessions.totalPlannedMillis.toFloat() / (denominatorMinutes * 60_000f)
+                val ratio = (work.scheduledMinutes.toFloat() / denominatorMinutes).coerceIn(0f, 1f)
                 RecordProgressBar(
                     progress = ratio,
                     color = palette.sessionAccent,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
+            }
+            if (sessions.canScheduleMore) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PersonalEstimateButton(task, work, !busy, "personal-open", onPersonal)
+                    if (work.scheduledMinutes != sessions.totalPlannedMillis / 60_000L) {
+                        Spacer(Modifier.width(10.dp))
+                        Text("计入排期 ${work.scheduledMinutes} 分钟", color = palette.muted, fontSize = 12.sp)
+                    }
+                }
             }
             DesktopHairlineDivider()
         }
@@ -1516,25 +1507,35 @@ private fun TaskExtrasEditor(
     form: TaskEditFormState,
     enabled: Boolean,
     completed: Boolean,
+    members: List<Pair<String, String>>?,
+    refreshMembers: (() -> Unit)?,
     onChange: (TaskEditFormState) -> Unit,
 ) {
     fun updateStages(stages: List<PreviewTaskStage>) {
-        val delta = stages.remainingMinutes() - form.stages.remainingMinutes()
-        val remaining = form.remaining.toIntOrNull()?.let { (it + delta).coerceAtLeast(0).toString() }
-        onChange(form.copy(stages = stages, remaining = remaining ?: form.remaining))
+        onChange(form.copy(stages = stages))
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        RecordSectionTitle("负责人")
+        RecordSectionTitle("负责人", trailing = refreshMembers?.let { refresh ->
+            { RecordEditButton("刷新成员", "task-members-refresh", enabled && members != null, refresh) }
+        })
+        val hint = when {
+            members == null && refreshMembers != null -> "正在加载项目成员…"
+            members.isNullOrEmpty() -> "暂时无法获取成员，可保留原分配或取消分配。"
+            form.assignee != null && members.none { it.first == form.assignee } -> "当前负责人已不在项目中，请重新分配。"
+            else -> null
+        }
+        if (hint != null) Text(hint, color = currentKaiXuPalette.muted, fontSize = 12.sp)
         RecordOptionChipRow(
-            options = RecordExtensionStore.Collaborators.map { it.id to it.name },
-            selected = form.assignee.id,
-            onSelect = { id -> onChange(form.copy(assignee = RecordExtensionStore.Collaborators.first { it.id == id })) },
+            options = listOf(null to "未分配") + members.orEmpty(),
+            selected = form.assignee,
+            onSelect = { id -> onChange(form.copy(assignee = id)) },
             enabled = enabled,
             tagPrefix = "task-assignee",
         )
         if (!completed) {
             RecordCompactInput(
                 label = "个人剩余估时（分钟）",
+                placeholder = "留空自动估算，填 0 表示无需再排",
                 value = form.remaining,
                 onValueChange = { onChange(form.copy(remaining = it.filter(Char::isDigit))) },
                 enabled = enabled,
@@ -1542,33 +1543,39 @@ private fun TaskExtrasEditor(
             )
         }
         RecordSectionTitle("阶段拆分")
-        form.stages.forEachIndexed { index, stage ->
-            key(stage.id) {
-                fun update(next: PreviewTaskStage) {
-                    updateStages(form.stages.map { if (it.id == stage.id) next else it })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RecordCompactInput(
-                        label = "", value = stage.name, placeholder = "阶段名称", enabled = enabled,
-                        onValueChange = { update(stage.copy(name = it)) },
-                        modifier = Modifier.weight(1f), inputTag = "task-stage-name-$index",
-                    )
-                    RecordCompactInput(
-                        label = "", value = stage.estimatedMinutes.takeIf { it > 0 }?.toString().orEmpty(),
-                        onValueChange = { value ->
-                            if (value.isEmpty()) update(stage.copy(estimatedMinutes = 0))
-                            else value.toIntOrNull()?.takeIf { it > 0 }?.let { update(stage.copy(estimatedMinutes = it)) }
-                        },
-                        placeholder = "分钟", enabled = enabled,
-                        modifier = Modifier.width(68.dp), inputTag = "task-stage-minutes-$index",
-                    )
-                    Text("分钟", color = currentKaiXuPalette.muted, fontSize = 12.sp)
-                    RecordEditButton("移除", "task-stage-remove-$index", enabled) { updateStages(form.stages - stage) }
+        Column(Modifier.animateContentSize(tween(220)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            form.stages.forEachIndexed { index, stage ->
+                key(stage.id) {
+                    fun update(next: PreviewTaskStage) {
+                        updateStages(form.stages.map { if (it.id == stage.id) next else it })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RecordCompactInput(
+                            label = "", value = stage.name, placeholder = "阶段名称", enabled = enabled,
+                            onValueChange = { update(stage.copy(name = it)) },
+                            modifier = Modifier.weight(1f), inputTag = "task-stage-name-$index",
+                        )
+                        RecordCompactInput(
+                            label = "", value = stage.estimatedMinutes?.toString().orEmpty(),
+                            onValueChange = { value ->
+                                if (value.isEmpty()) update(stage.copy(estimatedMinutes = null))
+                                else value.toIntOrNull()?.takeIf { it > 0 }?.let { update(stage.copy(estimatedMinutes = it)) }
+                            },
+                            placeholder = "分钟", enabled = enabled,
+                            modifier = Modifier.width(68.dp), inputTag = "task-stage-minutes-$index",
+                        )
+                        Text("分钟", color = currentKaiXuPalette.muted, fontSize = 12.sp)
+                        RecordEditButton("移除", "task-stage-remove-$index", enabled) { updateStages(form.stages - stage) }
+                    }
+                    RecordSteps(stage.steps, currentKaiXuPalette.primary, "task-steps-$index", enabled, true) {
+                        update(stage.copy(steps = it))
+                    }
+                    DesktopHairlineDivider()
                 }
             }
         }
         RecordEditButton("添加阶段", "task-add-stage-btn", enabled) {
-            updateStages(form.stages + PreviewTaskStage(UUID.randomUUID().toString(), "", 30, TaskStatus.TODO))
+            onChange(form.withNewStage())
         }
     }
 }

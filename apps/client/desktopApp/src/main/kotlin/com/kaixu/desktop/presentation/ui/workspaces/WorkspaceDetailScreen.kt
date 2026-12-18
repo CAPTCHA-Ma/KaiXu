@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -161,6 +162,9 @@ internal fun WorkspaceDetailScaffold(
     onOpenRecord: ((LocalRecordTarget) -> Unit)?,
     onOpenScheduleForWorkspace: ((String) -> Unit)?,
     onOpenSettings: (() -> Unit)?,
+    openFeed: Boolean = false,
+    onFeedOpened: () -> Unit = {},
+    onOpenSources: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -220,8 +224,10 @@ internal fun WorkspaceDetailScaffold(
         rememberWorkspaceActions(space, overviewViewModel, sources.actorId, workSessionUseCases, taskUseCases)
     } else null
     val tools = if (sources != null && fixedEventUseCases != null && onOpenRecord != null) {
-        remember(sources.actorId, fixedEventUseCases, onOpenRecord, overviewViewModel) {
-            WorkspaceTools(sources.actorId, fixedEventUseCases, onOpenRecord, allowImport = !accountSpace) { overviewViewModel?.refresh(it) }
+        remember(sources, fixedEventUseCases, onOpenRecord, overviewViewModel) {
+            WorkspaceTools(sources.actorId, fixedEventUseCases, onOpenRecord, allowImport = true) {
+                overviewViewModel?.refresh(it)
+            }
         }
     } else null
 
@@ -273,6 +279,30 @@ internal fun WorkspaceDetailScaffold(
     val singleScroll = rememberSaveable(space.id, saver = ScrollState.Saver) { ScrollState(0) }
 
     val kindAccent = if (archived) Color(0xFF94A3B8) else workspaceKindAccent(space.kind, shared = isSharedProject)
+
+    val feeds = LocalWorkspaceFeeds.current
+    val feedState = key(feeds) { feeds?.state?.collectAsStateWithLifecycle()?.value }
+    val feed = feedState?.workspaces?.get(space.id)
+    var viewingFeed by remember(feeds, space.id, feed != null) { mutableStateOf(false) }
+    LaunchedEffect(openFeed) {
+        if (openFeed) {
+            viewingFeed = feed != null
+            onFeedOpened()
+        }
+    }
+    // Do not animate private content out after access is withdrawn.
+    if (viewingFeed && feeds != null && feedState != null && feed != null && state.selectedId == space.id) {
+        val repository = remember(feeds, accountHost, sources) { accountHost?.sourceRepository(sources) }
+        key(feeds, space.id) {
+            WorkspaceFeedScreen(
+                space, feeds, feedState, feed, repository,
+                taskUseCases.takeIf { canCreateTask && actorId != null },
+                fixedEventUseCases.takeIf { !archived && actorId == space.ownerUserId },
+                onOpenSources, onBack = { viewingFeed = false },
+            )
+        }
+        return
+    }
 
     val activeLayer = when {
         actions?.decision != null -> WorkspaceFullScreenLayer.FUTURE_SESSIONS
@@ -362,7 +392,7 @@ internal fun WorkspaceDetailScaffold(
                             workspaceName = space.name,
                             overview = activeOverview,
                             page = page,
-                            editable = actions?.editable == true,
+                            editable = actions?.canPlan == true,
                             onPage = { executionPage = it },
                             onPlan = { actions?.plan?.invoke(it) },
                             onManage = { actions?.manage?.invoke(it) },
@@ -415,6 +445,8 @@ internal fun WorkspaceDetailScaffold(
                                 collabActionBusy = collabActionBusy,
                                 collabError = collabError,
                                 onRefresh = triggerUnifiedRefresh,
+                                unread = feed?.unreadCount ?: 0,
+                                onOpenFeed = if (feed != null) ({ viewingFeed = true }) else null,
                                 onOpenMembers = { rightSubView = WorkspaceRightSubView.MEMBERS },
                                 onRequestShareProject = {
                                     rightSubView = WorkspaceRightSubView.SHARE_PREVIEW
@@ -825,6 +857,8 @@ private fun WorkspaceDetailHeroBanner(
     collabActionBusy: Boolean,
     collabError: String?,
     onRefresh: () -> Unit,
+    unread: Int,
+    onOpenFeed: (() -> Unit)?,
     onOpenMembers: () -> Unit,
     onRequestShareProject: () -> Unit,
     onRequestLeaveProject: () -> Unit,
@@ -981,6 +1015,13 @@ private fun WorkspaceDetailHeroBanner(
                     }
 
                     WorkspaceSyncBadge(workspaceId = space.id, syncState = space.syncState)
+                    if (!isEditing && onOpenFeed != null) {
+                        DesktopPillButton(
+                            "来源动态", onOpenFeed, Modifier.testTag("workspace-open-feed"), DesktopPillTone.SOFT,
+                            padding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
+                            leading = { FeedUnreadBadge(space.id, unread) },
+                        )
+                    }
                 }
 
                 Row(
@@ -1426,7 +1467,8 @@ private fun WorkspaceTasksPanelBody(
             if (data != null && data.allTaskCount > 0 && actions != null && onOpenRecord != null) {
                 WorkspaceExecutionPanel(
                     data = data,
-                    editable = actions.editable,
+                    shared = isSharedProject,
+                    editable = actions.canPlan,
                     onOpenPage = onOpenExecutionPage,
                 )
             } else if (data != null && data.allTaskCount > 0) {
@@ -1763,9 +1805,9 @@ private fun WorkspaceTaskRowCard(
             )
         }
 
-        if (actions?.editable == true && !completed) {
+        if (actions?.canPlan == true && !completed) {
             DesktopPillButton(
-                text = if (sessions.isEmpty()) "排期" else "再安排",
+                text = if (sessions.isNotEmpty()) "再安排" else if (actions.editable) "排期" else "为我排期",
                 onClick = { actions.plan(task.id) },
                 modifier = Modifier.testTag("overview-plan-${task.id}"),
                 tone = DesktopPillTone.SOFT,
@@ -1944,13 +1986,13 @@ private fun WorkspaceKanbanCard(
                 accentSignals = accentSignals,
             )
 
-            if (actions?.editable == true && !completed) {
+            if (actions?.canPlan == true && !completed) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
                     DesktopPillButton(
-                        text = if (sessions.isEmpty()) "排期" else "再安排",
+                        text = if (sessions.isNotEmpty()) "再安排" else if (actions.editable) "排期" else "为我排期",
                         onClick = { actions.plan(task.id) },
                         modifier = Modifier.testTag("overview-plan-${task.id}"),
                         tone = DesktopPillTone.SOFT,
@@ -2144,7 +2186,7 @@ private fun WorkspaceRightOverviewColumn(
             // 近期日程与工作时段（统一白瓷追光卡片 + 柔光图标徽章）
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 WorkspaceSectionHeader(
-                    title = "近期日程",
+                    title = if (space.visibility == "SHARED") "我的近期日程" else "近期日程",
                     badge = timelineItems.size.takeIf { it > 0 }?.toString(),
                 ) {
                     if (cancelled > 0) {
@@ -2337,7 +2379,7 @@ private fun WorkspaceRightOverviewColumn(
                                                 )
                                             }
                                         }
-                                        if (!archived && actions != null) {
+                                        if (!archived && actions?.canPlan == true) {
                                             DesktopPillButton(
                                                 text = if (highlight) "处理" else "管理",
                                                 onClick = { actions.manage(SessionRequest(ws)) },

@@ -172,6 +172,8 @@ class CollaborationService:
         member = WorkspaceMember(workspace_id=ws.id, user_id=self.user, role=role)
         self.db.add(member)
         await self.db.flush()
+        if await self.repo.has_personal_estimates(ws.id, self.user):
+            await self.scopes.bump(ME_SCOPE, user_id=self.user)
         await self.scopes.bump(workspace_scope_key(ws.id), user_id=self.user)
         return member
 
@@ -313,7 +315,8 @@ class CollaborationService:
             ws.version += 1
             ws.updated_at = member.left_at
         await self.repo.unassign_member_tasks(project, user, now=member.left_at)
-        if await self.repo.detach_member_work_sessions(project, user, now=member.left_at):
+        detached = await self.repo.detach_member_work_sessions(project, user, now=member.left_at)
+        if detached or await self.repo.has_personal_estimates(project, user):
             await self.scopes.bump(ME_SCOPE, user_id=user)
         await self.scopes.bump(workspace_scope_key(project), user_id=self.user)
         await self.commit(op, ws, membershipId=str(membership), userId=str(user))

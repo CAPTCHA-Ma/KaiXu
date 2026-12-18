@@ -31,13 +31,14 @@ data class WorkSessionSuggestions(
     private val zone: LocalZone,
     val sameTaskSlots: List<WorkSessionSlot> = emptyList(),
     val canEditEstimate: Boolean = false,
+    val sharedProjectName: String? = null,
 ) {
     val deadlineMillis = task.deadline.cutoff(zone)
     val pageEndMillis = zone.startOfDayMillis(CalendarDate.plusDays(fromDate, 7))
     val alreadyPlannedMinutes get() = workload().savedMinutes
 
     fun workload(drafts: List<WorkSessionSlot> = emptyList()) =
-        sessionWorkload(task.estimatedMinutes, taskSessions, drafts, nowMillis, deadlineMillis)
+        sessionWorkload(task.estimatedMinutes, taskSessions, drafts, nowMillis, deadlineMillis, task.personalEstimate.minutes)
 
     fun allocate(
         minutes: Int,
@@ -58,7 +59,8 @@ data class WorkSessionSuggestions(
         return freeTime(window, buffered, notBefore).allocateSessions(minutes, maxMinutes, breakMinutes, pace, zone)
     }
 
-    val slots: List<WorkSessionSlot> get() = freeTime().fitSessions(durationMinutes)
+    val slots: List<WorkSessionSlot> get() =
+        if (durationMinutes == 0) emptyList() else freeTime().fitSessions(durationMinutes)
 
     /** 对每日窗口减去日程与其他草稿的并集。半开区间向内取整到分钟，保留紧邻会议的零碎时间。 */
     fun freeTime(
@@ -123,10 +125,11 @@ class SuggestWorkSessionSlotsUseCase(
                 editing.detachedAt == null && editing in sessions) { "时段已变更，请返回重新打开" }
         }
         val saved = sessions.filterNot { it == editing }
-        val workload = sessionWorkload(task.estimatedMinutes, saved, emptyList(), nowMillis, task.deadline.cutoff(zone))
+        val workload = sessionWorkload(task.estimatedMinutes, saved, emptyList(), nowMillis, task.deadline.cutoff(zone),
+            task.personalEstimate.minutes)
+        require(durationMinutes == null || durationMinutes > 0) { "请选择有效时长" }
         val minutes = durationMinutes ?: editing?.let { (it.plannedDurationMillis / MINUTE).coerceAtLeast(1).toInt() }
-            ?: workload.remainingMinutes?.takeIf { it > 0 } ?: 60
-        require(minutes > 0) { "请选择有效时长" }
+            ?: workload.remainingMinutes?.takeIf { it > 0 || workload.personalMinutes != null } ?: 60
         val date = fromDate ?: zone.localDateOf(nowMillis)
         require(CalendarDate.isValidDate(date)) { "请选择有效日期" }
         val personal = schedule(zone.startOfDayMillis(date), zone.startOfDayMillis(CalendarDate.plusDays(date, 7)), zone)
@@ -135,6 +138,7 @@ class SuggestWorkSessionSlotsUseCase(
             others.map { WorkSessionSlot(it.startsAt, it.endsAt) }).sortedBy { it.startsAt }
         val related = others.filter { it.taskId == taskId }.map { WorkSessionSlot(it.startsAt, it.endsAt) }
         return WorkSessionSuggestions(task, date, minutes, busy, nowMillis, saved, zone, related,
+            sharedProjectName = workspace?.takeIf { it.visibility == "SHARED" }?.name,
             canEditEstimate = repository.supportsEstimateUpdates && canEditTask(task, repository.ownerUserId, workspace))
     }
 }

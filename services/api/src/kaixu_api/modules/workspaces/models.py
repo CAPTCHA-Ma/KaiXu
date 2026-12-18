@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     CheckConstraint,
     DateTime,
@@ -79,6 +80,7 @@ class Workspace(Base):
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     visibility: Mapped[str] = mapped_column(String(16), nullable=False, default="PERSONAL")
     name: Mapped[str] = mapped_column(String(120), nullable=False)
+    details: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     linked_course_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True),

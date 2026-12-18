@@ -51,6 +51,7 @@ class WorkspaceCreateFields(StrictRequestModel):
     kind: WorkspaceKind
     name: str = Field(min_length=1, max_length=120)
     description: str | None = None
+    details: dict[str, str | None] | None = None
     linked_course_id: UUID | None = Field(default=None, alias="linkedCourseId")#别名是linkedCourseId
 
     @field_validator("name")
@@ -94,6 +95,7 @@ class WorkspacePatchFields(StrictRequestModel):
     """契约 WorkspacePatchFields：缺省字段保持原值，description 显式传 null 表示清空。"""
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = None
+    details: dict[str, str | None] = Field(default_factory=dict, min_length=1)
     course_relation: CourseRelationWrite | None = Field(default=None, alias="courseRelation")
 
     @field_validator("name")
@@ -113,9 +115,8 @@ class WorkspacePatchFields(StrictRequestModel):
 
     @model_validator(mode="after")
     def require_at_least_one_field(self) -> WorkspacePatchFields:
-        # 对应契约 anyOf: required [name] | [description] | [courseRelation]
-        if not {"name", "description", "course_relation"} & self.model_fields_set:
-            raise ValueError("name、description、courseRelation 至少需要提供一个。")
+        if not {"name", "description", "course_relation", "details"} & self.model_fields_set:
+            raise ValueError("name、description、details、courseRelation 至少需要提供一个。")
         return self
 
 
@@ -161,6 +162,7 @@ class WorkspaceResponse(ResponseModel):
     kind: WorkspaceKind
     name: str
     description: str | None
+    details: dict[str, str] | None = None
     status: WorkspaceStatus
     visibility: WorkspaceVisibility
     course_relation: CourseRelation
@@ -184,6 +186,7 @@ class WorkspaceResponse(ResponseModel):
             kind=ws.kind,  # type: ignore[arg-type]
             name=ws.name,
             description=ws.description,
+            details=ws.details,
             status=ws.status,  # type: ignore[arg-type]
             visibility=ws.visibility,  # type: ignore[arg-type]
             course_relation=course_relation,

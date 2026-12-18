@@ -21,6 +21,7 @@ import com.kaixu.desktop.presentation.ui.records.RecordMenuIconKind
 import com.kaixu.desktop.presentation.ui.records.RecordVectorIcon
 import com.kaixu.desktop.presentation.ui.records.RecordModalShell
 import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
+import com.kaixu.desktop.presentation.ui.records.RecordZone
 import com.kaixu.desktop.presentation.ui.records.displayRange
 import com.kaixu.domain.model.scheduling.*
 import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
@@ -147,12 +148,57 @@ internal fun SessionManagementDialog(
         onApplied(action, result)
     }
 
-    RecordModalShell(if (blocked) "核对工作时段" else operation.title, detail.task?.title ?: "已解除任务关联",
+    val peer = state?.remote
+    if (blocked && sync != null && peer != null && detail.canEdit &&
+        peer.canCombine(original) && peer.differences(original).isNotEmpty()) {
+        SessionConflictDialog(original, peer, detail.task?.title, busy, error, fullScreen, ::back) { fields, confirmed, review ->
+            save {
+                if (fields.isEmpty()) {
+                    sync.acceptServer(original, peer)
+                    onApplied(SessionOperation.MANAGE, peer.session)
+                } else {
+                    when (val result = sync.resolve(original, peer, fields, confirmed, RecordZone)) {
+                        is WorkSessionSaveResult.NeedsConfirmation -> review(result.confirmation)
+                        is WorkSessionSaveResult.Saved -> onApplied(SessionOperation.EDIT, result.session)
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    if (sync != null && state?.blocked == true) {
+        RecordModalShell(detail.task?.title ?: "已解除任务关联", onDismiss = ::back, dismissEnabled = !busy,
+            modifier = Modifier.testTag("session-manager"), fullScreen = fullScreen, headerAction = {
+                Text("本机草稿", Modifier.padding(start = 10.dp), color = palette.muted, fontSize = 12.sp)
+            }) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(original.displayRange(), color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                original.note?.let { Text(it, color = palette.muted, fontSize = 14.sp, lineHeight = 21.sp) }
+                val labels = listOfNotNull(
+                    "已完成".takeIf { original.status == WorkSessionStatus.COMPLETED },
+                    "已取消".takeIf { original.status == WorkSessionStatus.CANCELLED },
+                    "已锁定".takeIf { original.isLocked },
+                )
+                if (labels.isNotEmpty()) Text(labels.joinToString(" · "), color = palette.muted, fontSize = 12.sp)
+            }
+            DesktopHairlineDivider()
+            error?.let { Text(it, color = palette.liveAccent, fontSize = 13.sp) }
+            SessionVersionReview(original, state, busy, openFocusIds.isNotEmpty(), sync::request, onDismiss) { remote ->
+                save {
+                    sync.acceptServer(original, remote)
+                    onApplied(if (remote.deleted) SessionOperation.DELETE else SessionOperation.MANAGE, remote.session)
+                }
+            }
+        }
+        return
+    }
+
+    RecordModalShell(operation.title, detail.task?.title ?: "已解除任务关联",
         ::back, dismissEnabled = !busy, modifier = Modifier.testTag("session-manager"), fullScreen = fullScreen) {
         Column(Modifier.fillMaxWidth().testTag("session-action-card")
             .background(DesktopSurfaceTokens.SubCardBg, RoundedCornerShape(12.dp))
             .padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (blocked) Text("本机草稿", color = palette.muted, fontSize = 12.sp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DesktopRecordGlyph(DesktopRecordGlyphKind.SESSION_PILL, palette.sessionAccent, modifier = Modifier.size(15.dp))
                 Text(original.displayRange(), Modifier.weight(1f), fontSize = 16.sp, color = palette.ink,
@@ -160,13 +206,13 @@ internal fun SessionManagementDialog(
                 Text(RecordTimeFormatter.formatDurationMillis(original.plannedDurationMillis),
                     fontSize = 13.sp, color = palette.sessionAccent)
             }
-            original.note?.let { Text(it, color = palette.muted, fontSize = 13.sp, maxLines = if (blocked) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis) }
+            original.note?.let { Text(it, color = palette.muted, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
             val status = when (original.status) {
                 WorkSessionStatus.PLANNED -> "已安排"
                 WorkSessionStatus.COMPLETED -> "已完成"
                 WorkSessionStatus.CANCELLED -> "已取消"
             }
-            val toggle = !blocked && detail.canEdit && operation == SessionOperation.MANAGE
+            val toggle = detail.canEdit && operation == SessionOperation.MANAGE
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(listOfNotNull(status, if (!toggle && original.isLocked) "已锁定" else null,
                     detail.focusDuration.totalMillis.takeIf { it > 0 }?.let { "已专注 " + RecordTimeFormatter.formatDurationMillis(it) },
@@ -183,14 +229,7 @@ internal fun SessionManagementDialog(
             }
         }
         error?.let { Text(it, color = palette.liveAccent, fontSize = 13.sp) }
-        if (sync != null && state?.blocked == true) {
-            SessionVersionReview(original, state, busy, openFocusIds.isNotEmpty(), sync::request, onDismiss) { remote ->
-                save {
-                    sync.acceptServer(original, remote)
-                    onApplied(if (remote.deleted) SessionOperation.DELETE else SessionOperation.MANAGE, remote.session)
-                }
-            }
-        } else if (operation == SessionOperation.MANAGE) {
+        if (operation == SessionOperation.MANAGE) {
             if (sync != null) SessionSyncLine(state, sync::request)
             Column {
                 if (detail.canEdit) SessionAction("调整时间与备注", "查看空档，重新安排这一段", "edit") {

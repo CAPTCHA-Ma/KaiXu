@@ -10,6 +10,10 @@ internal val terminalErrors = setOf("CONFLICT", "REJECTED")
 
 /** 所有写入绑定原挂载。这里的事务仅执行本地操作，网络在 AccountSync 中调度。 */
 internal class SyncStore(private val local: LocalDataSources, private val db: KaiXuDatabase) {
+    private var completionNeedsReview = false
+
+    fun takeCompletionReview(): Boolean = completionNeedsReview.also { completionNeedsReview = false }
+
     private val queue = db.syncDao()
     private val spaces = db.workspaceDao()
 
@@ -30,27 +34,53 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
         for (key in keys) {
             require(key != "me")
             val id = key.validKey().removePrefix("workspace:")
-            // The private scope survives project revocation. Never submit orphaned commands
-            // referring to tasks that are no longer visible, including pending creates.
-            val orphaned = queue.scopedSessionIds(id).toSet()
-            queue.outstanding().filter { it.entityType == "WORK_SESSION" && it.entityId in orphaned }.forEach {
-                queue.update(it.copy(status = "SUPERSEDED", lastErrorCode = "MEMBERSHIP_REVOKED"))
-                queue.session(it.entityId)?.let { row -> queue.merge(row.copy(syncState = SyncState.LOCAL_ONLY)) }
-            }
+            // 未上传的完成决定不能把撤权后的私人历史永久留在待同步状态。
+            queue.outstanding().filter { it.scopeKey == key && it.reviewedSessions().isNotEmpty() }
+                .forEach { db.settleCompletion(it, applied = false) }
             queue.forgetCommands(key)
             queue.forgetRevision(key)
             queue.removeResources(id)
             queue.removeEvents(id)
-            queue.scopedTasks(id).forEach { removeTask(it) }
+            removeTasks(queue.scopedTasks(id), "MEMBERSHIP_REVOKED")
             queue.hideCourse(id)
             queue.removeWorkspace(id)
         }
     }
 
-    private suspend fun removeTask(row: TaskEntity) {
-        // 沿用现有脱链及停止计时流程，个人时段留在本人库。
-        if (row.deletedAt == null) db.taskDao().deleteById(row.id)
-        queue.removeTask(row.id)
+    private suspend fun removeTasks(tasks: List<TaskEntity>, reason: String) {
+        if (tasks.isEmpty()) return
+        val ids = tasks.mapTo(mutableSetOf()) { it.id }
+        queue.outstanding().filter { it.entityType == "TASK_USER_STATE" && it.entityId in ids }
+            .forEach { queue.update(it.copy(status = "SUPERSEDED", lastErrorCode = reason)) }
+        // 先停止引用失效任务的私人命令（包括本地已隐藏的记录），再脱链和中断计时。
+        val changes = queue.outstanding().filter { it.entityType == "WORK_SESSION" }.groupBy { it.entityId }
+        for ((id, commands) in changes) {
+            val row = queue.session(id) ?: continue
+            if (row.taskId !in ids) continue
+            commands.forEach { queue.update(it.copy(status = "SUPERSEDED", lastErrorCode = reason)) }
+            queue.merge(row.copy(syncState = SyncState.LOCAL_ONLY))
+        }
+        for (row in tasks) {
+            queue.forgetEstimate(row.id)
+            if (row.deletedAt == null) db.taskDao().deleteById(row.id)
+            queue.removeTask(row.id)
+        }
+    }
+
+    /** 队列按写入顺序排列。只撤回依赖已被明确拒绝的决定，断网和未知回执仍按原键重试。 */
+    suspend fun releaseBlockedCompletions() = local.writeTransaction {
+        val pending = queue.outstanding()
+        if (pending.none { it.operationType == "TASK_COMPLETE" }) return@writeTransaction
+        val blocked = mutableSetOf<String>()
+        for (op in pending) {
+            if (op.status in terminalErrors || op.dependencies.any { it in blocked }) {
+                blocked += op.operationId
+                if (op.status != "UNKNOWN" && op.reviewedSessions().isNotEmpty()) {
+                    db.settleCompletion(op, applied = false)
+                    completionNeedsReview = true
+                }
+            }
+        }
     }
 
     suspend fun retry(op: SyncOutboxEntity) = local.writeTransaction {
@@ -109,8 +139,16 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             "REJECTED", "SKIPPED", "RETRYABLE" -> SyncState.FAILED
             else -> error("未知操作结果")
         }
-        queue.update(current.copy(status = status, lastErrorCode = code, updatedAt = currentTimeMillis(),
-            serverPayloadJson = extra))
+        val resolved = current.copy(status = status, lastErrorCode = code, updatedAt = currentTimeMillis(),
+            serverPayloadJson = extra)
+        queue.update(resolved)
+        if (current.reviewedSessions().isNotEmpty() && (status == "APPLIED" || status in terminalErrors)) {
+            db.settleCompletion(resolved, status == "APPLIED")
+            if (status != "APPLIED") {
+                completionNeedsReview = true
+                return@writeTransaction
+            }
+        }
         if (blocked) {
             // 旧客户端已乐观写入墓碑。即使后续拉取失败，拒删也须恢复原行。
             queue.resource(current.entityId)?.takeIf { it.localRevision == current.localRevision }?.let {
@@ -137,6 +175,17 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
         }
         val next = if (latest || state != SyncState.SYNCED) state else SyncState.PENDING
         when (op.entityType) {
+            "TASK_USER_STATE" -> queue.estimate(local.actorId, op.entityId)?.let {
+                val blocked = queue.outstanding().firstOrNull { item ->
+                    item.entityType == op.entityType && item.entityId == op.entityId && item.status in terminalErrors
+                }
+                val status = when (blocked?.status) {
+                    "CONFLICT" -> SyncState.CONFLICT
+                    null -> next
+                    else -> SyncState.FAILED
+                }
+                queue.merge(it.copy(version = version ?: it.version, state = status))
+            }
             "TASK" -> queue.task(op.entityId)?.let {
                 queue.merge(it.copy(serverVersion = version ?: it.serverVersion, syncState = next))
             }
@@ -147,7 +196,13 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                     queue.sessionChanges(op.entityId).firstOrNull { change -> change.status in terminalErrors }
                 queue.merge(it.copy(
                     serverVersion = version ?: it.serverVersion,
-                    syncState = if (terminal?.status == "CONFLICT") SyncState.CONFLICT else next,
+                    syncState = when {
+                        terminal?.status == "CONFLICT" -> SyncState.CONFLICT
+                        next == SyncState.SYNCED && queue.outstanding().any { change ->
+                            it.id in change.reviewedSessions()
+                        } -> SyncState.PENDING
+                        else -> next
+                    },
                     deletedAt = if (terminal == null) it.deletedAt else null,
                 ))
             }
@@ -201,9 +256,10 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             }
             val received = snapshot.tasks.mapTo(mutableSetOf()) { it.id }
             val unconfirmed = ops.filter { it.entityType == "TASK" }.mapTo(mutableSetOf()) { it.entityId }
-            queue.scopedTasks(workspaceId).filter {
+            val removed = queue.scopedTasks(workspaceId).filter {
                 it.syncState == SyncState.SYNCED && it.id !in received && it.id !in unconfirmed
-            }.forEach { removeTask(it) }
+            }
+            removeTasks(removed, "TASK_DELETED")
             for (task in snapshot.tasks) {
                 val old = queue.task(task.id)
                 if (old == null) queue.merge(task) else {
@@ -214,7 +270,7 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                         priority = task.priority, deadlineDate = task.deadlineDate, deadlineAt = task.deadlineAt,
                         completedAt = task.completedAt, updatedAt = task.updatedAt, serverVersion = task.serverVersion,
                         estimatedMinutes = task.estimatedMinutes, assigneeUserId = task.assigneeUserId,
-                        blockedNote = task.blockedNote))
+                        blockedNote = task.blockedNote, stagesJson = task.stagesJson))
                 }
             }
             if (queue.mergeEvents(workspaceId, snapshot.events, ops)) eventConflict = true
@@ -246,11 +302,34 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             }
             queue.advance(SyncScopeStateEntity(snapshot.key, snapshot.revision))
         }
+        // me 可能先于项目快照到达，等任务全部落库后再合并。冲突时同时保留两份供本人选择。
+        snapshots.firstOrNull { it.key == "me" }?.let { snapshot ->
+            val failed = queue.outstanding().filter {
+                it.entityType == "TASK_USER_STATE" && it.status in terminalErrors
+            }.map { it.entityId }
+            for (id in snapshot.remaining.keys + failed) {
+                if (db.taskDao().findById(id) == null) continue
+                val remote = snapshot.remaining[id] ?: RemoteEstimate(null, 0)
+                val old = queue.estimate(local.actorId, id)
+                if (old != null && old.state != SyncState.SYNCED) {
+                    if (id in failed) queue.merge(old.copy(remoteMinutes = remote.minutes, remoteVersion = remote.version))
+                    continue
+                }
+                if (remote.version <= (old?.version ?: 0)) continue
+                queue.merge(PersonalEstimateEntity(local.actorId, id, remote.minutes,
+                    (old?.revision ?: 0) + 1, SyncState.SYNCED, remote.version))
+            }
+        }
         // me may arrive before the project that owns a referenced task.
         for (row in snapshots.flatMap { it.sessions }) {
             val old = queue.session(row.id)
             if (old != null) {
                 require(old.ownerUserId == local.actorId)
+                // 保留脱链前的离线备注，同时跟进服务端脱链版本，以便本人日后删除历史。
+                if (old.syncState == SyncState.LOCAL_ONLY && old.taskId == null && row.taskId == null &&
+                    row.deletedAt == null && row.serverVersion!! > (old.serverVersion ?: 0)) {
+                    queue.merge(old.copy(serverVersion = row.serverVersion))
+                }
                 if (old.syncState != SyncState.SYNCED) continue
                 require(row.serverVersion!! >= old.serverVersion!!)
             }

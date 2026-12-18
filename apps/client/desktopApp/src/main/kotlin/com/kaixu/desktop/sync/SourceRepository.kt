@@ -15,7 +15,10 @@ internal val courseId = Regex("[1-9][0-9]{0,19}")
 
 internal enum class SourceType(val label: String, val scopeKey: String) {
     CANVAS("Canvas", "courseIds"), WECHAT("微信", "groupIds"), QQ("QQ", "groupIds"),
-    TIMETABLE("课表", "calendarIds")
+    TIMETABLE("课表", "calendarIds");
+
+    // 保留旧来源与本机绑定的枚举值，仅用于回读。
+    val retired get() = this == QQ
 }
 
 internal data class SourceConfig(
@@ -26,7 +29,7 @@ internal data class SourceConfig(
     val memberIds: List<String> = emptyList(),
     val days: Int = 7,
 ) {
-    val local get() = type == SourceType.QQ || type == SourceType.WECHAT
+    val local get() = type == SourceType.WECHAT
     val demo get() = account.startsWith("kaixu-test:")
     val scopeKey get() = if (demo) "scenario" else type.scopeKey
 
@@ -44,6 +47,8 @@ internal data class SourceConfig(
     }
 }
 
+internal data class CanvasObservation(val jobId: String, val candidateIds: Set<String>)
+
 internal data class Source(
     val id: String,
     val config: SourceConfig,
@@ -57,16 +62,19 @@ internal data class Source(
     val hasOtherScope: Boolean,
     val hasCredential: Boolean?,
     val warnings: List<String>,
+    val retryAfterSeconds: Long? = null,
+    val observation: CanvasObservation? = null,
 ) {
-    val running get() = jobStatus == "RUNNING"
+    val running get() = !config.type.retired && jobStatus == "RUNNING"
     val paused get() = status == "PAUSED"
     val revoked get() = status == "REVOKED"
-    val canRetrieve get() = !running && status in setOf("CONNECTED", "ERROR") &&
+    val canRetrieve get() = !config.type.retired && !running && status in setOf("CONNECTED", "ERROR") &&
         (config.type != SourceType.CANVAS || isTest || (config.valid(false) && hasCredential != false)) &&
         (lastErrorCode == null || retryable)
 }
 
 internal data class Attachment(val name: String, val type: String?, val bytes: Long?, val sourceId: String?)
+internal data class CandidateChange(val field: String, val before: JsonElement?, val after: JsonElement?)
 
 internal data class Candidate(
     val id: String,
@@ -87,7 +95,14 @@ internal data class Candidate(
     val senderId: String?,
     val senderName: String?,
     val groupId: String?,
-)
+    val sourceMessageId: String? = null,
+    val target: ConfirmedAgenda? = null,
+    val fields: JsonObject = buildJsonObject {},
+    val changes: List<CandidateChange> = emptyList(),
+) {
+    // 删除来源后 sourceId 为空，仍须按候选自身的来源类型判断。
+    val retired get() = sourceType == SourceType.QQ.name
+}
 
 internal data class Page<T>(val items: List<T>, val next: String? = null)
 internal enum class SourceAction(val path: String) {
@@ -96,8 +111,13 @@ internal enum class SourceAction(val path: String) {
 
 /** 只接收展示所需字段。忽略服务端错误正文、凭据、下载地址及任意扩展字段。 */
 internal fun JsonObject.value(name: String) = (get(name) as? JsonPrimitive)?.contentOrNull
-private fun JsonObject.uuid(name: String, alias: String? = null): String =
-    UUID.fromString(requireNotNull(value(name) ?: alias?.let { value(it) })).toString()
+private fun JsonObject.uuid(name: String, alias: String? = null): String {
+    val raw = requireNotNull(value(name) ?: alias?.let { value(it) })
+    return UUID.fromString(raw).toString().also { require(it.equals(raw, ignoreCase = true)) }
+}
+
+private fun JsonObject.identifier(name: String) =
+    (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(::safeIdentifier)
 
 private fun JsonObject.source(): Source {
     val type = SourceType.valueOf(getValue("sourceType").jsonPrimitive.content)
@@ -122,11 +142,21 @@ private fun JsonObject.source(): Source {
         hasOtherScope = scope.keys.any { it != config.scopeKey && !(config.local && it in setOf("memberIds", "days")) } ||
             ("days" in scope && values("days").singleOrNull()?.toIntOrNull() !in 1..90),
         hasCredential = value("hasCredential")?.toBooleanStrictOrNull(),
+        retryAfterSeconds = value("retryAfterSeconds")?.toLongOrNull()?.coerceIn(0, 86400),
+        observation = (get("canvasObservation") as? JsonObject)?.let { observation ->
+            val ids = observation.getValue("candidateIds").jsonArray.map {
+                val raw = it.jsonPrimitive.content
+                UUID.fromString(raw).toString().also { id -> require(id == raw) }
+            }
+            require(ids.size <= 500 && ids.distinct().size == ids.size)
+            CanvasObservation(observation.uuid("jobId"), ids.toSet())
+        },
         warnings = (get("warnings") as? JsonArray).orEmpty().mapNotNull {
             val item = it as? JsonObject ?: return@mapNotNull null
             val label = when (item.value("resource")) {
                 "quizzes" -> "测验"
                 "announcements" -> "公告"
+                "files" -> "课程文件"
                 else -> return@mapNotNull null
             }
             val status = item.value("status")?.toIntOrNull()?.takeIf { it == 403 || it == 404 } ?: return@mapNotNull null
@@ -138,26 +168,42 @@ private fun JsonObject.source(): Source {
 
 internal fun JsonObject.candidate(expectedSource: String?): Candidate {
     val sourceId = if (getValue("sourceId") == JsonNull) null else uuid("sourceId")
+    val sourceType = requireNotNull(value("sourceType"))
     require(expectedSource == null || sourceId == expectedSource)
     val at = value("occurredAt")?.let(OffsetDateTime::parse)
     val date = value("occurredDate")?.let(LocalDate::parse)
     require(at == null || date == null)
     return Candidate(
         id = uuid("candidateId", "id"), version = requireNotNull(value("candidateVersion") ?: value("version")).toLong(),
-        sourceId = sourceId, sourceType = requireNotNull(value("sourceType")),
+        sourceId = sourceId, sourceType = sourceType,
         recordKey = value("sourceRecordKey"), recordId = value("sourceRecordId"), sourceVersion = value("sourceVersion"),
         title = requireNotNull(value("title")), isTest = value("isTest") == "true",
         type = requireNotNull(value("type")), status = requireNotNull(value("status")),
         occurredAt = at, occurredDate = date, text = value("originalText"),
-        senderId = value("senderId"), senderName = value("senderName"), groupId = value("groupId"),
+        senderId = identifier("senderId"), senderName = value("senderName"), groupId = identifier("groupId"),
+        sourceMessageId = identifier("sourceMessageId"),
+        fields = get("fields")?.jsonObject ?: buildJsonObject {},
+        changes = get("fieldChanges")?.jsonArray.orEmpty().map {
+            val change = it.jsonObject
+            CandidateChange(requireNotNull(change.value("field")), change["before"], change["after"])
+        },
+        target = when {
+            value("targetTaskId") != null -> ConfirmedAgenda(AgendaKind.TASK, uuid("targetTaskId"))
+            value("targetEventId") != null -> ConfirmedAgenda(AgendaKind.EVENT, uuid("targetEventId"))
+            else -> null
+        },
         attachments = get("attachments")?.jsonArray.orEmpty().map { item ->
             with(item.jsonObject) {
-                Attachment(requireNotNull(value("fileName")), value("contentType"),
-                    value("sizeBytes")?.toLongOrNull(), value("sourceAttachmentId"))
+                val id = identifier("sourceAttachmentId")?.takeIf { sourceType != "CANVAS" || courseId.matches(it) }
+                val bytes = (get("sizeBytes") as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+                Attachment(requireNotNull(value("fileName")), value("contentType")?.takeIf(attachmentMime::matches),
+                    bytes?.takeIf { it >= 0 }, id)
             }
         },
     )
 }
+
+private val attachmentMime = Regex("[\\w.+-]+/[\\w.+-]+")
 
 internal class SourceRepository(
     val allowTest: Boolean,
@@ -165,8 +211,10 @@ internal class SourceRepository(
     val secureSources: Boolean = false,
     private val bridge: LocalBridge? = null,
     private val ingest: (suspend (String, JsonObject, String) -> JsonObject)? = null,
+    internal val canvasDownload: (suspend (String, String, java.io.File) -> Unit)? = null,
     private val send: suspend (String, JsonObject?, String) -> JsonObject,
 ) {
+    internal var sourceEdited: (String, Source?, Boolean) -> Unit = { _, _, _ -> }
     // 挂载身份和协程都要核对，覆盖同一账号重新登录以及不响应取消的迟到回包。
     private suspend fun ensureCurrent() {
         currentCoroutineContext().ensureActive()
@@ -202,11 +250,12 @@ internal class SourceRepository(
 
     suspend fun delete(source: Source) {
         request("/sources/${source.id}", method = "DELETE")
+        sourceEdited(source.id, null, false)
     }
 
     suspend fun status(id: String) = request("/sources/$id/status").source().also { require(it.id == id) }
 
-    fun enabled(source: Source) = !source.revoked && (!source.isTest ||
+    fun enabled(source: Source) = !source.config.type.retired && !source.revoked && (!source.isTest ||
         allowTest && source.config.type == SourceType.CANVAS && source.config.account == DEMO_ACCOUNT)
 
     fun canStart(source: Source) = enabled(source) && source.canRetrieve && !source.config.local
@@ -220,9 +269,9 @@ internal class SourceRepository(
     }
 
     suspend fun syncSelected(source: Source, filter: MessageFilter, rows: List<LocalMessage>,
-                             titles: Map<String, String>, key: UUID): List<String> {
+                             checked: Map<String, MessageDraft>, key: UUID): List<String> {
         require(secureSources && enabled(source) && !source.isTest && !source.paused && !source.running)
-        val batch = selectedBatch(source, filter, rows, titles)
+        val batch = selectedBatch(source, filter, rows, checked)
         return guarded {
             val result = requireNotNull(ingest)("/sources/${source.id}:ingest", batch, key.toString())
             result.getValue("candidateIds").jsonArray.map { UUID.fromString(it.jsonPrimitive.content).toString() }
@@ -265,6 +314,7 @@ internal class SourceRepository(
             if (credential != null || config.memberIds.isNotEmpty()) {
                 require(it.config.type == config.type && it.config.account == config.account)
             }
+            sourceEdited(it.id, it, credential != null)
         }
     }
 
@@ -284,6 +334,7 @@ internal class SourceRepository(
         return result.source().also {
             require(it.id == source.id)
             if (action == SourceAction.RETRIEVE) require(it.running && it.jobId != null)
+            if (action == SourceAction.PAUSE || action == SourceAction.RESUME) sourceEdited(it.id, it, false)
         }
     }
 
@@ -292,6 +343,46 @@ internal class SourceRepository(
         return page("/candidates?$query", cursor) { it.candidate(id) }
     }
 
+    suspend fun feedCandidates(id: String, cursor: String?) =
+        page("/candidates?sourceId=$id&limit=100", cursor) { it.candidate(id) }
+
     suspend fun detail(item: Candidate) = request("/candidates/${item.id}").candidate(item.sourceId)
-        .also { require(it.id == item.id && it.sourceId == item.sourceId) }
+        .also { require(it.id == item.id && it.sourceId == item.sourceId && it.sourceType == item.sourceType) }
+
+    suspend fun reviewTarget(id: String, sourceId: String) =
+        request("/candidates/${UUID.fromString(id)}").candidate(sourceId).also { require(it.id == id) }
+
+    private suspend fun review(item: Candidate, action: String, body: JsonObject): JsonObject = guarded {
+        require(secureSources && !item.retired)
+        val path = "/candidates/${UUID.fromString(item.id)}$action"
+        val key = UUID.nameUUIDFromBytes("k06:$path:$body".toByteArray())
+        requireNotNull(ingest)(path, body, key.toString())
+    }
+
+    suspend fun accept(item: Candidate, workspaceId: String?, draft: AgendaDraft): ConfirmedAgenda {
+        require(item.type != "FIELD_CHANGE" && item.status in setOf("PENDING", "NEEDS_REVIEW"))
+        val result = review(item, ":accept", buildJsonObject {
+            put("targetType", draft.kind.name)
+            workspaceId?.let { put("workspaceId", UUID.fromString(it).toString()) }
+            put("candidateVersion", item.version)
+            put("fields", draft.fields(review = true))
+        })
+        return ConfirmedAgenda(draft.kind, result.getValue(draft.kind.name.lowercase()).jsonObject.uuid("id"))
+    }
+
+    suspend fun ignore(item: Candidate) = review(item, ":ignore", buildJsonObject {
+        put("candidateVersion", item.version)
+    }).candidate(item.sourceId)
+
+    suspend fun decide(item: Candidate, targetVersion: Long, choices: Map<String, Boolean>): Candidate {
+        require(item.type == "FIELD_CHANGE" && item.target != null && targetVersion > 0)
+        require(choices.isNotEmpty() && choices.keys == item.changes.map { it.field }.toSet())
+        return review(item, "/field-decisions", buildJsonObject {
+            put("candidateVersion", item.version)
+            put("targetVersion", targetVersion)
+            putJsonObject("decisions") {
+                choices.toSortedMap().forEach { (field, accept) -> put(field, if (accept) "ACCEPT" else "REJECT") }
+            }
+        }).candidate(item.sourceId)
+    }
 }

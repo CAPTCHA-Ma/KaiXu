@@ -53,6 +53,47 @@ def entity_id_conflict() -> AppError:
     )
 
 
+def merge_details(
+    kind: str, current: dict[str, str] | None, patch: dict[str, str | None] | None
+) -> dict[str, str] | None:
+    import re
+    from datetime import date
+
+    allowed = (
+        {"code", "teacher", "credits", "term", "classroom", "assessment"}
+        if kind == "COURSE"
+        else {"lead", "phase", "deliverable", "start", "deadline"}
+    )
+    result = dict(current or {})
+    for key, raw in (patch or {}).items():
+        field = f"details.{key}"
+        if key not in allowed:
+            raise validation_error("details", "档案字段与工作区类型不符。")
+        if raw is None:
+            result.pop(key, None)
+            continue
+        value = raw.strip()
+        limit = 240 if key == "deliverable" else 100
+        if not value or len(value.encode("utf-16-le")) > 2 * limit:
+            raise validation_error(field, f"请输入 1 到 {limit} 个字符，清空请传 null。")
+        if key == "credits" and not re.fullmatch(r"[0-9]+(?:[.][0-9]{1,2})?", value):
+            raise validation_error(field, "学分请填写非负数字，最多保留两位小数。")
+        if key == "assessment" and value not in {"EXAM", "COURSEWORK", "OTHER"}:
+            raise validation_error(field, "请选择有效的考核方式。")
+        if key == "phase" and value not in {"PLANNING", "DEVELOPING", "REVIEW", "DELIVERED"}:
+            raise validation_error(field, "请选择有效的项目阶段。")
+        if key in {"start", "deadline"}:
+            try:
+                if date.fromisoformat(value).isoformat() != value:
+                    raise ValueError
+            except ValueError as exc:
+                raise validation_error(field, "请输入有效日期 YYYY-MM-DD。") from exc
+        result[key] = value
+    if "start" in result and "deadline" in result and result["start"] > result["deadline"]:
+        raise validation_error("details.deadline", "目标日期不能早于开始日期。")
+    return result or None
+
+
 class WorkspaceService:
     def __init__(self, db_session: AsyncSession) -> None:
         self._db = db_session
@@ -250,6 +291,7 @@ class WorkspaceService:
             visibility="PERSONAL",
             name=fields.name,
             description=fields.description,
+            details=merge_details(fields.kind, None, fields.details),
             linked_course_id=fields.linked_course_id,
             status="ACTIVE",
             version=1,
@@ -319,6 +361,8 @@ class WorkspaceService:
 
         if "description" in provided:
             ws.description = fields.description
+        if "details" in provided:
+            ws.details = merge_details(ws.kind, ws.details, fields.details)
 
         if changes_course_relation:
             if ws.kind != "PROJECT":

@@ -78,6 +78,7 @@ async def create_workspace(
         kind=req.kind,
         name=req.name,
         description=req.description,
+        details=req.details,
         linked_course_id=req.linked_course_id,
     )
     executor = CommandExecutor(db_session)
@@ -131,6 +132,7 @@ async def update_workspace(
         _fields_set=req.model_fields_set - {"base_version"},
         name=req.name,
         description=req.description,
+        details=req.details,
         course_relation=req.course_relation,
     )
     executor = CommandExecutor(db_session)

@@ -1,4 +1,8 @@
-# #81 来源检索与 K06 对接草案
+# #81 来源检索与 K06 对接
+
+[变更 #115](https://github.com/CAPTCHA-Ma/KaiXu/issues/115) 后，历史 QQ 来源仅支持本人读取和删除。K06 仍能读取原候选，删除连接后 sourceId 为空，sourceType、稳定标识与目标保留。请按类型禁用附件下载，见[删除前后响应](../../../../../../contracts/examples/115-retired-source.json)。
+
+工作区来源动态批次先执行 uv run --locked alembic upgrade head 至 0016。原生 Canvas 按[动态增量契约](../../../../../../contracts/120-workspace-source-feeds.md)核对 canvasObservation 的任务及候选集合。上游 429 为 SOURCE_RATE_LIMITED，等待提示取 retryAfterSeconds。改选课、改凭据或撤权后旧集合失效。
 
 阶段二以[接口与边界表](../../../../../../contracts/81-local-bridge.md)为准，参阅[本机启动与授权导出说明](../../local_bridge/README.md)与[架构决策](../../../../../../docs/adr/ADR-081-local-bridge.md)。下文为首轮联调记录。部署前先执行 `uv run --locked alembic upgrade head`，确认 0012_source_warnings。配置 `KAIXU_CANVAS_BASE_URL=https://canvas.tongji.edu.cn` 作为唯一纯 HTTPS 源站，不能同时配置通用 CANVAS 网关。使用独立的 KAIXU_CREDENTIAL_MASTER_KEY（Base64 编码的 32 字节主密钥），仅向登录 API 传递本人授权的 Canvas PAT。
 
@@ -17,7 +21,7 @@
 }
 ```
 
-- 仅 `kaixu-test:` 前缀账号走模拟器，拒绝传入凭据。来源和候选均返回 `isTest: true`，界面应显著标注。正式连接枚举保持 CANVAS、WECHAT、QQ、TIMETABLE。
+- 仅 `kaixu-test:` 前缀账号走模拟器，拒绝传入凭据。来源和候选均返回 `isTest: true`，界面应显著标注。可创建的来源类型为 CANVAS、WECHAT、TIMETABLE。
 - 使用响应的 `sourceId`（与旧 `id` 相同）定位连接。改显示名不改变 ID。`PATCH /sources/{sourceId}` 传 `{"scope":{"scenario":["updated"]}}` 可切换情景。ok 返回固定 v1，updated 返回同记录 v2，slow 等待 5 秒方便取消，unauthorized 模拟失权，unavailable 模拟超时。测试情景均不访问网络。
 - `POST /sources/{sourceId}:retrieve` 首次和重试使用同一入口，202 只代表已排队。5 分钟内重复触发同一活动任务返回相同 jobId，每连接每分钟最多请求 5 次。轮询 `GET /sources/{sourceId}/status`。连接 status 为 CONNECTED / ERROR / PAUSED / REVOKED。jobStatus 为 RUNNING（已排队或正在执行）、IDLE（无任务）、FAILED（最近一次失败）。另有 jobId（可空）、updatedAt、lastSuccessAt（首次成功前为空）、lastErrorCode、lastErrorMessage、retryable。
 - `POST /sources/{sourceId}:cancel` 必带 `{"jobId":"当前任务 UUID"}`。成功返回 cancelledJobId，连接可继续使用。任务已结束或已更换返回 409 JOB_CHANGED，需刷新。取消、暂停、改配置和撤权会清空活动任务标识，丢弃旧任务的成功与失败结果。已经发出的 HTTPS 请求无法撤回。取消保留凭据、历史候选与上次成功时间。
@@ -39,6 +43,8 @@
   "fieldChanges":[]
 }
 ```
+
+- [K12 第三轮契约及确认正文、附件下载样例](../../../../../../contracts/81-local-bridge.md)适用于 #81、#99。仅用户勾选并二次确认的微信正文可入箱。列表和详情的 sourceMessageId 可空，旧定位缺失时不能用散列替代。真实 Canvas 候选的文件通过本人来源的受控端点读取。微信原文件仍只由本机桥接核验并保存。
 
 - 列表和详情均含 candidateId（兼容 id）、candidateVersion（兼容 version）、sourceId、sourceRecordKey、sourceType、sourceRecordId、sourceVersion、title、type、status、isTest、attachments 及时间。详情另含 originalText、fields、fieldChanges。原文只作不可信文本展示，不执行 HTML 或加载内嵌资源。
 - occurredAt 是带偏移的发生时刻，occurredDate 是仅日期，最多一项非空。两者均空时由人工核实，禁止用入箱时间 receivedAt 或截止时间替代。附件仅带元数据，来源附件 ID、类型和大小可空。无下载 URL，无自动下载或资料入库。

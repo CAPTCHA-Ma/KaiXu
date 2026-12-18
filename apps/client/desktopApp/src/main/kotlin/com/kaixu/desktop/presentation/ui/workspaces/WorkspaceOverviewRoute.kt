@@ -62,6 +62,7 @@ internal fun WorkSession.timeRange(): String {
 
 internal class WorkspaceActions(
     val editable: Boolean,
+    val canPlan: Boolean,
     val changing: Boolean,
     val error: String?,
     val planningTaskId: String?,
@@ -97,6 +98,7 @@ internal fun rememberWorkspaceActions(
     var taskError by remember(workspaceId) { mutableStateOf<String?>(null) }
     val editable = !archived && (workspace.ownerUserId == actorId ||
         workspace.visibility == "SHARED" && "CREATE_TASK" in workspace.allowedActions.orEmpty())
+    val canPlan = !archived && workspace.allowsPersonalSchedule(actorId)
 
     fun toggleTask(task: Task, policy: FutureSessionPolicy? = null) {
         if (!editable || changingTask) return
@@ -118,9 +120,9 @@ internal fun rememberWorkspaceActions(
                 viewModel.refresh(workspaceId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
                 decision = null
-                taskError = "任务状态未更新，请刷新概览后重试。"
+                taskError = (failure as? IllegalArgumentException)?.message ?: "任务状态未更新，请刷新概览后重试。"
             } finally {
                 changingTask = false
             }
@@ -129,12 +131,13 @@ internal fun rememberWorkspaceActions(
 
     return WorkspaceActions(
         editable = editable,
+        canPlan = canPlan,
         changing = changingTask,
         error = taskError,
         planningTaskId = planningTaskId,
         sessionRequest = sessionRequest,
         decision = decision,
-        plan = { if (editable) planningTaskId = it },
+        plan = { if (canPlan) planningTaskId = it },
         dismissPlan = { planningTaskId = null },
         onEstimateSaved = {
             planningTaskId = null
@@ -144,7 +147,7 @@ internal fun rememberWorkspaceActions(
             planningTaskId = null
             viewModel.refresh(workspaceId)
         },
-        manage = { if (!archived) sessionRequest = it },
+        manage = { if (canPlan) sessionRequest = it },
         dismissManage = {
             sessionRequest = null
             viewModel.refresh(workspaceId)

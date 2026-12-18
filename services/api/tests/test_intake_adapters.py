@@ -8,8 +8,6 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from kaixu_api.jobs.qq import group_records
-
 API = "/api/v1"
 ORIGIN = "https://canvas.example"
 COURSE = "/api/v1/courses/7"
@@ -25,8 +23,6 @@ async def connected(api_app, api_client, register_user, monkeypatch):
     async def connect(handler, kind="CANVAS", scope=None, token=True):
         if kind == "CANVAS":
             settings.canvas_base_url = ORIGIN
-        elif kind == "QQ":
-            settings.qq_event_endpoint = "https://qq-relay.example/read"
         else:
             settings.source_endpoints = {kind: "https://adapter.example/read"}
         data = {
@@ -83,6 +79,8 @@ async def test_canvas_mapping_and_review(api_client, connected):
             )
         if path == COURSE + "/quizzes":
             return httpx.Response(200, json=[{"id": 3, "assignment_id": 15, "title": "测验"}])
+        if path == COURSE + "/files":
+            return httpx.Response(200, json=[])
         assert path == API + "/announcements"
         assert request.url.params.get("context_codes[]") == "course_7"
         return httpx.Response(
@@ -110,7 +108,7 @@ async def test_canvas_mapping_and_review(api_client, connected):
     h, path = await connected(handler)
     c = api_client
     state = await retrieve(c, h, path)
-    assert state["lastSuccessAt"] and not state["lastErrorCode"] and len(calls) == 5
+    assert state["lastSuccessAt"] and not state["lastErrorCode"] and len(calls) == 6
     candidates = API + "/candidates"
     items = (await c.get(candidates, headers=h)).json()["items"]
     by_key = {row["sourceRecordId"]: row for row in items}
@@ -212,46 +210,6 @@ async def test_cancel_stops_next_page(api_client, connected):
     assert result["jobStatus"] == "IDLE" and len(calls) == 1
 
 
-async def test_qq_scoped_relay(api_client, connected):
-    event = {
-        "t": "GROUP_AT_MESSAGE_CREATE",
-        "d": {
-            "id": "m1",
-            "group_openid": "g1",
-            "content": "群通知",
-            "timestamp": "2031-05-01T08:00:00Z",
-            "author": {"id": "not-returned"},
-            "attachments": [
-                {
-                    "filename": "a.pdf",
-                    "size": 3,
-                    "content_type": "application/pdf",
-                    "url": "https://private.example/not-returned",
-                }
-            ],
-        },
-    }
-    scope = {"groupIds": ["g1"]}
-
-    def handler(request):
-        assert (
-            request.method == "POST"
-            and request.headers["Authorization"] == "Bearer mock-credential"
-        )
-        assert json.loads(request.content)["scope"] == scope
-        return httpx.Response(200, json=[event, {**event, "t": "GROUP_MESSAGE_CREATE"}])
-
-    h, path = await connected(handler, "QQ", scope)
-    state = await retrieve(api_client, h, path)
-    assert state["lastSuccessAt"]
-    items = (await api_client.get(API + "/candidates", headers=h)).json()["items"]
-    assert len(items) == 1 and items[0]["title"] == "群通知"
-    assert items[0]["attachments"][0]["fileName"] == "a.pdf"
-    assert "not-returned" not in str(items)
-    with pytest.raises(ValueError):
-        group_records(json.dumps([event]).encode(), {"groupIds": ["g2"]})
-
-
 async def test_date_only_external_record(api_client, connected):
     record = {
         "recordId": "1",
@@ -330,6 +288,7 @@ async def test_course_scoped_warnings(api_client, connected):
     success = await retrieve(api_client, h, path)
     assert success["lastSuccessAt"] and success["warnings"] == [
         {"resource": "announcements", "status": 404, "count": 1},
+        {"resource": "files", "status": 404, "count": 1},
         {"resource": "quizzes", "status": 403, "count": 1},
     ]
     assert "private" not in str(success)
@@ -419,7 +378,7 @@ async def test_canvas_boundaries_whole_operation(path):
                 )
             if seen == 2:
                 data = json.dumps([{"id": 8, "name": "B"}] * (count - 1)).encode()
-                extra = 4 if path == "retrieval" else 0
+                extra = 6 if path == "retrieval" else 0
                 return httpx.Response(200, content=data.ljust(size - len(first) - extra))
             return httpx.Response(200, json=[])
 
@@ -445,6 +404,8 @@ async def test_multi_course_atomic_failure(api_client, connected, reason):
 
     async def handler(request):
         path = request.url.path
+        if path.endswith("files"):
+            return httpx.Response(200, json=[])
         if path.endswith("announcements"):
             finished.append(request.url.params["context_codes[]"])
             return httpx.Response(404)
@@ -498,5 +459,202 @@ async def test_multi_course_atomic_failure(api_client, connected, reason):
         }[reason]
     )
     assert state["jobId"] is None and state["hasCredential"]
+    assert state["canvasObservation"] == old["canvasObservation"]
     assert state["lastSuccessAt"] == old["lastSuccessAt"] and state["warnings"] == old["warnings"]
     assert (await c.get(API + "/candidates", headers=h)).json()["items"] == before
+
+
+async def test_observed_versions_from_normal_retrieval(api_client, connected, register_user):
+    """真实路由、任务和临时库。A→B→失败→A→A，重用 A 及其原审核回执。"""
+    from pathlib import Path
+
+    samples = Path(__file__).parents[3] / "contracts/examples/120-workspace-source-feeds.json"
+    fixture = json.loads(samples.read_text("utf-8"))["canvas"]
+    files = fixture["fileVersions"]
+    revision = 0
+    stamp = files[0]["input"]["updated_at"]
+    retry = None
+    outcome = 200
+    calls = []
+
+    def handler(request):
+        url = request.url
+        calls.append(url)
+        path = url.path
+        if path == COURSE:
+            return httpx.Response(200, json={"id": 7, "name": "课程"})
+        if path == COURSE + "/files":
+            if outcome == 0:
+                raise httpx.ReadTimeout("private")
+            if outcome != 200:
+                headers = {"Retry-After": retry} if retry else {}
+                return httpx.Response(outcome, headers=headers, text="private")
+            if url.params.get("page") == "2":
+                return httpx.Response(
+                    200, json=[files[revision]["input"], {"id": 92, "hidden": True}]
+                )
+            return httpx.Response(
+                200,
+                json=[{"id": 91, "locked_for_user": True}, {"id": 93, "can_download": False}],
+                headers={"Link": '<?page=2>; rel="next"'},
+            )
+        newer = revision == 2
+        due = "2026-12-21T16:00:00+08:00" if newer else "2026-12-20T16:00:00+08:00"
+        if path == COURSE + "/assignments":
+            row = dict(id=8, name="实验", due_at=due, created_at=stamp, course_id=7)
+        elif path == COURSE + "/quizzes":
+            row = dict(id=9, title="测验", due_at=due, created_at=stamp)
+        else:
+            assert path == API + "/announcements"
+            row = dict(
+                id=7,
+                title="公告",
+                message="新" if newer else "公告",
+                posted_at=stamp,
+                context_code="course_7",
+            )
+        return httpx.Response(200, json=[row])
+
+    c = api_client
+    h, path = await connected(handler)
+    sid = path.split("/")[-1]
+    inbox = API + "/candidates"
+    other = (await register_user("observer@example.com"))["headers"]
+    assert (await c.get(path + "/status", headers=other)).status_code == 404
+    assert (await c.get(path + "/status", headers=h)).json()["canvasObservation"] is None
+
+    last = None
+
+    async def attempt(error=None):
+        nonlocal last
+        result = await c.post(path + ":retrieve", headers=h)
+        queued = result.json()
+        assert result.status_code == 202 and queued["jobStatus"] == "RUNNING"
+        assert queued["jobId"] and queued["sourceId"] == sid
+        assert queued["retryAfterSeconds"] is None
+        assert queued["canvasObservation"] == last
+        response = await c.get(path + "/status", headers=h)
+        assert response.status_code == 200 and "private" not in response.text
+        state = response.json()
+        assert state["jobId"] is None and state["lastErrorCode"] == error
+        if error:
+            assert state["jobStatus"] == "FAILED" and state["status"] == "ERROR"
+            assert state["canvasObservation"] == queued["canvasObservation"]
+            assert state["lastSuccessAt"] == queued["lastSuccessAt"]
+        else:
+            assert state["jobStatus"] == "IDLE"
+            assert state["canvasObservation"]["jobId"] == queued["jobId"]
+            last = state["canvasObservation"]
+        listed = await c.get(API + "/sources", headers=h)
+        assert listed.json()["items"][0]["canvasObservation"] == state["canvasObservation"]
+        return state
+
+    async def observed(state):
+        ids = state["canvasObservation"]["candidateIds"]
+        assert len(set(ids)) == len(ids) == 5
+        params = {"limit": 2, "sourceId": sid}
+        found = {}
+        while True:
+            page = (await c.get(inbox, params=params, headers=h)).json()
+            for row in page["items"]:
+                if row["candidateId"] not in ids:
+                    continue
+                detail = (await c.get(inbox + "/" + row["id"], headers=h)).json()
+                assert all(detail[k] == v for k, v in row.items())
+                assert detail["sourceId"] == sid
+                found[detail["sourceRecordId"]] = detail
+            if not page["hasMore"]:
+                break
+            params["cursor"] = page["nextCursor"]
+        assert len(found) == 5
+        return found
+
+    initial = await attempt()
+    a = await observed(initial)
+    assert len(calls) == 6
+    for expected in fixture["details"]:
+        row = a[expected["sourceRecordId"]]
+        for key in ("sourceVersion", "attachments", "fields", "occurredAt", "originalText"):
+            assert row[key] == expected[key]
+    assignment = a["course:7:assignment:8"]
+    url = inbox + "/" + assignment["id"]
+    key = {**h, "Idempotency-Key": str(uuid4())}
+    request = {"targetType": "TASK", "fields": assignment["fields"], "candidateVersion": 1}
+    accepted = await c.post(url + ":accept", headers=key, json=request)
+    assert accepted.status_code == 200
+    revision = 2
+    changed = await attempt()
+    b = await observed(changed)
+    for record, row in b.items():
+        assert row["sourceRecordKey"] == a[record]["sourceRecordKey"]
+        assert (row["sourceVersion"] != a[record]["sourceVersion"]) == (record != "course:7")
+    assert b["course:7:file:42"]["sourceVersion"] == files[2]["sourceVersion"]
+    assert b["course:7:file:42"]["occurredAt"] == stamp
+    for upstream_status, retry, error in (
+        (429, "45", "SOURCE_RATE_LIMITED"),
+        (429, None, "SOURCE_RATE_LIMITED"),
+        (429, "secret", "SOURCE_RATE_LIMITED"),
+        (503, None, "SOURCE_UNAVAILABLE"),
+        (0, None, "SOURCE_UNAVAILABLE"),
+        (401, None, "SOURCE_AUTH_FAILED"),
+    ):
+        outcome = upstream_status
+        failed = await attempt(error)
+        assert failed["canvasObservation"] == changed["canvasObservation"]
+        if retry == "45":
+            assert 0 < failed["retryAfterSeconds"] <= 45
+        else:
+            assert failed["retryAfterSeconds"] is None
+    outcome, revision = 200, 1
+    reverted = await attempt()
+    again = await attempt()
+    assert again["canvasObservation"]["jobId"] != reverted["canvasObservation"]["jobId"]
+    for state in (reverted, again):
+        assert (
+            state["canvasObservation"]["candidateIds"]
+            == initial["canvasObservation"]["candidateIds"]
+        )
+        for record, row in (await observed(state)).items():
+            assert row["id"] == a[record]["id"]
+            assert row["receivedAt"] == a[record]["receivedAt"]
+    assert (await c.post(url + ":accept", headers=key, json=request)).json() == accepted.json()
+    assert (await c.get(url, headers=h)).json()["targetTaskId"] == accepted.json()["task"]["id"]
+    assert (await c.get(url, headers=other)).status_code == 404
+    assert not (await c.get(inbox, params={"sourceId": sid}, headers=other)).json()["items"]
+    for outcome in (403, 404):
+        partial = await attempt()
+        assert partial["warnings"] == [{"resource": "files", "status": outcome, "count": 1}]
+        assert len(partial["canvasObservation"]["candidateIds"]) == 4
+    patched = await c.patch(path, headers=h, json={"scope": {"courseIds": ["8"]}})
+    assert patched.json()["canvasObservation"] is None
+
+
+@pytest.mark.parametrize("status", [429, 401, 403, 500])
+async def test_required_failure_vs_sync_discovery(api_client, connected, status):
+    def handler(request):
+        return httpx.Response(status, headers={"Retry-After": "34"})
+
+    h, path = await connected(handler)
+    state = await retrieve(api_client, h, path)
+    error = {429: "SOURCE_RATE_LIMITED", 500: "SOURCE_UNAVAILABLE"}.get(
+        status, "SOURCE_AUTH_FAILED"
+    )
+    assert state["lastErrorCode"] == error and state["canvasObservation"] is None
+    response = await api_client.get(path + "/courses", headers=h)
+    assert response.json()["code"] == error
+    assert response.status_code == (429 if status == 429 else 503)
+    assert response.headers.get("Retry-After") == ("34" if status == 429 else None)
+
+
+async def test_empty_observation_is_not_missing(api_client, connected, monkeypatch):
+    from kaixu_api.jobs import retrieve as jobs
+
+    async def empty(*args):
+        return []
+
+    h, path = await connected(lambda _: pytest.fail("no upstream"))
+    monkeypatch.setattr(jobs, "fetch_records", empty)
+    receipt = (await api_client.post(path + ":retrieve", headers=h)).json()
+    assert receipt["canvasObservation"] is None and receipt["jobId"]
+    status = (await api_client.get(path + "/status", headers=h)).json()
+    assert status["canvasObservation"] == {"jobId": receipt["jobId"], "candidateIds": []}

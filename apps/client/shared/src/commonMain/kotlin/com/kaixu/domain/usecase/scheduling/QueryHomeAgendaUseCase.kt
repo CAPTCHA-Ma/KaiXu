@@ -57,10 +57,10 @@ class QueryHomeAgendaUseCase(
         zone: LocalZone = defaultZone,
     ): HomeAgendaFeed {
         val ownerId = taskRepository.ownerUserId
-        val ownerSpaces = taskRepository.listWorkspaces(status = null)
-            .filter { it.ownerUserId == ownerId }
-        val spacesById = ownerSpaces.associateBy { it.id }
-        val activeWorkspaces = ownerSpaces
+        val accessibleSpaces = taskRepository.listWorkspaces(status = null)
+            .filter { it.allowsPersonalSchedule(ownerId) }
+        val spacesById = accessibleSpaces.associateBy { it.id }
+        val activeWorkspaces = accessibleSpaces.filter { it.ownerUserId == ownerId }
             .filter { it.status == WorkspaceStatus.ACTIVE }
             .sortedWith(compareBy({ it.kind.ordinal }, { it.name }))
 

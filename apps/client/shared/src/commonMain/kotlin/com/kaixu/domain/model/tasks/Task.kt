@@ -1,5 +1,7 @@
 package com.kaixu.domain.model.tasks
 
+import com.kaixu.domain.model.workspaces.SyncState
+
 /** 供仓储/业务层使用；不包含 Room 或同步存储字段。时间使用 UTC 毫秒。 */
 data class Task(
     val id: String = newTaskId(),
@@ -17,6 +19,27 @@ data class Task(
     val completedAt: Long? = null,
     val sourceExcerpt: String? = null,
     val sourceUrl: String? = null,
+    /** 只读的本人视图，不进入 TaskEntity 或共享任务的网络载荷。 */
+    val personalEstimate: PersonalEstimate = PersonalEstimate(),
+    val stages: List<TaskStage> = emptyList(),
+)
+
+data class TaskStep(val id: String, val text: String, val done: Boolean)
+
+data class TaskStage(
+    val id: String,
+    val name: String,
+    val estimatedMinutes: Int?,
+    val status: TaskStatus,
+    val steps: List<TaskStep> = emptyList(),
+)
+
+data class PersonalEstimate(
+    val minutes: Int? = null,
+    val revision: Long = 0,
+    val state: SyncState = SyncState.LOCAL_ONLY,
+    val remoteMinutes: Int? = null,
+    val remoteVersion: Long? = null,
 )
 
 enum class TaskStatus { TODO, IN_PROGRESS, COMPLETED }

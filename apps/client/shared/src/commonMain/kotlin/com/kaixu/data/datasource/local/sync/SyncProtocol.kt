@@ -8,6 +8,8 @@ import com.kaixu.data.datasource.local.entity.ResourceEntity
 import com.kaixu.data.datasource.local.entity.WorkSessionEntity
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.data.datasource.local.entity.WorkspaceEntity
+import com.kaixu.data.mapper.decodeTaskStages
+import com.kaixu.data.mapper.encodeTaskStages
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.workspaces.*
@@ -75,6 +77,7 @@ internal fun JsonObject.workspaceProjection(): Projection {
         id = uuid("id"), ownerUserId = uuid("ownerUserId"), kind = WorkspaceKind.valueOf(string("kind")),
         visibility = string("visibility").also { require(it in setOf("PERSONAL", "SHARED")) },
         name = name, description = optional("description"), linkedCourseId = link,
+        details = workspaceDetails(WorkspaceKind.valueOf(string("kind"))),
         status = WorkspaceStatus.valueOf(string("status")), courseRelationState = state,
         createdAt = Instant.parse(string("createdAt")).toEpochMilliseconds(),
         updatedAt = Instant.parse(string("updatedAt")).toEpochMilliseconds(),
@@ -109,6 +112,8 @@ internal fun JsonObject.taskProjection(account: String): TaskEntity {
         serverVersion = version("version"), syncState = SyncState.SYNCED,
         createdAt = Instant.parse(string("createdAt")).toEpochMilliseconds(), updatedAt = updated,
         estimatedMinutes = this["estimatedMinutes"]?.jsonPrimitive?.intOrNull,
+        // 统一键序和空值，避免仅编辑阻碍说明时重发阶段。
+        stagesJson = encodeTaskStages(decodeTaskStages(this["stages"]?.toString())),
         blockedNote = this["blockedNote"]?.jsonPrimitive?.contentOrNull,
         assigneeUserId = this["assigneeUserId"]?.jsonPrimitive?.contentOrNull,
         completedAt = if (status == TaskStatus.COMPLETED) millisOrNull("completedAt") ?: updated else null,
@@ -129,9 +134,11 @@ internal data class Snapshot(
     val events: List<EventProjection> = emptyList(),
     val sessions: List<WorkSessionEntity> = emptyList(),
     val resources: List<ResourceProjection> = emptyList(),
-    val remaining: Map<String, Int?> = emptyMap(),
+    val remaining: Map<String, RemoteEstimate> = emptyMap(),
     val records: Map<Pair<String, String>, JsonObject> = emptyMap(),
 )
+
+internal data class RemoteEstimate(val minutes: Int?, val version: Long)
 
 internal suspend fun SyncRemote.snapshot(account: String, key: String, revision: String, limit: Int): Snapshot {
     val seen = mutableSetOf<String>()
@@ -139,7 +146,7 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
     val events = mutableMapOf<String, EventProjection>()
     val sessions = mutableListOf<WorkSessionEntity>()
     val resources = mutableListOf<ResourceProjection>()
-    val remaining = mutableMapOf<String, Int?>()
+    val remaining = mutableMapOf<String, RemoteEstimate>()
     val records = mutableMapOf<Pair<String, String>, JsonObject>()
     val identities = mutableSetOf<Pair<String, String>>()
     var workspace: Projection? = null
@@ -191,8 +198,9 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
                 "RESOURCE" -> resources += record.resourceProjection(key)
                 "TASK_USER_STATE" -> {
                     require(key == "me")
-                    record.version("version")
-                    remaining[id] = record.getValue("remainingMinutes").jsonPrimitive.contentOrNull?.toInt()?.also { require(it >= 0) }
+                    val minutes = record.getValue("remainingMinutes").jsonPrimitive.contentOrNull?.toInt()
+                    require(minutes == null || minutes in 0..100_000)
+                    require(remaining.put(id, RemoteEstimate(minutes, record.version("version"))) == null)
                 }
                 else -> error("未知快照类型")
             }

@@ -22,11 +22,14 @@ class LocalDataSources(
     private val access = SpaceAccess()
     val actorId = context.accountId ?: LOCAL_ACTOR_ID
     val sync = context.accountId?.let { AccountSync(this, database) }
+    suspend fun deletedEventIds(): Set<String> = access.write {
+        database.fixedEventDao().deletedIds(actorId).toSet()
+    }
     val workspaces: WorkspaceDataSource = RoomWorkspaceDataSource(database.workspaceDao(), actorId, access).let { source ->
         sync?.let { AccountWorkspaces(this, database, it, source) } ?: source
     }
     val tasks: TaskDataSource = RoomTaskDataSource(database.taskDao(), access, actorId).let { source ->
-        sync?.let { AccountTasks(this, database, it, source) } ?: source
+        PersonalEstimates(this, database, sync?.let { AccountTasks(this, database, it, source) } ?: source)
     }
     val resources: ResourceDataSource = RoomResourceDataSource(database.resourceDao(), access).let { source ->
         sync?.let { AccountResources(this, database, it, source) } ?: source

@@ -1,4 +1,4 @@
-"""本机接口不接收外部地址、目录、凭据或任意 OneBot 动作。"""
+"""本机接口不接收外部地址、目录或凭据。"""
 
 import hashlib
 import hmac
@@ -8,14 +8,14 @@ from typing import Annotated
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 HOST = "127.0.0.1:17881"
 TEXT = {
     "SOURCE_NOT_CONFIGURED": "请配置本机授权接口、凭据或接收目录后重试。",
-    "SOURCE_AUTH_FAILED": "请检查本机授权，或在授权窗口完成登录后刷新状态。",
+    "SOURCE_AUTH_FAILED": "请检查本机微信登录状态并刷新只读导出。",
     "SOURCE_BLOCKED": "只读接口、导出或下载控件不可用。请提供获准的只读导出或手动缓存文件。",
     "SOURCE_UNAVAILABLE": "本机接口暂不可达，请检查进程和端口后重试。",
     "FORBIDDEN": "仅允许回环同源调用。",
@@ -32,11 +32,9 @@ TEXT = {
 
 
 class Failure(Exception):
-    def __init__(self, code="SOURCE_BLOCKED", status=503, *, scan=False):
+    def __init__(self, code="SOURCE_BLOCKED", status=503):
         self.status = status
         self.body = {"code": code, "detail": TEXT[code]}
-        if scan:
-            self.body["state"] = "SCAN_REQUIRED"
         super().__init__(code)
 
 
@@ -85,7 +83,17 @@ class Selection(Command):
 
 
 class Messages(Selection, Paged):
-    pass
+    # 显式传入的空列表仍不合法。全群选择不能用于 receive。
+    member_ids: list[Id] = Field(default_factory=list, min_length=1, max_length=200)
+    all_members: StrictBool = False
+
+    @model_validator(mode="after")
+    def explicit_scope(self):
+        if "all_members" in self.model_fields_set and not self.all_members:
+            raise ValueError("omit allMembers for member selection")
+        if self.all_members == bool(self.member_ids):
+            raise ValueError("select exactly one member scope")
+        return self
 
 
 class Receive(Selection):
@@ -96,7 +104,6 @@ class Receive(Selection):
 
 ACTIONS = {
     "status": Command,
-    "login": Command,
     "groups": Groups,
     "members": Members,
     "messages": Messages,
@@ -144,7 +151,7 @@ def unique_rows(rows, key):
 
 
 def file_id(raw):
-    # NapCat 的 file_id 可能形如路径，不能将其作为本机路径或远端引用。
+    # 只读分享使用稳定摘要作为标识。
     return hashlib.sha256(str(raw).encode()).hexdigest()
 
 

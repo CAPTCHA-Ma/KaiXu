@@ -69,7 +69,7 @@ def attachment(env, selected, size, digest):
         raise Failure("FILE_INVALID", 409)
     key = "md5" if len(digest) == 32 else "sha256"
     item = {"fileName": path.name, "sizeBytes": size, key: digest}
-    checks = expected(item, "WECHAT")
+    checks = expected(item)
     if path.stat().st_size != size:
         raise Failure("FILE_INVALID", 409)
     with path.open("rb") as stream:

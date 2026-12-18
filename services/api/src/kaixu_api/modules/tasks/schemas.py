@@ -100,6 +100,33 @@ class TaskDatesMixin(StrictRequestModel):
         return self
 
 
+class TaskStep(StrictRequestModel):
+    id: UUID
+    text: str = Field(min_length=1, max_length=240, pattern=r"\S")
+    done: bool
+
+
+class TaskStageEdit(StrictRequestModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: UUID
+    name: str = Field(min_length=1, max_length=120)
+    estimated_minutes: int | None = Field(default=None, alias="estimatedMinutes", ge=1, le=100_000)
+    status: StageStatus
+    steps: list[TaskStep] = Field(default_factory=list, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str) -> str:
+        return normalize_stage_name(value)
+
+    @field_validator("steps")
+    @classmethod
+    def unique_steps(cls, steps: list[TaskStep]) -> list[TaskStep]:
+        if len({step.id for step in steps}) != len(steps):
+            raise ValueError("步骤 ID 不能重复")
+        return steps
+
+
 class TaskCreateFields(TaskDatesMixin):
     """契约 TaskCreateFields：也是同步命令 TASK_CREATE 的 payload。"""
 
@@ -110,6 +137,7 @@ class TaskCreateFields(TaskDatesMixin):
     estimated_minutes: int | None = Field(default=None, alias="estimatedMinutes", ge=1, le=100_000)
     assignee_user_id: UUID | None = Field(default=None, alias="assigneeUserId")
     blocked_note: str | None = Field(default=None, alias="blockedNote")
+    stages: list[TaskStageEdit] = Field(default_factory=list, max_length=100)
 
     @field_validator("title")
     @classmethod
@@ -133,6 +161,7 @@ class TaskPatchFields(TaskDatesMixin):
     estimated_minutes: int | None = Field(default=None, alias="estimatedMinutes", ge=1, le=100_000)
     assignee_user_id: UUID | None = Field(default=None, alias="assigneeUserId")
     blocked_note: str | None = Field(default=None, alias="blockedNote")
+    stages: list[TaskStageEdit] = Field(default_factory=list, max_length=100)
 
     @field_validator("title")
     @classmethod
@@ -167,6 +196,7 @@ class TaskPatchFields(TaskDatesMixin):
             "estimated_minutes",
             "assignee_user_id",
             "blocked_note",
+            "stages",
         }
         if not (allowed & self.model_fields_set):
             raise ValueError("至少需要提供一个可修改的任务字段。")
@@ -181,6 +211,13 @@ class TaskCompleteFields(StrictRequestModel):
     """完成任务载荷（REST :complete 与同步命令 TASK_COMPLETE 共用）。"""
 
     session_policy: CompleteSessionPolicy = Field(alias="sessionPolicy")
+    reviewed_sessions: dict[UUID, Version] | None = Field(default=None, alias="reviewedSessions")
+
+    @model_validator(mode="after")
+    def check_review(self):
+        if self.reviewed_sessions is not None and self.session_policy != "CANCEL_FUTURE":
+            raise ValueError("仅取消未来时段时可提交时段版本。")
+        return self
 
 
 class TaskCompleteRequest(TaskCompleteFields):
@@ -205,6 +242,7 @@ class TaskResponse(ResponseModel):
     estimated_minutes: int | None = None
     assignee_user_id: UUID | None = None
     blocked_note: str | None = None
+    stages: list[TaskStageEdit] = Field(default_factory=list)
     completed_at: datetime | None = None
     last_modified_by: UUID | None = None
     version: int
@@ -215,6 +253,8 @@ class TaskResponse(ResponseModel):
     def _serialize_compat(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         """省略为空的阶段 3 扩展字段，保持与首轮冻结契约 Task（11 字段）严格兼容。"""
         data = handler(self)
+        if not self.stages:
+            data.pop("stages", None)
         for ext_key in (
             "estimatedMinutes",
             "estimated_minutes",
@@ -245,6 +285,16 @@ class TaskResponse(ResponseModel):
             estimated_minutes=task.estimated_minutes,
             assignee_user_id=task.assignee_user_id,
             blocked_note=task.blocked_note,
+            stages=[
+                TaskStageEdit(
+                    id=row["id"],
+                    name=row["name"],
+                    status=row["status"],
+                    estimatedMinutes=row.get("estimatedMinutes"),
+                    steps=row.get("steps", []),
+                )
+                for row in sorted(task.stages or [], key=lambda item: item.get("sortOrder", 0))
+            ],
             completed_at=to_shanghai(task.completed_at),
             version=task.version,
             created_at=to_shanghai(task.created_at),  # type: ignore[arg-type]
@@ -271,8 +321,11 @@ class TaskListResponse(ResponseModel):
 # ---------- 本人任务私有状态（my-state） ----------
 
 
-class TaskMyStateUpsertRequest(StrictRequestModel):
+class TaskMyStateFields(StrictRequestModel):
     remaining_minutes: int | None = Field(alias="remainingMinutes", ge=0, le=100_000)
+
+
+class TaskMyStateUpsertRequest(TaskMyStateFields):
     base_version: int | None = Field(default=None, alias="baseVersion", ge=0)
 
 
@@ -303,6 +356,7 @@ class TaskStageItem(ResponseModel):
     estimated_minutes: int | None = None
     status: StageStatus
     depends_on: list[UUID]
+    steps: list[TaskStep] = Field(default_factory=list)
     completed_at: datetime | None = None
 
     @classmethod
@@ -320,6 +374,7 @@ class TaskStageItem(ResponseModel):
             sort_order=int(raw.get("sortOrder", 0)),
             estimated_minutes=raw.get("estimatedMinutes"),
             status=str(raw.get("status", "TODO")),  # type: ignore[arg-type]
+            steps=raw.get("steps", []),
             depends_on=[UUID(str(dep)) for dep in (raw.get("dependsOn") or [])],
             completed_at=completed_at,
         )

@@ -1096,15 +1096,13 @@ class LocalScheduleScreenTest {
         compose.waitForIdle()
         screenshot("palette-06-home-klein-cobalt")
 
-        // 进入日程工作台，再打开设置页验证返回文案与 5 套高对比配色卡片
+        // 进入日程工作台，再打开设置页验证返回文案与配色菜单。
         clickTag("nav-schedule")
         awaitTag("schedule-drawer-task-list")
         clickTag("titlebar-settings")
         awaitTag("settings-screen")
-        compose.onNodeWithTag("settings-live-preview").assertExists()
-        for (id in KaiXuPaletteId.entries) {
-            compose.onNodeWithTag("settings-palette-${id.name}").assertExists()
-        }
+        compose.onNodeWithTag("settings-live-preview").assertDoesNotExist()
+        compose.onNodeWithTag("settings-palette-menu").assertExists()
         compose.waitForIdle()
         screenshot("palette-00-settings-studio")
 
@@ -1116,7 +1114,11 @@ class LocalScheduleScreenTest {
             KaiXuPaletteId.SAPPHIRE_AMBER to "palette-05-sapphire-amber",
         )
         for ((paletteId, shotName) in captureOrder) {
-            clickTag("settings-palette-${paletteId.name}", scroll = true)
+            clickTag("settings-palette-menu", scroll = true)
+            for (id in KaiXuPaletteId.entries) {
+                compose.onNodeWithTag("settings-palette-${id.name}").assertExists()
+            }
+            clickTag("settings-palette-${paletteId.name}")
             assertEquals(paletteId, KaiXuThemeStore.selectedId)
             clickTag("settings-back-btn")
             awaitTag("schedule-drawer-task-list")
@@ -1127,7 +1129,8 @@ class LocalScheduleScreenTest {
         }
 
         // 切回默认克莱因蓝并截取指针悬停在日程卡片上的柔光上浮态
-        clickTag("settings-palette-${KaiXuPaletteId.KLEIN_COBALT.name}", scroll = true)
+        clickTag("settings-palette-menu", scroll = true)
+        clickTag("settings-palette-${KaiXuPaletteId.KLEIN_COBALT.name}")
         clickTag("settings-back-btn")
         awaitTag("schedule-drawer-task-list")
         compose.onAllNodes(hasText("操作系统实验", substring = true)).onFirst().performMouseInput {

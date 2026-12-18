@@ -34,7 +34,8 @@ internal class DesktopApi(
     private val root = base.trimEnd('/')
     internal val localBridge by lazy { bridge ?: LoopbackBridge.configured() }
     internal val secureSources get() = URI(root).let {
-        it.scheme == "https" || syntheticSources && it.host == "127.0.0.1" && it.scheme == "http"
+        it.host != null && it.userInfo == null && it.query == null && it.fragment == null &&
+            (it.scheme == "https" || syntheticSources && it.host == "127.0.0.1" && it.scheme == "http")
     }
     val allowTestSource: Boolean
         get() = System.getenv("KAIXU_TEST_SOURCE_ENABLED") == "true" &&
@@ -94,6 +95,11 @@ internal class DesktopApi(
             val status = response.statusCode()
             if (status !in 200..299) {
                 val problem = runCatching { Json.parseToJsonElement(response.body()).jsonObject }.getOrNull()
+                if (status == 429 && path.startsWith("/sources/") && path.endsWith(":retrieve")) {
+                    val seconds = response.headers().allValues("Retry-After").singleOrNull()
+                        ?.toLongOrNull()?.takeIf { it in 1..86400 }
+                    if (seconds != null) throw FeedUnavailable("SOURCE_RATE_LIMITED", seconds)
+                }
                 throw problem.asProblem(status)
             }
             if (path == "/auth/logout" || resolvedMethod == "DELETE" && path.matches(sourcePath)) {
@@ -134,6 +140,16 @@ internal class DesktopApi(
             }
         }
 
+    internal suspend fun downloadCanvas(
+        sourceId: String, fileId: String, destination: java.io.File, bearer: String, isCurrent: () -> Boolean,
+    ) {
+        require(secureSources && URI(root).rawPath == "/api/v1")
+        require(keyPattern.matches(sourceId) && courseId.matches(fileId))
+        val request = HttpRequest.newBuilder(URI("$root/sources/$sourceId/files/$fileId"))
+            .timeout(Duration.ofSeconds(90)).header("Authorization", "Bearer $bearer").GET().build()
+        saveCanvasDownload(client, request, destination, isCurrent)
+    }
+
     suspend fun login(email: String, password: String, displayName: String? = null): DesktopSession {
         val response = send(if (displayName == null) "/auth/login" else "/auth/register", buildJsonObject {
             displayName?.let { put("displayName", it.trim()) }
@@ -151,7 +167,7 @@ private val keyPattern = Regex(uuidPath)
 
 // 只列出桌面实际调用且服务端按用户、键和负载核对回执的端点。:retrieve 沿用只读对账。
 private val replayRoutes = mapOf(
-    "POST" to Regex("/(?:sources/$uuidPath:ingest|invitations:accept|" +
+    "POST" to Regex("/(?:sources/$uuidPath:ingest|candidates/$uuidPath(?::accept|:ignore|/field-decisions)|invitations:accept|" +
         "workspaces/$uuidPath(?:/invitations|/resources|:confirm-sharing|:leave)|" +
         "resources/$uuidPath/attachments(?::presign|/[1-9][0-9]*:restore))"),
     "PATCH" to Regex("/resources/$uuidPath"),
@@ -246,7 +262,10 @@ internal class DesktopSession(private val api: DesktopApi, response: JsonObject)
 
     fun sourceRepository(isCurrent: () -> Boolean) =
         SourceRepository(api.allowTestSource, isCurrent, api.secureSources, api.localBridge,
-            ingest = { path, json, key -> authed(path, json, "POST", key) }
+            ingest = { path, json, key -> authed(path, json, "POST", key) },
+            canvasDownload = { sourceId, fileId, destination ->
+                api.downloadCanvas(sourceId, fileId, destination, tokens.access, isCurrent)
+            },
         ) { path, json, method -> authed(path, json, method) }
 
     suspend fun acceptInvitation(rawToken: String): JsonObject {
@@ -270,8 +289,20 @@ internal class DesktopSession(private val api: DesktopApi, response: JsonObject)
         idempotencyKey = UUID.randomUUID().toString(),
     )
 
-    suspend fun listMembers(workspaceId: String): JsonObject =
-        authed(path = "/workspaces/$workspaceId/members", method = "GET")
+    suspend fun listMembers(workspaceId: String): JsonObject {
+        val path = "/workspaces/$workspaceId/members"
+        val members = mutableListOf<JsonElement>()
+        val seen = mutableSetOf<String>()
+        var query = ""
+        while (true) {
+            val page = authed(path = path + query, method = "GET")
+            members.addAll(page.getValue("items").jsonArray)
+            val cursor = page["nextCursor"]?.jsonPrimitive?.contentOrNull ?: break
+            check(seen.add(cursor)) { "项目成员列表分页异常，请刷新后重试" }
+            query = "?cursor=${URLEncoder.encode(cursor, Charsets.UTF_8)}"
+        }
+        return buildJsonObject { put("items", JsonArray(members)) }
+    }
 
     suspend fun listInvitations(workspaceId: String): JsonObject =
         authed(path = "/workspaces/$workspaceId/invitations", method = "GET")

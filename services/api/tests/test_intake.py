@@ -93,7 +93,7 @@ async def test_scope_and_paging(api_client, owner, register_user):
     keys = set()
     for headers, data in [
         (h, DEMO),
-        (h, dict(DEMO, sourceType="QQ")),
+        (h, dict(DEMO, sourceType="WECHAT")),
         (h, dict(DEMO, externalAccountId="kaixu-test:b")),
         (other, DEMO),
     ]:
@@ -200,7 +200,7 @@ async def test_disabled_and_blocked(api_client, api_app, owner):
     assert (await c.post(SOURCES, headers=h, json=DEMO)).status_code == 503
     settings.env = "test"
     settings.source_endpoints = {"CANVAS": "http://invalid.example"}
-    for kind in ("CANVAS", "WECHAT", "QQ"):
+    for kind in ("CANVAS", "WECHAT"):
         path = await create(c, h, dict(REAL, sourceType=kind))
         failed = await c.post(path + ":retrieve", headers=h)
         assert failed.status_code == 503

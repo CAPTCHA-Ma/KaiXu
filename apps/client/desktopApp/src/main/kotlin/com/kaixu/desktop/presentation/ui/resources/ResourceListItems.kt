@@ -31,7 +31,7 @@ internal fun resourceAccentAndIcon(
     ResourceKind.LINK -> palette.primary to WorkspaceIconKind.LINK
     ResourceKind.TEXT -> palette.sessionAccent to WorkspaceIconKind.DOC_TEXT
     ResourceKind.FILE -> {
-        val ext = resource.file?.originalName?.substringAfterLast('.', "")?.uppercase().orEmpty()
+        val ext = (resource.file?.originalName ?: resource.name).substringAfterLast('.', "").uppercase()
         val color = when (ext) {
             "PDF" -> palette.liveAccent
             "XLS", "XLSX", "CSV" -> palette.sessionAccent

@@ -877,18 +877,23 @@ private fun DrawerTaskCard(
                         )
                     }
                 }
-                if (task.canEdit && !task.isCompleted) {
+                if (task.canPlan && !task.isCompleted) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                     ) {
                         val inset = PaddingValues(horizontal = 11.dp, vertical = 4.dp)
+                        task.unplannedMinutes?.let {
+                            Text(if (it > 0) "待排 $it 分钟" else "无需补排", Modifier.weight(1f).align(Alignment.CenterVertically),
+                                fontSize = 12.sp, color = CalendarWorkspaceStyle.Muted)
+                        }
                         DesktopPillButton(
                             "单段", onSchedule, Modifier.testTag("schedule-task-schedule-${task.id}"),
                             tone = DesktopPillTone.GHOST, padding = inset,
                         )
                         DesktopPillButton(
-                            "智能排期", onPlan, Modifier.testTag("schedule-task-plan-${task.id}"),
+                            if (task.canEdit) "智能排期" else "为我排期",
+                            onPlan, Modifier.testTag("schedule-task-plan-${task.id}"),
                             tone = DesktopPillTone.SOFT, padding = inset,
                         )
                     }

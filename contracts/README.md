@@ -1,5 +1,7 @@
 # 共同契约
 
+[工作区来源动态增量 #120 / #121](120-workspace-source-feeds.md) 包含 Canvas 文件、限流、微信指纹与全群选择。冲突处以增量为准。
+
 [#79 固定事件同步](examples/fixed-event-sync/README.md)列出重复规则、取消占位、版本冲突与旧客户端兼容约定，并附 13 组实测请求和响应。
 
 #11 阶段 B 的[协作和 Android 在线读取契约](workspace-stage-b.md)附 [OpenAPI 增量](openapi-stage-b.yaml)、[合成时序样例](examples/stage-b/)与[八项自动化计划](../docs/04-testing/workspace-sync-stage-b-plan.md)。[ADR-011](../docs/adr/ADR-011-workspace-stage-b-collaboration.md) 已批准。UC14 八项操作已接入服务端，[#45](https://github.com/CAPTCHA-Ma/KaiXu/issues/45) 的关联写权限已由 #46 实现。见[多账号与桌面回环](../docs/04-testing/workspace-collaboration-api.md)。

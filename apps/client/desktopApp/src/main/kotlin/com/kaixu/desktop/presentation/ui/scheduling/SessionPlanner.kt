@@ -153,6 +153,8 @@ internal class SessionPlanner(
     var message by mutableStateOf<String?>(null)
     var dirty by mutableStateOf(false)
         private set
+    // 重新估时会替换尚未编辑的默认推荐，只有保留的草稿才能计入预览。
+    val keepsDraftOnRefresh get() = dirty || initialDraft != null
     private val snapshots = mutableStateMapOf<LocalDate, WorkSessionSuggestions>()
 
     /** 重新读取后保留时段和备注，撤销不能把已过期的预估带回来。 */
@@ -164,8 +166,9 @@ internal class SessionPlanner(
     fun loaded(data: WorkSessionSuggestions, refreshed: Boolean = false) {
         if (refreshed) snapshots.clear()
         snapshots[LocalDate.parse(data.fromDate)] = data
-        if (parts.isNotEmpty()) return
-        val part = PlanPart(page, data.durationMinutes.toString())
+        if (parts.isNotEmpty() && (!refreshed || keepsDraftOnRefresh ||
+                originalEstimate != data.task.estimatedMinutes)) return
+        val part = PlanPart(page, data.durationMinutes.takeIf { it > 0 }?.toString().orEmpty())
         val first = initialDraft?.let {
             part.copy(id = it.id, note = it.note.orEmpty()).place(WorkSessionSlot(it.startsAt, it.endsAt))
         } ?: data.slots.firstOrNull()?.let(part::place) ?: part

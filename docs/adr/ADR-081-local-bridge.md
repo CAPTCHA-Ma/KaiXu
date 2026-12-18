@@ -1,5 +1,17 @@
 # ADR-081 来源发现与本机只读接收
 
+## 2026-12-18 · 当前决策，K12 批次，Refs #81 · Refs #115
+
+**状态已确认。** [产品确认](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7831057232)与[基线变更 #115](https://github.com/CAPTCHA-Ma/KaiXu/issues/115)撤销 #110 和 #112。下文按日期保存历史，涉及 QQ 的早期选择均已失效。
+
+用户在 Windows 验收时发现第三方登录与聊天采集带来账号及隐私风险。仅隐藏入口仍允许旧设置、模拟器、通用适配器与重放任务访问来源。直接删除旧数据则会破坏已经入箱的记录、审核和任务追溯。
+
+因此移除 QQ 桥接、登录、客户端、配置、文件接收和后台获取实现。当前只支持官方 Canvas 与本机只读微信接入，既有课表与手动粘贴保持兼容。新建和后台任务共用可用类型清单，入箱仅接受微信。服务端先核对本人，再拒绝旧来源写入和回执重放。来源与候选读取保留历史类型，只有用户主动删除来源时才解除候选外键并删除来源和凭据。无需迁移，不清理用户文件。
+
+验证见[现行接口](../../contracts/81-local-bridge.md)、[历史响应](../../contracts/examples/115-retired-source.json)及[安全回归](../../services/api/tests/test_retired_source.py)。非作者复核须确认无人能用旧配置、旧任务或凭据恢复获取，并核对候选身份和确认目标。
+
+## 历史背景
+
 2026-12-16，K12/P1 阶段二，Refs [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81)。产品已确认[范围](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767352303)、[五项细则](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767561659)和[外部扫码页](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767726679)。仓库未设 GitHub Milestone。本批补齐既有来源管理能力，K06 确认、正式事项和 HTTPS 基线保持原约定。
 
 ## 背景与约束
@@ -34,3 +46,18 @@ Canvas 按课程并发，共享单次获取的连接池和预算，课程内依�
 候选审核版本在解除外键时不变。记录键仍由本人、平台、外部账号和记录决定。重建后仅对再次取得的同版本候选恢复关联，新版本继续按已确认目标计算字段差异。审核回执重放保留原结果并重新读取连接标识。查询与游标仍绑定本人和来源筛选。
 
 本机桥接按群名或群标识过滤后再分页，沿用成员搜索和签名游标。微信名片仅透传授权快照已提供的字段。服务入口将 HTTP 空闲窗口设为 65 秒以覆盖数十秒的交互间隔。连接可能被中间层提前关闭，写回执与事后核对仍是必要的恢复手段。见[契约](../../contracts/81-local-bridge.md)与[复验](../04-testing/81-80-round-two.md)。
+
+## 2026-12-17 · K12 第三轮正文与文件访问
+
+[第三轮验收](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7796925569)和[基线变更 #99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99)确认了以下范围。沿用 K12 / #81 交付批次。
+
+1. 微信、QQ 只有勾选并显式二次确认后才能上传可选纯文本。桌面承担选取与确认，服务端验证字面布尔值、本人、连接、账号、群、成员和上海时间窗。正文计入版本与请求摘要。历史无正文请求沿用原摘要结构。原消息 ID 存入候选内部元数据，仅在它和群能重算出原始记录键时投影。没有依据时保持空值。桥接仍重新授权，候选定位不构成访问许可。
+2. 直接把 Canvas 链接交给桌面会暴露短期签名，也无法在变更选课后收回访问。改为只保留候选附件的四个字段。每次下载先查本人当前连接及该文件对应的唯一已选课程，再以解密的 PAT 访问配置的 HTTPS 源站。[课程限定的文件 API](https://developerdocs.instructure.com/services/canvas/resources/files#method.files.api_show)在[该课程的未删除附件中查找](https://github.com/instructure/canvas-lms/blob/master/app/controllers/files_controller.rb#L532-L547)，标准 File 可以没有 course_id。有额外课程或上下文字段时必须一致，明确锁定、隐藏或拒绝下载时拒绝。
+3. 下载和至多两次重定向仅接受同一 HTTPS 源站的精确文件下载路径，匹配同一文件及显式课程。只允许受支持的签名参数。不向文件请求附加 PAT 或沿用 Cookie，不透传上游响应头。第三方存储或其他路径在可信配置未经核实前拒绝。受控响应按声明和实际大小双重限流。直接传递 ASGI 响应帧，避免中途失败被中间件补成成功的分块结束帧。
+4. 对签名只做前端隐藏会遗漏旧候选、变更前值和幂等回放。写入、比较、投影和审核时脱敏，并通过 0015 清理已持久化候选与回执。禁止将聊天原文件字节、桥接令牌及本机路径发到服务端。外部未选内容仍留本机。沿用 OneBot，本轮没有足以核验的 QQ 导出。
+
+见[契约与样例](../../contracts/81-local-bridge.md)和[验收追溯及升级步骤](../04-testing/81-confirmed-files.md)。
+
+## 2026-12-17 · QQ 群历史与附件（已由 #115 取代）
+
+[#110](https://github.com/CAPTCHA-Ma/KaiXu/issues/110) 曾允许本机 OneBot 只读分页和受控接收。该方案有无上游摘要时无法独立验证等长替换的限制。原实现与验证仅供历史追溯，见[变更前的 ADR](https://github.com/CAPTCHA-Ma/KaiXu/blob/c4a1e228f32fa5a70d5b3fae3e611d6aaea79b76/docs/adr/ADR-081-local-bridge.md)。

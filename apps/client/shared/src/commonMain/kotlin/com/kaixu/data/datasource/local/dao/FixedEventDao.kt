@@ -5,6 +5,9 @@ import com.kaixu.data.datasource.local.entity.*
 
 @Dao
 abstract class FixedEventDao {
+    @Query("SELECT id FROM fixed_events WHERE created_by = :ownerId AND deleted_at IS NOT NULL")
+    abstract suspend fun deletedIds(ownerId: String): List<String>
+
     @Query("SELECT * FROM fixed_events WHERE deleted_at IS NULL ORDER BY starts_at, id")
     abstract suspend fun list(): List<FixedEventEntity>
 

@@ -94,6 +94,9 @@ internal enum class WorkspaceSortOption(val label: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun WorkspaceDirectoryPanel(
+    onWeekly: (() -> Unit)? = null,
+    sources: com.kaixu.data.datasource.local.LocalDataSources? = null,
+    onCalendar: ((String, String) -> Unit)? = null,
     state: WorkspaceUiState,
     vm: WorkspaceViewModel,
     gridState: LazyGridState,
@@ -106,12 +109,18 @@ internal fun WorkspaceDirectoryPanel(
     accountHost: DesktopAppContainer?,
     actorId: String?,
     cachedMembersByWorkspace: Map<String, List<WorkspaceMemberItem>>,
+    feeds: Map<String, WorkspaceFeed> = emptyMap(),
     onJoinedWorkspace: (String) -> Unit,
     onOpenSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val palette = currentKaiXuPalette
     var joinBarOpen by remember { mutableStateOf(false) }
+    var importing by remember(sources) { mutableStateOf(false) }
+    if (sources != null && importing) {
+        CourseImportPanel(sources, { importing = false }, vm::refresh, onJoinedWorkspace, onCalendar)
+        return
+    }
 
     val sortedWorkspaces = remember(state.visibleWorkspaces, sortOption) {
         when (sortOption) {
@@ -199,6 +208,9 @@ internal fun WorkspaceDirectoryPanel(
                                 },
                             )
                         }
+                        if (onWeekly != null) DesktopPillButton("周计划", onWeekly, Modifier.testTag("workspace-week"))
+                        if (sources != null) DesktopPillButton("导入课表", { importing = true },
+                            Modifier.testTag("directory-import"))
                         DesktopPillButton(
                             text = "新建工作区",
                             tone = DesktopPillTone.PRIMARY,
@@ -404,6 +416,7 @@ internal fun WorkspaceDirectoryPanel(
                                             items(sortedWorkspaces, key = { it.id }) { space ->
                                                 WorkspaceGridCard(
                                                     space = space,
+                                                    unread = feeds[space.id]?.unreadCount ?: 0,
                                                     linkedCourse = space.linkedCourseId?.let(courseById::get),
                                                     relatedProjectCount = projectCountByCourse[space.id] ?: 0,
                                                     members = resolveSharedCardMembers(
@@ -429,6 +442,7 @@ internal fun WorkspaceDirectoryPanel(
                                             items(sortedWorkspaces, key = { it.id }) { space ->
                                                 WorkspaceCompactListRow(
                                                     space = space,
+                                                    unread = feeds[space.id]?.unreadCount ?: 0,
                                                     linkedCourse = space.linkedCourseId?.let(courseById::get),
                                                     relatedProjectCount = projectCountByCourse[space.id] ?: 0,
                                                     members = resolveSharedCardMembers(
@@ -621,6 +635,7 @@ internal fun AccountSyncStatusPill(
         result == SyncResult.NEED_LOGIN -> "登录已过期，已保留本地更改"
         result == SyncResult.UNAVAILABLE -> "连接中断，已保留本地更改"
         result == SyncResult.FORBIDDEN -> "权限不足，已保留本地更改"
+        result == SyncResult.COMPLETION_CONFLICT -> "任务或时段已变化，完成操作未生效。请重新核对安排。"
         result == SyncResult.EVENT_CONFLICT -> "另一端已调整课次，本次修改未保存。请按最新课表重新编辑。"
         result == SyncResult.REVIEW -> "有待处理的更改"
         result == SyncResult.REVOKED -> "已移除失去访问权限的工作区"
@@ -680,6 +695,7 @@ internal fun AccountSyncStatusPill(
 @Composable
 private fun WorkspaceGridCard(
     space: Workspace,
+    unread: Int,
     linkedCourse: Workspace?,
     relatedProjectCount: Int,
     members: List<Pair<String, Boolean>>,
@@ -778,7 +794,10 @@ private fun WorkspaceGridCard(
                         }
                     }
 
-                    WorkspaceSyncBadge(workspaceId = space.id, syncState = space.syncState)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FeedUnreadBadge(space.id, unread)
+                        WorkspaceSyncBadge(workspaceId = space.id, syncState = space.syncState)
+                    }
                 }
 
                 Text(
@@ -841,6 +860,7 @@ private fun WorkspaceGridCard(
 @Composable
 private fun WorkspaceCompactListRow(
     space: Workspace,
+    unread: Int,
     linkedCourse: Workspace?,
     relatedProjectCount: Int,
     members: List<Pair<String, Boolean>>,
@@ -918,6 +938,7 @@ private fun WorkspaceCompactListRow(
             color = if (archived) palette.subtle else accent,
             maxLines = 1,
         )
+        FeedUnreadBadge(space.id, unread)
         WorkspaceSyncBadge(workspaceId = space.id, syncState = space.syncState)
     }
 }

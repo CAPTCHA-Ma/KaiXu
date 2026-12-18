@@ -17,7 +17,8 @@ import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.desktop.app.DesktopApp
-import com.kaixu.desktop.presentation.ui.workspaces.LocalTimetablePicker
+import com.kaixu.desktop.presentation.ui.workspaces.*
+import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.desktop.presentation.ui.workspaces.workspaceToday
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.workspaces.*
@@ -150,6 +151,50 @@ class WorkspaceDetailsScreenTest {
         compose.onNodeWithText(courseName).assertIsDisplayed()
     }
 
+    @Test fun bothWeeklyEntriesExitWithoutWrites() {
+        runBlocking { AppGraph(sources).taskUseCases.create(com.kaixu.domain.model.tasks.Task(
+            title = "准备展示", estimatedMinutes = 60)) }
+        start()
+        tag("workspace-week").performClick()
+        waitFor("week-timeline")
+        click("退出")
+        waitFor("workspace-week")
+        tag("nav-schedule").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.waitUntil(8000) { compose.onAllNodesWithText("周计划").fetchSemanticsNodes().size == 1 }
+        click("周计划")
+        waitFor("week-timeline")
+        click("退出")
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+    }
+
+    @Test fun accountProfilesShowBothEditors() {
+        val account = LocalDataSources(database, SpaceContext.account("38c14f52-e1c7-4577-8963-de334f6db5b1", 1))
+        start(mounted = account)
+        tag("workspace-create-btn").performClick()
+        waitFor("course-code")
+        input("workspace-name", courseName)
+        input("course-code", "CS301")
+        input("course-teacher", "陈老师")
+        input("course-term", "2026 秋季")
+        input("course-classroom", "工学楼 A301")
+        input("course-credits", "3.5")
+        tag("assessment-COURSEWORK").performClick()
+        screenshot("account-course", "workspace-editor-modal")
+        save("workspace-editor-modal", "workspace-editor-save")
+        waitFor("workspace-profile")
+        compose.onNodeWithText("创建关联项目").performScrollTo().performClick()
+        input("workspace-name", "开序 · 工作区原型")
+        input("project-lead", "林一")
+        input("project-start", "2026-09-01")
+        input("project-deadline", "2026-12-24")
+        input("project-deliverable", "交互原型与验收报告")
+        tag("phase-DEVELOPING").performClick()
+        screenshot("account-project", "workspace-editor-modal")
+        save("workspace-editor-modal", "workspace-editor-save")
+        waitFor("workspace-profile")
+        assertEquals(2, runBlocking { account.workspaces.listWorkspaces().size })
+    }
+
     @Test fun accountWorkspaceQueuesLinkFromInlineEditor() {
         val account = LocalDataSources(database, SpaceContext.account("38c14f52-e1c7-4577-8963-de334f6db5b1", 1))
         val project = runBlocking { account.workspaces.createWorkspace(WorkspaceKind.PROJECT, "线上资料") }
@@ -158,7 +203,7 @@ class WorkspaceDetailsScreenTest {
         waitFor("overview-create-task")
         click("全部资料")
         waitFor("workspace-resources-back")
-        click("新增链接或文本")
+        tag("resource-create").performClick()
         waitFor("resource-name")
         input("resource-name", "项目文档")
         input("resource-url", "https://example.org/docs")
@@ -166,6 +211,20 @@ class WorkspaceDetailsScreenTest {
         compose.waitUntil(8000) { compose.onAllNodesWithTag("resource-name").fetchSemanticsNodes().isEmpty() }
         val resource = runBlocking { account.resources.listResourcesByWorkspace(project.id).single() }
         assertEquals("https://example.org/docs", resource.url)
+        waitFor("account-resource-${resource.id}")
+        tag("account-resource-${resource.id}").assertHasNoClickAction()
+        screenshot("account-resource-library")
+        input("resource-search", "不存在")
+        compose.onNodeWithText("没有符合条件的资料").assertExists()
+        input("resource-search", "项目")
+        tag("resource-filter-TEXT").performClick()
+        tag("account-resource-${resource.id}").assertDoesNotExist()
+        tag("resource-filter-LINK").performClick()
+        tag("account-resource-${resource.id}").assertExists()
+        tag("workspace-resources-back").performClick()
+        waitFor("resource-create-summary")
+        tag("resource-create-summary").performScrollTo().performClick()
+        waitFor("resource-name")
         val command = runBlocking { database.syncDao().outstanding().single { it.operationType == "RESOURCE_CREATE" } }
         assertEquals(resource.id, command.entityId)
     }
@@ -262,6 +321,136 @@ class WorkspaceDetailsScreenTest {
             assertTrue(event.isRecurring)
         } finally {
             reopened.close()
+        }
+    }
+
+    private val semester = """
+        recordId,courseName,courseCode,term,teacher,classroom,title,startsAt,endsAt
+        a,系统分析与设计,CS301,秋季,林老师,理科楼 A302,需求建模,2026-09-07T08:00:00+08:00,2026-09-07T09:40:00+08:00
+        b,系统分析与设计,CS301,秋季,林老师,理科楼 A302,用例分析,2026-09-14T08:00:00+08:00,2026-09-14T09:40:00+08:00
+        c,系统分析与设计,CS301,秋季,林老师,理科楼 A302,用例分析,2026-09-14T08:00:00+08:00,2026-09-14T09:40:00+08:00
+        d,交互设计,DS201,秋季,周老师,设计楼,交互原型,2026-09-08T14:00:00+08:00,2026-09-08T15:30:00+08:00
+        e,数据库原理,CS302,秋季,王老师,主楼,关系模型,2026-09-09T14:00:00+08:00,2026-09-09T15:30:00+08:00
+    """.trimIndent()
+
+    @Test fun semesterPreviewCancelSelectAndRetry() {
+        timetable.writeText(semester)
+        val rows = CourseTimetableCsv.parse(semester)
+        runBlocking {
+            sources.workspaces.createWorkspace(WorkspaceKind.COURSE, courseName, details = rows.first().course.details)
+            val time = rows.first().draft
+            sources.fixedEvents.createEvent(FixedEvent(java.util.UUID.randomUUID().toString(), "实验室例会", time.startsAt, time.endsAt))
+        }
+        start()
+        fun preview() {
+            tag("directory-import").performClick()
+            tag("import-pick").performClick()
+            waitFor("lesson-a")
+        }
+        preview()
+        tag("import-confirm").assertIsNotEnabled()
+        tag("lesson-c").assertDoesNotExist()
+        screenshot("semester", "import-review")
+        tag("import-repeats").performClick()
+        tag("lesson-c").assertIsNotEnabled()
+        tag("import-back").performClick()
+        assertEquals(1, runBlocking { sources.workspaces.listWorkspaces().size })
+        preview()
+        tag("lesson-a").performClick()
+        compose.onNodeWithText("导入 3 次课").assertIsDisplayed()
+        tag("lesson-b").performClick()
+        tag("lesson-c").assertIsEnabled().assertIsOff()
+        compose.onNodeWithText("导入 2 次课").assertIsDisplayed()
+        tag("lesson-c").performClick()
+        compose.onNodeWithText("导入 3 次课").assertIsDisplayed()
+        tag("import-confirm").performClick()
+        compose.waitUntil(8000) { compose.onAllNodesWithText("已导入 3 次课").fetchSemanticsNodes().isNotEmpty() }
+        runBlocking {
+            val result = sources.reviewCourses(rows)
+            assertEquals(3, result.courses.size)
+            assertEquals(4, result.events.size)
+            // Both rows for the same meeting are duplicates on re-import.
+            assertEquals(4, result.check(result.group(rows), emptySet()).count { it.blocked == "重复" })
+            val moved = CourseTimetableCsv.parse(semester.replace("用例分析", "课程调整"))
+            assertTrue(result.check(result.group(moved), emptySet()).any { it.blocked?.startsWith("来源已变") == true })
+        }
+        val selectedCourse = runBlocking { sources.workspaces.listWorkspaces().single { it.name == courseName } }
+        tag("import-open-${selectedCourse.id}").performClick()
+        waitFor("workspace-profile")
+        compose.onAllNodesWithText("CS301").onFirst().assertIsDisplayed()
+    }
+
+    @Test fun importedCourseLinksToFirstSelectedLessonAndCorrectCalendar() {
+        timetable.writeText(semester)
+        start()
+        tag("directory-import").performClick()
+        tag("import-pick").performClick()
+        waitFor("lesson-a")
+        tag("lesson-a").performClick()
+        tag("import-confirm").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("已导入 3 次课").fetchSemanticsNodes().isNotEmpty() }
+        val course = runBlocking { sources.workspaces.listWorkspaces().single { it.name == courseName } }
+        tag("import-calendar-${course.id}").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        waitFor("schedule-filter-${course.id}")
+        tag("schedule-filter-${course.id}").assertIsSelected()
+        waitFor("schedule-col-header-2026-09-14")
+        tag("schedule-col-header-2026-09-14").assertIsDisplayed()
+    }
+
+    @Test fun deletedSourcesRemainDeletedAndAlternativesCanBeSelected() = runBlocking {
+        val local = LocalDataSources(database, SpaceContext.account("38c14f52-e1c7-4577-8963-de334f6db5b1", 1))
+        val rows = CourseTimetableCsv.parse(semester.replace("c,系统分析与设计,CS301,秋季,林老师,理科楼 A302",
+            "c,系统分析与设计,CS301,秋季,林老师,理科楼 B202"))
+        val before = local.reviewCourses(rows)
+        val groups = before.group(rows)
+        assertTrue(before.check(groups, emptySet())[2].blocked!!.contains("改选"))
+        val preview = before.check(groups, emptySet())
+        val omitted = before.omit(preview[1], preview)
+        assertFalse(before.check(groups, omitted)[2].selected)
+        assertTrue(before.check(groups, omitted - "c")[2].selected)
+        local.importCourses(before, groups, setOf("b", "c", "d", "e"), false)
+        val id = local.fixedEvents.listEvents().single().id
+        assertTrue(local.fixedEvents.deleteEventById(id))
+        val next = local.reviewCourses(rows)
+        val matched = next.group(rows)
+        assertTrue(next.check(matched, emptySet()).first().blocked!!.contains("已删除"))
+        val pending = database.syncDao().outstanding().size
+        local.importCourses(next, matched, setOf("b"), false)
+        assertEquals(3, local.fixedEvents.listEvents().size)
+        assertNull(local.fixedEvents.findEventById(id))
+        assertEquals(pending + 5, database.syncDao().outstanding().size)
+    }
+
+    @Test fun ambiguousAndArchivedCoursesNeedExplicitSelection() = runBlocking {
+        val rows = CourseTimetableCsv.parse(semester)
+        val first = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, courseName,
+            details = WorkspaceDetails(term = "春季"))
+        val second = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "交互设计",
+            details = rows[3].course.details)
+        AppGraph(sources).workspaceUseCases!!.archive(second.id)
+        val current = sources.reviewCourses(rows)
+        val groups = current.group(rows)
+        assertNull(groups[0].target)
+        assertNull(groups[1].target)
+        assertTrue(groups[1].reason.contains("归档"))
+        assertEquals("春季", first.details.term)
+    }
+
+    @Test fun laterCourseFailureRollsBackBothTablesAndAccountQueue() {
+        val local = LocalDataSources(database, SpaceContext.account("38c14f52-e1c7-4577-8963-de334f6db5b1", 1))
+        val rows = CourseTimetableCsv.parse(semester)
+        runBlocking {
+            val before = local.reviewCourses(rows)
+            val groups = before.group(rows).toMutableList()
+            groups[1] = groups[1].copy(newName = groups.first().newName)
+            val result = runCatching { local.importCourses(before, groups, emptySet(), false) }
+            assertTrue(result.isFailure)
+            assertEquals(before, local.reviewCourses(rows))
+            assertTrue(database.syncDao().outstanding().isEmpty())
+            local.importCourses(before, before.group(rows), emptySet(), false)
+            assertEquals(7, database.syncDao().outstanding().size)
+            assertTrue(runCatching { local.importCourses(before, before.group(rows), emptySet(), false) }.isFailure)
+            assertEquals(7, database.syncDao().outstanding().size)
         }
     }
 
