@@ -38,7 +38,7 @@ class WorkspaceUseCases(private val repository: WorkspaceRepository) {
 
     suspend fun edit(
         original: Workspace, name: String, description: String?, relation: RelationAction = RelationAction.KEEP,
-        courseId: String? = null, correct: Boolean = false, details: WorkspaceDetails = original.details,
+        courseId: String? = null, correct: Boolean = false, details: WorkspaceDetails? = null,
     ): Workspace {
         require(original.status == WorkspaceStatus.ACTIVE && original.allowedActions?.contains("UPDATE") != false)
         if (relation != RelationAction.KEEP) require(original.kind == WorkspaceKind.PROJECT && canChangeCourse(original))
@@ -48,7 +48,10 @@ class WorkspaceUseCases(private val repository: WorkspaceRepository) {
             RelationAction.CLEAR -> null
         }
         val normalized = if (account && original.name == name) name else name.trim()
-        return repository.edit(original, normalized, description, relation, target, correct, details.normalized(original.kind))
+        val profile = original.issue?.profile?.takeIf { correct }
+        require(details != null || profile?.conflicts.isNullOrEmpty()) { "请选择要保留的档案字段。" }
+        val resolved = details ?: profile?.merged ?: original.details
+        return repository.edit(original, normalized, description, relation, target, correct, resolved.normalized(original.kind))
     }
 
     suspend fun archive(id: String) = repository.setArchived(id, true)

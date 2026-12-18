@@ -678,6 +678,7 @@ components:
             - required: [details]
             - required: [courseRelation]
           properties:
+            details: {type: object, minProperties: 1}
             courseRelation: {$ref: '#/components/schemas/CourseRelationWrite'}
     WorkspaceUpdate:
       allOf:

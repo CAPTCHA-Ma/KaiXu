@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
+from jsonschema import Draft202012Validator
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy.exc import OperationalError
 from w11_contract import BASE, EXAMPLES, Exchanges, WireContract, resolve, safe_json
@@ -216,6 +217,18 @@ async def test_identity_health(wire, api_app):
         )
         is None
     )
+
+
+def test_profile_patch_contract_preserves_field_null_only(contract):
+    for document in (contract.frozen, contract.exported):
+        root = {
+            "components": document["components"],
+            "$ref": "#/components/schemas/WorkspaceUpdate",
+        }
+        validator = Draft202012Validator(root)
+        for details in (None, {}):
+            assert not validator.is_valid({"baseVersion": 1, "details": details})
+        assert validator.is_valid({"baseVersion": 1, "details": {"teacher": None}})
 
 
 async def test_profile_sparse_patch_replay_and_merged_validation(wire, register_user):

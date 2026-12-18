@@ -1,6 +1,7 @@
 package com.kaixu.presentation.state.workspaces
 
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.ProfileField
 import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.RelationAction
 import com.kaixu.domain.model.workspaces.WorkspaceKind
@@ -19,6 +20,7 @@ data class WorkspaceDraft(
     val relation: RelationAction = RelationAction.KEEP,
     val correct: Boolean = false,
     val details: WorkspaceDetails = WorkspaceDetails(),
+    val resolved: Set<ProfileField> = emptySet(),
 )
 
 data class WorkspaceUiState(

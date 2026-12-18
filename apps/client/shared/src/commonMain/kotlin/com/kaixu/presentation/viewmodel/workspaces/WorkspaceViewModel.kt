@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kaixu.domain.usecase.workspaces.WorkspaceUseCases
 import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.ProfileField
 import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.RelationAction
 import com.kaixu.domain.model.workspaces.WorkspaceKind
@@ -126,7 +127,8 @@ class WorkspaceViewModel(private val useCases: WorkspaceUseCases) : ViewModel() 
         _uiState.update {
             it.copy(
                 draft = WorkspaceDraft(record.id, record.kind, record.name, record.description.orEmpty(), record.linkedCourseId,
-                    original = record, correct = correct, details = record.details),
+                    original = record, correct = correct,
+                    details = record.issue?.profile?.merged?.takeIf { correct } ?: record.details),
                 actionError = null,
                 archiveConfirmationId = null,
             )
@@ -142,6 +144,16 @@ class WorkspaceViewModel(private val useCases: WorkspaceUseCases) : ViewModel() 
 
     fun onDraftNameChanged(value: String) {
         changeDraft { it.copy(name = value, nameError = null, saveError = null) }
+    }
+
+    fun resolveField(field: ProfileField, remote: Boolean) {
+        changeDraft { draft ->
+            val original = draft.original ?: return@changeDraft draft
+            val review = original.issue?.profile ?: return@changeDraft draft
+            if (field !in review.conflicts) return@changeDraft draft
+            draft.copy(details = field.take(draft.details, if (remote) review.remote else original.details),
+                resolved = draft.resolved + field, saveError = null)
+        }
     }
 
     fun onDraftDetailsChanged(value: WorkspaceDetails) {
@@ -170,6 +182,10 @@ class WorkspaceViewModel(private val useCases: WorkspaceUseCases) : ViewModel() 
         val draft = state.draft ?: return
         if (state.isSaving) return
         val original = draft.original ?: state.allWorkspaces.find { it.id == draft.workspaceId }
+        if (draft.correct && original?.issue?.profile?.conflicts?.any { it !in draft.resolved } == true) {
+            changeDraft { it.copy(saveError = "请先逐项选择要保留的档案值。") }
+            return
+        }
         val nameError = useCases.nameError(draft.name, draft.kind, original, state.allWorkspaces)
         val keepsOriginalLink = original != null && draft.relation == RelationAction.KEEP
         val courseError = if (draft.linkedCourseId != null && !keepsOriginalLink &&
