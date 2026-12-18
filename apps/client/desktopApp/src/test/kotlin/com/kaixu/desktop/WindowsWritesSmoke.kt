@@ -167,7 +167,8 @@ private suspend fun verifyMemberPlanning(
         sync(primary, account)
         sync(joined, member)
         val memberGraph = AppGraph(joined)
-        check(!memberGraph.taskUseCases.getDetail(shared.id)!!.canEdit)
+        // 项目成员可编辑共享任务，以下仍须验证各自的估时和排期相互隔离。
+        check(memberGraph.taskUseCases.getDetail(shared.id)!!.canEdit)
         val plans = memberGraph.workSessionUseCases
         plans.savePersonalEstimate(requireNotNull(memberGraph.taskUseCases.findById(shared.id)), 75)
         sync(joined, member)
