@@ -8,7 +8,7 @@ from typing import Annotated
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -83,7 +83,17 @@ class Selection(Command):
 
 
 class Messages(Selection, Paged):
-    pass
+    # 显式传入的空列表仍不合法。全群选择不能用于 receive。
+    member_ids: list[Id] = Field(default_factory=list, min_length=1, max_length=200)
+    all_members: StrictBool = False
+
+    @model_validator(mode="after")
+    def explicit_scope(self):
+        if "all_members" in self.model_fields_set and not self.all_members:
+            raise ValueError("omit allMembers for member selection")
+        if self.all_members == bool(self.member_ids):
+            raise ValueError("select exactly one member scope")
+        return self
 
 
 class Receive(Selection):

@@ -3,8 +3,13 @@
 import asyncio
 import hashlib
 import json
+import os
+import stat
+import threading
 from datetime import datetime
 from pathlib import Path
+
+from kaixu_api.modules.intake.privacy import locator
 
 from .protocol import SHANGHAI, Failure, member, mismatch
 
@@ -15,14 +20,79 @@ def local_path(value):
     return Path(value)
 
 
+MAX_EXPORT = 32 * 1024 * 1024
+
+
+def identity(info):
+    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_EXPORT:
+        raise Failure()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def fingerprint(path):
+    if path.is_junction() or any(p.is_symlink() or p.is_junction() for p in path.parents):
+        raise Failure()
+    return identity(path.stat(follow_symlinks=False))
+
+
 def read_export(path):
-    if not path.is_file() or path.is_symlink() or path.stat().st_size > 32 * 1024 * 1024:
-        raise Failure()
+    before = fingerprint(path)
     with path.open("rb") as stream:
-        raw = stream.read(32 * 1024 * 1024 + 1)
-    if len(raw) > 32 * 1024 * 1024:
+        opened = identity(os.fstat(stream.fileno()))
+        raw = stream.read(MAX_EXPORT + 1)
+        if len(raw) != opened[2] or identity(os.fstat(stream.fileno())) != opened:
+            raise Failure()
+    digest = hashlib.sha256(raw).digest()
+    data = json.loads(raw.decode("utf-8-sig"))
+    if fingerprint(path) != before:
         raise Failure()
-    return hashlib.sha256(raw).digest(), json.loads(raw.decode("utf-8-sig"))
+    return digest, data
+
+
+def account_id(data):
+    if data.get("loggedIn") is False:
+        raise Failure("SOURCE_AUTH_FAILED", 401)
+    if (
+        data.get("format") != "kaixu-wechat-v1"
+        or not locator(data.get("accountId"))
+        or not isinstance(data.get("groups"), list)
+    ):
+        raise Failure()
+    return data["accountId"]
+
+
+class StatusCache:
+    """每个桥接实例只保留一份状态，不缓存消息、群或附件授权。"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.entry = None
+
+    def status(self, env):
+        with self.lock:
+            cached, self.entry = self.entry, None
+            path = local_path(env.get("KAIXU_WECHAT_EXPORT"))
+            stamp = fingerprint(path)
+            if cached and cached[:2] == (path, stamp) and stamp[1]:
+                # 即使元数据相同也要确保仍获准读取，且打开的确实是原文件。
+                with path.open("rb") as stream:
+                    if identity(os.fstat(stream.fileno())) != cached[2]:
+                        raise Failure()
+                _, _, opened, account, digest = cached
+            else:
+                with path.open("rb") as stream:
+                    opened = identity(os.fstat(stream.fileno()))
+                digest, data = read_export(path)
+                account = account_id(data)
+            if local_path(env.get("KAIXU_WECHAT_EXPORT")) != path or fingerprint(path) != stamp:
+                raise Failure()
+            self.entry = (path, stamp, opened, account, digest)
+            return {
+                "platform": "WECHAT",
+                "accountId": account,
+                "state": "READY",
+                "snapshotVersion": digest.hex(),
+            }
 
 
 class WeChat:
@@ -35,20 +105,12 @@ class WeChat:
 
     async def account(self):
         digest, data = await asyncio.to_thread(read_export, self.path)
-        if data.get("loggedIn") is False:
-            raise Failure("SOURCE_AUTH_FAILED", 401)
-        if (
-            data.get("format") != "kaixu-wechat-v1"
-            or not isinstance(data.get("accountId"), str)
-            or not data["accountId"].strip()
-            or not isinstance(data.get("groups"), list)
-        ):
-            raise Failure()
+        account = account_id(data)
         # 同账号也可能刷新导出或缩小授权范围。旧快照的结果不能再发布。
         if self.snapshot is not None and digest != self.snapshot:
             raise mismatch()
         self.snapshot, self.data = digest, data
-        return self.data["accountId"]
+        return account
 
     async def groups(self):
         return [{"groupId": g["groupId"], "groupName": g["groupName"]} for g in self.data["groups"]]
@@ -71,10 +133,10 @@ class WeChat:
             for m in self.group(gid)["members"]
         ]
 
-    async def messages(self, cmd, start, end):
+    async def messages(self, cmd, selected_ids, start, end):
         selected = []
         for row in self.group(cmd.group_id)["messages"]:
-            if row["senderId"] not in cmd.member_ids:
+            if row["senderId"] not in selected_ids:
                 continue
             stamp = datetime.fromisoformat(row["occurredAt"])
             if stamp.tzinfo is None:

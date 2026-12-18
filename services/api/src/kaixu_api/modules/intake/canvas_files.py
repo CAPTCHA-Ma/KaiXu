@@ -13,9 +13,9 @@ from starlette.responses import StreamingResponse
 
 from kaixu_api.core.errors import AppError
 from kaixu_api.core.online import conflict, missing
-from kaixu_api.jobs.canvas import selected_courses
+from kaixu_api.jobs.canvas import check_course, selected_courses, visible_file
 from kaixu_api.jobs.canvas_html import ID, canvas_id, safe_filename, same_origin
-from kaixu_api.jobs.canvas_http import private_canvas_request
+from kaixu_api.jobs.canvas_http import private_canvas_request, rate_limited
 from kaixu_api.jobs.retrieve import credential_headers, endpoint, unavailable
 from kaixu_api.jobs.simulator import is_simulated
 from kaixu_api.modules.intake.local_batch import distinct_fields
@@ -24,7 +24,7 @@ from kaixu_api.modules.intake.service import owned
 
 MAX_FILE = 20 * 1024 * 1024
 MAX_METADATA = 256 * 1024
-RECORD = re.compile(rf"course:({ID}):(?:assignment|quiz|announcement):{ID}")
+RECORD = re.compile(rf"course:({ID}):(assignment|quiz|announcement|file):({ID})")
 
 
 def limit():
@@ -58,7 +58,11 @@ async def file_course(db, source, file_id):
             if not isinstance(meta, dict) or meta.get("schema") != "intake-v1":
                 continue
             items = meta.get("attachments")
-            if isinstance(items, list) and any(
+            if not isinstance(items, list):
+                continue
+            if match[2] == "file" and (match[3] != file_id or len(items) != 1):
+                continue
+            if any(
                 isinstance(item, dict)
                 and item.get("sourceAttachmentId") == file_id
                 and isinstance(item.get("fileName"), str)
@@ -101,11 +105,13 @@ def destination(raw, origin, course, file_id):
 
 def validate_status(response):
     status = response.status_code
-    if status in (401, 403):
+    if status == 401:
         raise PermissionError
-    if status == 404:
+    if status in (403, 404):
         raise missing()
-    if status >= 500 or status in (408, 429):
+    if status == 429:
+        raise rate_limited(response)
+    if status >= 500 or status == 408:
         raise unavailable("SOURCE_UNAVAILABLE")
     if status != 200 or response.headers.get("content-encoding", "identity").lower() != "identity":
         raise ValueError
@@ -137,24 +143,9 @@ async def metadata(client, origin, course, file_id, headers):
     item = json.loads(data, object_pairs_hook=distinct_fields)
     if not isinstance(item, dict) or canvas_id(item.get("id")) != file_id:
         raise ValueError
-    if (
-        str(item.get("course_id", course)) != course
-        or str(item.get("context_id", course)) != course
-        or item.get("context_type", "Course") != "Course"
-        or item.get("context_code", f"course_{course}") != f"course_{course}"
-    ):
-        raise ValueError
-    for key in ("locked", "hidden", "locked_for_user", "hidden_for_user", "deleted"):
-        if item.get(key, False) is not False:
-            raise PermissionError
-    permissions = item.get("permissions", {})
-    if (
-        item.get("can_download", True) is not True
-        or not isinstance(permissions, dict)
-        or permissions.get("download", True) is not True
-        or item.get("workflow_state") in ("deleted", "pending_upload", "errored")
-    ):
-        raise PermissionError
+    check_course(course, item)
+    if not visible_file(item):
+        raise missing()
     size = item.get("size")
     if size is not None:
         if type(size) is not int or size < 0:

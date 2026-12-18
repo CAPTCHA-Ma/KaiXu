@@ -1,4 +1,4 @@
-"""手动复现四课十六请求。临时自签证书只对本测试专用的 HTTPS 客户端受信。"""
+"""手动复现四课二十请求。临时自签证书只对本测试专用的 HTTPS 客户端受信。"""
 
 import asyncio
 import ipaddress
@@ -101,7 +101,7 @@ async def benchmark():
                             c, origin, {"courseIds": ["4", "3", "2", "1"]}, {}, active, []
                         )
                     elapsed = perf_counter() - start
-                assert len(ports) == 16 and len(set(ports)) == peak == workers
+                assert len(ports) == 20 and len(set(ports)) == peak == workers
                 assert len(records) == 4 and (baseline is None or records == baseline)
                 baseline = records
                 print(

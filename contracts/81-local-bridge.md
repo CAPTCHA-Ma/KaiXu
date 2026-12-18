@@ -1,5 +1,7 @@
 # K12 来源接口与验收索引
 
+[工作区来源动态增量 #120 / #121](120-workspace-source-feeds.md) 包含 Canvas 文件、限流、微信指纹与全群选择。冲突处以增量为准。
+
 Refs #81 · Refs #115 · [范围](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767352303) · [五项细则](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7767561659) · [合成请求响应](examples/81-local-bridge.json)
 
 ## K12 当前范围与历史兼容
