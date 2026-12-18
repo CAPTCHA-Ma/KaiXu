@@ -624,6 +624,7 @@ internal fun AccountSyncStatusPill(
         result == SyncResult.NEED_LOGIN -> "登录已过期，已保留本地更改"
         result == SyncResult.UNAVAILABLE -> "连接中断，已保留本地更改"
         result == SyncResult.FORBIDDEN -> "权限不足，已保留本地更改"
+        result == SyncResult.COMPLETION_CONFLICT -> "任务或时段已变化，完成操作未生效。请重新核对安排。"
         result == SyncResult.EVENT_CONFLICT -> "另一端已调整课次，本次修改未保存。请按最新课表重新编辑。"
         result == SyncResult.REVIEW -> "有待处理的更改"
         result == SyncResult.REVOKED -> "已移除失去访问权限的工作区"

@@ -1,5 +1,7 @@
 package com.kaixu.domain.repository
 
+import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.domain.model.scheduling.FocusSession
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.workspaces.Workspace
@@ -16,8 +18,17 @@ interface TaskWriteScope {
     suspend fun findTaskById(id: String): Task?
     suspend fun findWorkspaceById(id: String): Workspace?
     suspend fun listOwnerWorkSessionsByTask(taskId: String): List<WorkSession>
+    suspend fun openFocus(): FocusSession? = null
     suspend fun insertTask(task: Task): Task
     suspend fun replaceTask(task: Task): Boolean
+    suspend fun completeAndCancel(task: Task, sessions: List<WorkSession>) {
+        check(replaceTask(task)) { "任务完成状态保存失败" }
+        for (session in sessions) {
+            check(updateOwnerWorkSession(session.copy(status = WorkSessionStatus.CANCELLED))) {
+                "取消未来工作时段失败"
+            }
+        }
+    }
     suspend fun removeTaskById(id: String): Boolean
     suspend fun updateOwnerWorkSession(session: WorkSession): Boolean
 }

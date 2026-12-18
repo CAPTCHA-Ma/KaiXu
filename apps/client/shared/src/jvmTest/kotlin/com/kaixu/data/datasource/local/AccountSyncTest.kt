@@ -15,7 +15,10 @@ import com.kaixu.domain.model.scheduling.WorkSessionDraft
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
 import com.kaixu.domain.model.scheduling.toEditDraft
+import com.kaixu.domain.repository.SessionField
+import com.kaixu.domain.repository.SessionVersion
 import com.kaixu.domain.usecase.scheduling.TaskEstimateChange
+import com.kaixu.domain.model.tasks.FutureSessionPolicy
 import com.kaixu.domain.model.tasks.TaskDraft
 import com.kaixu.domain.model.tasks.TaskDetails
 import com.kaixu.domain.model.tasks.TaskStage
@@ -732,6 +735,125 @@ class AccountSyncTest {
         assertEquals(listOf(null, "p2", null, "p2"), starts)
     }
 
+    private suspend fun sessionConflict(): Pair<WorkSession, SessionVersion> {
+        val task = local.tasks.createTask("整理访谈")
+        val slot = WorkSession(other, task.id, 1900000000000, 1900003600000, account, focusTargetSeconds = 900)
+        local.workSessions.createWorkSession(slot)
+        val store = SyncStore(local, db)
+        val initial = dao.outstanding()
+        store.markSending(initial)
+        initial.forEach { store.result(it, applied(it.envelope())) }
+        val peer = requireNotNull(dao.session(slot.id)).copy(serverVersion = 2L, isLocked = true,
+            startsAt = slot.startsAt + 7200000, endsAt = slot.endsAt + 7200000,
+            note = "另一端", focusTargetSeconds = null)
+        val draft = slot.copy(note = "逐字稿已校对")
+        check(local.workSessions.updateWorkSession(draft))
+        val op = dao.sessionChanges(slot.id).single()
+        store.markSending(listOf(op))
+        store.result(op, failure(op.envelope(), "CONFLICT", "VERSION_CONFLICT"))
+        sync.sessions.review(listOf(peer), dao.sessionChanges(slot.id))
+        return draft to requireNotNull(sync.sessions.observe(slot.id).first().remote)
+    }
+
+    @Test fun combinePrivateNoteWithPeerTimeAndLockSurvivesRestart() = runBlocking {
+        val (draft, peer) = sessionConflict()
+        val saved = assertIs<WorkSessionSaveResult.Saved>(
+            sync.sessions.resolve(draft, peer, setOf(SessionField.NOTE))
+        ).session
+        assertEquals(peer.session.copy(note = draft.note, focusTargetSeconds = 900), saved)
+        val pending = dao.sessionChanges(draft.id).single()
+        assertEquals(2L, pending.baseVersion)
+        assertEquals("WORK_SESSION_UPDATE", pending.operationType)
+        assertEquals(buildJsonObject { put("note", draft.note) }, Json.parseToJsonElement(pending.payloadJson))
+        assertEquals("me", pending.scopeKey)
+        assertTrue(pending.dependencies.isEmpty())
+        assertFailsWith<IllegalArgumentException> { sync.sessions.resolve(draft, peer, setOf(SessionField.NOTE)) }
+        reopen()
+        assertEquals(saved, local.workSessions.findWorkSessionById(draft.id))
+        assertEquals(pending, dao.sessionChanges(draft.id).single())
+        assertEquals(SyncState.PENDING, sync.sessions.observe(draft.id).first().state)
+    }
+
+    @Test fun conflictResolutionRechecksOverlapsBeforeReplacingQueue() = runBlocking {
+        val (draft, peer) = sessionConflict()
+        val pending = dao.sessionChanges(draft.id)
+        val keep = setOf(SessionField.TIME)
+        suspend fun overlap(id: String) = local.workSessions.createWorkSession(
+            WorkSession(id, draft.taskId, draft.startsAt, draft.endsAt, account))
+        overlap(id)
+        val review = assertIs<WorkSessionSaveResult.NeedsConfirmation>(
+            sync.sessions.resolve(draft, peer, keep)).confirmation
+        assertEquals(1, review.conflicts.size)
+        overlap(java.util.UUID.randomUUID().toString())
+        val changed = assertIs<WorkSessionSaveResult.NeedsConfirmation>(
+            sync.sessions.resolve(draft, peer, keep, review)).confirmation
+        assertEquals(2, changed.conflicts.size)
+        assertEquals(pending, dao.sessionChanges(draft.id))
+        assertEquals(draft, local.workSessions.findWorkSessionById(draft.id))
+        val saved = assertIs<WorkSessionSaveResult.Saved>(
+            sync.sessions.resolve(draft, peer, keep, changed)).session
+        assertTrue(saved.overlapConfirmed && saved.isLocked)
+        assertEquals(peer.session.note, saved.note)
+        assertEquals(draft.startsAt, saved.startsAt)
+    }
+
+    @Test fun conflictResolutionBindsDeadlineAndKeepsOriginalTask() = runBlocking {
+        val (draft, peer) = sessionConflict()
+        val task = requireNotNull(dao.task(requireNotNull(draft.taskId)))
+        val pending = dao.sessionChanges(draft.id)
+        val deadline = draft.endsAt - 60_000
+        dao.merge(task.copy(deadlineAt = deadline))
+        val keep = setOf(SessionField.TIME, SessionField.NOTE)
+        val warning = assertIs<WorkSessionSaveResult.NeedsConfirmation>(
+            sync.sessions.resolve(draft, peer, keep)).confirmation
+        assertEquals(draft.id, warning.deadlineWarnings.single().sessionId)
+        assertEquals(pending, dao.sessionChanges(draft.id))
+        assertEquals(draft, local.workSessions.findWorkSessionById(draft.id))
+        val next = deadline - 60_000
+        dao.merge(task.copy(deadlineAt = next))
+        val updated = assertIs<WorkSessionSaveResult.NeedsConfirmation>(
+            sync.sessions.resolve(draft, peer, keep, warning)).confirmation
+        assertIs<WorkSessionSaveResult.Saved>(sync.sessions.resolve(draft, peer, keep, updated))
+        assertEquals(next, dao.task(task.id)?.deadlineAt)
+    }
+
+    @Test fun conflictResolutionCannotReviveAnEndedSessionOrUseAnotherOwnersVersion() = runBlocking {
+        val (draft, peer) = sessionConflict()
+        val pending = dao.sessionChanges(draft.id)
+        val row = requireNotNull(dao.session(draft.id)).copy(serverVersion = peer.version + 1)
+        for (ended in listOf(row.copy(status = WorkSessionStatus.CANCELLED),
+            row.copy(status = WorkSessionStatus.COMPLETED), row.copy(deletedAt = draft.startsAt),
+            row.copy(taskId = null, detachedAt = draft.startsAt, detachReason = "TASK_UNAVAILABLE"))) {
+            sync.sessions.review(listOf(ended), pending)
+            val review = requireNotNull(sync.sessions.observe(draft.id).first().remote)
+            assertFalse(review.canCombine(draft))
+            assertFailsWith<IllegalArgumentException> {
+                sync.sessions.resolve(draft, review, setOf(SessionField.LOCK))
+            }
+        }
+        sync.sessions.review(listOf(row.copy(ownerUserId = id)), pending)
+        assertNull(sync.sessions.observe(draft.id).first().remote)
+        assertFailsWith<IllegalArgumentException> { sync.sessions.resolve(draft, peer, setOf(SessionField.NOTE)) }
+        assertEquals(draft, local.workSessions.findWorkSessionById(draft.id))
+        assertEquals(pending, dao.sessionChanges(draft.id))
+    }
+
+    @Test fun conflictResolutionRejectsStaleInputAndRollsBackFailedEnqueue() = runBlocking {
+        val (draft, peer) = sessionConflict()
+        val pending = dao.sessionChanges(draft.id)
+        val keep = setOf(SessionField.NOTE)
+        assertFailsWith<IllegalArgumentException> { sync.sessions.resolve(draft, peer.copy(version = 1), keep) }
+        assertFailsWith<IllegalArgumentException> { sync.sessions.resolve(draft.copy(note = null), peer, keep) }
+        db.useWriterConnection { it.execSQL(
+            """CREATE TRIGGER reject_resolution BEFORE INSERT ON sync_outbox
+               WHEN NEW.operation_type='WORK_SESSION_UPDATE' BEGIN SELECT RAISE(ABORT,'abort'); END"""
+        ) }
+        assertFails { sync.sessions.resolve(draft, peer, keep) }
+        assertEquals(draft, local.workSessions.findWorkSessionById(draft.id))
+        assertEquals(pending, dao.sessionChanges(draft.id))
+        assertEquals(peer, sync.sessions.observe(draft.id).first().remote)
+    }
+
     @Test fun fixedPagesKeepCursorAndRollbackIncompleteOrChangedSnapshot() = runBlocking {
         val pages = fixture("pages").jsonArray.map { it.jsonObject }
         val k = pages.first().string("scopeKey")
@@ -835,6 +957,94 @@ class AccountSyncTest {
         assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
         assertEquals(3, remote.calls.count { it == "receipt" })
         assertEquals(remote.sent.first(), remote.sent.last())
+    }
+
+    @Test fun completionQueuesOneReviewedCommandAfterPrivateChangesAndSurvivesRestart() = runBlocking {
+        val task = local.tasks.createTask("完成项目")
+        val plans = AppGraph(local).taskUseCases
+        val slot = WorkSession(other, task.id, 1900000000000, 1900003600000, account, note = "仅自己可见")
+        local.workSessions.createWorkSession(slot)
+        local.workSessions.updateWorkSession(slot.copy(isLocked = true))
+        val pending = dao.outstanding()
+        plans.complete(task.id, nowMillis = slot.startsAt - 1, policy = FutureSessionPolicy.CANCEL_FUTURE)
+        reopen()
+        val op = dao.outstanding().drop(pending.size).single()
+        assertEquals("TASK_COMPLETE", op.operationType)
+        assertTrue(pending.last().operationId in op.dependencies)
+        val payload = Json.parseToJsonElement(op.payloadJson).jsonObject
+        assertEquals("CANCEL_FUTURE", payload.string("sessionPolicy"))
+        assertEquals(2, payload.getValue("reviewedSessions").jsonObject.getValue(slot.id).jsonPrimitive.int)
+        assertFalse("仅自己可见" in op.payloadJson)
+        assertEquals(WorkSessionStatus.CANCELLED, local.workSessions.findWorkSessionById(slot.id)?.status)
+        remote.scopes = mapOf("me" to "1")
+        remote.pull = { _, _, _, _ -> throw IOException("回执后断网") }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        assertTrue(dao.outstanding().isEmpty())
+        assertEquals(3L, dao.session(slot.id)?.serverVersion)
+        assertEquals(SyncState.SYNCED, dao.session(slot.id)?.syncState)
+        AppGraph(local).taskUseCases.reopen(task.id)
+        assertEquals(WorkSessionStatus.CANCELLED, local.workSessions.findWorkSessionById(slot.id)?.status)
+    }
+
+    @Test fun missedCompletionReceiptRecoversOnceAfterRestart() = runBlocking {
+        val task = local.tasks.createTask("回执恢复")
+        val slot = WorkSession(other, task.id, 1900000000000, 1900003600000, account)
+        local.workSessions.createWorkSession(slot)
+        remote.scopes = mapOf("me" to "1")
+        remote.pull = { _, _, _, _ -> throw IOException() }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        AppGraph(local).taskUseCases.complete(task.id, slot.startsAt - 1, FutureSessionPolicy.CANCEL_FUTURE)
+        remote.reply = { throw IOException() }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        val sent = remote.sent.last().single()
+        reopen()
+        remote.receipt = { id ->
+            assertEquals(sent.string("operationId"), id)
+            applied(sent)
+        }
+        val pushes = remote.sent.size
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        assertEquals(pushes, remote.sent.size)
+        assertTrue(dao.outstanding().isEmpty())
+        assertEquals(2L, dao.session(slot.id)?.serverVersion)
+        assertEquals(WorkSessionStatus.CANCELLED, dao.session(slot.id)?.status)
+    }
+
+    @Test fun staleSessionEditReleasesBlockedCompletionWithoutLosingDraft() = runBlocking {
+        val task = local.tasks.createTask("改期后完成")
+        val slot = WorkSession(other, task.id, 1900000000000, 1900003600000, account)
+        local.workSessions.createWorkSession(slot)
+        remote.scopes = mapOf("me" to "1")
+        remote.pull = { _, _, _, _ -> throw IOException() }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        val draft = slot.copy(note = "本人离线修改")
+        local.workSessions.updateWorkSession(draft)
+        AppGraph(local).taskUseCases.complete(task.id, slot.startsAt - 1, FutureSessionPolicy.CANCEL_FUTURE)
+        remote.reply = { ops ->
+            listOf(failure(ops.first(), "CONFLICT", "VERSION_CONFLICT"),
+                failure(ops.last(), "SKIPPED", "DEPENDENCY_UNSATISFIED"))
+        }
+        assertEquals(SyncResult.UNAVAILABLE, sync.synchronize(remote))
+        reopen()
+        assertEquals(TaskStatus.TODO, local.tasks.findTaskById(task.id)?.status)
+        assertEquals(draft, local.workSessions.findWorkSessionById(slot.id))
+        assertEquals("WORK_SESSION_UPDATE", dao.outstanding().single().operationType)
+        assertEquals(SyncState.CONFLICT, dao.session(slot.id)?.syncState)
+    }
+
+    @Test fun failedCompletionInsertRollsBackTaskAndSession() = runBlocking {
+        val task = local.tasks.createTask("待确认")
+        val slot = WorkSession(other, task.id, 1900000000000, 1900003600000, account)
+        local.workSessions.createWorkSession(slot)
+        val pending = dao.outstanding()
+        db.useWriterConnection { it.execSQL(
+            """CREATE TRIGGER reject_complete BEFORE INSERT ON sync_outbox
+               WHEN NEW.operation_type='TASK_COMPLETE' BEGIN SELECT RAISE(ABORT,'abort'); END"""
+        ) }
+        assertFails { AppGraph(local).taskUseCases.complete(task.id, slot.startsAt - 1, FutureSessionPolicy.CANCEL_FUTURE) }
+        assertEquals(TaskStatus.TODO, local.tasks.findTaskById(task.id)?.status)
+        assertEquals(slot, local.workSessions.findWorkSessionById(slot.id))
+        assertEquals(pending, dao.outstanding())
     }
 
     @Test fun personalRemainingSurvivesRestartWithoutDoubleCountingHistoryOrChangingTask() = runBlocking {

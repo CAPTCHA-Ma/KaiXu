@@ -118,6 +118,19 @@ async def test_task_patch_complete_reopen_delete_and_session_isolation(
         )
         assert resp.status_code == 201, resp.text
 
+    # 旧预览漏掉新时段、版本过期、混入他人时段，都不能修改任务或时段。
+    for reviewed in ({}, {owner_future: 2}, {owner_future: 1, member_future: 1}):
+        refused = await api_client.post(
+            f"{BASE}/tasks/{task_id}:complete",
+            json={
+                "baseVersion": 2, "sessionPolicy": "CANCEL_FUTURE", "reviewedSessions": reviewed,
+            },
+            headers={**owner["headers"], "Idempotency-Key": str(uuid4())},
+        )
+        assert refused.status_code == 409, refused.text
+        assert "VERSION_CONFLICT" in refused.text
+        assert member_future not in refused.text
+
     # 所有者完成任务（CANCEL_FUTURE）：只取消所有者自己的未来时段，历史时段与成员时段不动
     complete_key = str(uuid4())
     completed = await api_client.post(
@@ -581,6 +594,61 @@ async def test_private_session_lock_complete_and_remove(api_client, register_use
         url, params={"includeCancelled": True}, headers=member["headers"]
     )
     assert listing.status_code == 200 and listing.json()["items"] == []
+
+
+async def test_session_reconciliation_binds_overlap_to_reviewed_time(api_client, register_user):
+    owner, member, project = await _setup_shared_project(api_client, register_user, "resolve")
+
+    def headers(user):
+        return {**user["headers"], "Idempotency-Key": str(uuid4())}
+
+    task_id, slot_id = str(uuid4()), str(uuid4())
+    task = await api_client.post(
+        f"{BASE}/tasks",
+        json={"id": task_id, "workspaceId": project, "title": "核对排期"},
+        headers=headers(owner),
+    )
+    assert task.status_code == 201
+    url = f"{BASE}/work-sessions"
+    start = datetime.now(UTC) + timedelta(days=1)
+    created = await api_client.post(
+        url,
+        json={
+            "id": slot_id,
+            "taskId": task_id,
+            "startsAt": start.isoformat(),
+            "endsAt": (start + timedelta(hours=1)).isoformat(),
+            "isLocked": True,
+            "overlapConfirmed": True,
+            "note": "原备注",
+        },
+        headers=headers(member),
+    )
+    assert created.status_code == 201
+    item = f"{url}/{slot_id}"
+    moved = await api_client.patch(
+        item,
+        json={"baseVersion": 1, "endsAt": (start + timedelta(hours=2)).isoformat()},
+        headers=headers(member),
+    )
+    assert moved.status_code == 200 and not moved.json()["overlapConfirmed"]
+    stale = await api_client.patch(
+        item, json={"baseVersion": 1, "note": "过期草稿"}, headers=headers(member)
+    )
+    assert stale.status_code == 409
+    checked = await api_client.patch(
+        item, json={"baseVersion": 2, "overlapConfirmed": True}, headers=headers(member)
+    )
+    assert checked.status_code == 200 and checked.json()["note"] == "原备注"
+    key = headers(member)
+    for _ in range(2):
+        merged = await api_client.patch(item, json={"baseVersion": 3, "note": None}, headers=key)
+        assert merged.status_code == 200
+        row = merged.json()
+        assert row["note"] is None and row["version"] == 4
+        assert row["isLocked"] and row["overlapConfirmed"]
+        assert row["endsAt"] == moved.json()["endsAt"]
+    assert (await api_client.get(url, headers=owner["headers"])).json()["items"] == []
 
 
 async def test_member_planning_checks_task_state_membership_and_detached_history(

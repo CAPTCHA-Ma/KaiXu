@@ -33,18 +33,22 @@ internal class AccountSessions(
     override suspend fun listWorkSessionsInRange(ownerId: String, start: Long, end: Long) =
         if (ownerId == local.actorId) source.listWorkSessionsInRange(ownerId, start, end) else emptyList()
 
-    private suspend fun save(id: String, op: String, action: String? = null) {
+    private suspend fun save(id: String, op: String, action: String? = null, before: WorkSession? = null) {
         val row = requireNotNull(db.syncDao().session(id))
         require(row.ownerUserId == local.actorId)
         val payload = buildJsonObject {
             if (action != null) put("action", action)
             else if (op != "DELETE") {
                 if (op == "CREATE") put("taskId", requireNotNull(row.taskId))
-                put("startsAt", timestamp(row.startsAt))
-                put("endsAt", timestamp(row.endsAt))
-                put("note", row.note)
-                put("isLocked", row.isLocked)
-                put("overlapConfirmed", row.overlapConfirmed)
+                // 只提交相对于本次基线的差异。显式 null 清空备注，省略字段则保留账号内容。
+                val moved = before == null || row.startsAt != before.startsAt || row.endsAt != before.endsAt
+                if (moved) {
+                    put("startsAt", timestamp(row.startsAt))
+                    put("endsAt", timestamp(row.endsAt))
+                }
+                if (before == null || before.note != row.note) put("note", row.note)
+                if (before?.isLocked != row.isLocked) put("isLocked", row.isLocked)
+                if (moved || before?.overlapConfirmed != row.overlapConfirmed) put("overlapConfirmed", row.overlapConfirmed)
             }
         }
         db.enqueueChange("WORK_SESSION", id, op, "me", row.serverVersion, row.localRevision, payload, row.taskId)
@@ -69,7 +73,7 @@ internal class AccountSessions(
             old.note != value.note || old.overlapConfirmed != value.overlapConfirmed || old.isLocked != value.isLocked
         require(old.status == WorkSessionStatus.PLANNED || (!changed && old.status == value.status))
         source.updateWorkSession(value).also { updated ->
-            if (updated && changed) save(value.id, "UPDATE")
+            if (updated && changed) save(value.id, "UPDATE", before = old)
             if (updated && value.status != old.status) when (value.status) {
                 WorkSessionStatus.COMPLETED -> save(value.id, "UPDATE", "COMPLETE")
                 WorkSessionStatus.CANCELLED -> save(value.id, "DELETE") // 兼容旧协议的取消命令
@@ -81,6 +85,7 @@ internal class AccountSessions(
     override suspend fun deleteWorkSessionById(id: String) = local.writeTransaction {
         val old = source.findWorkSessionById(id) ?: return@writeTransaction false
         require(old.ownerUserId == local.actorId)
+        old.taskId?.let { db.requireCompletionSettled(it, id) }
         // 被撤权前尚未上传的草稿没有服务端版本，删除本机历史即可。
         val localHistory = old.taskId == null && db.syncDao().session(id)?.serverVersion == null &&
             db.syncDao().sessionChanges(id).isEmpty()

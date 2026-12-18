@@ -12,6 +12,9 @@ class RoomFocusDataSource(
     private val segments: FocusSegmentDao,
     private val access: SpaceAccess = SpaceAccess(),
 ) : FocusDataSource {
+    override suspend fun openFocus(ownerId: String): FocusSession? =
+        access.read { sessions.openFocus(ownerId)?.toDomain() }
+
     override suspend fun createFocusSession(value: FocusSession): FocusSession = access.write {
         val entity = value.toEntity()
         sessions.insert(entity)

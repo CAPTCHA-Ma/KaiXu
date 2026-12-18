@@ -212,7 +212,9 @@ async def complete_task(
     db_session: DbSessionDep,
     idempotency_key: IdempotencyKeyHeader,
 ) -> TaskCompleteResponse:
-    fields = TaskCompleteFields.model_construct(session_policy=req.session_policy)
+    fields = TaskCompleteFields(
+        sessionPolicy=req.session_policy, reviewedSessions=req.reviewed_sessions
+    )
     executor = CommandExecutor(db_session)
     result = await executor.execute_for_rest(
         user_id=actor.user_id,

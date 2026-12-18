@@ -1,9 +1,11 @@
 package com.kaixu.data.repository
 
+import com.kaixu.data.datasource.FocusDataSource
 import com.kaixu.data.datasource.TaskDataSource
 import com.kaixu.data.datasource.WorkSessionDataSource
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
+import com.kaixu.domain.model.scheduling.FocusSession
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.workspaces.Workspace
@@ -36,6 +38,7 @@ class DefaultTaskRepository(
     override val ownerUserId: String = LOCAL_ACTOR_ID,
     private val transaction: LocalTransaction = DirectTransaction,
     private val revisionTracker: LocalDataRevision = LocalDataRevisionTracker(),
+    private val focus: FocusDataSource? = null,
 ) : TaskRepository {
     init {
         TaskInput.requireId(ownerUserId)
@@ -130,6 +133,8 @@ class DefaultTaskRepository(
             override suspend fun listOwnerWorkSessionsByTask(taskId: String): List<WorkSession> =
                 this@DefaultTaskRepository.listOwnerWorkSessionsByTask(taskId)
 
+            override suspend fun openFocus(): FocusSession? = focus?.openFocus(ownerUserId)
+
             override suspend fun insertTask(task: Task): Task {
                 val clean = TaskInput.normalized(task)
                 val saved = source.createTask(clean)
@@ -146,6 +151,14 @@ class DefaultTaskRepository(
                     mutated = true
                 }
                 return updated
+            }
+
+            override suspend fun completeAndCancel(task: Task, sessions: List<WorkSession>) {
+                val complete = source.atomicCompletion ?: return super.completeAndCancel(task, sessions)
+                val clean = TaskInput.normalized(task)
+                complete(clean, sessions)
+                stagedMutations += StagedTaskMutation.Replace(clean)
+                mutated = true
             }
 
             override suspend fun removeTaskById(id: String): Boolean {
