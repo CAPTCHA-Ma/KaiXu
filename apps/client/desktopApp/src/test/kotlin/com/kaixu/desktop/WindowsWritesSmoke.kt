@@ -141,6 +141,7 @@ fun main(args: Array<String>) = runBlocking {
         verifyMemberPlanning(a, first, root, args.single().toInt())
         verifyPersonalEstimate(a, b, first, second, task.id)
         verifySessionResolution(a, b, first, second)
+        verifyWeeklyDraft(a, b, first, second)
 
         check(a.workSessions.updateWorkSession(concurrent.copy(note = "My draft")))
         check(b.workSessions.updateWorkSession(concurrent.copy(note = "Their edit")))
@@ -356,6 +357,41 @@ private suspend fun verifySessionResolution(
     repeat(2) { sync(a, first); sync(b, second) }
     for (device in listOf(a, b)) check(device.workSessions.listWorkSessionsByTask(task.id) == listOf(expected))
     println("PASS private note merged onto peer time and lock without duplicate sessions")
+}
+
+private suspend fun verifyWeeklyDraft(
+    a: LocalDataSources, b: LocalDataSources, first: DesktopSession, second: DesktopSession,
+) {
+    val graph = AppGraph(a)
+    val ids = listOf("Research", "Prototype").mapTo(mutableSetOf()) {
+        graph.taskUseCases.create(Task(title = it, estimatedMinutes = 45)).id
+    }
+    val zone = com.kaixu.desktop.presentation.ui.records.RecordZone
+    val rules = com.kaixu.domain.usecase.scheduling.WeekRules("2032-09-06")
+    val now = zone.startOfDayMillis(rules.date)
+    val weekly = graph.workSessionUseCases.weekly
+    val plan = weekly.preview(ids, rules, now, zone)
+    check(plan.proposed.size == 2 && a.workSessions.listWorkSessions().none { it.taskId in ids })
+    val firstSlot = plan.proposed.first()
+    weekly.apply(plan.change(firstSlot, firstSlot.copy(isLocked = true)), now)
+    sync(a, first)
+    sync(b, second)
+    val peer = b.workSessions.listWorkSessions().filter { it.taskId in ids }
+    check(peer.size == 2 && peer.count { it.isLocked } == 1)
+    val original = peer.single { !it.isLocked }
+    val next = weekly.preview(ids, rules, now, zone)
+    check(next.proposed.isEmpty())
+    val shifted = original.copy(startsAt = original.startsAt + 3600000, endsAt = original.endsAt + 3600000)
+    weekly.apply(next.change(original, shifted), now)
+    sync(a, first)
+    sync(b, second)
+    check(b.workSessions.findWorkSessionById(original.id) == shifted)
+    val reviewed = weekly.preview(ids, rules, now, zone)
+    weekly.apply(reviewed.change(shifted, null), now)
+    sync(a, first)
+    sync(b, second)
+    check(b.workSessions.listWorkSessions().filter { it.taskId in ids }.single() == peer.single { it.isLocked })
+    println("PASS weekly multi-task preview, locked session, movement and removal across two replicas")
 }
 
 private suspend fun verifyProfiles(

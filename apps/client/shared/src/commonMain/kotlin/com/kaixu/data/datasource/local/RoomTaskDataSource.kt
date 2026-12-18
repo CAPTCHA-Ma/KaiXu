@@ -14,6 +14,8 @@ class RoomTaskDataSource(
     private val actorId: String = LOCAL_ACTOR_ID,
 ) : TaskDataSource {
     override val supportsEstimateUpdates = true
+    override suspend fun planningVersion(id: String) =
+        access.read { dao.findById(id)?.let { it.localRevision to it.serverVersion } }
 
     override suspend fun listTasks(): List<Task> =
         access.read { dao.list().map { it.toDomain() } }

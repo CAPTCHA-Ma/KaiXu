@@ -328,7 +328,13 @@ internal fun LocalScheduleRoute(
     editor.Dialogs(onSaved = ::closeEditorToList)
     val errorMessage = calendarResult?.exceptionOrNull()?.let { "读取日程失败，请重试。" }
 
+    var weekOpen by remember(sources) { mutableStateOf(false) }
+    if (weekOpen) {
+        WeeklyPanel(sources, activeSessions) { weekOpen = false }
+        return
+    }
     CalendarWorkspaceScreen(
+        onWeekly = { weekOpen = true },
         scopeMode = scopeMode,
         presentationMode = presentationMode,
         anchorDate = anchorDate,

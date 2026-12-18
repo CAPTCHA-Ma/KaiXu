@@ -151,6 +151,22 @@ class WorkspaceDetailsScreenTest {
         compose.onNodeWithText(courseName).assertIsDisplayed()
     }
 
+    @Test fun bothWeeklyEntriesExitWithoutWrites() {
+        runBlocking { AppGraph(sources).taskUseCases.create(com.kaixu.domain.model.tasks.Task(
+            title = "准备展示", estimatedMinutes = 60)) }
+        start()
+        tag("workspace-week").performClick()
+        waitFor("week-timeline")
+        click("退出")
+        waitFor("workspace-week")
+        tag("nav-schedule").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.waitUntil(8000) { compose.onAllNodesWithText("周计划").fetchSemanticsNodes().size == 1 }
+        click("周计划")
+        waitFor("week-timeline")
+        click("退出")
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+    }
+
     @Test fun accountProfilesShowBothEditors() {
         val account = LocalDataSources(database, SpaceContext.account("38c14f52-e1c7-4577-8963-de334f6db5b1", 1))
         start(mounted = account)

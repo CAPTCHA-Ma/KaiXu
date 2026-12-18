@@ -21,6 +21,7 @@ class WorkSessionUseCases(
 
     val create = CreateWorkSessionsCommandUseCase(repository, defaultZone)
     val suggestSlots = SuggestWorkSessionSlotsUseCase(repository, defaultZone)
+    val weekly = WeeklyPlanning(repository)
     val update = UpdateWorkSessionCommandUseCase(repository, defaultZone)
     val reschedule = RescheduleWorkSessionCommandUseCase(repository, defaultZone)
     val changeStatus = ChangeWorkSessionStatusCommandUseCase(repository)

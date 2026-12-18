@@ -34,6 +34,7 @@ import com.kaixu.domain.model.scheduling.CalendarWorkspaceFilter
  */
 @Composable
 internal fun CalendarWorkspaceScreen(
+    onWeekly: (() -> Unit)? = null,
     scopeMode: CalendarScopeMode,
     presentationMode: CalendarPresentationMode,
     anchorDate: String,
@@ -116,6 +117,7 @@ internal fun CalendarWorkspaceScreen(
         ) {
             Column(Modifier.fillMaxSize()) {
                 CalendarHeaderBar(
+                    onWeekly = onWeekly,
                     scopeMode = scopeMode,
                     presentationMode = presentationMode,
                     anchorDate = anchorDate,

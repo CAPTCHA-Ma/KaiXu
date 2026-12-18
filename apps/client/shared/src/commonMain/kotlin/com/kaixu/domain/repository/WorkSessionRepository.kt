@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
  */
 interface WorkSessionWriteScope {
     val ownerUserId: String
+    suspend fun planningVersion(id: String): Pair<Long, Long?>? = null
     suspend fun findById(id: String): WorkSession?
     suspend fun listByTask(taskId: String): List<WorkSession>
     suspend fun listInRange(start: Long, end: Long): List<WorkSession>
