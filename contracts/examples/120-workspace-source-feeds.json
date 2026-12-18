@@ -23,7 +23,8 @@
       "lastErrorCode": null,
       "jobId": "01900000-0000-7000-8000-000000000121",
       "version": 2,
-      "retryAfterSeconds": null
+      "retryAfterSeconds": null,
+      "canvasObservation": null
     },
     "success200": {
       "id": "01900000-0000-7000-8000-000000000120",
@@ -48,7 +49,17 @@
       "lastErrorCode": null,
       "jobId": null,
       "version": 3,
-      "retryAfterSeconds": null
+      "retryAfterSeconds": null,
+      "canvasObservation": {
+        "jobId": "01900000-0000-7000-8000-000000000121",
+        "candidateIds": [
+          "01900000-0000-7000-8000-000000000006",
+          "01900000-0000-7000-8000-000000000008",
+          "01900000-0000-7000-8000-000000000009",
+          "01900000-0000-7000-8000-000000000007",
+          "01900000-0000-7000-8000-000000000010"
+        ]
+      }
     },
     "optionalWarnings": [
       {
@@ -85,7 +96,8 @@
       "lastErrorCode": "SOURCE_RATE_LIMITED",
       "jobId": null,
       "version": 3,
-      "retryAfterSeconds": 45
+      "retryAfterSeconds": 45,
+      "canvasObservation": null
     },
     "rateLimitedNoHeader200": {
       "id": "01900000-0000-7000-8000-000000000120",
@@ -110,7 +122,8 @@
       "lastErrorCode": "SOURCE_RATE_LIMITED",
       "jobId": null,
       "version": 3,
-      "retryAfterSeconds": null
+      "retryAfterSeconds": null,
+      "canvasObservation": null
     },
     "unavailable200": {
       "id": "01900000-0000-7000-8000-000000000120",
@@ -135,7 +148,8 @@
       "lastErrorCode": "SOURCE_UNAVAILABLE",
       "jobId": null,
       "version": 3,
-      "retryAfterSeconds": null
+      "retryAfterSeconds": null,
+      "canvasObservation": null
     },
     "authFailed200": {
       "id": "01900000-0000-7000-8000-000000000120",
@@ -160,7 +174,8 @@
       "lastErrorCode": "SOURCE_AUTH_FAILED",
       "jobId": null,
       "version": 3,
-      "retryAfterSeconds": null
+      "retryAfterSeconds": null,
+      "canvasObservation": null
     },
     "syncQuota": {
       "status": 429,
@@ -459,6 +474,247 @@
     "downloadDenied": {
       "status": 404,
       "code": "NOT_FOUND"
+    },
+    "legacyStatus200": {
+      "id": "01900000-0000-7000-8000-000000000120",
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "CANVAS",
+      "externalAccountId": "demo",
+      "displayName": "Canvas",
+      "scope": {
+        "courseIds": [
+          "7"
+        ]
+      },
+      "status": "CONNECTED",
+      "jobStatus": "IDLE",
+      "updatedAt": "2026-12-18T16:00:00+08:00",
+      "retryable": false,
+      "lastErrorMessage": null,
+      "lastSuccessAt": "2026-12-18T16:00:00+08:00",
+      "lastErrorCode": null,
+      "jobId": null,
+      "version": 3
+    },
+    "fileObservationSequence": [
+      {
+        "queuedJobId": "01900000-0000-7000-8000-000000000121",
+        "jobStatus": "IDLE",
+        "lastErrorCode": null,
+        "canvasObservation": {
+          "jobId": "01900000-0000-7000-8000-000000000121",
+          "candidateIds": [
+            "01900000-0000-7000-8000-000000000006",
+            "01900000-0000-7000-8000-000000000008",
+            "01900000-0000-7000-8000-000000000009",
+            "01900000-0000-7000-8000-000000000007",
+            "01900000-0000-7000-8000-000000000010"
+          ]
+        },
+        "expected": "initial",
+        "fileCandidateId": "01900000-0000-7000-8000-000000000010",
+        "sourceVersion": "22ef8ba4c57acf3a1c13d59b493d3dcad8488fd47b91e6a93c0961595f71f41c"
+      },
+      {
+        "queuedJobId": "01900000-0000-7000-8000-000000000122",
+        "jobStatus": "IDLE",
+        "lastErrorCode": null,
+        "canvasObservation": {
+          "jobId": "01900000-0000-7000-8000-000000000122",
+          "candidateIds": [
+            "01900000-0000-7000-8000-000000000006",
+            "01900000-0000-7000-8000-000000000008",
+            "01900000-0000-7000-8000-000000000009",
+            "01900000-0000-7000-8000-000000000007",
+            "01900000-0000-7000-8000-000000000011"
+          ]
+        },
+        "expected": "updated",
+        "fileCandidateId": "01900000-0000-7000-8000-000000000011",
+        "sourceVersion": "032920e872e98b5fc353cf1d26e00390dac510c587efde41d37c4e956bceae72"
+      },
+      {
+        "queuedJobId": "01900000-0000-7000-8000-000000000123",
+        "jobStatus": "FAILED",
+        "lastErrorCode": "SOURCE_UNAVAILABLE",
+        "canvasObservation": {
+          "jobId": "01900000-0000-7000-8000-000000000122",
+          "candidateIds": [
+            "01900000-0000-7000-8000-000000000006",
+            "01900000-0000-7000-8000-000000000008",
+            "01900000-0000-7000-8000-000000000009",
+            "01900000-0000-7000-8000-000000000007",
+            "01900000-0000-7000-8000-000000000011"
+          ]
+        },
+        "expected": "retain"
+      },
+      {
+        "queuedJobId": "01900000-0000-7000-8000-000000000124",
+        "jobStatus": "IDLE",
+        "lastErrorCode": null,
+        "canvasObservation": {
+          "jobId": "01900000-0000-7000-8000-000000000124",
+          "candidateIds": [
+            "01900000-0000-7000-8000-000000000006",
+            "01900000-0000-7000-8000-000000000008",
+            "01900000-0000-7000-8000-000000000009",
+            "01900000-0000-7000-8000-000000000007",
+            "01900000-0000-7000-8000-000000000010"
+          ]
+        },
+        "expected": "updated",
+        "fileCandidateId": "01900000-0000-7000-8000-000000000010",
+        "sourceVersion": "22ef8ba4c57acf3a1c13d59b493d3dcad8488fd47b91e6a93c0961595f71f41c"
+      },
+      {
+        "queuedJobId": "01900000-0000-7000-8000-000000000125",
+        "jobStatus": "IDLE",
+        "lastErrorCode": null,
+        "canvasObservation": {
+          "jobId": "01900000-0000-7000-8000-000000000125",
+          "candidateIds": [
+            "01900000-0000-7000-8000-000000000006",
+            "01900000-0000-7000-8000-000000000008",
+            "01900000-0000-7000-8000-000000000009",
+            "01900000-0000-7000-8000-000000000007",
+            "01900000-0000-7000-8000-000000000010"
+          ]
+        },
+        "expected": "unchanged",
+        "fileCandidateId": "01900000-0000-7000-8000-000000000010",
+        "sourceVersion": "22ef8ba4c57acf3a1c13d59b493d3dcad8488fd47b91e6a93c0961595f71f41c"
+      }
+    ],
+    "revisedFileDetail": {
+      "id": "01900000-0000-7000-8000-000000000011",
+      "candidateId": "01900000-0000-7000-8000-000000000011",
+      "candidateVersion": 1,
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "sourceType": "CANVAS",
+      "sourceRecordId": "course:7:file:42",
+      "sourceRecordKey": "488ce90795a7ac78e655c3e9c475e9d028a0ac7002f848ec23dc078e6e4111c6",
+      "sourceVersion": "032920e872e98b5fc353cf1d26e00390dac510c587efde41d37c4e956bceae72",
+      "isTest": false,
+      "type": "NEW",
+      "status": "PENDING",
+      "title": "讲义.pdf",
+      "version": 1,
+      "occurredAt": "2026-12-18T16:00:00+08:00",
+      "occurredDate": null,
+      "receivedAt": "2026-12-18T17:01:00+08:00",
+      "attachments": [
+        {
+          "sourceAttachmentId": "42",
+          "fileName": "讲义.pdf",
+          "contentType": "application/pdf",
+          "sizeBytes": 4
+        }
+      ],
+      "groupId": null,
+      "senderId": null,
+      "senderName": null,
+      "sourceMessageId": null,
+      "targetTaskId": null,
+      "targetEventId": null,
+      "fields": {
+        "title": "讲义.pdf"
+      },
+      "originalText": "讲义.pdf",
+      "fieldChanges": []
+    },
+    "emptySuccess200": {
+      "id": "01900000-0000-7000-8000-000000000120",
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "CANVAS",
+      "externalAccountId": "demo",
+      "displayName": "Canvas",
+      "scope": {
+        "courseIds": [
+          "7"
+        ]
+      },
+      "status": "CONNECTED",
+      "jobStatus": "IDLE",
+      "updatedAt": "2026-12-18T16:00:00+08:00",
+      "retryable": false,
+      "lastErrorMessage": null,
+      "lastSuccessAt": "2026-12-18T16:00:00+08:00",
+      "lastErrorCode": null,
+      "jobId": null,
+      "version": 3,
+      "retryAfterSeconds": null,
+      "canvasObservation": {
+        "jobId": "01900000-0000-7000-8000-000000000121",
+        "candidateIds": []
+      }
+    },
+    "unobserved200": {
+      "id": "01900000-0000-7000-8000-000000000120",
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "CANVAS",
+      "externalAccountId": "demo",
+      "displayName": "Canvas",
+      "scope": {
+        "courseIds": [
+          "7"
+        ]
+      },
+      "status": "CONNECTED",
+      "jobStatus": "IDLE",
+      "updatedAt": "2026-12-18T16:00:00+08:00",
+      "retryable": false,
+      "lastErrorMessage": null,
+      "lastSuccessAt": null,
+      "lastErrorCode": null,
+      "jobId": null,
+      "version": 2,
+      "retryAfterSeconds": null,
+      "canvasObservation": null
+    },
+    "nextRetrieve202": {
+      "id": "01900000-0000-7000-8000-000000000120",
+      "sourceId": "01900000-0000-7000-8000-000000000120",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "CANVAS",
+      "externalAccountId": "demo",
+      "displayName": "Canvas",
+      "scope": {
+        "courseIds": [
+          "7"
+        ]
+      },
+      "status": "CONNECTED",
+      "jobStatus": "RUNNING",
+      "updatedAt": "2026-12-18T16:00:00+08:00",
+      "retryable": false,
+      "lastErrorMessage": null,
+      "lastSuccessAt": "2026-12-18T16:00:00+08:00",
+      "lastErrorCode": null,
+      "jobId": "01900000-0000-7000-8000-000000000122",
+      "version": 2,
+      "retryAfterSeconds": null,
+      "canvasObservation": {
+        "jobId": "01900000-0000-7000-8000-000000000121",
+        "candidateIds": [
+          "01900000-0000-7000-8000-000000000006",
+          "01900000-0000-7000-8000-000000000008",
+          "01900000-0000-7000-8000-000000000009",
+          "01900000-0000-7000-8000-000000000007",
+          "01900000-0000-7000-8000-000000000010"
+        ]
+      }
     }
   },
   "wechat": {
@@ -542,6 +798,25 @@
         "days": 7,
         "limit": 50,
         "allMembers": "true"
+      },
+      {
+        "requestId": "01900000-0000-7000-8000-000000000203",
+        "accountId": "a",
+        "groupId": "g",
+        "days": 7,
+        "limit": 50,
+        "allMembers": false
+      },
+      {
+        "requestId": "01900000-0000-7000-8000-000000000202",
+        "accountId": "a",
+        "groupId": "g",
+        "days": 7,
+        "limit": 50,
+        "memberIds": [
+          "u1"
+        ],
+        "allMembers": false
       }
     ],
     "mismatch403": {
@@ -563,7 +838,46 @@
         "status": 503,
         "code": "SOURCE_BLOCKED"
       }
-    ]
+    ],
+    "confirmedIngestDenied": {
+      "savedScope": {
+        "groupIds": [
+          "20001"
+        ],
+        "memberIds": [
+          "30001"
+        ],
+        "days": [
+          "7"
+        ]
+      },
+      "request": {
+        "sourceType": "WECHAT",
+        "externalAccountId": "10001",
+        "groupId": "20002",
+        "days": 7,
+        "confirmed": true,
+        "records": [
+          {
+            "messageId": "m1",
+            "senderId": "30001",
+            "senderName": "示例成员",
+            "occurredAt": "2026-12-16T08:00:00+08:00",
+            "title": "群消息",
+            "attachments": [
+              {
+                "sourceAttachmentId": "f1",
+                "fileName": "练习.pdf",
+                "sizeBytes": 123,
+                "contentType": null
+              }
+            ]
+          }
+        ]
+      },
+      "status": 403,
+      "code": "SOURCE_SCOPE_MISMATCH"
+    }
   },
   "desktopCases": [
     {

@@ -20,9 +20,19 @@ Refs [#120](https://github.com/CAPTCHA-Ma/KaiXu/issues/120) · Refs [#121](https
 
 来源视图新增可空整数 retryAfterSeconds，仅上游 429 且有效时为剩余秒数（向上取整，最多 86400）。解析单一正整数秒或未来的 HTTP 日期。缺失、非法、已过期返回 null，旧服务可能省略字段。异步结果不靠初始 202 或 status 的 HTTP 头传递。同步查课和下载遇上游 429 返回 HTTP 429 SOURCE_RATE_LIMITED，可带净化后的 Retry-After 秒。无等待提示仍退避。retryable 表示可以再次手动请求，兼容旧版，不能覆盖鉴权暂停。KaiXu 登录 401 或工作区 403 单独处理，不推断 PAT 无效。
 
+### 如何确定本次实际命中的版本
+
+本人来源视图新增可空字段 `canvasObservation`，包括 202 回执、列表、状态中的来源对象。非空时为 `{"jobId":"任务 UUID","candidateIds":["候选 UUID"]}`，表示原生 Canvas 最近成功拉取的**完整命中集合**，包括课程本体，顺序无语义。202 中的活动 jobId 与上次成功观察分离（nextRetrieve202）。服务端在入箱事务内替换集合，包括重复版本复用的原候选。失败、取消和过期任务不推进，修改选课或凭据、撤权清空。部署先执行 `uv run --locked alembic upgrade head` 至 0016，旧数据不推测回填。
+
+1. 记录 202 的 jobId。仅在同来源成功 IDLE 且 canvasObservation.jobId 与之吻合时处理本轮。按下文分页关联 candidateIds，须全部命中，缺项或翻页后复查发现任务、授权或观察已变则丢弃本轮，重新核对。可选模块关闭只表示本次未观察到，不能推断历史已删除。
+2. 按 sourceRecordKey 比较每个绑定上次成功处理的 sourceVersion。固定样例 fileObservationSequence 为首次 A、更新 B、失败保留 B、更新回 A、重复 A。回到 A 时复用原 candidateId、receivedAt 和审核关联。即使 A 审核状态为 SUPERSEDED 也以本轮命中为准。B → A 计一次 UPDATED，可聚合提醒，不重建候选、不回写审核状态或已建任务。重复 A 只更新观察，零 NEW、零 UPDATED，不重置已读。
+3. 缺字段的旧服务（legacyStatus200）、null 的旧数据或无法验证的结果仅展示历史并提示尚无本次结果，不推断最新版本、不推进水位、不发提醒。首次可信观察静默建立基线。旧客户端可忽略新增字段。
+
+四种结果分列 success200（本轮实际集合）、emptySuccess200（成功空集合，仍带 jobId）、unobserved200（未成功、非原生或模拟来源为 null）、legacyStatus200（旧版缺字段）。正常原生选课会产生课程本体，空集为合成兼容场景。桌面过滤课程根。观察仅用于定位候选，不能授权下载。选课收窄或失权立即收起相关数据。分页前后均须核对账号、来源、选课与绑定范围、观察 jobId 和完整 ID 集合。
+
 ### 分页与记录身份
 
-GET /candidates?sourceId={sourceId}&limit=50，limit 1–200。按候选 ID 降序取 items，hasMore 时沿用原筛选和 nextCursor 作为 cursor。仅支持 sourceId、审核 status 和候选 type 筛选，无课程查询参数。审核状态可能为 SUPERSEDED、IGNORED 等，不能当作本机动态状态。先核对本人、来源及 sourceType=CANVAS，遍历分页后按 sourceRecordKey 归并版本，忽略历史覆盖项。列表和 GET /candidates/{candidateId} 详情均对 sourceRecordId 做**整串匹配**：
+GET /candidates?sourceId={sourceId}&limit=50，limit 1–200。按候选 ID 降序取 items，hasMore 时沿用原筛选和 nextCursor 作为 cursor。仅支持 sourceId、审核 status 和候选 type 筛选，无课程查询参数。审核状态可能为 SUPERSEDED、IGNORED 等，不能当作本机动态状态。先核对本人、来源及 sourceType=CANVAS，仅使用观察集合中精确命中的候选 ID。列表和 GET /candidates/{candidateId} 详情均对 sourceRecordId 做**整串匹配**：
 
 ```text
 ^course:([1-9][0-9]{0,19}):(announcement|assignment|quiz|file):([1-9][0-9]{0,19})$
@@ -40,7 +50,11 @@ GET /sources/{sourceId}/files/{fileId} 只传 KaiXu 登录头。本人候选须�
 
 沿用 #81 的回环地址、令牌和 POST JSON，每次用新 requestId。POST /v1/WECHAT/status 立即返回 platform、accountId、state 和 snapshotVersion（授权导出原始字节 SHA-256 小写十六进制，客户端仅作不透明相等比较）。不返回路径。未配置 503 SOURCE_NOT_CONFIGURED，失效 401 SOURCE_AUTH_FAILED，异常 503 SOURCE_BLOCKED，失败不能回放旧 READY。默认每 5 分钟探测，**观察到变化后**防抖 2–3 秒再合并刷新。旧版缺字段按有界轮询和手动刷新读取，不把缺失当作变更。先核对账号，异常时不推进水位。
 
-- POST /v1/WECHAT/messages 须有 accountId、groupId 和选择范围。默认指定 1–200 个不同 memberIds。仅明确授权全群时用布尔 allMembers=true 且省略 memberIds，仅返回该群当前名册成员。空列表、两者皆无或全群同时带列表返回 400 VALIDATION_FAILED。未知账号、群或成员 403 SOURCE_SCOPE_MISMATCH。旧桥接拒绝新参数时提示升级，不能悄悄扩大范围。
+- POST /v1/WECHAT/messages 须有 accountId、groupId 和选择范围。默认指定 1–200 个不同 memberIds。仅明确授权全群时用布尔 allMembers=true 且省略 memberIds，仅返回该群当前名册成员。指定成员须省略 allMembers。显式 false（无论有无列表）、空列表、两者皆无或全群同时带列表返回 400 VALIDATION_FAILED。未知账号、群或成员 403 SOURCE_SCOPE_MISMATCH。旧桥接拒绝新参数时提示升级，不能悄悄扩大范围。
 - days 整数 1–90，默认 7，上海当前时刻往前 days 天至当前时刻，含端点。按 occurredAt、messageId 降序，limit 默认 50，范围 1–200。续页传原筛选、limit 和签名 cursor，范围或结果变动导致游标校验失败时从首页重读。无 since 参数。桌面按绑定时刻、水位和消息 ID 本地去重，完整成功后再推进。跨群切换取消旧操作，按群串行。
 - 全群仅本机预览，不送 AI。receive 只传原发送者的 memberIds，复核账号、群、时窗、消息、附件和授权缓存摘要。旧 allowUiDownload 字段保留兼容，绝不调用 UI 自动化。无后台 :ingest。原人工入口仍需勾选、二次确认、confirmed=true、幂等键及已保存的单群成员与时窗授权，全群参数不授予任何上传权限。
 - 桌面切号或失去共享工作区权限时立即隔离动态、未读与后台任务，取消旧请求，丢弃迟到回包。其他仍有效的绑定独立处理。未转化并确认前严禁上传个人消息、附件或未确认记录。服务端保留按本人隔离的 Canvas 候选。
+
+### 跨范围确认负例
+
+样例 confirmedIngestDenied 在 #81 的已保存范围上新增本机群 20002。重放时将 occurredAt 调整到当前时窗。即使是 confirmed=true，越群、越成员或扩大 days 均为 403 SOURCE_SCOPE_MISMATCH，全批零写入。只读全群选项不能传给 :ingest。用户主动转化时可在既有工作区表单核对目标、内容和当前权限，确认后仅提交所选正式字段，保存资料另行确认上传。不要为转化自动 PATCH 来源、扩大授权或后台入箱。
