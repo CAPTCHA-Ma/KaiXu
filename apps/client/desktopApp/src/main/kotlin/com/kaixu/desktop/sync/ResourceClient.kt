@@ -51,7 +51,7 @@ private val types = mapOf(
 private fun newId() = UUID.randomUUID().toString()
 
 /** 一次点击对应一个对象。断线、超时或丢失确认时复用两次申请的原键，绝不保存票据。 */
-internal class Upload(val file: File, existing: String? = null) {
+internal class Upload(val file: File, existing: String? = null, val expectedHash: String? = null) {
     val create = existing == null
     val id = existing ?: newId()
     val createKey = newId()
@@ -156,6 +156,7 @@ internal class ResourceClient(
             "支持 TXT、PDF、PNG、JPG、CSV、MD、DOCX、XLSX 和 PPTX。")
         val bytes = WorkspaceFiles.readUpload(file)
         val hash = withContext(Dispatchers.Default) { WorkspaceFiles.digest(bytes) }
+        require(attempt.expectedHash == null || attempt.expectedHash == hash)
         change(space) {
             if (attempt.create) {
                 session.authed("/workspaces/$space/resources", buildJsonObject {
@@ -165,6 +166,7 @@ internal class ResourceClient(
                 }, "POST", attempt.createKey)
             }
             val path = "/resources/${attempt.id}/attachments"
+            checkMount()
             val slot = session.authed("$path:presign", buildJsonObject {
                 put("fileName", file.name)
                 put("contentType", type)

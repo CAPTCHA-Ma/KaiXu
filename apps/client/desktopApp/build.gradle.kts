@@ -38,6 +38,7 @@ dependencies {
     implementation(libs.navigation.compose)
     implementation(libs.coroutines.swing)
     testImplementation(compose.desktop.uiTestJUnit4)
+    testImplementation(libs.coroutines.test)
 }
 compose.desktop {
     application {

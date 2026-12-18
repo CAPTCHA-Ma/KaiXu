@@ -95,6 +95,11 @@ internal class DesktopApi(
             val status = response.statusCode()
             if (status !in 200..299) {
                 val problem = runCatching { Json.parseToJsonElement(response.body()).jsonObject }.getOrNull()
+                if (status == 429 && path.startsWith("/sources/") && path.endsWith(":retrieve")) {
+                    val seconds = response.headers().allValues("Retry-After").singleOrNull()
+                        ?.toLongOrNull()?.takeIf { it in 1..86400 }
+                    if (seconds != null) throw FeedUnavailable("SOURCE_RATE_LIMITED", seconds)
+                }
                 throw problem.asProblem(status)
             }
             if (path == "/auth/logout" || resolvedMethod == "DELETE" && path.matches(sourcePath)) {

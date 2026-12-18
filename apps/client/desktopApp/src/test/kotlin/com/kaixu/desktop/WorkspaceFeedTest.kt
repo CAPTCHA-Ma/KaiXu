@@ -1,0 +1,473 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
+package com.kaixu.desktop
+
+import com.kaixu.data.datasource.local.sync.SyncProblem
+import com.kaixu.desktop.presentation.ui.workspaces.*
+import com.kaixu.desktop.sync.*
+import java.io.File
+import java.time.OffsetDateTime
+import java.util.UUID
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class WorkspaceFeedTest {
+    @get:Rule val temp = TemporaryFolder()
+    private fun uuid() = UUID.randomUUID().toString()
+    private val account = uuid()
+    private val a = uuid()
+    private val b = uuid()
+    private val canvas = uuid()
+    private val other = uuid()
+    private val chat = uuid()
+    private val start = OffsetDateTime.parse("2026-12-18T16:00:00+08:00")
+    private val grants = mutableMapOf(a to FeedAccess("个人", true, true), b to FeedAccess("项目", true, false))
+    private var mounted = true
+    private var background = false
+    private var fingerprint: String? = "a"
+    private var unavailable = false
+    private var snapshots = 0
+    private val queries = mutableListOf<MessageFilter>()
+    private val messages = mutableListOf<LocalMessage>()
+    private var hold: CompletableDeferred<Unit>? = null
+    private var activeRequests = 0
+    private val writes = mutableListOf<String>()
+    private val details = mutableListOf<String>()
+    private var version = "a"
+    private var job = uuid()
+    private var step = 1
+    private var error: String? = null
+    private var failure: String? = null
+    private var observation = true
+    private var stale = false
+    private var miss = false
+    private var badCursor = false
+    private lateinit var prefs: ChatPreferences
+    private val home = MutableStateFlow<ChatInbox?>(null)
+    private lateinit var runtime: DesktopFeeds
+    private val history = mutableMapOf<String, JsonObject>()
+    private fun item(kind: String, course: String = "7", value: String = version): JsonObject {
+        val key = "course:$course:$kind:42"
+        val id = UUID.nameUUIDFromBytes("$key$value".toByteArray()).toString()
+        return buildJsonObject {
+            put("candidateId", id)
+            put("candidateVersion", 1)
+            put("sourceId", canvas)
+            put("sourceType", "CANVAS")
+            put("sourceRecordKey", digest(listOf(key)))
+            put("sourceRecordId", key)
+            put("sourceVersion", digest(listOf(value)))
+            put("title", "$kind $value")
+            put("type", "NEW")
+            put("status", "PENDING")
+            put("receivedAt", start.toString())
+            put("originalText", "合成正文")
+            putJsonObject("fields") { put("deadlineAt", start.plusDays(1).toString()) }
+            if (kind == "file") putJsonArray("attachments") {
+                addJsonObject {
+                    put("fileName", "讲义.pdf")
+                    put("sourceAttachmentId", "42")
+                    put("sizeBytes", 4)
+                }
+            }
+        }.also { history[id] = it }
+    }
+
+    private val kinds = listOf("announcement", "assignment", "quiz", "file")
+    private fun source(id: String, running: Boolean = false) = buildJsonObject {
+        val local = id == chat
+        val failed = if (id == canvas && !running) failure else null
+        put("sourceId", id)
+        put("sourceType", if (local) "WECHAT" else "CANVAS")
+        put("externalAccountId", "user")
+        put("displayName", "课程")
+        put("status", if (failed == null) "CONNECTED" else "ERROR")
+        put("jobStatus", if (running) "RUNNING" else if (failed == null) "IDLE" else "FAILED")
+        put("lastSuccessAt", start.plusSeconds(step.toLong()).toString())
+        if (running) put("jobId", job)
+        if (failed != null) {
+            put("lastErrorCode", failed)
+            if (failed == "SOURCE_RATE_LIMITED") put("retryAfterSeconds", 45)
+            put("retryable", true)
+        }
+        putJsonObject("scope") {
+            if (local) {
+                putJsonArray("groupIds") { add("g") }
+                putJsonArray("memberIds") { add("one"); add("two") }
+            } else putJsonArray("courseIds") { add("7"); add("8") }
+        }
+        if (!local && observation) putJsonObject("canvasObservation") {
+            put("jobId", job)
+            putJsonArray("candidateIds") {
+                if (id == canvas) {
+                    kinds.forEach { add(item(it).value("candidateId")!!) }
+                    add(item("quiz", "8").value("candidateId")!!)
+                    if (miss) add(uuid())
+                }
+            }
+        }
+    }
+
+    private fun message(id: String, sender: String = "one", group: String = "g", seconds: Long = 0) =
+        LocalMessage(id, "user", group, sender, "老师", start.plusSeconds(seconds), "私有正文 $id",
+            listOf(LocalFile("file", "讲义.pdf", 4, FileState.AVAILABLE)))
+
+    private val bridge = object : LocalBridge {
+        override suspend fun status() = "user"
+        override suspend fun snapshot(): BridgeSnapshot {
+            snapshots++
+            if (unavailable) throw SyncProblem(503, "SOURCE_UNAVAILABLE")
+            return BridgeSnapshot(status(), fingerprint)
+        }
+        override suspend fun messages(filter: MessageFilter, cursor: String?): Page<LocalMessage> {
+            check(activeRequests++ == 0)
+            try {
+                queries += filter
+                val result = messages.toList().sortedByDescending { it.at }
+                withContext(NonCancellable) { hold?.await() }
+                return Page(result)
+            } finally { activeRequests-- }
+        }
+        override suspend fun groups(account: String, cursor: String?, query: String) = error("unexpected")
+        override suspend fun members(account: String, groupId: String, query: String, cursor: String?) = error("unexpected")
+        override suspend fun receive(filter: MessageFilter, row: LocalMessage, file: LocalFile, auto: Boolean) =
+            error("no automatic downloads")
+        override suspend fun receipt(filter: MessageFilter, row: LocalMessage, file: LocalFile) =
+            ReceivedFile(FileState.VERIFIED, com.kaixu.desktop.app.WorkspaceFiles.digest("test".toByteArray()))
+    }
+
+    private val repo = SourceRepository(false, { mounted }, true, bridge,
+        ingest = { _, _, _ -> error("private data left device") },
+        canvasDownload = { _, fileId, file -> check(fileId == "42"); file.writeText("test") }) { path, body, method ->
+        check(body == null)
+        val id = path.substringAfter("/sources/").substringBefore('/').substringBefore(':')
+        if (method != "GET") writes += path
+        when {
+            path.endsWith("/status") -> source(id)
+            path.endsWith(":retrieve") -> {
+                check(method == "POST")
+                job = uuid()
+                step++
+                if (id == canvas) failure = error
+                source(id, true)
+            }
+            path.startsWith("/candidates?") -> {
+                val more = !path.contains("cursor=")
+                val items = history.values.toList()
+                if (stale) job = uuid()
+                buildJsonObject {
+                    put("items", JsonArray(if (more) items.take(2) else items.drop(2)))
+                    put("hasMore", more || badCursor)
+                    put("nextCursor", "next")
+                }
+            }
+            path.startsWith("/candidates/") -> {
+                details += path
+                history.getValue(path.substringAfterLast('/'))
+            }
+            else -> error(path)
+        }
+    }
+
+    private fun wechat(workspace: String, members: Set<String> = setOf("one"), group: String = "g",
+                       all: Boolean = false) = FeedRule(workspace, "user",
+        FeedBinding(chat, SourceType.WECHAT, group, "小组 $group", uuid(), members = members, allMembers = all), start)
+
+    private fun course(workspace: String, target: String = "7", id: String = canvas) =
+        FeedRule(workspace, "user", FeedBinding(id, SourceType.CANVAS, target, "课程 $target", uuid(),
+            kinds = FeedKind.entries.toSet() - FeedKind.MESSAGE), start)
+
+    private suspend fun TestScope.mount(vararg bindings: FeedRule, owner: String = account) {
+        val dir = temp.root.resolve(owner)
+        prefs = ChatPreferences(dir, owner) { start }
+        prefs.load()
+        if (bindings.isNotEmpty()) prefs.edit({ true }) { it.copy(rules = bindings.toList()) }
+        runtime = DesktopFeeds(backgroundScope, prefs, repo, FeedStore(dir.resolve("feeds"), owner),
+            dir.resolve("chat-inbox"), home, { mounted }, { it in grants }, {},
+            FeedFiles(repo, { _, _, _ -> error("automatic upload") }), { start.plusNanos(testScheduler.currentTime * 1_000_000) },
+            { testScheduler.currentTime }, { background }, StandardTestDispatcher(testScheduler))
+        runtime.permissions(grants.toMap())
+        advanceTimeBy(100)
+        runCurrent()
+    }
+
+    private fun feed(id: String) = runtime.state.value.workspaces.getValue(id)
+    private fun TestScope.advance(ms: Long) { advanceTimeBy(ms); runCurrent() }
+
+    @Test fun manyToManyFiltersIndependentMarksAndRemount() = runTest {
+        messages += listOf(message("1"), message("2", "two"), message("3", "x", "h"),
+            message("0", seconds = -1), message("wrong").copy(account = "other"))
+        val all = wechat(a, emptySet(), "h", true)
+        mount(wechat(a), all, wechat(b, setOf("two")), course(a), course(a, "8"), course(b))
+        assertEquals(7, feed(a).entries.size)
+        assertEquals(5, feed(b).entries.size)
+        assertEquals(2, feed(a).unreadCount)
+        assertEquals(1, feed(b).unreadCount)
+        assertEquals(5, details.size)
+        assertEquals(1, queries.count { it.allMembers })
+        assertTrue(feed(a).entries.any { it.body == "私有正文 1" })
+        assertFalse(feed(b).entries.any { it.body == "私有正文 1" })
+        assertTrue(writes.isEmpty())
+        assertNull(home.value)
+        val row = feed(a).entries.first { it.kind == FeedKind.MESSAGE }
+        val otherRow = feed(a).entries.single { it.kind == FeedKind.FILE }
+        runtime.mark(a, row.id, FeedMark.READ, row.version)
+        runtime.mark(a, otherRow.id, FeedMark.IGNORE, otherRow.version)
+        runCurrent()
+        assertEquals(1, feed(a).unreadCount)
+        assertTrue(feed(b).entries.any { it.kind == FeedKind.FILE })
+        advance(10_250)
+        assertEquals(1, runtime.state.value.notice!!.count)
+        runtime.dismissNotice(runtime.state.value.notice!!.id)
+        assertNotNull(runtime.state.value.notice)
+        runtime.close()
+        assertTrue(runtime.state.value.workspaces.isEmpty())
+        mount()
+        assertEquals(6, feed(a).entries.size)
+        assertEquals(1, feed(a).unreadCount)
+        assertFalse(feed(a).entries.any { it.kind == FeedKind.FILE })
+        runtime.close()
+        mount(owner = uuid())
+        assertTrue(feed(a).entries.isEmpty())
+        assertNull(runtime.state.value.notice)
+    }
+
+    @Test fun opaqueProbeDebounceBackfillDisabledAndLegacyFallback() = runTest {
+        messages += message("old", seconds = -60)
+        mount(wechat(a), wechat(b))
+        assertEquals(1, queries.size)
+        assertTrue(feed(a).entries.isEmpty())
+        advance(300_200)
+        assertEquals(1, queries.size)
+        messages += message("new", seconds = 50)
+        fingerprint = "b"
+        advance(300_000)
+        assertEquals(1, queries.size)
+        advance(2_500)
+        assertEquals(2, queries.size)
+        assertEquals(1, feed(a).unreadCount)
+        runtime.changed(chat)
+        advance(2_000)
+        runtime.changed(chat)
+        advance(2_000)
+        assertEquals(2, queries.size)
+        advance(750)
+        assertEquals(3, queries.size)
+        runtime.refresh(a, days = 1)
+        assertEquals(2, feed(a).entries.size)
+        assertEquals(1, feed(b).entries.size)
+        assertEquals(1, feed(a).unreadCount)
+        assertEquals(1, queries.last().days)
+        fingerprint = null
+        advance(300_250)
+        assertEquals(5, queries.size)
+        background = true
+        advance(600_000)
+        assertEquals(5, queries.size)
+        advance(300_000)
+        assertEquals(6, queries.size)
+        runtime.frequencies(0, 0)
+        runtime.changed(chat)
+        advance(1_000_000)
+        assertEquals(6, queries.size)
+        runtime.refresh(a)
+        assertEquals(7, queries.size)
+        assertTrue(writes.isEmpty())
+        assertTrue(runCatching { runtime.refresh(a, 91) }.isFailure)
+    }
+
+    @Test fun noDuplicatesAfterRollbackAndStaleReceiptDoesNotCommit() = runTest {
+        mount(course(a), course(b))
+        assertEquals(0, feed(a).unreadCount)
+        assertEquals(4, details.size)
+        val first = feed(a).entries.single { it.kind == FeedKind.ASSIGNMENT }
+        assertEquals(start.plusDays(1).toInstant().toEpochMilli(), first.deadlineAt)
+        assertNull(first.at)
+        advance(899_900)
+        version = "b"
+        launch { runtime.refresh(a) }
+        launch { runtime.refresh(b) }
+        advance(800)
+        assertEquals(1, writes.size)
+        assertEquals(4, feed(b).unreadCount)
+        assertTrue(feed(a).entries.all { it.updated && it.unread })
+        runtime.mark(a, first.id, FeedMark.READ, first.version)
+        runCurrent()
+        assertEquals(4, feed(a).unreadCount)
+        version = "a"
+        runtime.refresh(a)
+        assertEquals(first.version, feed(a).entries.single { it.id == first.id }.version)
+        assertTrue(feed(a).entries.all { it.updated })
+        runtime.mark(a, first.id, FeedMark.TASK, first.version)
+        runCurrent()
+        runtime.refresh(b)
+        assertEquals(12, details.size)
+        assertEquals(3, feed(a).unreadCount)
+        assertEquals(4, feed(b).unreadCount)
+        version = "c"
+        stale = true
+        runtime.refresh(a)
+        stale = false
+        miss = true
+        runtime.refresh(a)
+        miss = false
+        badCursor = true
+        runtime.refresh(a)
+        badCursor = false
+        assertEquals(3, feed(a).unreadCount)
+        assertTrue(feed(a).entries.all { it.title.endsWith("a") })
+        runtime.refresh(b)
+        assertTrue(feed(a).entries.all { it.title.endsWith("c") })
+        assertTrue(writes.all { it == "/sources/$canvas:retrieve" })
+    }
+
+    @Test fun rateLimitTransientAndAuthPauseArePerSource() = runTest {
+        mount(course(a), course(b), course(a, id = other))
+        error = "SOURCE_RATE_LIMITED"
+        runtime.refresh(a)
+        assertNotNull(feed(b).message)
+        failure = null
+        error = "SOURCE_UNAVAILABLE"
+        advance(44_900)
+        assertEquals(2, writes.size)
+        advance(1_000)
+        assertEquals(3, writes.size)
+        error = "SOURCE_AUTH_FAILED"
+        advance(29_000)
+        assertEquals(3, writes.size)
+        advance(2_000)
+        assertTrue(feed(b).bindings.single().needsResume)
+        advance(900_000)
+        assertEquals(3, writes.count { it.contains(canvas) })
+        assertEquals(2, writes.count { it.contains(other) })
+        runtime.refresh(b)
+        assertEquals(3, writes.count { it.contains(canvas) })
+        error = null
+        runtime.resume(b, canvas)
+        assertEquals(4, writes.count { it.contains(canvas) })
+        assertFalse(feed(b).bindings.single().needsResume)
+    }
+
+    @Test fun revokedAndRestoredGrantCannotUseLateBatchOrNotice() = runTest {
+        mount(wechat(a), wechat(b))
+        messages += message("late")
+        hold = CompletableDeferred()
+        launch { runtime.refresh(a) }
+        runCurrent()
+        assertEquals(1, activeRequests)
+        grants.remove(a)
+        runtime.permissions(grants.toMap())
+        assertNull(runtime.state.value.workspaces[a])
+        assertTrue(runCatching { runtime.refresh(a) }.isFailure)
+        grants[a] = FeedAccess("恢复", true, false)
+        runtime.permissions(grants.toMap())
+        messages.clear()
+        advance(100)
+        hold!!.complete(Unit)
+        runCurrent()
+        assertTrue(feed(a).entries.isEmpty())
+        assertEquals(1, feed(b).unreadCount)
+        advance(10_250)
+        assertEquals(b, runtime.state.value.notice!!.workspaceId)
+        grants.remove(b)
+        runtime.permissions(grants.toMap())
+        assertNull(runtime.state.value.notice)
+        hold = CompletableDeferred()
+        launch { runtime.refresh(a) }
+        runCurrent()
+        mounted = false
+        runtime.close()
+        hold!!.complete(Unit)
+        runCurrent()
+        assertTrue(runtime.state.value.workspaces.isEmpty())
+        assertNull(runtime.state.value.notice)
+    }
+
+    @Test fun legacyMigrationCollisionAndFiniteBounds() = runTest {
+        val directory = temp.root.resolve(account)
+        val old = listOf(wechat(a), wechat(b).copy(binding = wechat(b).binding.copy(type = SourceType.QQ)))
+        val file = directory.resolve("ai-settings.dat")
+        file.writePrivate(buildJsonObject {
+            put("account", account)
+            put("enabled", false)
+            putJsonObject("names") { put(a, "旧群"); put(b, "旧 QQ") }
+            putJsonArray("watches") {
+                for (rule in old) addJsonObject {
+                    put("workspaceId", rule.workspace)
+                    put("sourceId", rule.source)
+                    put("sourceType", rule.type.name)
+                    put("externalAccountId", rule.account)
+                    put("groupId", rule.target)
+                    putJsonArray("memberIds") { add("one") }
+                }
+            }
+        }, 65_536)
+        mount()
+        assertEquals(2, file.readPrivate(65_536).getValue("bindings").jsonArray.size)
+        assertEquals(SourceType.QQ, feed(b).bindings.single().type)
+        assertEquals(1, snapshots)
+        val duplicate = wechat(a).binding.copy(bindingId = "")
+        assertTrue(runCatching { runtime.save(a, duplicate) }.isFailure)
+        assertTrue(runCatching { wechat(a, emptySet()) }.isFailure)
+        assertTrue(runCatching { wechat(a, setOf("one"), all = true) }.isFailure)
+        assertTrue(runCatching { wechat(a, (1..201).map { it.toString() }.toSet()) }.isFailure)
+        assertTrue(runCatching { runtime.frequencies(2, 60) }.isFailure)
+        val added = wechat(a, (1..200).map { it.toString() }.toSet(), "new").binding.copy(bindingId = "")
+        runtime.save(a, added)
+        assertEquals(2, feed(a).bindings.size)
+        assertTrue(writes.isEmpty())
+        if (windowsProfile) assertFalse(file.readBytes().decodeToString().contains("旧 QQ"))
+        assertTrue(runCatching { ChatPreferences(directory, uuid()).load() }.isFailure)
+    }
+
+    @Test fun onlyExplicitVerifiedFileCanLeaveTheAccount() = runTest {
+        val picked = temp.newFile("讲义.pdf").apply { writeText("test") }
+        val rule = wechat(a)
+        val record = rule.messageRecord(message("1"))
+        val uploads = mutableListOf<String>()
+        val files = FeedFiles(repo, { id, attempt, valid ->
+            check(valid() && id == a && attempt.file != picked)
+            uploads += attempt.file.readText()
+        }, { _, _, _ -> picked })
+        files.transfer(rule, record, "file", false, start) { true }
+        assertTrue(uploads.isEmpty())
+        picked.writeText("fake")
+        assertTrue(runCatching { files.transfer(rule, record, "file", true, start) { true } }.isFailure)
+        assertTrue(uploads.isEmpty())
+        picked.writeText("test")
+        files.transfer(rule, record, "file", true, start) { true }
+        assertEquals(listOf("test"), uploads)
+        assertTrue(runCatching { files.transfer(rule, record, "file", true, start) { false } }.isFailure)
+        assertEquals(1, uploads.size)
+    }
+
+    @Test fun noAuthorityMeansHistoryOnlyAndBridgeRetriesAreBounded() = runTest {
+        observation = false
+        item("quiz")
+        mount(wechat(a), course(b))
+        assertEquals("历史记录", feed(b).entries.single().result)
+        assertEquals(0, feed(b).unreadCount)
+        unavailable = true
+        runtime.refresh(a)
+        advance(14_000)
+        assertEquals(2, snapshots)
+        advance(2_000)
+        assertEquals(3, snapshots)
+        advance(28_000)
+        assertEquals(3, snapshots)
+        unavailable = false
+        advance(2_000)
+        assertEquals(4, snapshots)
+        assertNull(feed(a).message)
+        observation = true
+        runtime.refresh(b)
+        assertEquals(4, feed(b).entries.size)
+        assertEquals(0, feed(b).unreadCount)
+    }
+}
