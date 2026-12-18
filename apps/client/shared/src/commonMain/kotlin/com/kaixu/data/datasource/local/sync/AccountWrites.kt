@@ -239,6 +239,7 @@ private fun TaskEntity.payload(old: TaskEntity? = null) = buildJsonObject {
     if (old?.deadlineAt != deadlineAt) put("deadlineAt", deadlineAt?.let(::timestamp))
     if (old?.estimatedMinutes != estimatedMinutes) put("estimatedMinutes", estimatedMinutes)
     if (old?.assigneeUserId != assigneeUserId) put("assigneeUserId", assigneeUserId)
+    if (old?.stagesJson != stagesJson) put("stages", Json.parseToJsonElement(stagesJson ?: "[]"))
     if (old?.blockedNote != blockedNote) put("blockedNote", blockedNote)
     if (old != null && old.status != status && status != TaskStatus.COMPLETED &&
         (old.status != TaskStatus.COMPLETED || status != TaskStatus.TODO)) put("status", status.name)

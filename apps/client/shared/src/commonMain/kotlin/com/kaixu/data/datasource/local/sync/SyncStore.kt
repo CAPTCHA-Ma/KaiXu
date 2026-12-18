@@ -227,7 +227,7 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                         priority = task.priority, deadlineDate = task.deadlineDate, deadlineAt = task.deadlineAt,
                         completedAt = task.completedAt, updatedAt = task.updatedAt, serverVersion = task.serverVersion,
                         estimatedMinutes = task.estimatedMinutes, assigneeUserId = task.assigneeUserId,
-                        blockedNote = task.blockedNote))
+                        blockedNote = task.blockedNote, stagesJson = task.stagesJson))
                 }
             }
             if (queue.mergeEvents(workspaceId, snapshot.events, ops)) eventConflict = true

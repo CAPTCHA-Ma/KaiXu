@@ -17,6 +17,11 @@ import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
 import com.kaixu.domain.model.scheduling.toEditDraft
 import com.kaixu.domain.usecase.scheduling.TaskEstimateChange
 import com.kaixu.domain.model.tasks.TaskDraft
+import com.kaixu.domain.model.tasks.TaskDetails
+import com.kaixu.domain.model.tasks.TaskStage
+import com.kaixu.domain.model.tasks.TaskStatus
+import com.kaixu.domain.model.tasks.TaskStep
+import com.kaixu.domain.model.tasks.toDraft
 import com.kaixu.domain.usecase.workspaces.WorkspaceDeadlineWindow
 import androidx.room.useWriterConnection
 import com.kaixu.core.session.SpaceContext
@@ -107,6 +112,75 @@ class AccountSyncTest {
         refresh("4")
         delete()
         assertEquals("RESOURCE_DELETE", dao.outstanding().single().operationType)
+    }
+
+    @Test fun sharedTaskSnapshotRefreshesStepsAndMemberEditsOnlyChangedFields() = runBlocking {
+        val taskId = "c3471936-83fd-4b9a-b1ce-bfaa3e060e96"
+        suspend fun refresh(version: Int) {
+            val stages = buildJsonArray {
+                addJsonObject {
+                    put("name", "校对")
+                    put("id", other)
+                    put("estimatedMinutes", 20)
+                    put("status", "IN_PROGRESS")
+                    putJsonArray("steps") {
+                        addJsonObject { put("id", id); put("text", "确认名单"); put("done", version == 2) }
+                    }
+                }
+            }
+            val task = project.with(
+                "id" to JsonPrimitive(taskId), "workspaceId" to JsonPrimitive(id),
+                "title" to JsonPrimitive("归档"), "priority" to JsonPrimitive("MEDIUM"),
+                "deadlineDate" to JsonNull, "deadlineAt" to JsonNull,
+                "status" to JsonPrimitive("TODO"), "version" to JsonPrimitive(version),
+                "assigneeUserId" to JsonPrimitive(account), "stages" to stages,
+            )
+            remote.scopes = mapOf(key to version.toString())
+            remote.pull = { _, revision, _, _ ->
+                page(key, revision, project).with("items" to buildJsonArray {
+                    addJsonObject { put("entityType", "WORKSPACE"); put("record", project) }
+                    addJsonObject { put("entityType", "TASK"); put("record", task) }
+                })
+            }
+            assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        }
+        refresh(1)
+        assertFalse(assertNotNull(local.tasks.findTaskById(taskId)).stages.single().steps.single().done)
+        refresh(2)
+        val cases = AppGraph(local).taskUseCases
+        val detail = assertNotNull(cases.getDetail(taskId))
+        assertTrue(detail.canEdit)
+        assertTrue(detail.task.stages.single().steps.single().done)
+        assertEquals(account, detail.task.assigneeUserId)
+        cases.updateFromDraft(taskId, detail.task.toDraft().copy(blockedNote = "缺少附件"),
+            expectedOriginal = detail.task)
+        val op = dao.outstanding().single()
+        assertEquals(2L, op.baseVersion)
+        assertEquals(setOf("blockedNote"), op.envelope().getValue("payload").jsonObject.keys)
+    }
+
+    @Test fun taskDetailsSurviveRestartAndExplicitClearing() = runBlocking<Unit> {
+        val tasks = AppGraph(local).taskUseCases
+        val task = tasks.createFromDraft(TaskDraft("复核"))
+        val stage = TaskStage(other, "审阅", 25, TaskStatus.IN_PROGRESS, listOf(TaskStep(id, "核对附件", true)))
+        val draft = task.toDraft().copy(details = TaskDetails(account, listOf(stage)))
+        tasks.updateFromDraft(task.id, draft, expectedOriginal = task)
+        val pending = dao.outstanding().last { it.entityType == "TASK" }.envelope()["payload"]!!.jsonObject
+        assertEquals(account, pending["assigneeUserId"]!!.jsonPrimitive.content)
+        assertEquals("审阅", pending["stages"]!!.jsonArray.single().jsonObject["name"]!!.jsonPrimitive.content)
+        reopen()
+        val restored = assertNotNull(local.tasks.findTaskById(task.id))
+        assertEquals(listOf(stage), restored.stages)
+        assertEquals(account, restored.assigneeUserId)
+        val updated = AppGraph(local).taskUseCases
+        updated.updateFromDraft(task.id, restored.toDraft().copy(details = TaskDetails(null, emptyList())))
+        val cleared = assertNotNull(local.tasks.findTaskById(task.id))
+        assertNull(cleared.assigneeUserId)
+        assertTrue(cleared.stages.isEmpty())
+        assertFailsWith<IllegalArgumentException> {
+            updated.updateFromDraft(task.id, draft.copy(details = TaskDetails(account, listOf(stage.copy(name = "冲突")))),
+                expectedOriginal = restored)
+        }
     }
 
     @Test fun accountPlannerQueuesEstimateAndKeepsSessionsPrivate() = runBlocking {
@@ -805,18 +879,19 @@ class AccountSyncTest {
         assertTrue(dao.outstanding().isEmpty())
     }
 
-    @Test fun memberPlansPrivatelyWithoutTaskWriteAccessAndLosesAccessOnRevocation() = runBlocking {
+    @Test fun memberEditsSharedTaskPlansPrivatelyAndLosesAccessOnRevocation() = runBlocking {
         seed()
         val graph = AppGraph(local)
         val task = graph.taskUseCases.createFromDraft(TaskDraft("访谈复盘", workspaceId = id, estimatedMinutes = 90))
         val plans = graph.workSessionUseCases
         val start = 1_900_000_000_000L
-        assertFalse(graph.taskUseCases.getDetail(task.id)!!.canEdit)
+        assertTrue(graph.taskUseCases.getDetail(task.id)!!.canEdit)
         assertTrue(plans.queryByTask(task.id).canScheduleMore)
         assertTrue(graph.taskUseCases.queryTasks().items.single().canPlan)
-        assertFalse(graph.taskUseCases.queryTasks().items.single().canEdit)
-        assertFalse(plans.suggestSlots(task.id, start).canEditEstimate)
-        assertFailsWith<IllegalArgumentException> { plans.saveEstimate(TaskEstimateChange(task.id, 90, 60)) }
+        assertTrue(graph.taskUseCases.queryTasks().items.single().canEdit)
+        assertTrue(plans.suggestSlots(task.id, start).canEditEstimate)
+        plans.saveEstimate(TaskEstimateChange(task.id, 90, 60))
+        assertEquals(60, local.tasks.findTaskById(task.id)?.estimatedMinutes)
         val draft = WorkSessionDraft(task.id, start, start + 1_800_000, note = "私人提纲")
         val (first, second) = assertIs<WorkSessionSaveResult.Saved>(
             plans.create(listOf(draft, draft.copy(id = other, startsAt = draft.endsAt, endsAt = start + 3_600_000)))
@@ -829,7 +904,8 @@ class AccountSyncTest {
         plans.setLocked(shifted, true)
         plans.changeStatus(first.id, WorkSessionStatus.COMPLETED, first)
         assertEquals(1, plans.queryByTask(task.id).completedCount)
-        assertEquals(1, dao.outstanding().count { it.entityType == "TASK" })
+        assertEquals(listOf("TASK_CREATE", "TASK_UPDATE"),
+            dao.outstanding().filter { it.entityType == "TASK" }.map { it.operationType })
         assertTrue(dao.outstanding().filter { it.entityType == "WORK_SESSION" }.all { it.scopeKey == "me" })
         reopen()
         val restored = AppGraph(local).workSessionUseCases
@@ -923,7 +999,7 @@ class AccountSyncTest {
         assertEquals(id, detail.workspace?.id)
         assertEquals(result.tasks.single(), detail.task)
         assertEquals(listOf(session), detail.workSessions)
-        assertFalse(detail.canEdit)
+        assertTrue(detail.canEdit)
         assertEquals(setOf("workspaceId", "title", "priority", "estimatedMinutes"),
             dao.outstanding().single { it.entityType == "TASK" }.envelope().getValue("payload").jsonObject.keys)
         assertFailsWith<IllegalArgumentException> { overview(id, project.string("ownerUserId"), window) }

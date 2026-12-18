@@ -135,6 +135,11 @@ class UpdateTaskUseCase(private val repository: TaskRepository) {
                 priority = resolvedPriority,
                 estimatedMinutes = resolvedEstimated,
                 blockedNote = resolvedBlockedNote,
+                assigneeUserId = if (cleanDraft.details == null) latest.assigneeUserId else
+                    resolveField(cleanDraft.details.assigneeUserId, original.assigneeUserId, latest.assigneeUserId, "负责人"),
+                stages = cleanDraft.details?.let {
+                    resolveField(it.stages, original.stages, latest.stages, "阶段和步骤")
+                } ?: latest.stages,
                 status = resolvedStatus,
             ).withDeadline(resolvedDeadline),
         )
