@@ -1,14 +1,6 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -90,7 +82,7 @@ internal fun PersonalEstimateEditor(
         onDismiss = onClose, dismissEnabled = !saving, fullScreen = fullScreen,
         modifier = Modifier.widthIn(max = 396.dp).testTag("personal-editor"),
         headerAction = {
-            AutomaticEstimateSwitch(auto, !saving) {
+            ScheduleSwitch("自动估算", auto, !saving, Modifier.testTag("personal-auto")) {
                 auto = it
                 error = null
             }
@@ -125,22 +117,6 @@ internal fun PersonalEstimateEditor(
                 padding = PaddingValues(horizontal = 22.dp, vertical = 9.dp),
                 enabled = !saving && !invalid && if (conflict) saved.remoteVersion != null
                     else saved.minutes != preview.personalMinutes)
-        }
-    }
-}
-
-@Composable
-private fun AutomaticEstimateSwitch(auto: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    val palette = currentKaiXuPalette
-    val offset by animateDpAsState(if (auto) 14.dp else 0.dp, label = "automatic-estimate")
-    Row(Modifier.testTag("personal-auto")
-        .toggleable(value = auto, enabled = enabled, role = Role.Switch, onValueChange = onChange)
-        .pointerHoverIcon(PointerIcon.Hand).padding(vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("自动估算", color = palette.muted, fontSize = 13.sp)
-        Box(Modifier.size(34.dp, 20.dp).background(
-            if (auto) palette.primary else palette.subtle.copy(alpha = .52f), CircleShape).padding(3.dp)) {
-            Box(Modifier.offset(x = offset).size(14.dp).background(Color.White, CircleShape))
         }
     }
 }

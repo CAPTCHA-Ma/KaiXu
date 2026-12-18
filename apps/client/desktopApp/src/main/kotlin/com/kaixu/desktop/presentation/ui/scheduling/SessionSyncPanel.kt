@@ -1,8 +1,6 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -14,12 +12,12 @@ import androidx.compose.ui.unit.sp
 import com.kaixu.desktop.presentation.components.*
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.records.RecordMenuIconKind
-import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
 import com.kaixu.desktop.presentation.ui.records.RecordVectorIcon
 import com.kaixu.desktop.presentation.ui.records.displayRange
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.workspaces.SyncState
+import com.kaixu.domain.repository.SessionField
 import com.kaixu.domain.repository.SessionSyncStatus
 import com.kaixu.domain.repository.SessionVersion
 import com.kaixu.domain.repository.WorkSessionSync
@@ -81,47 +79,39 @@ internal fun SessionVersionReview(
     val remote = status.remote
     var confirming by remember(status) { mutableStateOf(false) }
     if (remote == null) {
-        Text("本机修改已保留。联网后刷新账号版本，再核对这段安排。", fontSize = 13.sp, color = palette.muted)
+        Text("草稿已保留，联网后可核对账号版本。", fontSize = 13.sp, color = palette.muted)
     } else {
         val session = remote.session
-        Column(Modifier.fillMaxWidth().background(palette.primarySoft, RoundedCornerShape(12.dp))
-            .padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val state = when {
-                remote.deleted -> "已删除"
-                session.status == WorkSessionStatus.CANCELLED -> "已取消"
-                session.status == WorkSessionStatus.COMPLETED -> "已完成"
-                session.isLocked -> "已锁定"
-                else -> "已安排"
-            }
-            Text("账号版本   ·   $state", color = palette.primary, fontSize = 12.sp)
+        val detached = session.taskId == null
+        val changes = remote.differences(local)
+        val summary = when {
+            remote.deleted -> "另一台设备已删除这段安排"
+            detached -> "账号中的时段已与任务解除关联"
+            session.status == WorkSessionStatus.CANCELLED -> "另一台设备已取消这段安排"
+            session.status == WorkSessionStatus.COMPLETED -> "另一台设备已完成这段安排"
+            local.status != session.status -> "账号中仍保留这段安排"
+            changes.isEmpty() -> "两端的时间、备注和锁定状态一致"
+            else -> "账号版本"
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(summary, color = palette.ink, fontWeight = FontWeight.Medium, fontSize = 14.sp)
             if (!remote.deleted) {
-                Text(session.displayRange(), color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text(session.note ?: "无备注", color = palette.muted, fontSize = 13.sp)
+                if (SessionField.TIME in changes) Text(session.displayRange(), color = palette.ink, fontSize = 14.sp)
+                if (SessionField.NOTE in changes) Text(session.note ?: "无备注", color = palette.muted, fontSize = 13.sp)
+                if (SessionField.LOCK in changes) Text(if (session.isLocked) "已锁定" else "未锁定",
+                    color = palette.muted, fontSize = 13.sp)
+            }
+            if (confirming) {
+                val interrupts = hasOpenFocus && (remote.deleted || detached || session.status != WorkSessionStatus.PLANNED)
+                val effect = if (remote.deleted) "本机时段将移除，专注历史保留" else "本机草稿将被替换"
+                Text(effect + if (interrupts) "，当前专注将中断。" else "。",
+                    color = palette.liveAccent, fontSize = 13.sp, lineHeight = 19.sp)
             }
         }
-        if (!remote.deleted) {
-            val differences = buildList {
-                val shift = session.startsAt - local.startsAt
-                if (shift != 0L) add((if (shift > 0) "推迟 " else "提前 ") +
-                    RecordTimeFormatter.formatDurationMillis(kotlin.math.abs(shift)))
-                if (session.endsAt - session.startsAt != local.endsAt - local.startsAt) add("时长有变化")
-                if (session.status != local.status) add("状态不同")
-                if (session.note != local.note) add("备注不同")
-                if (session.isLocked != local.isLocked) add(if (session.isLocked) "已锁定" else "已解锁")
-            }
-            if (differences.isNotEmpty()) Text("相比本机，" + differences.joinToString("  ·  "),
-                color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-        }
-        Text(when {
-            !confirming -> "关闭后保留本机草稿，不会覆盖账号版本。"
-            remote.deleted -> "确认后将移除本机时段及草稿，保留专注历史。"
-            else -> "确认后将放弃本机修改，采用上方账号版本。"
-        }, fontSize = 13.sp, lineHeight = 19.sp, color = if (confirming) palette.liveAccent else palette.muted)
-        if (confirming && hasOpenFocus) Text("时段已结束、删除或脱链时，当前专注将中断。", color = palette.liveAccent, fontSize = 12.sp)
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
         DesktopPillButton(if (confirming) "返回" else "保留草稿",
-            { if (confirming) confirming = false else onClose() }, enabled = !busy)
+            { if (confirming) confirming = false else onClose() }, tone = DesktopPillTone.GHOST, enabled = !busy)
         DesktopPillButton(when {
             remote == null -> "刷新账号版本"
             confirming -> "确认采用"
