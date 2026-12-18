@@ -2,6 +2,7 @@ package com.kaixu.desktop.presentation.ui.workspaces
 
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -47,23 +48,23 @@ internal fun FeedUnreadBadge(workspaceId: String, count: Int) {
 
 /** The engine has already coalesced these updates. Never include body or attachment previews. */
 @Composable
-internal fun WorkspaceFeedNotice(feeds: WorkspaceFeeds, onOpen: (String) -> Unit) = key(feeds) {
-    val state by feeds.state.collectAsState()
-    val notice = state.notice?.takeIf { it.workspaceId in state.workspaces } ?: return@key
-    val scope = rememberCoroutineScope()
+internal fun WorkspaceFeedNotice(feeds: WorkspaceFeeds, onOpen: (String) -> Unit) {
+    val state by key(feeds) { feeds.state.collectAsState() }
+    val notice = state.notice?.takeIf { it.workspaceId in state.workspaces } ?: return
+    val scope = key(feeds, notice.id) { rememberCoroutineScope() }
     fun dismiss(open: Boolean) {
         val current = feeds.state.value
         if (!scope.isActive || current.notice != notice || notice.workspaceId !in current.workspaces) return
         feeds.dismissNotice(notice.id)
         if (open) onOpen(notice.workspaceId)
     }
-    LaunchedEffect(notice.id) {
+    LaunchedEffect(feeds, notice.id) {
         delay(10_000)
         dismiss(false)
     }
     Box(Modifier.fillMaxSize().padding(18.dp), contentAlignment = Alignment.TopEnd) {
         DesktopPanelSurface(Modifier.widthIn(max = 356.dp).testTag("feed-notice"), fillMaxSize = false) {
-            Column(Modifier.padding(16.dp), Arrangement.spacedBy(7.dp)) {
+            Column(Modifier.clickable { dismiss(true) }.padding(16.dp), Arrangement.spacedBy(7.dp)) {
                 Text(notice.workspaceName, color = currentKaiXuPalette.ink, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Note("${notice.sourceLabel} · ${notice.count} 条新动态")
@@ -195,8 +196,9 @@ internal fun WorkspaceFeedScreen(
                     (!unread || it.unread) && (!files || it.attachments.isNotEmpty())
             }
         }
-        val canRefresh = active && !actions.busy && !feed.loading &&
-            feed.bindings.any { it.enabled && !it.type.retired && !it.needsResume }
+        val ready = active && !actions.busy && !feed.loading
+        val canRefresh = ready && feed.bindings.any { it.enabled && !it.type.retired && !it.needsResume }
+        val canBackfill = ready && feed.bindings.any { it.enabled && it.type == SourceType.WECHAT && !it.needsResume }
         Column(Modifier.fillMaxSize()) {
             FlowRow(Modifier.fillMaxWidth().padding(18.dp, 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp), itemVerticalAlignment = Alignment.CenterVertically) {
@@ -224,14 +226,15 @@ internal fun WorkspaceFeedScreen(
                             }
                             if (feed.loading) Note("正在加载来源动态…")
                             if (!active) Note("工作区已归档，动态仅供查看。")
-                            feed.message?.let { WorkspaceAlertBanner(it, isError = false) }
+                            feed.message?.takeUnless { text -> feed.bindings.any { it.status == text } }
+                                ?.let { WorkspaceAlertBanner(it, isError = false) }
                             actions.error?.let { WorkspaceAlertBanner(it, "知道了", { actions.error = null }) }
                             feed.bindings.filter { !it.type.retired && it.status != null }.distinctBy { it.sourceId }.forEach { source ->
                                 WorkspaceAlertBanner("${source.name} · ${source.status}",
                                     actionLabel = if (source.needsResume && active) "已更新授权，恢复" else null,
                                     onAction = { actions.run { feeds.resume(workspaceId, source.sourceId) } }, isError = false)
                             }
-                            if (settings) FeedUpdateSettings(state, actions.busy, canRefresh,
+                            if (settings) FeedUpdateSettings(state, actions.busy, canBackfill,
                                 backfill = { days -> actions.run { feeds.refresh(workspaceId, days) } },
                                 save = { wechat, canvas ->
                                     actions.run { feeds.frequencies(wechat, canvas); settings = false }
@@ -273,7 +276,7 @@ internal fun WorkspaceFeedScreen(
 
 @Composable
 private fun FeedUpdateSettings(
-    state: WorkspaceFeedState, busy: Boolean, canRefresh: Boolean,
+    state: WorkspaceFeedState, busy: Boolean, canBackfill: Boolean,
     backfill: (Int) -> Unit, save: (Int, Int) -> Unit,
 ) {
     var wechat by remember { mutableIntStateOf(state.wechatMinutes) }
@@ -297,11 +300,11 @@ private fun FeedUpdateSettings(
                 DesktopPillTone.SOFT, enabled = !busy)
             DesktopHairlineDivider()
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Note("本工作区 · 近")
+                Note("本工作区微信群 · 近")
                 RecordCompactInput("", days, { days = it }, "7", !busy, Modifier.width(62.dp), "feed-days")
                 Note("天")
                 DesktopPillButton("开始回溯", { days.toIntOrNull()?.let(backfill) }, Modifier.testTag("feed-backfill"),
-                    enabled = canRefresh && days.toIntOrNull() in 1..90)
+                    enabled = canBackfill && days.toIntOrNull() in 1..90)
             }
             if (days.toIntOrNull() !in 1..90) Note("请输入 1–90 的整数。", true)
         }

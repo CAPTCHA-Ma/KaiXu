@@ -240,7 +240,7 @@ private fun GroupOptions(
     val inImportScope = group != null && source.config.range.singleOrNull() == group.id &&
         view.selected.size in 1..200 && source.config.memberIds.containsAll(view.selected)
     var ai by remember(group, aiEnabled, inImportScope) {
-        mutableStateOf(aiEnabled && inImportScope && group != null && bound?.targetId == group.id &&
+        mutableStateOf(aiEnabled && inImportScope && bound?.targetId == group.id &&
             bound.members == view.selected && bound.ai)
     }
     Note("默认从绑定时起接收新消息。指定成员须选择 1–200 人。")

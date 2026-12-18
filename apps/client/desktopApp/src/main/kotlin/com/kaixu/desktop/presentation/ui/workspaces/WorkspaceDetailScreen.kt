@@ -281,7 +281,7 @@ internal fun WorkspaceDetailScaffold(
     val kindAccent = if (archived) Color(0xFF94A3B8) else workspaceKindAccent(space.kind, shared = isSharedProject)
 
     val feeds = LocalWorkspaceFeeds.current
-    val feedState = feeds?.state?.collectAsStateWithLifecycle()?.value
+    val feedState = key(feeds) { feeds?.state?.collectAsStateWithLifecycle()?.value }
     val feed = feedState?.workspaces?.get(space.id)
     var viewingFeed by remember(feeds, space.id, feed != null) { mutableStateOf(false) }
     LaunchedEffect(openFeed) {

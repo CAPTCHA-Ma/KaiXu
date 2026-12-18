@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,7 +66,7 @@ fun WorkspaceRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val feeds = LocalWorkspaceFeeds.current
-    val visibleFeeds = feeds?.state?.collectAsStateWithLifecycle()?.value?.workspaces.orEmpty()
+    val visibleFeeds = key(feeds) { feeds?.state?.collectAsStateWithLifecycle()?.value?.workspaces.orEmpty() }
     LaunchedEffect(openFeedId, state.allWorkspaces, state.isLoading, openFeedId in visibleFeeds) {
         val target = openFeedId ?: return@LaunchedEffect
         if (feeds?.state?.value?.workspaces?.containsKey(target) != true) {

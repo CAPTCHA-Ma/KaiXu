@@ -60,9 +60,8 @@ class WorkspaceFeedUiTest {
     private val notice = FeedNotice("notice", a, project.name, "实验答疑群、交互设计", 2)
 
     @After fun clear() {
-        compose.runOnIdle { mounted.value = false }
-        compose.waitForIdle()
         compose.runOnUiThread {
+            mounted.value = false
             owner.lifecycle.currentState = Lifecycle.State.DESTROYED
             owner.viewModelStore.clear()
         }
