@@ -1,6 +1,6 @@
 # Windows QQ 来源下线与历史回读
 
-2026-12-18 · CNnx686 · K12 · [#81 决策](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7831057232) · [变更 #115](https://github.com/CAPTCHA-Ma/KaiXu/issues/115) · [Windows PR](https://github.com/CAPTCHA-Ma/KaiXu/pulls?q=is%3Apr+head%3Afeat%2F115-windows-retire-qq)
+2026-12-18 · CNnx686 · K12 · [#81 决策](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7831057232) · [变更 #115](https://github.com/CAPTCHA-Ma/KaiXu/issues/115) · [Windows PR #117](https://github.com/CAPTCHA-Ma/KaiXu/pull/117)
 
 从 [master c4a1e22](https://github.com/CAPTCHA-Ma/KaiXu/commit/c4a1e228f32fa5a70d5b3fae3e611d6aaea79b76) 建立 `feat/115-windows-retire-qq`，按 K12 批次跟踪。因账号安全和隐私风险，下线桌面 QQ 连接。保留解码、历史来源确认删除、候选只读查看和原有绑定文件格式。Room v12 未变，无新增依赖、迁移或自动清理。此前授权验证随 [PR #113](https://github.com/CAPTCHA-Ma/KaiXu/pull/113) 留档。
 
@@ -61,7 +61,16 @@ git diff --check origin/master...HEAD
 rg -ni 'qq_login|napcat|onebot|KAIXU_QQ_|qq_event_endpoint|/v1/QQ|QqAuthorization|scanDeadline|SCAN_REQUIRED|refreshScan|INVALID_LOGIN_PAGE|LocalQqLoginBrowser|120\.seconds' apps/client/desktopApp docs/04-testing/81-real-sources/verify.py docs/04-testing/81-desktop/serve.py
 ```
 
-共享 JVM 全量 266 项通过。差异空白检查通过，旧授权和桥接实现检索无匹配。桌面全量 XML 汇总、补充复验及最新提交的两项 Client tests 结果见 [Windows PR](https://github.com/CAPTCHA-Ma/KaiXu/pulls?q=is%3Apr+head%3Afeat%2F115-windows-retire-qq)。
+共享 JVM 全量 266 项通过。桌面全量 250 项中 246 项通过，4 项按开关跳过，零失败。两项资料版本联调未启用。另两项来源联调在隔离环境单独补跑通过。
+
+- 将上方归档提交换为 `ad7c419446e0957400f14db61594a3ffa2d1ce8f`，重新执行 `verify.py`。历史记录、删除后回读、无 QQ 桥接请求、Canvas 和微信均通过。
+- 使用该归档及 [serve.py](../81-desktop/serve.py) 的独立临时库。仅向本次测试进程设置 `KAIXU_TEST_SOURCE_ENABLED=true`、`KAIXU_API_URL=http://127.0.0.1:58181/api/v1` 和临时目录 `KAIXU_SOURCE_EVIDENCE`，独占测试回环端口。在 `apps/client` 运行以下命令，模拟 Canvas 版本回读、暂停、恢复、重试及退出隔离通过。
+
+```powershell
+.\gradlew.bat --offline --console=plain --max-workers=1 --build-cache -PdesktopOnly=true "-PjbrHome=$env:JBR_HOME" :desktopApp:test --rerun --tests "*SourceLiveTest"
+```
+
+差异空白检查通过，旧授权和桥接实现检索无匹配。后端 #116 合入后同步 [master 68cf296](https://github.com/CAPTCHA-Ma/KaiXu/commit/68cf296b040fd687de3d8eb9bdd5f1174a91d7c2)，客户端代码未变。最新提交的两项 Client tests 结果见 [Windows PR #117](https://github.com/CAPTCHA-Ma/KaiXu/pull/117)。
 
 只使用合成账号、令牌、消息和临时文件。截图来自测试界面。未连接真实账号、现用桥接、第三方客户端或外部模型。未验证生产库、真实上游、微信客户端自动操作、原生文件选择器或安装包。独立验收及正式批准以 PR 为准。
 

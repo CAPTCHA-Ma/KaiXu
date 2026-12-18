@@ -90,6 +90,7 @@ async def test_login_selection_replay_and_current_auth(api_client, selection, re
         await c.post(url, headers={**h, "Content-Type": "application/json"}, content=ambiguous)
     ).status_code == 422
     for extra in [
+        {"sourceType": "QQ"},
         {"confirmed": False},
         {"confirmed": 1},
         {"confirmed": "true"},
@@ -105,7 +106,6 @@ async def test_login_selection_replay_and_current_auth(api_client, selection, re
             and "local-only" not in r.text
         )
     for extra in [
-        {"sourceType": "WECHAT"},
         {"externalAccountId": "wrong"},
         {"groupId": "wrong"},
         {"days": 8},

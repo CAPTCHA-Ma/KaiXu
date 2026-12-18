@@ -1,0 +1,283 @@
+{
+  "before": {
+    "sources": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000115",
+          "sourceId": "00000000-0000-4000-8000-000000000115",
+          "hasCredential": true,
+          "warnings": [],
+          "isTest": false,
+          "sourceType": "QQ",
+          "externalAccountId": "10001",
+          "displayName": "历史来源示例",
+          "scope": {
+            "groupIds": [
+              "20001"
+            ],
+            "memberIds": [
+              "30001"
+            ],
+            "days": [
+              "7"
+            ]
+          },
+          "status": "CONNECTED",
+          "jobStatus": "IDLE",
+          "updatedAt": "2026-12-16T09:00:00+08:00",
+          "retryable": false,
+          "lastErrorMessage": null,
+          "lastSuccessAt": "2026-12-16T09:00:00+08:00",
+          "lastErrorCode": null,
+          "jobId": null,
+          "version": 1
+        }
+      ],
+      "hasMore": false,
+      "nextCursor": null
+    },
+    "sourceStatus": {
+      "id": "00000000-0000-4000-8000-000000000115",
+      "sourceId": "00000000-0000-4000-8000-000000000115",
+      "hasCredential": true,
+      "warnings": [],
+      "isTest": false,
+      "sourceType": "QQ",
+      "externalAccountId": "10001",
+      "displayName": "历史来源示例",
+      "scope": {
+        "groupIds": [
+          "20001"
+        ],
+        "memberIds": [
+          "30001"
+        ],
+        "days": [
+          "7"
+        ]
+      },
+      "status": "CONNECTED",
+      "jobStatus": "IDLE",
+      "updatedAt": "2026-12-16T09:00:00+08:00",
+      "retryable": false,
+      "lastErrorMessage": null,
+      "lastSuccessAt": "2026-12-16T09:00:00+08:00",
+      "lastErrorCode": null,
+      "jobId": null,
+      "version": 1
+    },
+    "candidates": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000116",
+          "candidateId": "00000000-0000-4000-8000-000000000116",
+          "candidateVersion": 1,
+          "isTest": false,
+          "sourceId": "00000000-0000-4000-8000-000000000115",
+          "sourceType": "QQ",
+          "sourceRecordId": "message:e27025901f948b216e46e4d67529419c0dd5eac01a56f7257ace00a74d0f88f9",
+          "sourceRecordKey": "6b89581b2715b5f4303f8203a48be41096bfd7b81b81375944584c10d4d4d173",
+          "groupId": "20001",
+          "senderId": "30001",
+          "senderName": "示例成员",
+          "sourceMessageId": "m1",
+          "occurredAt": "2026-12-16T08:00:00+08:00",
+          "occurredDate": null,
+          "receivedAt": "2026-12-16T09:00:00+08:00",
+          "attachments": [
+            {
+              "sourceAttachmentId": "f1",
+              "fileName": "练习.pdf",
+              "contentType": null,
+              "sizeBytes": 123
+            }
+          ],
+          "sourceVersion": "1",
+          "type": "NEW",
+          "status": "PENDING",
+          "title": "群消息",
+          "version": 1,
+          "targetTaskId": null,
+          "targetEventId": null
+        }
+      ],
+      "hasMore": false,
+      "nextCursor": null
+    },
+    "candidateDetail": {
+      "id": "00000000-0000-4000-8000-000000000116",
+      "candidateId": "00000000-0000-4000-8000-000000000116",
+      "candidateVersion": 1,
+      "isTest": false,
+      "sourceId": "00000000-0000-4000-8000-000000000115",
+      "sourceType": "QQ",
+      "sourceRecordId": "message:e27025901f948b216e46e4d67529419c0dd5eac01a56f7257ace00a74d0f88f9",
+      "sourceRecordKey": "6b89581b2715b5f4303f8203a48be41096bfd7b81b81375944584c10d4d4d173",
+      "groupId": "20001",
+      "senderId": "30001",
+      "senderName": "示例成员",
+      "sourceMessageId": "m1",
+      "occurredAt": "2026-12-16T08:00:00+08:00",
+      "occurredDate": null,
+      "receivedAt": "2026-12-16T09:00:00+08:00",
+      "attachments": [
+        {
+          "sourceAttachmentId": "f1",
+          "fileName": "练习.pdf",
+          "contentType": null,
+          "sizeBytes": 123
+        }
+      ],
+      "sourceVersion": "1",
+      "type": "NEW",
+      "status": "PENDING",
+      "title": "群消息",
+      "version": 1,
+      "targetTaskId": null,
+      "targetEventId": null,
+      "originalText": "合成正文，详见练习附件。",
+      "fields": {
+        "title": "群消息"
+      },
+      "fieldChanges": []
+    },
+    "filteredCandidates": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000116",
+          "candidateId": "00000000-0000-4000-8000-000000000116",
+          "candidateVersion": 1,
+          "isTest": false,
+          "sourceId": "00000000-0000-4000-8000-000000000115",
+          "sourceType": "QQ",
+          "sourceRecordId": "message:e27025901f948b216e46e4d67529419c0dd5eac01a56f7257ace00a74d0f88f9",
+          "sourceRecordKey": "6b89581b2715b5f4303f8203a48be41096bfd7b81b81375944584c10d4d4d173",
+          "groupId": "20001",
+          "senderId": "30001",
+          "senderName": "示例成员",
+          "sourceMessageId": "m1",
+          "occurredAt": "2026-12-16T08:00:00+08:00",
+          "occurredDate": null,
+          "receivedAt": "2026-12-16T09:00:00+08:00",
+          "attachments": [
+            {
+              "sourceAttachmentId": "f1",
+              "fileName": "练习.pdf",
+              "contentType": null,
+              "sizeBytes": 123
+            }
+          ],
+          "sourceVersion": "1",
+          "type": "NEW",
+          "status": "PENDING",
+          "title": "群消息",
+          "version": 1,
+          "targetTaskId": null,
+          "targetEventId": null
+        }
+      ],
+      "hasMore": false,
+      "nextCursor": null
+    }
+  },
+  "delete": {
+    "status": 204,
+    "body": ""
+  },
+  "after": {
+    "sources": {
+      "items": [],
+      "hasMore": false,
+      "nextCursor": null
+    },
+    "sourceStatus": {
+      "type": "https://kaixu.example/errors/not-found",
+      "title": "Not found",
+      "status": 404,
+      "code": "NOT_FOUND",
+      "detail": "记录不存在或无权访问。",
+      "instance": "/api/v1/sources/00000000-0000-4000-8000-000000000115/status",
+      "requestId": "example-115"
+    },
+    "candidates": {
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000116",
+          "candidateId": "00000000-0000-4000-8000-000000000116",
+          "candidateVersion": 1,
+          "isTest": false,
+          "sourceId": null,
+          "sourceType": "QQ",
+          "sourceRecordId": "message:e27025901f948b216e46e4d67529419c0dd5eac01a56f7257ace00a74d0f88f9",
+          "sourceRecordKey": "6b89581b2715b5f4303f8203a48be41096bfd7b81b81375944584c10d4d4d173",
+          "groupId": "20001",
+          "senderId": "30001",
+          "senderName": "示例成员",
+          "sourceMessageId": "m1",
+          "occurredAt": "2026-12-16T08:00:00+08:00",
+          "occurredDate": null,
+          "receivedAt": "2026-12-16T09:00:00+08:00",
+          "attachments": [
+            {
+              "sourceAttachmentId": "f1",
+              "fileName": "练习.pdf",
+              "contentType": null,
+              "sizeBytes": 123
+            }
+          ],
+          "sourceVersion": "1",
+          "type": "NEW",
+          "status": "PENDING",
+          "title": "群消息",
+          "version": 1,
+          "targetTaskId": null,
+          "targetEventId": null
+        }
+      ],
+      "hasMore": false,
+      "nextCursor": null
+    },
+    "candidateDetail": {
+      "id": "00000000-0000-4000-8000-000000000116",
+      "candidateId": "00000000-0000-4000-8000-000000000116",
+      "candidateVersion": 1,
+      "isTest": false,
+      "sourceId": null,
+      "sourceType": "QQ",
+      "sourceRecordId": "message:e27025901f948b216e46e4d67529419c0dd5eac01a56f7257ace00a74d0f88f9",
+      "sourceRecordKey": "6b89581b2715b5f4303f8203a48be41096bfd7b81b81375944584c10d4d4d173",
+      "groupId": "20001",
+      "senderId": "30001",
+      "senderName": "示例成员",
+      "sourceMessageId": "m1",
+      "occurredAt": "2026-12-16T08:00:00+08:00",
+      "occurredDate": null,
+      "receivedAt": "2026-12-16T09:00:00+08:00",
+      "attachments": [
+        {
+          "sourceAttachmentId": "f1",
+          "fileName": "练习.pdf",
+          "contentType": null,
+          "sizeBytes": 123
+        }
+      ],
+      "sourceVersion": "1",
+      "type": "NEW",
+      "status": "PENDING",
+      "title": "群消息",
+      "version": 1,
+      "targetTaskId": null,
+      "targetEventId": null,
+      "originalText": "合成正文，详见练习附件。",
+      "fields": {
+        "title": "群消息"
+      },
+      "fieldChanges": []
+    },
+    "filteredCandidates": {
+      "items": [],
+      "hasMore": false,
+      "nextCursor": null
+    }
+  }
+}

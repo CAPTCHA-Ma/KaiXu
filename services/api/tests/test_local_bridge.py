@@ -1,4 +1,4 @@
-"""只使用合成导出、ASGI 与 MockTransport。禁止访问真实账号或文件。"""
+"""只使用合成导出与 ASGI。禁止访问真实账号或文件。"""
 
 import asyncio
 import hashlib
@@ -13,7 +13,6 @@ import pytest
 from kaixu_api.local_bridge import files
 from kaixu_api.local_bridge.app import create_bridge
 from kaixu_api.local_bridge.protocol import HOST, SHANGHAI, Failure
-from kaixu_api.local_bridge.providers import READ_ACTIONS
 from kaixu_api.local_bridge.share import Share, save_share
 
 BASE = "http://" + HOST
@@ -186,7 +185,7 @@ async def test_share_rejects_scope_and_file_errors(local, monkeypatch):
         save_share(env, source)
 
 
-async def test_guards_login_and_no_send(local, caplog):
+async def test_guards_and_no_send(local, caplog):
     c, env, *_ = local
     token = env["KAIXU_BRIDGE_TOKEN"]
     with pytest.raises(RuntimeError):
@@ -198,30 +197,40 @@ async def test_guards_login_and_no_send(local, caplog):
         ({"Host": "spoof.example"}, 403, "FORBIDDEN"),
         ({"Authorization": "unexpected-secret"}, 400, "UNEXPECTED_AUTHORIZATION"),
     ]:
-        r = await c.post(QQ + "status", headers=headers, json=body(unexpected="private-field"))
+        r = await c.post(WX + "status", headers=headers, json=body(unexpected="private-field"))
         assert r.status_code == status and r.json()["code"] == code
         assert "unexpected-secret" not in r.text + caplog.text and "private-field" not in r.text
     c.headers.update({TOKEN: token, "Origin": BASE})
-    for action in ["send_msg", "send_group_msg", "send_private_msg", "unknown"]:
-        assert (await c.post(QQ + action, json=body())).status_code == 403
-    assert READ_ACTIONS == {
-        "get_login_info",
-        "get_status",
-        "get_group_list",
-        "get_group_member_list",
-        "get_group_msg_history",
-        "get_group_file_url",
-        "get_msg",
-        "get_file",
-    }
-    for action in ["login", "status"]:
-        assert (await c.post(QQ + action, json=body())).json()["code"] == "SOURCE_NOT_CONFIGURED"
-    env["KAIXU_NAPCAT_WEBUI_PORT"] = "6099?unsafe"
-    assert (await c.post(QQ + "login", json=body())).status_code == 503
-    env["KAIXU_NAPCAT_WEBUI_PORT"] = "6099"
-    r = await c.post(QQ + "login", json=body())
-    assert r.json() == {"state": "INTERACTIVE", "loginUrl": "http://127.0.0.1:6099/webui/qq_login"}
-    assert r.headers["cache-control"] == "no-store" and token not in caplog.text
+    for action in ["login", "send_msg", "send_group_msg", "send_private_msg", "unknown"]:
+        r = await c.post(WX + action, json=body())
+        assert r.status_code == 403
+        assert r.headers["cache-control"] == "no-store" and token not in caplog.text
+
+
+async def test_retired_platform_has_no_routes(local):
+    c, env, cache, output = local
+    env.update(
+        KAIXU_ONEBOT_PORT="3000",
+        KAIXU_ONEBOT_TOKEN=secrets.token_urlsafe(32),
+        KAIXU_NAPCAT_WEBUI_PORT="6099",
+        KAIXU_QQ_FILE_CACHE_DIR=str(cache),
+        KAIXU_QQ_CACHE=str(cache),
+        KAIXU_QQ_FILE_HOSTS="files.example",
+    )
+    c.headers.update({TOKEN: env["KAIXU_BRIDGE_TOKEN"], "Origin": BASE})
+    for action in [
+        "status",
+        "login",
+        "groups",
+        "members",
+        "messages",
+        "receive",
+        "cancel",
+        "other",
+    ]:
+        response = await c.post(QQ + action, json=body())
+        assert response.status_code == 404
+    assert not list(output.iterdir())
 
 
 async def test_export_scoped_paging_and_time(local):
@@ -356,103 +365,6 @@ async def test_cancel_during_file_copy(local, monkeypatch, change):
     assert (await work).json()["code"] == "CANCELLED" and not list(output.iterdir())
 
 
-async def test_onebot_login_scoping_and_file(local, monkeypatch, caplog):
-    c, env, cache, output = local
-    c.headers[TOKEN] = env["KAIXU_BRIDGE_TOKEN"]
-    env.update(
-        KAIXU_ONEBOT_PORT="3000",
-        KAIXU_ONEBOT_TOKEN=secrets.token_urlsafe(32),
-        KAIXU_QQ_FILE_HOSTS="files.example",
-    )
-    mode = "offline"
-
-    def handler(req):
-        if req.url.host == "files.example":
-            assert "authorization" not in req.headers and req.method == "GET"
-            return httpx.Response(200, content=DATA)
-        assert req.url.host == "127.0.0.1" and req.method == "POST"
-        assert req.headers["Authorization"] == "Bearer " + env["KAIXU_ONEBOT_TOKEN"]
-        if mode == "error":
-            return httpx.Response(500, text="do-not-forward")
-        if mode == "timeout":
-            raise httpx.ReadTimeout("private")
-        if mode == "invalid":
-            return httpx.Response(401)
-        payload = json.loads(req.content)
-        event = {
-            "group_id": 1,
-            "self_id": 2,
-            "user_id": 3,
-            "message_id": 42,
-            "message_seq": 42,
-            "time": int(datetime.now(SHANGHAI).timestamp()) - 10,
-            "sender": {"nickname": "Alice", "card": "A"},
-            "message": [
-                {"type": "text", "data": {"text": "test"}},
-                {"type": "reply", "data": {"id": "xyz"}},
-                {
-                    "type": "file",
-                    "data": {
-                        "file_id": "/synthetic",
-                        "file": "demo.txt",
-                        "file_size": "4",
-                        "sha256": SHA,
-                    },
-                },
-            ],
-        }
-        actions = {
-            "get_status": {"online": mode != "offline"},
-            "get_login_info": {"user_id": 2},
-            "get_group_list": [{"group_id": 1, "group_name": "group"}],
-            "get_group_member_list": [
-                {"group_id": 1, "user_id": 3, "nickname": "Alice", "card": "A", "role": "admin"}
-            ],
-            "get_group_msg_history": {
-                "messages": []
-                if "message_seq" in payload
-                else [event, dict(event, user_id=4, message_id=43)]
-            },
-            "get_group_file_url": {"url": "https://files.example/demo"},
-        }
-        if "group_id" in payload:
-            assert str(payload["group_id"]) == "1"
-        return httpx.Response(
-            200, json={"status": "ok", "retcode": 0, "data": actions[req.url.path[1:]]}
-        )
-
-    cls = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx, "AsyncClient", lambda **kw: cls(transport=httpx.MockTransport(handler), **kw)
-    )
-    for mode, code in [
-        ("offline", "SOURCE_AUTH_FAILED"),
-        ("invalid", "SOURCE_AUTH_FAILED"),
-        ("timeout", "SOURCE_UNAVAILABLE"),
-        ("error", "SOURCE_UNAVAILABLE"),
-    ]:
-        r = await c.post(QQ + "status", json=body())
-        assert r.json()["code"] == code and "do-not-forward" not in r.text
-        if mode == "offline":
-            assert r.json()["state"] == "SCAN_REQUIRED"
-    mode = "ready"
-    assert (await c.post(QQ + "status", json=body())).json()["accountId"] == "2"
-    for query in ("gROup", "1"):
-        groups = await c.post(QQ + "groups", json=body(accountId="2", query=query))
-        assert groups.json()["items"] == [{"groupId": "1", "groupName": "group"}]
-    member = (
-        await c.post(QQ + "members", json=body(accountId="2", groupId="1", query="A"))
-    ).json()["items"][0]
-    assert member["memberId"] == "3" and member["card"] == "A" and member["role"] == "admin"
-    req = body(accountId="2", groupId="1", memberIds=["3"])
-    rows = (await c.post(QQ + "messages", json=req)).json()["items"]
-    assert len(rows) == 1 and rows[0]["text"] == "test[引用消息]" and "/synthetic" not in str(rows)
-    req.update(messageId="42", sourceAttachmentId=rows[0]["attachments"][0]["sourceAttachmentId"])
-    assert (await c.post(QQ + "receive", json=req)).json()["sha256"] == SHA
-    assert (output / "demo.txt").read_bytes() == DATA
-    assert env["KAIXU_ONEBOT_TOKEN"] not in caplog.text and "do-not-forward" not in caplog.text
-
-
 async def test_user_initiated_download_rechecks_digest(local, monkeypatch):
     c, env, cache, out = local
     c.headers[TOKEN] = env["KAIXU_BRIDGE_TOKEN"]
@@ -476,45 +388,6 @@ async def test_user_initiated_download_rechecks_digest(local, monkeypatch):
     assert result.json()["sha256"] == SHA and clicks == ["demo.txt"]
 
 
-async def test_onebot_history_pages_and_order(monkeypatch):
-    from kaixu_api.local_bridge.protocol import Messages
-    from kaixu_api.local_bridge.providers import OneBot
-
-    client = OneBot(
-        {"KAIXU_ONEBOT_PORT": "3000", "KAIXU_ONEBOT_TOKEN": secrets.token_urlsafe(32)}, None
-    )
-    cmd = Messages(**body(**SCOPE))
-    now = int(datetime.now(SHANGHAI).timestamp())
-
-    def event(n):
-        return {
-            "self_id": "a",
-            "group_id": "g",
-            "message_id": n,
-            "message_seq": n,
-            "user_id": "u1",
-            "time": now - 200 + n,
-            "message": [{"type": "text", "data": {"text": "test"}}],
-        }
-
-    pages = []
-
-    async def response(action, **params):
-        if action == "get_status":
-            return {"online": True}
-        if action == "get_login_info":
-            return {"user_id": "a"}
-        assert action == "get_group_msg_history" and params["group_id"] == "g"
-        pages.append(params.get("message_seq"))
-        if len(pages) == 1:
-            return {"messages": [event(n) for n in range(2, 102)]}
-        return {"messages": [event(1), event(2)] if len(pages) == 2 else []}
-
-    monkeypatch.setattr(client, "read", response)
-    rows = await client.messages(cmd, *cmd.window())
-    assert len(rows) == 101 and pages == [None, "2", "1"]
-
-
 async def test_replaced_export_cannot_publish(local, monkeypatch):
     c, env, cache, output = local
     c.headers[TOKEN] = env["KAIXU_BRIDGE_TOKEN"]
@@ -535,10 +408,3 @@ async def test_replaced_export_cannot_publish(local, monkeypatch):
     r = await c.post(WX + "receive", json=body(**FILE))
     assert r.status_code == 403 and r.json()["code"] == "SOURCE_SCOPE_MISMATCH"
     assert not list(output.iterdir())
-
-
-def test_untrusted_qq_cache_requires_independent_sha():
-    from kaixu_api.local_bridge.protocol import Failure
-
-    with pytest.raises(Failure, match="FILE_INVALID"):
-        files.expected({"fileName": "ok", "sizeBytes": 4, "md5": "a" * 32}, "QQ")
