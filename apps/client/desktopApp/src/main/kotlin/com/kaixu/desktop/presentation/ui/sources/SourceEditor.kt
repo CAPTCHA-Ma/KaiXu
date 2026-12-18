@@ -34,8 +34,9 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
             DesktopPillButton(if (draft.local) "返回候选" else "返回", model::closeEditor, enabled = !ui.busy)
         }
         if (previous == null) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (choice in listOf(SourceType.CANVAS, SourceType.WECHAT, SourceType.QQ)) {
+            FlowRow(Modifier.testTag("source-types"), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (choice in listOf(SourceType.CANVAS, SourceType.WECHAT)) {
                     DesktopPillButton(choice.label, {
                         if (type != choice || draft.demo) {
                             model.chat.close()
@@ -60,7 +61,7 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
         OutlinedTextField(name, { name = it.take(120) }, Modifier.fillMaxWidth().testTag("source-name"),
             label = { Text("显示名称") }, singleLine = true, enabled = !ui.busy)
         if (draft.local) {
-            LocalSourceEditor(type, name, ui, model)
+            LocalSourceEditor(name, ui, model)
             return@Column
         }
         OutlinedTextField(account, { account = it.take(256) }, Modifier.fillMaxWidth().testTag("source-account"),
@@ -69,7 +70,8 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
         if (draft.demo) {
             if (allowTest && account.trim() == DEMO_ACCOUNT && type == SourceType.CANVAS) {
                 Note("模拟数据，仅限本机隔离联调。请选择测试场景。")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(Modifier.testTag("source-types"), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (scenario in demoScenarios) DesktopPillButton(scenario, { range = scenario },
                         tone = if (scenario == range) DesktopPillTone.PRIMARY else DesktopPillTone.SECONDARY,
                         enabled = !ui.busy)

@@ -12,7 +12,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import com.kaixu.desktop.presentation.ui.home.*
 import com.kaixu.desktop.presentation.ui.settings.AiSettings
-import com.kaixu.desktop.presentation.ui.sources.LocalQqLoginBrowser
 import com.kaixu.desktop.presentation.ui.workspaces.CourseGroupDialog
 import com.kaixu.desktop.sync.*
 import java.io.File
@@ -29,7 +28,7 @@ class ChatUiTest {
     @get:Rule val compose = createComposeRule()
     @get:Rule val temp = TemporaryFolder()
     private val workspace = UUID.randomUUID().toString()
-    private val watch = ChatWatch(workspace, UUID.randomUUID().toString(), SourceType.QQ, "demo", "g1", setOf("u1"))
+    private val watch = ChatWatch(workspace, UUID.randomUUID().toString(), SourceType.WECHAT, "demo", "g1", setOf("u1"))
 
     private fun tap(tag: String) {
         compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick) { it() }
@@ -84,6 +83,20 @@ class ChatUiTest {
         assertEquals("2026-12-19", submitted?.deadlineDate?.toString())
     }
 
+    @Test fun retiredHomeDetailShowsOriginalAndFileMetadataWithoutActions() {
+        val row = LocalMessage("m", "demo", "g1", "u1", "示例甲", OffsetDateTime.now(), "历史消息正文",
+            listOf(LocalFile("f", "实验.pdf", 123, FileState.AVAILABLE, "application/pdf")))
+        val old = HomeSuggestion("old", watch.copy(type = SourceType.QQ), row, AgendaDraft(AgendaKind.TASK, "历史任务", "描述"))
+        compose.setContent {
+            CandidateDetail(old, "示例工作区", {}, { error("Unexpected confirmation") }, { error("Unexpected dismissal") })
+        }
+        compose.onNodeWithText("QQ 来源已下线，历史候选仅供查看。").assertExists()
+        compose.onNodeWithText("历史消息正文").assertExists()
+        compose.onNodeWithText("实验.pdf · application/pdf · 123 字节").assertExists()
+        for (tag in listOf("record-edit-title", "suggestion-confirm", "suggestion-ignore"))
+            compose.onNodeWithTag(tag).assertDoesNotExist()
+    }
+
     @Test fun configIsProtectedAndEndpointChangeCannotReuseKey() {
         val prefs = ChatPreferences(temp.root, workspace)
         val key = "synthetic-test-value"
@@ -107,25 +120,53 @@ class ChatUiTest {
         assertTrue(prefs.profile.value.hasKey)
     }
 
+    @Test fun persistedRetiredBindingOpensWithoutStartingDiscovery() {
+        val bytes = """{"account":"$workspace","enabled":false,"names":{"$workspace":"历史课程群"},
+            "watches":[{"workspaceId":"$workspace","sourceId":"${watch.sourceId}","sourceType":"QQ",
+            "externalAccountId":"demo","groupId":"g1","memberIds":["u1"]}]}""".encodeToByteArray()
+        val file = temp.root.resolve("ai-settings.dat")
+        file.writeBytes(if (System.getProperty("os.name").startsWith("Windows"))
+            com.sun.jna.platform.win32.Crypt32Util.cryptProtectData(bytes) else bytes)
+        val saved = file.readBytes()
+        val prefs = ChatPreferences(temp.root, workspace)
+        runBlocking { prefs.load() }
+        assertEquals(SourceType.QQ, prefs.profile.value.bindings.getValue(workspace).type)
+        SourceFixture().use { fixture ->
+            val calls = mutableListOf<String>()
+            val repo = SourceRepository(false, { true }, true, fixture.bridge) { path, _, _ ->
+                calls += path
+                error("Unexpected request")
+            }
+            val owner = TestHostOwner()
+            compose.setContent {
+                CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
+                    CourseGroupDialog(workspace, "历史课程群", prefs, repo) {}
+                }
+            }
+            compose.onNodeWithText("QQ 来源已下线", substring = true).assertExists()
+            compose.onNodeWithText("解除绑定").assertIsEnabled()
+            compose.onNodeWithText("刷新本机状态").assertDoesNotExist()
+            compose.onNodeWithTag("chat-bind").assertDoesNotExist()
+            assertTrue(calls.isEmpty() && fixture.bridgeRequests.isEmpty())
+            assertArrayEquals(saved, file.readBytes())
+        }
+    }
+
     @Test fun bindOneGroupSelectMemberAndRemoveAfterReload() {
         val prefs = ChatPreferences(temp.root, workspace)
         SourceFixture().use { fixture ->
             val repo = runBlocking { fixture.api.login("example@example.com", "synthetic").sourceRepository { true } }
+            fixture.userReady = true
             val visible = mutableStateOf(true)
             val owner = TestHostOwner()
             compose.setContent {
                 CompositionLocalProvider(
                     androidx.lifecycle.compose.LocalLifecycleOwner provides owner,
-                    LocalQqLoginBrowser provides { page -> check(page.host == "127.0.0.1") },
                 ) {
                     if (visible.value) CourseGroupDialog(workspace, "操作系统", prefs, repo) { visible.value = false }
                 }
             }
-            val login = hasText("打开扫码授权页") and isEnabled()
-            compose.waitUntil(8_000) { compose.onAllNodes(login).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNode(login).performSemanticsAction(SemanticsActions.OnClick) { it() }
-            compose.waitUntil(8_000) { compose.onAllNodesWithText("取消等待").fetchSemanticsNodes().isNotEmpty() }
-            fixture.userReady = true
+            compose.onNodeWithText("QQ").assertDoesNotExist()
             val group = hasText("课程讨论", substring = true)
             compose.waitUntil(8_000) { compose.onAllNodes(group).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(group).performSemanticsAction(SemanticsActions.OnClick) { it() }
@@ -138,6 +179,7 @@ class ChatUiTest {
             val restored = ChatPreferences(temp.root, workspace)
             runBlocking { restored.load() }
             val bound = requireNotNull(restored.profile.value.bindings[workspace])
+            assertEquals(SourceType.WECHAT, bound.type)
             assertEquals("g1", bound.groupId)
             assertEquals(setOf("u1"), bound.senders)
             compose.runOnIdle { visible.value = true }

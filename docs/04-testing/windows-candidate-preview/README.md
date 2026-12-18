@@ -1,5 +1,7 @@
 # Windows 候选预览与确认导入
 
+> [#115 下线说明](../115-windows-retire-qq/README.md)已取代下文的 QQ 接入与接收流程。本文保留当时的验证结果，当前 Windows 只支持连接 Canvas 和微信。
+
 2026-12-17 · CNnx686 · K12 · [#81 第三轮验收](https://github.com/CAPTCHA-Ma/KaiXu/issues/81#issuecomment-7796925569) · [变更 #99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99)
 
 **最终回归通过。** [PR #107](https://github.com/CAPTCHA-Ma/KaiXu/pull/107) 合入主线修复后，Windows 共享模块 265 项通过，桌面 225 项通过、4 项按环境开关跳过。隔离 API 与桥接联调单独通过。下文保留首次失败记录，文末列出修复和复跑证据。

@@ -191,16 +191,32 @@ class CandidateFilesTest {
     }
 
     @Test
-    fun bothPlatformsUseOnlyTheSenderAndFourOriginalIdentifiers() = runBlocking {
-        for (platform in listOf("WECHAT", "QQ")) CandidateFileServer(platform).use { server ->
+    fun weChatUsesOnlyTheSenderAndFourOriginalIdentifiers() = runBlocking {
+        CandidateFileServer("WECHAT").use { server ->
             assertEquals(FileState.VERIFIED, server.fetch())
-            assertEquals(listOf("/api/v1/sources/${server.sourceId}/status", "/v1/$platform/status",
-                "/v1/$platform/receive"), server.calls)
+            assertEquals(listOf("/api/v1/sources/${server.sourceId}/status", "/v1/WECHAT/status",
+                "/v1/WECHAT/receive"), server.calls)
             val body = JsonObject(server.receipts.single() - "requestId")
             assertEquals(Json.parseToJsonElement("""
                 {"accountId":"example","groupId":"g1","memberIds":["u1"],"days":7,
                  "messageId":"m1","sourceAttachmentId":"f1","allowUiDownload":false}
             """), body)
+            noFiles()
+        }
+    }
+
+    @Test
+    fun retiredFilesAreMetadataOnlyEvenWithCompleteLocatorsOrDeletedSource() = runBlocking {
+        CandidateFileServer("QQ").use { server ->
+            val candidate = server.candidate
+            val file = candidate.attachments.single()
+            for (item in listOf(candidate, candidate.copy(sourceId = null))) {
+                assertEquals("练习.txt", file.name)
+                assertEquals(FileRestriction.RETIRED, item.fileRestriction(file, null))
+                val error = runCatching { server.fetch(item) }.exceptionOrNull() as RestrictedFile
+                assertEquals(FileRestriction.RETIRED, error.reason)
+            }
+            assertTrue(server.calls.isEmpty())
             noFiles()
         }
     }
@@ -230,7 +246,7 @@ class CandidateFilesTest {
 
     @Test
     fun liveRangeAccountAndTimeMustMatchWithoutWidening() = runBlocking {
-        CandidateFileServer("QQ").use { server ->
+        CandidateFileServer("WECHAT").use { server ->
             suspend fun refused(reason: FileRestriction, item: Candidate = server.candidate) {
                 val error = runCatching { server.fetch(item) }.exceptionOrNull() as RestrictedFile
                 assertEquals(reason, error.reason)
@@ -241,9 +257,9 @@ class CandidateFilesTest {
             server.status = "REVOKED"
             refused(FileRestriction.REVOKED)
             server.status = "CONNECTED"
-            server.activeType = "WECHAT"
-            refused(FileRestriction.SCOPE)
             server.activeType = "QQ"
+            refused(FileRestriction.SCOPE)
+            server.activeType = "WECHAT"
             server.scopeGroup = "other"
             refused(FileRestriction.SCOPE)
             server.scopeGroup = "g1"

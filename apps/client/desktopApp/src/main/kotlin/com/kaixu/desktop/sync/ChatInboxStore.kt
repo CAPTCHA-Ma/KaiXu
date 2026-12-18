@@ -15,7 +15,7 @@ internal data class ChatWatch(
 ) {
     init {
         require(UUID.fromString(workspaceId).toString() == workspaceId && UUID.fromString(sourceId).toString() == sourceId)
-        require(type == SourceType.QQ || type == SourceType.WECHAT)
+        require(type.retired || type == SourceType.WECHAT)
         require(safeIdentifier(externalAccount) && safeIdentifier(groupId))
         require(senders.size in 1..200 && senders.all(::safeIdentifier))
     }
@@ -60,11 +60,26 @@ internal class ChatInboxStore(private val directory: File, val watch: ChatWatch)
     private var entries: Map<String, JsonElement> = emptyMap()
     private var loaded = false
 
+    // 旧绑定仅读取既有日志，不创建、裁剪或重写。
+    fun history(): List<HomeSuggestion> {
+        require(watch.type.retired)
+        if (!file.exists()) return emptyList()
+        if (!loaded) readJournal()
+        return pending()
+    }
+
+    private fun readJournal() {
+        entries = Json.parseToJsonElement(file.readText()).jsonObject
+        loaded = true
+    }
+
     fun open(now: OffsetDateTime): OffsetDateTime {
         if (!loaded) {
-            if (file.exists()) entries = Json.parseToJsonElement(file.readText()).jsonObject
-            else replace(mapOf("since" to JsonPrimitive(now.toString())))
-            loaded = true
+            if (file.exists()) readJournal()
+            else {
+                replace(mapOf("since" to JsonPrimitive(now.toString())))
+                loaded = true
+            }
         }
         return OffsetDateTime.parse(entries.getValue("since").jsonPrimitive.content)
     }

@@ -87,7 +87,6 @@ internal fun Exception.fileMessage(canvas: Boolean): String {
     return when {
         code == "SOURCE_LIMIT_EXCEEDED" || status == 413 -> "附件超过 20 MiB，无法下载。"
         code == "JOB_CHANGED" -> "来源状态已变化，请刷新来源后重试。"
-        code == "SCAN_REQUIRED" -> "请先在本机扫码登录，再重试接收。"
         code == "SOURCE_AUTH_FAILED" && !canvas -> "请检查本机登录账号和桥接授权。"
         code == "SOURCE_NOT_CONFIGURED" && !canvas -> "请先配置本机桥接和接收目录。"
         code == "SOURCE_BLOCKED" && !canvas -> "请核对本机授权和接收目录，目标磁盘需可写且支持硬链接。"

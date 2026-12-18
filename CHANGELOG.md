@@ -4,7 +4,9 @@
 
 客户端行为、依赖版本或数据库结构发生变化时，在同一个 PR 更新本文件。每条写明日期、涉及范围、改动及原因、升级影响和已完成的验证，并链接到 PR、提交或验收记录。编号只递增，已有编号不改号、不复用。回退或替换时追加条目并引用原编号。数据库升级须同时提交新结构快照、迁移及旧库升级验证。
 
-**下一条编号为 V35。**
+**下一条编号为 V36。**
+
+- **V35 · 2026-12-18 · Windows QQ 来源下线**。按[安全变更 #115](https://github.com/CAPTCHA-Ma/KaiXu/issues/115)移除 V29 授权及 V33 课程群中的 QQ 入口，停止 QQ 拉取、入箱和文件接收。仅可新建 Canvas 与微信来源。旧来源可查看或确认删除，删除后可在「全部候选」回看原文与附件信息。本地旧绑定与候选保留原格式。沿用 Room v12，无新增依赖或迁移。Windows 专项和固定后端隔离联调通过，见[验证记录与截图](docs/04-testing/115-windows-retire-qq/README.md)。
 
 - **V34 · 2026-12-18 · AI 重新启用**。设置页重新启用 AI 时记录启用时间，排除停用期间的群消息，保留已有候选。正常重启与修改模型不会重置启用时间。兼容旧配置，无 Room 变更。ChatInboxTest 与 ChatUiTest 共 12 项通过。
 
@@ -16,7 +18,7 @@
 
 - **V30 · 2026-12-17 · Windows 群消息 AI 候选业务逻辑**。[#95](https://github.com/CAPTCHA-Ma/KaiXu/issues/95) 支持为指定账号绑定工作区、群组和关注成员，启用后轮询本机桥接并提取候选任务与事件。首页 ViewModel 提供候选流，确认后通过既有来源接口创建正式事项。默认关闭，暂未接入界面。候选按账号存入本机 JSON，沿用 Room v11，无新增依赖。[配置与验证](docs/04-testing/95-chat-inbox.md)
 
-- **V29 · 2026-12-17 · Windows QQ 扫码授权**。[#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) 按[变更 #112](https://github.com/CAPTCHA-Ma/KaiXu/issues/112)补充扫码准备提示。用户点击并成功打开本机授权页后，每 2 秒检查一次登录状态，最多等待 120 秒。就绪时自动加载群，取消、切换或离页停止等待。沿用本机只读桥接与 Room v11，无新增依赖、配置或迁移。[Windows 回环验证与截图](docs/04-testing/112-qq-auth/README.md)
+- **V29 · 2026-12-17 · Windows QQ 扫码授权**。按[变更 #112](https://github.com/CAPTCHA-Ma/KaiXu/issues/112)实现，记录见 [PR #113](https://github.com/CAPTCHA-Ma/KaiXu/pull/113)。V35 已下线。
 
 - **V28 · 2026-12-17 · Windows 候选预览**。[#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) 按[变更 #99](https://github.com/CAPTCHA-Ma/KaiXu/issues/99)允许用户逐条核对、修改并二次确认微信和 QQ 正文，候选详情按纯文本显示。可从详情受控下载 Canvas 附件或通过本机桥接接收群文件，保护同名文件。需配套第三轮服务端，沿用 Room v11，无新增客户端依赖或迁移。[Windows 验证](docs/04-testing/windows-candidate-preview/README.md) · [附件专项](docs/04-testing/81-candidate-files/README.md)
 
