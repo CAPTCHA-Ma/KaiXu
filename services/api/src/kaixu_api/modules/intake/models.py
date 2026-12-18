@@ -19,6 +19,13 @@ class Source(Base):
     __tablename__ = "source_connection"
     __table_args__ = (
         UniqueConstraint("user_id", "source_type", "external_account_id"),
+        Index(
+            "ix_source_pending_job",
+            "queued_at",
+            "id",
+            postgresql_where=text("job_id IS NOT NULL"),
+            sqlite_where=text("job_id IS NOT NULL"),
+        ),
         CheckConstraint("status IN ('CONNECTED','PAUSED','REVOKED','ERROR')", name="status_valid"),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True, default=generate_uuid7)

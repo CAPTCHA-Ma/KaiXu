@@ -475,7 +475,11 @@ async def queue_retrieval(
         if current.status == "CONNECTED" and active_job(current, datetime.now(UTC)):
             return await source_view(db, current)
         raise conflict("JOB_CHANGED", "检索已结束或来源已变化，请刷新状态。") from None
-    background.add_task(retrieve, state.db.session_factory(), state.settings, row.id, row.job_id)
+    # In Arq mode the committed job_id is the durable outbox, even if Redis is down.
+    if state.settings.retrieval_backend == "inline":
+        background.add_task(
+            retrieve, state.db.session_factory(), state.settings, row.id, row.job_id
+        )
     return await source_view(db, row)
 
 

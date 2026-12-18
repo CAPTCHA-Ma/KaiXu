@@ -36,6 +36,10 @@ logger = logging.getLogger("kaixu_api.main")
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     active_settings = settings or get_settings()
+    if active_settings.retrieval_backend == "arq" and not (
+        active_settings.redis_url and active_settings.database_url
+    ):
+        raise ValueError("Arq requires KAIXU_REDIS_URL and KAIXU_DATABASE_URL")
     configure_logging(debug=active_settings.debug)
 
     @asynccontextmanager
