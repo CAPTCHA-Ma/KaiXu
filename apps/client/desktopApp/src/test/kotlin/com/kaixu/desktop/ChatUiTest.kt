@@ -12,7 +12,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import com.kaixu.desktop.presentation.ui.home.*
 import com.kaixu.desktop.presentation.ui.settings.AiSettings
-import com.kaixu.desktop.presentation.ui.workspaces.CourseGroupDialog
+import com.kaixu.desktop.presentation.ui.workspaces.*
+import com.kaixu.domain.model.workspaces.Workspace
+import com.kaixu.domain.model.workspaces.WorkspaceKind
+import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.desktop.sync.*
 import java.io.File
 import java.time.OffsetDateTime
@@ -29,6 +32,30 @@ class ChatUiTest {
     @get:Rule val temp = TemporaryFolder()
     private val workspace = UUID.randomUUID().toString()
     private val watch = ChatWatch(workspace, UUID.randomUUID().toString(), SourceType.WECHAT, "demo", "g1", setOf("u1"))
+    private val space = Workspace(workspace, "demo", WorkspaceKind.COURSE, "操作系统", null, null,
+        WorkspaceStatus.ACTIVE, 0, 0, null)
+
+    /** Retain the legacy storage round trip while exercising the new binding controls. */
+    @Composable
+    private fun LegacyBindings(prefs: ChatPreferences, repo: SourceRepository) {
+        val profile by prefs.profile.collectAsState()
+        val saved = profile.bindings[workspace]
+        val row = saved?.let {
+            FeedBinding(it.sourceId, it.type, it.groupId, profile.names.getValue(workspace), "legacy", members = it.senders)
+        }
+        val engine = remember(prefs) {
+            object : FeedTestEngine(emptyMap()) {
+                override suspend fun save(workspaceId: String, binding: FeedBinding) {
+                    prefs.bind(workspaceId, watch.copy(sourceId = binding.sourceId, groupId = binding.targetId,
+                        senders = binding.members), binding.name)
+                }
+                override suspend fun remove(workspaceId: String, bindingId: String) = prefs.bind(workspaceId, null)
+            }
+        }
+        val scope = rememberCoroutineScope()
+        FeedBindings(space, WorkspaceFeedState(), WorkspaceFeed(bindings = listOfNotNull(row)), engine,
+            repo, remember(scope) { FeedActions(scope) }, null) {}
+    }
 
     private fun tap(tag: String) {
         compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick) { it() }
@@ -140,11 +167,11 @@ class ChatUiTest {
             val owner = TestHostOwner()
             compose.setContent {
                 CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
-                    CourseGroupDialog(workspace, "历史课程群", prefs, repo) {}
+                    LegacyBindings(prefs, repo)
                 }
             }
             compose.onNodeWithText("QQ 来源已下线", substring = true).assertExists()
-            compose.onNodeWithText("解除绑定").assertIsEnabled()
+            compose.onNodeWithText("解除绑定").assertDoesNotExist()
             compose.onNodeWithText("刷新本机状态").assertDoesNotExist()
             compose.onNodeWithTag("chat-bind").assertDoesNotExist()
             assertTrue(calls.isEmpty() && fixture.bridgeRequests.isEmpty())
@@ -157,36 +184,49 @@ class ChatUiTest {
         SourceFixture().use { fixture ->
             val repo = runBlocking { fixture.api.login("example@example.com", "synthetic").sourceRepository { true } }
             fixture.userReady = true
-            val visible = mutableStateOf(true)
+            val source = runBlocking {
+                repo.save(SourceConfig(SourceType.WECHAT, "demo", "授权微信", listOf("g2"), listOf("u2")), null)
+            }
             val owner = TestHostOwner()
             compose.setContent {
                 CompositionLocalProvider(
                     androidx.lifecycle.compose.LocalLifecycleOwner provides owner,
                 ) {
-                    if (visible.value) CourseGroupDialog(workspace, "操作系统", prefs, repo) { visible.value = false }
+                    LegacyBindings(prefs, repo)
                 }
             }
             compose.onNodeWithText("QQ").assertDoesNotExist()
+            tap("feed-add")
+            compose.waitUntil(8_000) { compose.onAllNodesWithTag("feed-source-${source.id}").fetchSemanticsNodes().isNotEmpty() }
+            tap("feed-source-${source.id}")
             val group = hasText("课程讨论", substring = true)
             compose.waitUntil(8_000) { compose.onAllNodes(group).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(group).performSemanticsAction(SemanticsActions.OnClick) { it() }
             compose.waitUntil(8_000) { compose.onAllNodesWithTag("member-u1").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("chat-bind").assertIsNotEnabled()
             tap("member-u1")
-            shot("group", true)
+            shot("group")
+            compose.onNodeWithTag("chat-bind").assertIsEnabled()
             tap("chat-bind")
-            compose.waitUntil(8_000) { !visible.value }
+            // Wait for both the protected file write and the editor's return to the list.
+            compose.waitUntil(20_000) {
+                prefs.profile.value.bindings.isNotEmpty() &&
+                    compose.onAllNodesWithTag("feed-edit-legacy").fetchSemanticsNodes().isNotEmpty()
+            }
             val restored = ChatPreferences(temp.root, workspace)
             runBlocking { restored.load() }
             val bound = requireNotNull(restored.profile.value.bindings[workspace])
             assertEquals(SourceType.WECHAT, bound.type)
             assertEquals("g1", bound.groupId)
             assertEquals(setOf("u1"), bound.senders)
-            compose.runOnIdle { visible.value = true }
+            assertEquals(listOf("g2"), runBlocking { repo.status(source.id).config.range })
+            tap("feed-edit-legacy")
             compose.waitUntil(8_000) { compose.onAllNodesWithTag("member-u1").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("member-u1").assertIsOn()
-            compose.onNodeWithText("解除绑定").performSemanticsAction(SemanticsActions.OnClick) { it() }
-            compose.waitUntil(8_000) { !visible.value }
+            tap("feed-bindings-back")
+            tap("feed-remove-legacy")
+            tap("feed-remove-confirm")
+            compose.waitUntil(20_000) { prefs.profile.value.bindings.isEmpty() }
             assertTrue(prefs.profile.value.bindings.isEmpty())
             assertFalse(fixture.failure)
         }

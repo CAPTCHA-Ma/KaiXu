@@ -42,15 +42,65 @@ internal class ChatInbox(
         home.value = (home.value.filterNot { it.watch == watch } + pending).sortedByDescending { it.message.at.toInstant() }
     }
 
-    suspend fun run() {
-        try {
-            while (currentCoroutineContext().isActive) {
-                poll()
-                delay(60_000)
+    fun restrict(workspaces: Set<String>) {
+        home.value = home.value.filter { it.watch.workspaceId in workspaces }
+    }
+
+    /** A shared feed scan supplies rows. This path never starts another bridge poll. */
+    suspend fun consume(
+        watch: ChatWatch, source: Source?, rows: List<LocalMessage>, since: OffsetDateTime, current: () -> Boolean,
+    ) = withContext(Dispatchers.IO) {
+        val store = stores[watch] ?: return@withContext
+        fun verify() { if (!current()) throw CancellationException() }
+        verify()
+        if (watch.type.retired) {
+            edits.withLock {
+                val history = store.history()
+                verify()
+                publish(watch, history)
             }
-        } finally {
-            home.value = emptyList()
+            return@withContext
         }
+        if (source == null || !watch.permits(source) || !repository.secureSources) {
+            edits.withLock { publish(watch, emptyList()) }
+            return@withContext
+        }
+        val filter = MessageFilter(source, watch.groupId, source.config.memberIds.toSet(), source.config.days, clock())
+        val first = edits.withLock {
+            val start = store.open(since)
+            store.prune(filter.from)
+            verify()
+            publish(watch, store.pending())
+            maxOf(start, since, enabledSince ?: start)
+        }
+        var failed = false
+        var verified = filter.until
+        for (row in rows) {
+            if (!filter.contains(row) || row.senderId !in watch.senders || row.at.isBefore(first)) continue
+            val id = digest(listOf(watch.key, row.id))
+            if (edits.withLock { store.seen(id) }) continue
+            if (clock().isAfter(verified.plusMinutes(1))) {
+                verify()
+                val refreshed = authorized(watch)
+                check(refreshed.days == filter.days)
+                verified = refreshed.until
+            }
+            val item = try {
+                repository.guarded { verify(); classify(watch, id, row) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { failed = true; continue }
+            edits.withLock {
+                verify()
+                if (item == null) store.dismiss(id, row.at) else {
+                    store.save(item)
+                    verify()
+                    publish(watch, store.pending())
+                }
+            }
+        }
+        verify()
+        failures.value = if (failed) failures.value + (watch.sourceId to WatchProblem.EXTRACTION)
+            else failures.value - watch.sourceId
     }
 
     suspend fun poll() = withContext(Dispatchers.IO) {

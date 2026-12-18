@@ -45,13 +45,16 @@ internal fun LocalSourceEditor(name: String, ui: SourceState, model: SourceViewM
 @Composable
 internal fun LocalGroupPicker(
     previous: Source?, chat: LocalSourceModel, busy: Boolean, notice: String? = null,
+    bindingMode: Boolean = false, showMembers: Boolean = true,
+    modeSelector: (@Composable () -> Unit)? = null,
 ) {
     val view by chat.state.collectAsStateWithLifecycle()
     val ready = view.ready
     val idle = !busy && !view.busy
     DesktopSubSurface(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), Arrangement.spacedBy(8.dp)) {
-            if (ready) Note("已授权的微信导出已就绪 · ${view.account} · 未检测客户端进程")
+            if (ready && bindingMode) Note("已连接本机授权的微信导出")
+            else if (ready) Note("已授权的微信导出已就绪 · ${view.account} · 未检测客户端进程")
             else Note("请在本机桥接配置已授权的微信导出，完成后刷新状态。")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 DesktopPillButton("刷新本机状态", { chat.open(previous) }, enabled = idle)
@@ -86,13 +89,17 @@ internal fun LocalGroupPicker(
     val group = view.group ?: return
     DesktopHairlineDivider()
     Heading("${group.name} · 成员")
+    modeSelector?.invoke()
+    if (!showMembers) return
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         RecordCompactInput("", view.query, { chat.query(it.take(256)) }, "昵称、名片、备注或 ID",
             !busy, Modifier.weight(1f), "member-query")
         DesktopPillButton("搜索", { chat.search() }, enabled = idle)
-        Text("近", color = currentKaiXuPalette.muted, fontSize = 12.sp)
-        RecordCompactInput("", view.days, chat::days, "7", !busy, Modifier.width(52.dp), "member-days")
-        Text("天", color = currentKaiXuPalette.muted, fontSize = 12.sp)
+        if (!bindingMode) {
+            Text("近", color = currentKaiXuPalette.muted, fontSize = 12.sp)
+            RecordCompactInput("", view.days, chat::days, "7", !busy, Modifier.width(52.dp), "member-days")
+            Text("天", color = currentKaiXuPalette.muted, fontSize = 12.sp)
+        }
     }
     if (!view.validDays) Note("请输入 1–90 的整数，时间按上海时区计算。", true)
     val members = view.members

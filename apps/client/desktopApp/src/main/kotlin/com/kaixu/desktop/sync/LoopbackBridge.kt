@@ -68,11 +68,14 @@ internal class LoopbackBridge(
         }
     }
 
-    override suspend fun status(): String {
+    override suspend fun status() = snapshot().account
+
+    override suspend fun snapshot(): BridgeSnapshot {
         val data = call("status")
         if (data.value("state") != "READY" || data.value("platform") != SourceType.WECHAT.name)
             throw SyncProblem(401, "SOURCE_AUTH_FAILED")
-        return data.required("accountId")
+        val version = data.value("snapshotVersion")?.also { require(safeIdentifier(it)) }
+        return BridgeSnapshot(data.required("accountId"), version)
     }
 
     private suspend fun <T> page(
@@ -106,7 +109,8 @@ internal class LoopbackBridge(
 
     private fun JsonObjectBuilder.selection(filter: MessageFilter, members: Set<String> = filter.members) {
         put("groupId", filter.groupId)
-        put("memberIds", JsonArray(members.map(::JsonPrimitive)))
+        if (filter.allMembers && members.isEmpty()) put("allMembers", true)
+        else put("memberIds", JsonArray(members.map(::JsonPrimitive)))
         put("days", filter.days)
     }
 
@@ -130,10 +134,16 @@ internal class LoopbackBridge(
         }
     }
 
-    override suspend fun receive(filter: MessageFilter, row: LocalMessage, file: LocalFile, auto: Boolean): FileState {
+    override suspend fun receive(filter: MessageFilter, row: LocalMessage, file: LocalFile, auto: Boolean) =
+        receiveFile(filter, row, file, auto).state
+
+    override suspend fun receipt(filter: MessageFilter, row: LocalMessage, file: LocalFile) =
+        receiveFile(filter, row, file, false)
+
+    private suspend fun receiveFile(filter: MessageFilter, row: LocalMessage, file: LocalFile, auto: Boolean): ReceivedFile {
         val config = filter.source.config
         require(filter.contains(row) && file in row.files && safeFileName(file.name))
-        if (file.state == FileState.EXPIRED) return FileState.EXPIRED
+        if (file.state == FileState.EXPIRED) return ReceivedFile(FileState.EXPIRED)
         val receipt = try {
             call("receive") {
                 put("accountId", config.account)
@@ -143,20 +153,20 @@ internal class LoopbackBridge(
                 put("allowUiDownload", auto)
             }
         } catch (problem: SyncProblem) {
-            return when (problem.code) {
+            return ReceivedFile(when (problem.code) {
                 "FILE_INVALID" -> FileState.INVALID
                 "FILE_MISSING" -> FileState.MISSING
                 "FILE_EXISTS" -> FileState.EXISTS
                 "FILE_AMBIGUOUS" -> FileState.AMBIGUOUS
                 "FILE_EXPIRED" -> FileState.EXPIRED
                 else -> throw problem
-            }
+            })
         }
         val bytes = (receipt["sizeBytes"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
         val hash = (receipt["sha256"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         return if (receipt.value("status") == "VERIFIED" && receipt["fileName"] == JsonPrimitive(file.name) &&
             file.size >= 0 && bytes == file.size && hash?.matches(Regex("[a-fA-F0-9]{64}")) == true)
-            FileState.VERIFIED else FileState.INVALID
+            ReceivedFile(FileState.VERIFIED, hash.lowercase()) else ReceivedFile(FileState.INVALID)
     }
 }
 

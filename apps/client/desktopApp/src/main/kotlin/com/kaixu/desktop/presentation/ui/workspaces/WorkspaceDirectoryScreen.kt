@@ -109,6 +109,7 @@ internal fun WorkspaceDirectoryPanel(
     accountHost: DesktopAppContainer?,
     actorId: String?,
     cachedMembersByWorkspace: Map<String, List<WorkspaceMemberItem>>,
+    feeds: Map<String, WorkspaceFeed> = emptyMap(),
     onJoinedWorkspace: (String) -> Unit,
     onOpenSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
@@ -415,6 +416,7 @@ internal fun WorkspaceDirectoryPanel(
                                             items(sortedWorkspaces, key = { it.id }) { space ->
                                                 WorkspaceGridCard(
                                                     space = space,
+                                                    unread = feeds[space.id]?.unreadCount ?: 0,
                                                     linkedCourse = space.linkedCourseId?.let(courseById::get),
                                                     relatedProjectCount = projectCountByCourse[space.id] ?: 0,
                                                     members = resolveSharedCardMembers(
@@ -440,6 +442,7 @@ internal fun WorkspaceDirectoryPanel(
                                             items(sortedWorkspaces, key = { it.id }) { space ->
                                                 WorkspaceCompactListRow(
                                                     space = space,
+                                                    unread = feeds[space.id]?.unreadCount ?: 0,
                                                     linkedCourse = space.linkedCourseId?.let(courseById::get),
                                                     relatedProjectCount = projectCountByCourse[space.id] ?: 0,
                                                     members = resolveSharedCardMembers(
@@ -692,6 +695,7 @@ internal fun AccountSyncStatusPill(
 @Composable
 private fun WorkspaceGridCard(
     space: Workspace,
+    unread: Int,
     linkedCourse: Workspace?,
     relatedProjectCount: Int,
     members: List<Pair<String, Boolean>>,
@@ -790,7 +794,10 @@ private fun WorkspaceGridCard(
                         }
                     }
 
-                    WorkspaceSyncBadge(workspaceId = space.id, syncState = space.syncState)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FeedUnreadBadge(space.id, unread)
+                        WorkspaceSyncBadge(workspaceId = space.id, syncState = space.syncState)
+                    }
                 }
 
                 Text(
@@ -853,6 +860,7 @@ private fun WorkspaceGridCard(
 @Composable
 private fun WorkspaceCompactListRow(
     space: Workspace,
+    unread: Int,
     linkedCourse: Workspace?,
     relatedProjectCount: Int,
     members: List<Pair<String, Boolean>>,
@@ -930,6 +938,7 @@ private fun WorkspaceCompactListRow(
             color = if (archived) palette.subtle else accent,
             maxLines = 1,
         )
+        FeedUnreadBadge(space.id, unread)
         WorkspaceSyncBadge(workspaceId = space.id, syncState = space.syncState)
     }
 }

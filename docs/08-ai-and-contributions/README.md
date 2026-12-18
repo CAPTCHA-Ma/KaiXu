@@ -2,6 +2,7 @@
 
 | 日期 | 关联事项 | 工具与用途 | 核验记录 |
 | --- | --- | --- | --- |
+| 2026-12-18 | [#120](https://github.com/CAPTCHA-Ma/KaiXu/issues/120) · [#121](https://github.com/CAPTCHA-Ma/KaiXu/issues/121) · [Windows PR #123](https://github.com/CAPTCHA-Ma/KaiXu/pull/123) | Codex，工作区多源绑定、自动更新、本地动态与转化、合成测试 | [综合 AI 使用报告](120-windows.md) · [界面报告](120-feed-ui.md) · [验证记录](../04-testing/120-windows/README.md)。待独立复验与正式人工审核。 |
 | 2026-12-18 | [#120](https://github.com/CAPTCHA-Ma/KaiXu/issues/120) · [#121](https://github.com/CAPTCHA-Ma/KaiXu/issues/121) · [来源动态后端 PR #122](https://github.com/CAPTCHA-Ma/KaiXu/pull/122) | Codex，Canvas 独立文件与版本观察、微信只读指纹与授权范围、合成回归 | [AI 使用报告](120-workspace-source-feeds.md) · [验证记录](../04-testing/120-workspace-source-feeds.md)。待非作者复验。 |
 | 2026-12-18 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [#115](https://github.com/CAPTCHA-Ma/KaiXu/issues/115) · [Windows PR #117](https://github.com/CAPTCHA-Ma/KaiXu/pull/117) | Codex，移除桌面 QQ 通路、保留只读历史、验证删除与回读 | [AI 使用报告](115-windows-retire-qq.md) · [验证与截图](../04-testing/115-windows-retire-qq/README.md)。待非作者复核。 |
 | 2026-12-18 | [#81](https://github.com/CAPTCHA-Ma/KaiXu/issues/81) · [#115](https://github.com/CAPTCHA-Ma/KaiXu/issues/115) · [后端 PR](https://github.com/CAPTCHA-Ma/KaiXu/pulls?q=is%3Apr+head%3Afeat%2F115-retire-qq-backend) | Codex，移除 QQ 采集、保留历史读取与删除、合成旧库及回归 | [AI 使用报告与验收记录](115-retired-source.md) · [响应样本](../../contracts/examples/115-retired-source.json)。产品已确认下线范围，待非作者复验。 |
