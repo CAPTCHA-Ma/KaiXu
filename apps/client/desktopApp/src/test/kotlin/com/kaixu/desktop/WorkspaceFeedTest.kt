@@ -48,6 +48,10 @@ class WorkspaceFeedTest {
     private var stale = false
     private var miss = false
     private var badCursor = false
+    private var narrowOnPage = false
+    private var invalidateOnPage = false
+    private var pausePage: CompletableDeferred<Unit>? = null
+    private var selected = listOf("7", "8")
     private lateinit var prefs: ChatPreferences
     private val home = MutableStateFlow<ChatInbox?>(null)
     private lateinit var runtime: DesktopFeeds
@@ -100,7 +104,7 @@ class WorkspaceFeedTest {
             if (local) {
                 putJsonArray("groupIds") { add("g") }
                 putJsonArray("memberIds") { add("one"); add("two") }
-            } else putJsonArray("courseIds") { add("7"); add("8") }
+            } else putJsonArray("courseIds") { selected.forEach { add(it) } }
         }
         if (!local && observation) putJsonObject("canvasObservation") {
             put("jobId", job)
@@ -158,6 +162,9 @@ class WorkspaceFeedTest {
                 source(id, true)
             }
             path.startsWith("/candidates?") -> {
+                if (narrowOnPage) selected = listOf("8")
+                if (invalidateOnPage) observation = false
+                withContext(NonCancellable) { pausePage?.await() }
                 val more = !path.contains("cursor=")
                 val items = history.values.toList()
                 if (stale) job = uuid()
@@ -327,6 +334,46 @@ class WorkspaceFeedTest {
         assertTrue(writes.all { it == "/sources/$canvas:retrieve" })
     }
 
+    @Test fun narrowedSelectionHidesOldResultsAndDoesNotCommitEitherPage() = runTest {
+        mount(course(a), course(b, "8"))
+        assertEquals(4, feed(a).entries.size)
+        version = "b"
+        narrowOnPage = true
+        runtime.refresh(a)
+        assertTrue(feed(a).entries.isEmpty())
+        assertEquals("quiz a", feed(b).entries.single().title)
+        assertNull(runtime.state.value.notice)
+        runtime.refresh(b)
+        assertEquals("quiz b", feed(b).entries.single().title)
+        assertTrue(feed(a).entries.isEmpty())
+    }
+
+    @Test fun credentialChangeInvalidatesPagingUntilNextObservation() = runTest {
+        mount(course(a))
+        version = "b"
+        invalidateOnPage = true
+        runtime.refresh(a)
+        assertTrue(feed(a).entries.all { it.title.endsWith("a") })
+        assertEquals(0, feed(a).unreadCount)
+        invalidateOnPage = false
+        observation = true
+        runtime.refresh(a)
+        assertEquals(4, feed(a).unreadCount)
+        runtime.frequencies(5, 0)
+        version = "c"
+        pausePage = CompletableDeferred()
+        launch { runtime.refresh(a) }
+        advance(550)
+        observation = false
+        runtime.sourceEdited(canvas, repo.status(canvas), true)
+        pausePage!!.complete(Unit)
+        runCurrent()
+        assertTrue(feed(a).entries.all { it.title.endsWith("b") })
+        observation = true
+        runtime.refresh(a)
+        assertTrue(feed(a).entries.all { it.title.endsWith("c") })
+    }
+
     @Test fun rateLimitTransientAndAuthPauseArePerSource() = runTest {
         mount(course(a), course(b), course(a, id = other))
         error = "SOURCE_RATE_LIMITED"
@@ -424,6 +471,32 @@ class WorkspaceFeedTest {
         assertTrue(writes.isEmpty())
         if (windowsProfile) assertFalse(file.readBytes().decodeToString().contains("旧 QQ"))
         assertTrue(runCatching { ChatPreferences(directory, uuid()).load() }.isFailure)
+    }
+
+    @Test fun optionalSuggestionsShareFilteredRowsAndStopBeforeLatePublication() = runTest {
+        val rule = wechat(a)
+        val watch = rule.watch!!
+        val sources = repo.status(chat)
+        val texts = mutableListOf<String>()
+        var valid = true
+        val model = ChatInbox(temp.root, ChatSettings(listOf(watch), ChatExtractor { text, _, files ->
+            assertEquals(listOf("讲义.pdf"), files)
+            texts += text
+            if (text.endsWith("slow")) valid = false
+            ChatSuggestion(AgendaDraft(AgendaKind.TASK, "作业", "练习"), setOf(0))
+        }, start), repo, { true }, {}, { start })
+        val rows = listOf(message("ok"), message("ok"), message("unselected", "two"),
+            message("old", seconds = -1), message("long").copy(text = "x".repeat(4001)),
+            message("sensitive").copy(text = "password=synthetic"))
+        model.consume(watch, sources, rows, start) { valid }
+        assertEquals(listOf("私有正文 ok"), texts)
+        assertEquals(1, model.suggestions.value.size)
+        assertTrue(runCatching { model.consume(watch, sources, listOf(message("slow")), start) { valid } }.isFailure)
+        model.restrict(emptySet())
+        assertTrue(model.suggestions.value.isEmpty())
+        assertTrue(writes.isEmpty())
+        assertTrue(queries.isEmpty())
+        assertNull(wechat(a, emptySet(), all = true).watch)
     }
 
     @Test fun onlyExplicitVerifiedFileCanLeaveTheAccount() = runTest {

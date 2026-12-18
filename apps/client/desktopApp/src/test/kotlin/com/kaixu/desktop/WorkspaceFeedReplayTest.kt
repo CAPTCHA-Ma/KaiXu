@@ -67,7 +67,8 @@ class WorkspaceFeedReplayTest {
             if (sample.value("expected") == "retain") {
                 val failure = runCatching { repository.retrieveCanvas(start, false) }.exceptionOrNull()
                 assertEquals("SOURCE_UNAVAILABLE", (failure as FeedUnavailable).code)
-                assertEquals(sample.value("sourceVersion"), journal.records.values.single().entry.version)
+                assertEquals(sequence[index - 1].value("sourceVersion"), journal.records.values.single().entry.version)
+                assertEquals(sequence[index - 1]["canvasObservation"], reply["canvasObservation"])
                 continue
             }
             val source = if (index == 0) start else repository.retrieveCanvas(start, false)
