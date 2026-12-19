@@ -337,9 +337,7 @@ private fun PlannerContent(
                         leading = { CalendarArrowGlyph(forward = false, color = palette.muted, modifier = Modifier.size(12.dp)) },
                     )
                     Spacer(Modifier.weight(1f))
-                    EstimateButton(data, planner.estimateChanged, !saving, onOpenEstimate)
-                    if (planner.original == null) PersonalEstimateButton(data.task, data.workload(),
-                        !saving && !planner.estimateChanged, "plan-personal-open", onOpenPersonal)
+                    EstimateButton(data, planner.estimateChanged, !saving, onOpenEstimate, compactValueButton = true)
                 }
                 Text(data.task.title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.ink,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)

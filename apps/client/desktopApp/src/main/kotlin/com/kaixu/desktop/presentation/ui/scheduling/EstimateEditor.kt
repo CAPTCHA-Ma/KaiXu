@@ -18,14 +18,41 @@ import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
 import com.kaixu.domain.usecase.scheduling.WorkSessionSuggestions
 
 @Composable
-internal fun EstimateButton(data: WorkSessionSuggestions, changed: Boolean, enabled: Boolean, onEdit: () -> Unit) {
+internal fun EstimateButton(
+    data: WorkSessionSuggestions,
+    changed: Boolean,
+    enabled: Boolean,
+    onEdit: () -> Unit,
+    compactValueButton: Boolean = false,
+) {
     val palette = currentKaiXuPalette
     val value = data.task.estimatedMinutes?.takeIf { it > 0 }?.let { "$it 分钟" } ?: "未设置"
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(if (changed) "总预估 · 未保存" else "任务总预估", color = palette.muted, fontSize = 12.sp)
-        Text(value, Modifier.testTag("estimate-value"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        if (data.canEditEstimate) DesktopPillButton("修改", onEdit, Modifier.testTag("estimate-open"),
-            DesktopPillTone.SOFT, enabled = enabled, padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
+        if (compactValueButton) {
+            if (data.canEditEstimate) {
+                DesktopPillButton(
+                    text = value,
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("estimate-open"),
+                    tone = DesktopPillTone.SOFT,
+                    enabled = enabled,
+                    padding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                )
+            } else {
+                DesktopStatusBadge(
+                    text = value,
+                    backgroundColor = palette.primarySoft,
+                    contentColor = palette.primary,
+                    borderColor = palette.primaryBorder,
+                    modifier = Modifier.testTag("estimate-value"),
+                )
+            }
+        } else {
+            Text(value, Modifier.testTag("estimate-value"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            if (data.canEditEstimate) DesktopPillButton("修改", onEdit, Modifier.testTag("estimate-open"),
+                DesktopPillTone.SOFT, enabled = enabled, padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp))
+        }
     }
 }
 

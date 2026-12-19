@@ -148,7 +148,7 @@ class InlineSmartSchedulingUiTest {
         awaitText("多任务周计划")
         captureScreenshot("01-schedule-default")
 
-        // 单任务智能排期：在右侧抽屉仅保留起止时间与备注，无截断、无冗杂控件
+        // 单任务智能排期：在右侧抽屉仅保留起止时间与备注，高亮总预估时长本身作为编辑入口（无“修改”和“还需”按钮）
         compose.onAllNodesWithText("智能排期")[0].performSemanticsAction(SemanticsActions.OnClick) { it() }
         compose.waitForIdle()
         awaitTag("plan-start")
@@ -156,7 +156,15 @@ class InlineSmartSchedulingUiTest {
         awaitTag("plan-note")
         compose.onNodeWithTag("plan-duration").assertDoesNotExist()
         compose.onNodeWithTag("plan-today").assertDoesNotExist()
+        compose.onNodeWithTag("plan-personal-open").assertDoesNotExist()
+        compose.onNodeWithText("修改").assertDoesNotExist()
+        compose.onNodeWithTag("estimate-open").assertTextEquals("90 分钟")
         captureScreenshot("11-schedule-single-task-planner")
+        clickTag("estimate-open")
+        awaitTag("estimate-editor")
+        captureScreenshot("12-schedule-single-task-estimate-editor")
+        clickTag("estimate-close")
+        awaitTag("plan-start")
         clickTag("plan-dismiss")
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag("plan-dialog").fetchSemanticsNodes().isEmpty()
