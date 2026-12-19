@@ -279,7 +279,7 @@ private fun List<DisplayBlock>.withLanes(): List<Triple<DisplayBlock, Int, Int>>
 @Composable
 internal fun WeekInspector(
     plan: WeeklyPlan, slot: WorkSession, tasks: List<Task>, problem: String?, busy: Boolean,
-    edit: (WorkSession, WorkSession?) -> Unit, close: () -> Unit,
+    edit: (WorkSession, WorkSession?) -> Unit, editTime: () -> Unit, close: () -> Unit,
 ) {
     val p = currentKaiXuPalette
     val task = tasks.find { it.id == slot.taskId }
@@ -298,6 +298,7 @@ internal fun WeekInspector(
             DesktopPillButton(if (slot.isLocked) "解锁" else "锁定", { edit(slot, slot.copy(isLocked = !slot.isLocked)) },
                 Modifier.testTag("week-lock"), enabled = !busy)
             if (!slot.isLocked) {
+                DesktopPillButton("编辑时间", editTime, Modifier.testTag("week-time"), DesktopPillTone.SOFT, enabled = !busy)
                 fun shift(minutes: Int) {
                     val delta = minutes * MINUTE_MS
                     edit(slot, slot.copy(startsAt = slot.startsAt + delta, endsAt = slot.endsAt + delta))
