@@ -148,10 +148,11 @@ class InlineSmartSchedulingUiTest {
         awaitText("周计划")
         captureScreenshot("01-schedule-default")
 
-        // 打开内嵌智能周排程：不弹弹窗、不替换日历，直接复原日历并叠加草案预览块
+        // 打开内嵌智能周排程：不弹弹窗、不替换日历，排程配置默认直接清晰可见，左侧叠加草案预览块
         clickText("周计划")
         awaitTag("week-timeline")
-        awaitTag("week-settings")
+        awaitTag("week-config-card")
+        awaitTag("week-start")
         awaitTag("week-review")
         awaitTag("bar-draft-1")
         assertTrue(
@@ -160,11 +161,14 @@ class InlineSmartSchedulingUiTest {
         )
         captureScreenshot("02-schedule-inline-weekly-planner")
 
-        // 展开排程配置并在抽屉内查看选项
+        // 可选收起与重新展开排程配置
         clickTag("week-settings")
-        awaitText("每天开始")
-        captureScreenshot("03-schedule-inline-weekly-settings")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("week-config-card").fetchSemanticsNodes().isEmpty()
+        }
+        captureScreenshot("03-schedule-inline-weekly-collapsed")
         clickTag("week-settings")
+        awaitTag("week-config-card")
 
         // 点击日历中的草案块，在右侧抽屉内直接打开单条草案调整面板
         clickTag("bar-draft-1")

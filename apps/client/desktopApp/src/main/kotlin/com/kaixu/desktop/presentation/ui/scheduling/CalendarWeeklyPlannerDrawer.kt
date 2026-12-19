@@ -1,22 +1,15 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -103,7 +97,7 @@ internal class CalendarWeeklyPlannerController(
     var comparison by mutableStateOf<WeeklyPlan?>(null)
         private set
     var reviewing by mutableStateOf(false)
-    var settingsOpen by mutableStateOf(false)
+    var settingsOpen by mutableStateOf(true)
     var error by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
         private set
@@ -141,7 +135,7 @@ internal class CalendarWeeklyPlannerController(
         history = emptyList()
         comparison = null
         reviewing = false
-        settingsOpen = false
+        settingsOpen = true
         error = null
         savedCount = 0
         refresh()
@@ -154,7 +148,7 @@ internal class CalendarWeeklyPlannerController(
         history = emptyList()
         comparison = null
         reviewing = false
-        settingsOpen = false
+        settingsOpen = true
         error = null
         savedCount = 0
     }
@@ -250,7 +244,6 @@ internal class CalendarWeeklyPlannerController(
             val fresh = loadTasks()
             tasks = fresh
             val next = sessions.weekly.preview(selected, validRules, clock(), RecordZone, plan)
-            settingsOpen = false
             if (plan == null) restore(next) else comparison = next
         }
     }
@@ -372,9 +365,9 @@ internal fun CalendarWeeklyPlannerDrawer(
             Spacer(Modifier.weight(1f))
             if (preview == null && !controller.reviewing && controller.savedCount == 0) {
                 DesktopPillButton(
-                    text = if (controller.settingsOpen) "收起配置" else "排程配置",
+                    text = if (controller.settingsOpen) "收起配置" else "展开配置",
                     onClick = { controller.settingsOpen = !controller.settingsOpen },
-                    tone = if (controller.settingsOpen) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY,
+                    tone = if (controller.settingsOpen) DesktopPillTone.GHOST else DesktopPillTone.SOFT,
                     enabled = !controller.busy,
                     padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                     modifier = Modifier.testTag("week-settings"),
@@ -406,58 +399,6 @@ internal fun CalendarWeeklyPlannerDrawer(
                     contentColor = palette.primary,
                     borderColor = palette.primaryBorder,
                     modifier = Modifier.testTag("week-total"),
-                )
-            }
-        }
-
-        // 排程时间范围小条（同步左侧日历预览区间）
-        if (preview == null && !controller.reviewing && controller.savedCount == 0) {
-            val startDay = controller.form.day
-            val endDay = startDay.plusDays(controller.form.days - 1L)
-            val rangeText = if (controller.form.days == 1) {
-                "${startDay.monthValue}月${startDay.dayOfMonth}日 ${startDay.weekday()}"
-            } else {
-                "${startDay.monthValue}/${startDay.dayOfMonth} – ${endDay.monthValue}/${endDay.dayOfMonth}（${controller.form.days} 天）"
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(DesktopSurfaceTokens.SubCardBg)
-                    .border(1.dp, DesktopSurfaceTokens.SubCardBorder, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                DesktopPillButton(
-                    text = "‹",
-                    onClick = {
-                        val nextDay = controller.form.day.minusDays(controller.form.days.toLong())
-                        controller.form = controller.form.copy(day = nextDay)
-                        onNavigateToDate(nextDay.toString())
-                    },
-                    tone = DesktopPillTone.GHOST,
-                    enabled = !controller.busy,
-                    padding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
-                )
-                Text(
-                    text = rangeText,
-                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
-                    color = palette.ink,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                DesktopPillButton(
-                    text = "›",
-                    onClick = {
-                        val nextDay = controller.form.day.plusDays(controller.form.days.toLong())
-                        controller.form = controller.form.copy(day = nextDay)
-                        onNavigateToDate(nextDay.toString())
-                    },
-                    tone = DesktopPillTone.GHOST,
-                    enabled = !controller.busy,
-                    padding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
                 )
             }
         }
@@ -546,23 +487,7 @@ internal fun CalendarWeeklyPlannerDrawer(
             return@Column
         }
 
-        // 状态 3：主排程态（可折叠配置 + 选中时段微调 + 任务勾选清单）
-        AnimatedVisibility(
-            visible = controller.settingsOpen,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
-        ) {
-            InlineWeekPreferencesCard(
-                form = controller.form,
-                enabled = !controller.busy,
-                onChange = { next ->
-                    val dayChanged = next.day != controller.form.day
-                    controller.form = next
-                    if (dayChanged) onNavigateToDate(next.day.toString())
-                },
-            )
-        }
-
+        // 状态 3：主排程态（选中块微调置顶 + 统一可滚动区承载默认展开的排程配置与任务勾选清单）
         if (dirty) {
             Box(
                 modifier = Modifier
@@ -576,7 +501,7 @@ internal fun CalendarWeeklyPlannerDrawer(
             }
         }
 
-        // 选中左侧预览块时的就地微调卡
+        // 选中左侧预览块时的就地微调卡（保持置顶，点击左侧任意草案块即可立即可见）
         if (slot != null && plan != null) {
             DesktopSubSurface(
                 modifier = Modifier.fillMaxWidth(),
@@ -619,48 +544,79 @@ internal fun CalendarWeeklyPlannerDrawer(
             }
         }
 
-        // 任务选择区
-        if (rows.isNullOrEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = if (controller.busy) "正在读取可排期任务…" else "暂无未完成的待排任务",
-                        color = palette.muted,
-                        fontSize = 13.sp,
-                    )
-                    if (!controller.busy) {
-                        DesktopPillButton("重新读取", controller::refresh, tone = DesktopPillTone.SOFT)
+        // 统一垂直滚动区：排程配置默认直接清晰展示在顶部，任务选择清单紧随其后，互不挤压
+        val listState = rememberLazyListState()
+        Box(Modifier.weight(1f).fillMaxWidth().testTag("week-task-rail")) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().padding(end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "week-preferences-section") {
+                    if (controller.settingsOpen) {
+                        InlineWeekPreferencesCard(
+                            form = controller.form,
+                            enabled = !controller.busy,
+                            onChange = { next ->
+                                val dayChanged = next.day != controller.form.day
+                                controller.form = next
+                                if (dayChanged) onNavigateToDate(next.day.toString())
+                            },
+                        )
+                    } else {
+                        InlineWeekPreferencesSummaryBar(
+                            form = controller.form,
+                            onExpand = { controller.settingsOpen = true },
+                        )
                     }
                 }
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("选择排期任务（已选 ${controller.selected.size}/${rows.size}）", color = palette.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = if (controller.selected.isNotEmpty()) "清空" else if (rows.size > 50) "选前 50 项" else "全选",
-                    color = palette.primary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(enabled = !controller.busy) {
-                            controller.selected = if (controller.selected.isEmpty()) rows.take(50).mapTo(mutableSetOf()) { it.id } else emptySet()
-                        }
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                )
-            }
 
-            val listState = rememberLazyListState()
-            Box(Modifier.weight(1f).fillMaxWidth().testTag("week-task-rail")) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize().padding(end = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                if (rows.isNullOrEmpty()) {
+                    item(key = "week-tasks-empty") {
+                        DesktopSubSurface(Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp, horizontal = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = if (controller.busy) "正在读取可排期任务…" else "暂无未完成的待排任务",
+                                    color = palette.muted,
+                                    fontSize = 13.sp,
+                                )
+                                if (!controller.busy) {
+                                    DesktopPillButton("重新读取", controller::refresh, tone = DesktopPillTone.SOFT)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    item(key = "week-tasks-header") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "选择排期任务（已选 ${controller.selected.size}/${rows.size}）",
+                                color = palette.ink,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = if (controller.selected.isNotEmpty()) "清空" else if (rows.size > 50) "选前 50 项" else "全选",
+                                color = palette.primary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(enabled = !controller.busy) {
+                                        controller.selected = if (controller.selected.isEmpty()) rows.take(50).mapTo(mutableSetOf()) { it.id } else emptySet()
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
                     items(rows, key = { it.id }) { task ->
                         val isSelected = task.id in controller.selected
                         val isFocused = controller.focused == task.id
@@ -741,19 +697,19 @@ internal fun CalendarWeeklyPlannerDrawer(
                         }
                     }
                 }
-                VerticalScrollbar(
-                    adapter = rememberScrollbarAdapter(listState),
-                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                    style = ScrollbarStyle(
-                        minimalHeight = 28.dp,
-                        thickness = 4.dp,
-                        shape = RoundedCornerShape(999.dp),
-                        hoverDurationMillis = 250,
-                        unhoverColor = palette.subtle.copy(alpha = .24f),
-                        hoverColor = palette.muted.copy(alpha = .46f),
-                    ),
-                )
             }
+            VerticalScrollbar(
+                adapter = rememberScrollbarAdapter(listState),
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                style = ScrollbarStyle(
+                    minimalHeight = 28.dp,
+                    thickness = 4.dp,
+                    shape = RoundedCornerShape(999.dp),
+                    hoverDurationMillis = 250,
+                    unhoverColor = palette.subtle.copy(alpha = .24f),
+                    hoverColor = palette.muted.copy(alpha = .46f),
+                ),
+            )
         }
 
         // 吸底操作栏（与日程右侧抽屉「取消 | 确认添加」保持完全一致）
@@ -821,6 +777,45 @@ internal fun CalendarWeeklyPlannerDrawer(
     }
 }
 
+@Composable
+private fun InlineWeekPreferencesSummaryBar(
+    form: InlineWeekForm,
+    onExpand: () -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    val paceLabel = when (form.pace) {
+        WeekPace.EARLY -> "尽早完成"
+        WeekPace.EVEN -> "分天均衡"
+        WeekPace.FOCUS -> "整段专注"
+    }
+    val endDay = form.day.plusDays(form.days - 1L)
+    val range = if (form.days == 1) "${form.day.monthValue}/${form.day.dayOfMonth}"
+    else "${form.day.monthValue}/${form.day.dayOfMonth}–${endDay.monthValue}/${endDay.dayOfMonth}"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(DesktopSurfaceTokens.SubCardBg)
+            .border(1.dp, DesktopSurfaceTokens.SubCardBorder, RoundedCornerShape(12.dp))
+            .clickable(onClick = onExpand)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("排程配置", color = palette.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = "$range（${form.days}天）· $paceLabel · ${form.start}–${form.end} · ${form.length}分/段",
+                color = palette.muted,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text("展开", color = palette.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InlineWeekPreferencesCard(
@@ -829,35 +824,101 @@ private fun InlineWeekPreferencesCard(
     onChange: (InlineWeekForm) -> Unit,
 ) {
     val palette = currentKaiXuPalette
-    DesktopSubSurface(Modifier.fillMaxWidth()) {
+    val startDay = form.day
+    val endDay = startDay.plusDays(form.days - 1L)
+    val rangeText = if (form.days == 1) {
+        "${startDay.monthValue}月${startDay.dayOfMonth}日 ${startDay.weekday()}"
+    } else {
+        "${startDay.monthValue}/${startDay.dayOfMonth} – ${endDay.monthValue}/${endDay.dayOfMonth}"
+    }
+    val paceHint = when (form.pace) {
+        WeekPace.EARLY -> "优先占满最早可用空档，尽快清空截止压力"
+        WeekPace.EVEN -> "按天均匀分配工作量，避免单日过载"
+        WeekPace.FOCUS -> "尽量合并为更连贯的专注块，减少切换"
+    }
+    DesktopSubSurface(
+        modifier = Modifier.fillMaxWidth().testTag("week-config-card"),
+        backgroundColor = DesktopSurfaceTokens.SubCardBg,
+        borderColor = DesktopSurfaceTokens.SubCardBorder,
+    ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("排程跨度与起始日", color = palette.muted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("排程配置", color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                DesktopStatusBadge(
+                    text = "${form.start}–${form.end} · ${form.length}分/段",
+                    backgroundColor = Color.White,
+                    contentColor = palette.muted,
+                    borderColor = DesktopSurfaceTokens.SubCardBorder,
+                )
+            }
+
+            // 1. 排程日期与跨度（日期切页 + 跨度胶囊合一，减少重复控件）
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("排程区间与跨度", color = palette.muted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White)
+                        .border(1.dp, DesktopSurfaceTokens.SubCardBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    DesktopPillButton(
+                        text = "‹ 前移",
+                        onClick = { onChange(form.copy(day = form.day.minusDays(1))) },
+                        tone = DesktopPillTone.GHOST,
+                        enabled = enabled,
+                        padding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                    Text(
+                        text = "$rangeText（${form.days} 天）",
+                        style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                        color = palette.ink,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    DesktopPillButton(
+                        text = "后移 ›",
+                        onClick = { onChange(form.copy(day = form.day.plusDays(1))) },
+                        tone = DesktopPillTone.GHOST,
+                        enabled = enabled,
+                        padding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    DesktopChoicePill("前一天", false, { onChange(form.copy(day = form.day.minusDays(1))) }, enabled = enabled, padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp))
-                    DesktopChoicePill("后一天", false, { onChange(form.copy(day = form.day.plusDays(1))) }, enabled = enabled, padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp))
                     listOf(1, 3, 7, 14).forEach { n ->
                         DesktopChoicePill(
                             label = "$n 天",
                             selected = n == form.days,
                             onClick = { onChange(form.copy(days = n)) },
                             enabled = enabled,
-                            padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f),
+                            padding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
                         )
                     }
                 }
             }
+
+            // 2. 排程节奏（含所选策略说明）
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("排程节奏", color = palette.muted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                FlowRow(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     val labels = listOf("尽早完成", "分天均衡", "整段专注")
                     WeekPace.entries.forEach { mode ->
@@ -866,32 +927,45 @@ private fun InlineWeekPreferencesCard(
                             selected = mode == form.pace,
                             onClick = { onChange(form.copy(pace = mode)) },
                             enabled = enabled,
-                            modifier = Modifier.testTag("pace-$mode"),
-                            padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f).testTag("pace-$mode"),
+                            padding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
                         )
                     }
                 }
+                Text(paceHint, color = palette.subtle, fontSize = 11.sp, lineHeight = 15.sp)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DesktopSoftInput(
-                    label = "每天开始",
-                    value = form.start,
-                    onValueChange = { onChange(form.copy(start = it)) },
-                    placeholder = "09:00",
-                    enabled = enabled,
-                    inputTag = "week-start",
-                    modifier = Modifier.weight(1f),
-                )
-                DesktopSoftInput(
-                    label = "每天结束",
-                    value = form.end,
-                    onValueChange = { onChange(form.copy(end = it)) },
-                    placeholder = "18:00",
-                    enabled = enabled,
-                    inputTag = "week-end",
-                    modifier = Modifier.weight(1f),
-                )
+
+            // 3. 每日可用时段（对齐新建事项的起止时间布局）
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("每日可用时段", color = palette.muted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DesktopSoftInput(
+                        label = "",
+                        value = form.start,
+                        onValueChange = { onChange(form.copy(start = it)) },
+                        placeholder = "09:00",
+                        enabled = enabled,
+                        inputTag = "week-start",
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("—", color = palette.subtle, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    DesktopSoftInput(
+                        label = "",
+                        value = form.end,
+                        onValueChange = { onChange(form.copy(end = it)) },
+                        placeholder = "18:00",
+                        enabled = enabled,
+                        inputTag = "week-end",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
+
+            // 4. 每段上限与休息间隔
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DesktopSoftInput(
                     label = "每段上限（分）",
