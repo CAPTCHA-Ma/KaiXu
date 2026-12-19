@@ -26,7 +26,7 @@ private fun parseDay(text: String): LocalDate? = try {
 }
 
 @Composable
-internal fun WeekRangeEditor(form: WeekForm, cancel: () -> Unit, apply: (LocalDate, Int) -> Unit) {
+internal fun WeekRangeEditor(form: WeekForm, cancel: () -> Unit, compact: Boolean = false, apply: (LocalDate, Int) -> Unit) {
     val p = currentKaiXuPalette
     var first by remember { mutableStateOf(form.day.toString()) }
     var last by remember { mutableStateOf(form.dates.last().toString()) }
@@ -39,16 +39,22 @@ internal fun WeekRangeEditor(form: WeekForm, cancel: () -> Unit, apply: (LocalDa
         days > 14 -> "一次最多安排 14 天"
         else -> null
     }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        @Composable fun input(label: String, tag: String, value: String, set: (String) -> Unit) {
+    @Composable fun input(label: String, tag: String, value: String, set: (String) -> Unit) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(label, color = p.muted, fontSize = 13.sp)
             BasicTextField(value, set, Modifier.width(116.dp).testTag(tag)
                 .border(1.dp, p.muted.copy(alpha = .28f), RoundedCornerShape(8.dp)).padding(9.dp),
                 textStyle = TextStyle(color = p.ink, fontSize = 14.sp), singleLine = true)
         }
+    }
+    @Composable fun dates() {
         input("开始", "range-first", first) { first = it }
         input("结束", "range-last", last) { last = it }
+    }
+    if (compact) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { dates() }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (!compact) dates()
         Text(message ?: "共 $days 天", color = if (message != null) p.liveAccent else p.primary, fontSize = 13.sp)
         DesktopPillButton("取消", cancel, tone = DesktopPillTone.GHOST)
         DesktopPillButton("切换范围", { apply(requireNotNull(start), requireNotNull(days).toInt()) },

@@ -115,7 +115,7 @@ class InlineSmartSchedulingUiTest {
 
     @Test
     fun inlineWeeklyPlannerOverlaysCalendarPreservesContextAndAppliesPlan() {
-        val today = LocalDate.now(zone)
+        val nextMonday = LocalDate.now(zone).with(java.time.DayOfWeek.MONDAY).plusWeeks(1)
         runBlocking {
             val graph = AppGraph(sources)
             val course = sources.workspaces.createWorkspace(
@@ -128,7 +128,7 @@ class InlineSmartSchedulingUiTest {
                     title = "完成架构评审文档",
                     workspaceId = course.id,
                     priority = TaskPriority.HIGH,
-                    deadlineDate = today.plusDays(2).toString(),
+                    deadlineDate = nextMonday.plusDays(2).toString(),
                     estimatedMinutes = 90,
                 ),
             )
@@ -137,10 +137,12 @@ class InlineSmartSchedulingUiTest {
                     title = "梳理接口测试用例",
                     workspaceId = course.id,
                     priority = TaskPriority.NORMAL,
-                    deadlineDate = today.plusDays(3).toString(),
+                    deadlineDate = nextMonday.plusDays(3).toString(),
                     estimatedMinutes = 60,
                 ),
             )
+            graph.taskUseCases.create(Task(title = "下阶段复盘", workspaceId = course.id,
+                deadlineDate = nextMonday.plusWeeks(1).toString(), estimatedMinutes = 30))
         }
 
         startApp()
@@ -154,6 +156,12 @@ class InlineSmartSchedulingUiTest {
         awaitTag("week-config-card")
         awaitTag("week-start")
         awaitTag("week-review")
+        compose.onNodeWithTag("week-replan").assertIsNotEnabled()
+        clickTag("week-next")
+        clickTag("week-period")
+        compose.onNodeWithTag("range-first").assertTextContains(nextMonday.toString())
+        clickTag("range-apply")
+        clickTag("week-replan")
         awaitTag("bar-draft-1")
         assertTrue(
             "Inline smart scheduling must not open a popup dialog",
@@ -174,6 +182,15 @@ class InlineSmartSchedulingUiTest {
         clickTag("bar-draft-1")
         awaitTag("week-lock")
         captureScreenshot("04-schedule-inline-draft-inspector")
+        clickTag("week-time")
+        compose.onNodeWithTag("slot-start").performTextReplacement("14:15")
+        compose.onNodeWithTag("slot-end").performTextReplacement("14:00")
+        compose.onNodeWithTag("slot-apply").assertIsNotEnabled()
+        compose.onNodeWithTag("slot-end").performTextReplacement("15:00")
+        compose.onNodeWithTag("slot-apply").assertIsEnabled()
+        captureScreenshot("04b-inline-time-edit")
+        clickTag("slot-apply")
+        assertTrue(compose.onAllNodesWithText("14:15", substring = true).fetchSemanticsNodes().isNotEmpty())
         clickTag("week-lock")
         awaitTag("week-undo")
         clickTag("week-undo")
@@ -189,6 +206,11 @@ class InlineSmartSchedulingUiTest {
         clickText("多任务周计划")
         awaitTag("week-review")
         awaitTag("bar-draft-1")
+        clickTag("bar-draft-1")
+        clickTag("week-time")
+        compose.onNodeWithTag("slot-start").performTextReplacement("14:15")
+        compose.onNodeWithTag("slot-end").performTextReplacement("15:00")
+        clickTag("slot-apply")
         clickTag("week-review")
         awaitTag("week-save")
         captureScreenshot("05-schedule-inline-review")
@@ -200,7 +222,9 @@ class InlineSmartSchedulingUiTest {
             compose.onAllNodesWithTag("week-timeline").fetchSemanticsNodes().isEmpty()
         }
         val persisted = runBlocking { sources.workSessions.listWorkSessions() }
-        assertTrue("Expected applied weekly sessions to be persisted", persisted.isNotEmpty())
+        assertTrue(persisted.map { it.taskId }.distinct().size == 2)
+        assertTrue(persisted.sumOf { it.endsAt - it.startsAt } == 150 * 60_000L)
+        assertTrue(persisted.any { it.startsAt == nextMonday.atTime(14, 15).atZone(zone).toInstant().toEpochMilli() })
     }
 
     @Test

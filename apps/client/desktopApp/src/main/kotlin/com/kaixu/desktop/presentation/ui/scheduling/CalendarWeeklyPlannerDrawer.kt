@@ -53,7 +53,9 @@ internal class CalendarWeeklyPlannerController(
 ) {
     var tasks by mutableStateOf<List<Task>?>(null)
         private set
+    private var choices = emptyMap<String, Boolean>()
     var selected by mutableStateOf(emptySet<String>())
+        private set
     var focused by mutableStateOf<String?>(null)
     var active by mutableStateOf<String?>(null)
     var plan by mutableStateOf<WeeklyPlan?>(null)
@@ -72,6 +74,7 @@ internal class CalendarWeeklyPlannerController(
     var routine by mutableStateOf<WeeklyRoutine?>(null)
         private set
     var form by mutableStateOf(WeekForm(dayOf(clock()).monday()))
+        private set
 
     val rules: WeekRules?
         get() = runCatching { form.rules() }.getOrNull()
@@ -97,6 +100,7 @@ internal class CalendarWeeklyPlannerController(
     fun open(anchorDate: String) {
         val today = dayOf(clock())
         val parsed = runCatching { LocalDate.parse(anchorDate) }.getOrDefault(today)
+        choices = emptyMap()
         form = WeekForm(day = parsed.monday())
         focused = null
         active = null
@@ -127,7 +131,31 @@ internal class CalendarWeeklyPlannerController(
     }
 
     fun navigatePeriod(first: LocalDate, count: Int) {
-        form = form.period(first, count, routine)
+        updateForm(form.period(first, count, routine))
+    }
+
+    fun updateForm(next: WeekForm) {
+        if (next.day != form.day || next.days != form.days) {
+            active = null
+            focused = null
+            selected = next.suggest(tasks.orEmpty(), clock(), null, choices)
+        }
+        form = next
+    }
+
+    fun choose(id: String, checked: Boolean) {
+        choices = choices + (id to checked)
+        selected = if (checked) selected + id else selected - id
+    }
+
+    fun toggleAll() {
+        if (selected.isEmpty()) {
+            selected = tasks.orEmpty().take(50).mapTo(mutableSetOf()) { it.id }
+            choices = selected.associateWith { true }
+        } else {
+            choices = choices.filterValues { !it } + selected.associateWith { false }
+            selected = emptySet()
+        }
     }
 
     private fun run(action: suspend () -> Unit) {
@@ -163,7 +191,7 @@ internal class CalendarWeeklyPlannerController(
         routine = sources.weeklyRoutine()
         form = form.period(form.day, form.days, routine)
         tasks = rows
-        selected = rows.take(12).mapTo(mutableSetOf()) { it.id }
+        selected = form.suggest(rows, clock(), null, choices)
         plan = if (selected.isNotEmpty()) {
             sessions.weekly.preview(selected, form.rules(), clock(), RecordZone)
         } else {
@@ -175,6 +203,7 @@ internal class CalendarWeeklyPlannerController(
         val next = value.form()
         form = next.copy(custom = form.custom.filterKeys { it !in next.dates } + next.custom)
         selected = value.input.tasks.mapTo(mutableSetOf()) { it.id }
+        choices = choices.filter { (id, checked) -> checked == (id in selected) }
         plan = value
         focused = null
         active = null
@@ -245,7 +274,10 @@ internal class CalendarWeeklyPlannerController(
     }
 
     fun buildPreviewOverlay(liveAccent: Color, subtleColor: Color): Pair<List<CalendarPreviewSessionItem>, Set<String>> {
-        if (savedCount > 0) return emptyList<CalendarPreviewSessionItem>() to emptySet()
+        // Do not project a stale draft onto a different calendar period.
+        if (savedCount > 0 || (dirty && comparison == null)) {
+            return emptyList<CalendarPreviewSessionItem>() to emptySet()
+        }
         val activePlan = displayedPlan ?: return emptyList<CalendarPreviewSessionItem>() to emptySet()
         val rows = tasks.orEmpty()
         val draftIds = activePlan.proposed.mapTo(hashSetOf()) { it.id }
@@ -301,6 +333,7 @@ internal fun CalendarWeeklyPlannerDrawer(
     val warnings = controller.warnings
     val slot = controller.activeSlot
     val dirty = controller.dirty
+    var editingRange by remember(controller.form.day, controller.form.days) { mutableStateOf(false) }
     val gaps = remember(plan) {
         plan?.input?.tasks.orEmpty().associate { it.id to requireNotNull(plan).workload(it) }
     }
@@ -372,7 +405,7 @@ internal fun CalendarWeeklyPlannerDrawer(
                 color = palette.ink,
                 modifier = Modifier.weight(1f),
             )
-            if (plan != null && controller.savedCount == 0) {
+            if (plan != null && controller.savedCount == 0 && (!dirty || preview != null)) {
                 DesktopStatusBadge(
                     text = "草案 ${durationLabel(totalMinutes)}",
                     backgroundColor = palette.primarySoft,
@@ -482,7 +515,15 @@ internal fun CalendarWeeklyPlannerDrawer(
         }
 
         // 选中左侧预览块时的就地微调卡（保持置顶，点击左侧任意草案块即可立即可见）
-        if (slot != null && plan != null) {
+        if (slot != null && plan != null && !dirty && !editingRange) {
+            var editingTime by remember(slot) { mutableStateOf(false) }
+            if (editingTime) {
+                WeekTimeEditor(plan, slot, { editingTime = false }) { next ->
+                    controller.edit(slot, next)
+                    editingTime = false
+                }
+                return@Column
+            }
             DesktopSubSurface(
                 modifier = Modifier.fillMaxWidth(),
                 backgroundColor = palette.primarySoft.copy(alpha = .5f),
@@ -496,6 +537,7 @@ internal fun CalendarWeeklyPlannerDrawer(
                         problem = problems[slot.id] ?: warnings[slot.id],
                         busy = controller.busy,
                         edit = controller::edit,
+                        editTime = { editingTime = true },
                         close = {
                             controller.active = null
                             controller.focused = null
@@ -524,6 +566,15 @@ internal fun CalendarWeeklyPlannerDrawer(
             }
         }
 
+        if (editingRange) {
+            WeekRangeEditor(controller.form, { editingRange = false }, compact = true) { first, days ->
+                editingRange = false
+                controller.navigatePeriod(first, days)
+                onNavigateToDate(first.toString())
+            }
+            return@Column
+        }
+
         // 统一垂直滚动区：排程配置默认直接清晰展示在顶部，任务选择清单紧随其后，互不挤压
         val listState = rememberLazyListState()
         Box(Modifier.weight(1f).fillMaxWidth().testTag("week-task-rail")) {
@@ -539,13 +590,14 @@ internal fun CalendarWeeklyPlannerDrawer(
                             routine = controller.routine,
                             enabled = !controller.busy,
                             onSaveRoutine = controller::saveRoutine,
+                            onEditRange = { editingRange = true },
                             onNavigatePeriod = { first, count ->
                                 controller.navigatePeriod(first, count)
                                 onNavigateToDate(first.toString())
                             },
                             onChange = { next ->
                                 val dayChanged = next.day != controller.form.day
-                                controller.form = next
+                                controller.updateForm(next)
                                 if (dayChanged) onNavigateToDate(next.day.toString())
                             },
                         )
@@ -597,7 +649,7 @@ internal fun CalendarWeeklyPlannerDrawer(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable(enabled = !controller.busy) {
-                                        controller.selected = if (controller.selected.isEmpty()) rows.take(50).mapTo(mutableSetOf()) { it.id } else emptySet()
+                                        controller.toggleAll()
                                     }
                                     .padding(horizontal = 6.dp, vertical = 3.dp),
                             )
@@ -637,7 +689,7 @@ internal fun CalendarWeeklyPlannerDrawer(
                             Checkbox(
                                 checked = isSelected,
                                 onCheckedChange = { checked ->
-                                    controller.selected = if (checked) controller.selected + task.id else controller.selected - task.id
+                                    controller.choose(task.id, checked)
                                 },
                                 modifier = Modifier.size(28.dp).testTag("week-task-${task.id}"),
                                 enabled = !controller.busy && (isSelected || controller.selected.size < 50),
@@ -701,6 +753,12 @@ internal fun CalendarWeeklyPlannerDrawer(
         // 吸底操作栏（与日程右侧抽屉「取消 | 确认添加」保持完全一致）
         DesktopHairlineDivider()
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            if (!controller.busy && !rows.isNullOrEmpty() && controller.rulesError == null && dirty) {
+                Text(
+                    if (controller.selected.isEmpty()) "未选任务，可切换日期或手动勾选" else "点击重新计算，预览当前选择",
+                    color = palette.muted, fontSize = 12.sp,
+                )
+            }
             if (controller.history.isNotEmpty() || (plan != null && dirty) || controller.rulesError != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -810,6 +868,7 @@ private fun InlineWeekPreferencesCard(
     enabled: Boolean,
     onSaveRoutine: (WeeklyRoutine?) -> Unit,
     onNavigatePeriod: (LocalDate, Int) -> Unit,
+    onEditRange: () -> Unit,
     onChange: (WeekForm) -> Unit,
 ) {
     val palette = currentKaiXuPalette
@@ -894,11 +953,11 @@ private fun InlineWeekPreferencesCard(
                         padding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
                     )
                     Text(
-                        text = "$rangeText（${form.days} 天）",
+                        text = "$rangeText（${form.days} 天） ▾",
                         style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
                         color = palette.ink,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).testTag("week-period").clickable(enabled = enabled, onClick = onEditRange).padding(vertical = 6.dp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
