@@ -25,11 +25,9 @@ private fun parseDay(text: String): LocalDate? = try {
     null
 }
 
-@Composable
-internal fun WeekRangeEditor(form: WeekForm, cancel: () -> Unit, compact: Boolean = false, apply: (LocalDate, Int) -> Unit) {
-    val p = currentKaiXuPalette
-    var first by remember { mutableStateOf(form.day.toString()) }
-    var last by remember { mutableStateOf(form.dates.last().toString()) }
+internal data class WeekDates(val start: LocalDate?, val days: Long?, val error: String?)
+
+internal fun validateWeekDates(first: String, last: String): WeekDates {
     val start = parseDay(first)
     val end = parseDay(last)
     val days = if (start != null && end != null) end.toEpochDay() - start.toEpochDay() + 1 else null
@@ -39,6 +37,15 @@ internal fun WeekRangeEditor(form: WeekForm, cancel: () -> Unit, compact: Boolea
         days > 14 -> "一次最多安排 14 天"
         else -> null
     }
+    return WeekDates(start, days, message)
+}
+
+@Composable
+internal fun WeekRangeEditor(form: WeekForm, cancel: () -> Unit, compact: Boolean = false, apply: (LocalDate, Int) -> Unit) {
+    val p = currentKaiXuPalette
+    var first by remember { mutableStateOf(form.day.toString()) }
+    var last by remember { mutableStateOf(form.dates.last().toString()) }
+    val (start, days, message) = validateWeekDates(first, last)
     @Composable fun input(label: String, tag: String, value: String, set: (String) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(label, color = p.muted, fontSize = 13.sp)

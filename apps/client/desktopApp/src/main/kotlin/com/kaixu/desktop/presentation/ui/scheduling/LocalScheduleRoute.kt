@@ -324,6 +324,22 @@ internal fun LocalScheduleRoute(
         }
     }
     val effectiveDrawerMode = if (hasInlineTaskPlanner) CalendarDrawerMode.TASK_PLANNER else drawerMode
+    val inWeek = effectiveDrawerMode == CalendarDrawerMode.WEEKLY_PLANNER
+    LaunchedEffect(weeklyController.reveal, inWeek) {
+        val moved = weeklyController.reveal ?: return@LaunchedEffect
+        if (inWeek) {
+            val date = dayOf(moved.startsAt)
+            if (scopeMode == CalendarScopeMode.DAY || date.monday() != LocalDate.parse(anchorDate).monday()) {
+                anchorDate = date.toString()
+                dateFocusSeq++
+            }
+        }
+    }
+
+    fun navigateCalendar(date: LocalDate) {
+        if (inWeek && !weeklyController.followCalendar(date)) return
+        anchorDate = date.toString()
+    }
     val palette = com.kaixu.desktop.presentation.theme.currentKaiXuPalette
     val activePreviewOverlay = when (effectiveDrawerMode) {
         CalendarDrawerMode.WEEKLY_PLANNER -> weeklyController.buildPreviewOverlay(palette.liveAccent, palette.subtle)
@@ -378,6 +394,7 @@ internal fun LocalScheduleRoute(
                 openWeeklyPlanner(returnToCaller = false)
             }
         },
+        weeklyPlanner = weeklyController.takeIf { inWeek },
         weeklyActive = effectiveDrawerMode == CalendarDrawerMode.WEEKLY_PLANNER,
         previewModeActive = effectiveDrawerMode == CalendarDrawerMode.WEEKLY_PLANNER || effectiveDrawerMode == CalendarDrawerMode.TASK_PLANNER,
         weeklyDrawerContent = {
@@ -459,10 +476,10 @@ internal fun LocalScheduleRoute(
             }
         },
         onStepWeek = { dir ->
-            anchorDate = LocalDate.parse(anchorDate).plusWeeks(dir.toLong()).toString()
+            navigateCalendar(LocalDate.parse(anchorDate).plusWeeks(dir.toLong()))
         },
         onJumpToToday = {
-            anchorDate = today
+            navigateCalendar(LocalDate.parse(today))
             dateFocusSeq++
         },
         onSelectDate = { clickedDate ->
@@ -511,6 +528,10 @@ internal fun LocalScheduleRoute(
         onRetryLoad = { reload++ },
         onClickBlock = { block ->
             if (block.isPreview && effectiveDrawerMode == CalendarDrawerMode.WEEKLY_PLANNER) {
+                if (presentationMode == CalendarPresentationMode.STREAM) {
+                    anchorDate = dayOf(block.sliceStartMillis).toString()
+                    presentationMode = CalendarPresentationMode.CALENDAR
+                }
                 block.previewSessionId?.let(weeklyController::selectPreviewSession)
             } else if (!block.isPreview) {
                 openExisting(block.target, block.key)

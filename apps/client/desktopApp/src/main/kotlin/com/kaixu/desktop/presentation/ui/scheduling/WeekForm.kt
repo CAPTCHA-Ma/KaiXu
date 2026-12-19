@@ -100,6 +100,7 @@ internal data class WeekForm(
 }
 
 internal fun LocalDate.monday(): LocalDate = with(DayOfWeek.MONDAY)
+internal val LocalDate.daysThroughSunday: Int get() = DayOfWeek.SUNDAY.value - dayOfWeek.value + 1
 
 internal fun WeeklyPlan.form() = WeekForm(
     LocalDate.parse(rules.date), rules.days, WindowInput(TimeWindow(rules.from, rules.until)),
@@ -111,10 +112,18 @@ internal enum class DueGroup(val label: String) {
     CURRENT("范围内截止"), OVERDUE("已逾期"), LATER("以后截止"), EARLIER("范围前截止"), NONE("无截止日期")
 }
 
+// A date-only deadline includes the whole local day. An exact deadline expires at the instant.
+internal fun Task.weekCutoff(): Long? = deadlineAt ?: deadlineDate?.let { LocalDate.parse(it).plusDays(1).atMinute(0) }
+
+internal fun Task.expiredForWeek(now: Long) = weekCutoff()?.let { it <= now } == true
+
+internal fun Iterable<Task>.weekSelection(now: Long): Set<String> =
+    asSequence().filterNot { it.expiredForWeek(now) }.take(50).map { it.id }.toSet()
+
 internal fun Task.dueGroup(form: WeekForm, now: Long): DueGroup {
     val due = deadlineDate?.let(LocalDate::parse) ?: deadlineAt?.let(::dayOf) ?: return DueGroup.NONE
     return when {
-        (deadlineAt ?: due.plusDays(1).atMinute(0)) <= now -> DueGroup.OVERDUE
+        expiredForWeek(now) -> DueGroup.OVERDUE
         due < form.day -> DueGroup.EARLIER
         due >= form.day.plusDays(form.days.toLong()) -> DueGroup.LATER
         else -> DueGroup.CURRENT
@@ -125,7 +134,7 @@ internal fun Task.dueGroup(form: WeekForm, now: Long): DueGroup {
 internal fun WeekForm.suggest(
     rows: List<Task>, now: Long, workspace: String?, choices: Map<String, Boolean>,
 ): Set<String> {
-    val included = rows.filter { choices[it.id] == true }.mapTo(linkedSetOf()) { it.id }
+    val included = rows.filter { choices[it.id] == true }.weekSelection(now).toMutableSet()
     val automatic = rows.asSequence().filter { it.id !in choices && (workspace == null || it.workspaceId == workspace) }
         .filter { it.dueGroup(this, now) == DueGroup.CURRENT }
     return automatic.take(50 - included.size).mapTo(included) { it.id }

@@ -60,9 +60,30 @@ Windows 端一次事务保存业务数据和同步队列。离线提交仍逐条
 
 ## 周计划范围与时间编辑
 
-日历侧栏联动由 `InlineSmartSchedulingUiTest.inlineWeeklyPlannerOverlaysCalendarPreservesContextAndAppliesPlan` 验证。切到下周并确认日期，重新计算后点击日历草案的「编辑时间」，无效区间不可应用，退出不写入。再次进入后将首段改为 14:15–15:00 并确认，核对只写入两项范围内任务的 150 分钟。
+### 日历周排程实时预览
 
-在工作区或日历打开周计划。点顶部日期可输入起止日期（含首尾，1–14 天）。默认勾选范围内未逾期任务，项目入口仅预选本项目，最多 50 项。勾选其他任务可以提前规划，点「按截止日期选」恢复自动选择，已过期任务仍受截止约束。分天均衡会优先利用已有工作时长较少的日期，仍受截止、阶段和完整时段约束。
+在日程中打开「多任务周计划」时自动生成草案。「本周」从当前时刻排至周日，今天从下一个 5 分钟刻度起寻找空档，遵守可用时间和截止时间。「下周」覆盖下周一至周日。若先翻到其他周，再打开排程，沿用正在查看的周。日期下拉仍可选择 1–14 天。勾选任务、调整时段或节奏后，左侧自动更新，最后一次有效输入生效。自动预选只考虑范围内未逾期任务，最多 50 项。点任务标题展开完整名称和工时明细，左侧日历突出显示相应安排。任务统一显示在同一列表，所选范围内到期的任务优先。右侧勾选框控制是否参与排程，勾选时顺序不变。范围外未过期任务可手动选入，手动取消跨范围保留。已过期任务只在底部显示，不参与预选、全选和计数。精确截止按时刻判断，日期型截止保留到当天结束。全选按显示顺序最多取 50 项。已有个人作息会自动套用，编辑每日起止会在这次排程内改用统一时间，不写回模板。
+
+在周日历上拖动未锁定草案，以 5 分钟为单位移动，松手前查看新日期和起止时间。冲突时仅边框和短提示使用红色。时段重叠与休息间隔不足分别提示，松开后保持原位。单击色块可在旁边调整日期和时间。普通编辑框不提供锁定或移除，历史锁定时段仍可明确解锁。当前范围内的手动调整优先保留，调整条件后碰到冲突需先解决。只有「核对并应用」后的最终确认会写入日历。工作区详情的独立周计划仍可编辑分日作息，继续沿用独立的核对流程。
+
+在 `apps/client` 运行 `.\gradlew.bat -PdesktopOnly=true :desktopApp:test --tests "*InlineSmartSchedulingUiTest.inlineWeekly*"`。测试使用临时 Room 库，截图写入 `KAIXU_UI_REFACTOR_SHOT_DIR` 或 CI 的 `KAIXU_SCREENSHOT_DIR`。
+
+- `inlineWeeklyPlannerOverlaysCalendarPreservesContextAndAppliesPlan` 覆盖日期下拉、无效时间、清空和全选、冲突回退、鼠标跨日拖动、正常与冲突浮签的尺寸上限、弹出编辑、保留手动调整和退出不写入。重新进入后将首段改为 14:15–15:00 并确认，只写入两项任务的 150 分钟。查看 `02a-date-menu.png`、`03-week-drag.png`、`03a-week-conflict.png`、`04b-inline-time-edit.png`、`05-schedule-inline-review.png`。
+- `inlineWeeklyPlannerOpensWithDraftFromNowThroughSunday` 在周六 16:07 打开即预排两段，首段从 16:10 开始。周日重新进入仅排当天。查看 `01a-week-open.png`。
+- `inlineWeeklyPlannerRespectsEveningAvailabilityInCalendarShowcase` 验证周六晚间使用原始演示数据，默认时段结束后不会越界排期，延长可用时间自动更新，翻周后重新预选，预览不落库。
+- `inlineWeeklyPlannerTracksCalendarSelectionAndLastValidWindow` 覆盖日历翻周，四项任务减为两项，快速修改到 19:30，自动滚动到晚间，校验 14 天上限，范围缩短后手动补选与六段落库。查看 `07-week-multiple.png`、`08-week-evening.png` 和 `08a-week-single-list.png`。
+- `inlineWeeklyPlannerUsesOneListAndKeepsSavedSessionControlsMinimal` 覆盖当前范围任务优先展示、勾选状态、工时分解、已保存时段无多余标签和历史锁定记录解锁后退出不写入。查看 `09-week-saved.png`、`10-week-task-list.png`、`11-week-task-detail.png`、`12-week-long-title.png` 和 `13-expired.png`。
+- `inlineWeeklyPlannerBulkSelectionFollowsVisibleOrder` 使用 1 项范围内任务、50 项以后截止的任务和 1 项已过期任务，清空后选前 50 项，验证按列表顺序勾选 50/51 项，退出不写入。
+
+对照同一组 4 项任务，每项 135 分钟，全天可用时段 09:00–18:00，每段最多 45 分钟，间隔 10 分钟。以下为该样例的结果，实际日期和时段随日程与截止时间变化。
+
+| 节奏 | 实测草案 | 截图 |
+| --- | --- | --- |
+| 尽早完成 | 前 3 天每天 3 小时，上午和下午各 2 段 | `07-week-early.png` |
+| 分天均衡 | 6 天每天 90 分钟，上午和下午各 1 段 | `07-week-multiple.png` |
+| 整段专注 | 4 天每天集中安排一项任务，保留 3 个完整时段 | `07-week-focus.png` |
+
+运行 `.\gradlew.bat -PdesktopOnly=true :shared:jvmTest --tests "*WeeklyPlacementTest"` 复验三种节奏。尽早完成和整段专注按待排工时设置单日目标，默认每半天 90 分钟、每天 90–180 分钟，至少容纳一个完整时段。已保存和锁定的时段计入负荷。午间优先留空，截止前时间紧张时允许更紧凑的安排，仍遵守可用时段、休息间隔和截止时间。
 
 在 `WeeklyPlanTest` 复验以下路径，截图沿用上方目录。
 
