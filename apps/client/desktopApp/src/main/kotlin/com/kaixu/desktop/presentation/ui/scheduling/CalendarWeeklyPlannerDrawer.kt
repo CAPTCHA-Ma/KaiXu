@@ -300,6 +300,7 @@ internal fun CalendarWeeklyPlannerDrawer(
     val problems = controller.problems
     val warnings = controller.warnings
     val slot = controller.activeSlot
+    var editingTime by remember(controller, plan, slot) { mutableStateOf(false) }
     val dirty = controller.dirty
     val gaps = remember(plan) {
         plan?.input?.tasks.orEmpty().associate { it.id to requireNotNull(plan).workload(it) }
@@ -343,7 +344,7 @@ internal fun CalendarWeeklyPlannerDrawer(
                 leading = { CalendarArrowGlyph(forward = false, color = palette.muted, modifier = Modifier.size(12.dp)) },
             )
             Spacer(Modifier.weight(1f))
-            if (preview == null && !controller.reviewing && controller.savedCount == 0) {
+            if (!editingTime && preview == null && !controller.reviewing && controller.savedCount == 0) {
                 DesktopPillButton(
                     text = if (controller.settingsOpen) "收起配置" else "展开配置",
                     onClick = { controller.settingsOpen = !controller.settingsOpen },
@@ -467,6 +468,14 @@ internal fun CalendarWeeklyPlannerDrawer(
             return@Column
         }
 
+        if (editingTime && plan != null && slot != null) {
+            WeekTimeEditor(plan, slot, cancel = { editingTime = false }) { next ->
+                controller.edit(slot, next)
+                editingTime = false
+            }
+            return@Column
+        }
+
         // 状态 3：主排程态（选中块微调置顶 + 统一可滚动区承载默认展开的排程配置与任务勾选清单）
         if (dirty) {
             Box(
@@ -489,13 +498,7 @@ internal fun CalendarWeeklyPlannerDrawer(
                 borderColor = palette.primaryBorder,
             ) {
                 Box(Modifier.padding(10.dp)) {
-                    var editingTime by remember(slot) { mutableStateOf(false) }
-                    if (editingTime) {
-                        WeekTimeEditor(plan, slot, { editingTime = false }) { next ->
-                            controller.edit(slot, next)
-                            editingTime = false
-                        }
-                    } else WeekInspector(
+                    WeekInspector(
                         plan = plan,
                         slot = slot,
                         tasks = rows.orEmpty(),

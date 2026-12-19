@@ -90,7 +90,6 @@ internal fun CalendarSideDrawer(
     onSearchKeywordChange: (String) -> Unit,
     onToggleTaskComplete: (CalendarTaskCardModel) -> Unit,
     onOpenTaskEditor: (CalendarTaskCardModel) -> Unit,
-    onScheduleTask: (CalendarTaskCardModel) -> Unit,
     onStartCreateTask: () -> Unit,
     onEditorBackToList: () -> Unit,
     onEditorSave: () -> Unit,
@@ -125,7 +124,6 @@ internal fun CalendarSideDrawer(
                     onKeywordChange = onSearchKeywordChange,
                     onToggleComplete = onToggleTaskComplete,
                     onClickTask = onOpenTaskEditor,
-                    onScheduleTask = onScheduleTask,
                     onPlanTask = editor::planTask,
                     onStartCreateTask = onStartCreateTask,
                 )
@@ -166,7 +164,6 @@ private fun TaskDrawerListContent(
     onKeywordChange: (String) -> Unit,
     onToggleComplete: (CalendarTaskCardModel) -> Unit,
     onClickTask: (CalendarTaskCardModel) -> Unit,
-    onScheduleTask: (CalendarTaskCardModel) -> Unit,
     onPlanTask: (CalendarTaskCardModel) -> Unit,
     onStartCreateTask: () -> Unit,
 ) {
@@ -442,7 +439,6 @@ private fun TaskDrawerListContent(
                             task = task,
                             onToggleComplete = { onToggleComplete(task) },
                             onClick = { onClickTask(task) },
-                            onSchedule = { onScheduleTask(task) },
                             onPlan = { onPlanTask(task) },
                         )
                     }
@@ -738,7 +734,6 @@ private fun DrawerTaskCard(
     task: CalendarTaskCardModel,
     onToggleComplete: () -> Unit,
     onClick: () -> Unit,
-    onSchedule: () -> Unit,
     onPlan: () -> Unit,
 ) {
     val fx = rememberCalendarPointerFx()
@@ -893,11 +888,7 @@ private fun DrawerTaskCard(
                                 fontSize = 12.sp, color = CalendarWorkspaceStyle.Muted)
                         }
                         DesktopPillButton(
-                            "单段", onSchedule, Modifier.testTag("schedule-task-schedule-${task.id}"),
-                            tone = DesktopPillTone.GHOST, padding = inset,
-                        )
-                        DesktopPillButton(
-                            if (task.canEdit) "智能排期" else "为我排期",
+                            "安排",
                             onPlan, Modifier.testTag("schedule-task-plan-${task.id}"),
                             tone = DesktopPillTone.SOFT, padding = inset,
                         )
@@ -1025,7 +1016,7 @@ private fun InlineEditorContent(
                 LinkedTaskField(draft, availableTasks, editable, onDraftChange)
                 if (draft.isCreating && draft.linkedTaskId != null && editable) {
                     DesktopPillButton(
-                        "智能排期 · 添加更多时段", onPlanDraft,
+                        "安排 · 添加更多时段", onPlanDraft,
                         Modifier.fillMaxWidth().testTag("schedule-editor-plan"),
                         tone = DesktopPillTone.SOFT, enabled = !busy,
                     )
