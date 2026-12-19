@@ -76,6 +76,7 @@ internal fun NumberControl(
     onInput: (String) -> Unit,
     onStep: (Int) -> Unit,
     duration: Boolean = false,
+    compact: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val palette = currentKaiXuPalette
@@ -85,13 +86,15 @@ internal fun NumberControl(
         clockMillis(value)?.let { minuteToClock((it / MINUTE_MS).toInt()) } ?: value
     } else value
     val text = if (editor.text == display) editor else TextFieldValue(display, TextRange(display.length))
-    Column(modifier.padding(horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.height(23.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier.padding(horizontal = if (compact) 0.dp else 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (!compact) Row(Modifier.height(23.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = palette.muted, fontSize = 12.sp)
             trailing?.invoke()
         }
-        Row(Modifier.fillMaxWidth().background(DesktopSurfaceTokens.SubCardBg, RoundedCornerShape(11.dp))
-            .border(1.dp, if (focused) palette.primary else Color.Transparent, RoundedCornerShape(11.dp))
+        val shape = RoundedCornerShape(if (compact) 7.dp else 11.dp)
+        Row(Modifier.fillMaxWidth().heightIn(min = 30.dp)
+            .background(if (compact) Color.White else DesktopSurfaceTokens.SubCardBg, shape)
+            .border(1.dp, if (focused) palette.primary else if (compact) DesktopSurfaceTokens.NeutralBorder else Color.Transparent, shape)
             .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             @Composable fun step(delta: Int) {
                 val plus = delta > 0
@@ -100,7 +103,7 @@ internal fun NumberControl(
                         .semantics { contentDescription = label + if (plus) "加五分钟" else "减五分钟" },
                     tone = DesktopPillTone.GHOST, enabled = enabled, padding = PaddingValues(0.dp))
             }
-            step(-5)
+            if (!compact) step(-5)
             BasicTextField(
                 value = text,
                 onValueChange = { next ->
@@ -127,7 +130,7 @@ internal fun NumberControl(
                             else -> false
                         }
                     },
-                textStyle = TextStyle(color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                textStyle = TextStyle(color = palette.ink, fontSize = if (compact) 14.sp else 17.sp, fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = "tnum", textAlign = TextAlign.Center),
                 cursorBrush = SolidColor(palette.primary),
                 decorationBox = { field ->
@@ -138,7 +141,7 @@ internal fun NumberControl(
                     }
                 },
             )
-            step(5)
+            if (!compact) step(5)
         }
     }
 }

@@ -6,7 +6,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.kaixu.app.di.AppGraph
@@ -60,6 +63,15 @@ class WeeklyPlanTest {
         ).map { graph.taskUseCases.create(it) }
     }
 
+    private fun capture(name: String) {
+        compose.waitForIdle()
+        val directory = File(System.getenv("KAIXU_SCREENSHOT_DIR") ?: "build/reports/workspaces")
+        val png = directory.resolve("$name.png")
+        png.parentFile.mkdirs()
+        val panel = compose.onNodeWithTag("weekly-panel").captureToImage()
+        Image.makeFromBitmap(panel.asSkiaBitmap()).use { png.writeBytes(requireNotNull(it.encodeToData()).bytes) }
+    }
+
     @Test fun weeklySelectionReplanUndoAndExplicitSave() {
         runBlocking { seed() }
         val narrow = mutableStateOf(false)
@@ -68,20 +80,14 @@ class WeeklyPlanTest {
         }
         fun tag(s: String) = compose.onNodeWithTag(s)
         fun wait(s: String) = compose.waitUntil(10000) { compose.onAllNodesWithTag(s).fetchSemanticsNodes().isNotEmpty() }
-        fun capture(name: String) {
-            compose.waitForIdle()
-            val png = File("build/reports/workspaces/$name.png")
-            png.parentFile.mkdirs()
-            Image.makeFromBitmap(tag("weekly-panel").captureToImage().asSkiaBitmap()).use {
-                png.writeBytes(requireNotNull(it.encodeToData()).bytes)
-            }
-        }
         wait("bar-draft-1")
         tag("bar-draft-1").performClick()
         tag("week-lock").performClick()
         tag("week-undo").performClick()
         tag("week-settings").performClick()
+        tag("week-options").performClick()
         tag("pace-EVEN").performClick()
+        tag("week-options").performClick()
         tag("week-replan").performClick()
         wait("week-adopt")
         capture("week-diff")
@@ -100,6 +106,7 @@ class WeeklyPlanTest {
         tag("week-day-$monday").performClick()
         tag("week-day-$monday").performClick()
         tag("week-settings").performClick()
+        tag("week-common").performClick()
         tag("week-end").performTextReplacement("11:00")
         tag("week-replan").performClick()
         wait("week-adopt")
@@ -113,6 +120,260 @@ class WeeklyPlanTest {
         tag("week-save").performClick()
         compose.waitUntil(10000) { compose.onAllNodesWithText("已写入本机日历").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(615L, runBlocking { local.workSessions.listWorkSessions().sumOf { (it.endsAt - it.startsAt) / MINUTE_MS } })
+    }
+
+    @Test fun editWeekdaysSaveRoutineAndApplyWithBreaks() {
+        runBlocking { seed() }
+        val small = mutableStateOf(false)
+        compose.setContent {
+            if (open.value) Box(if (small.value) Modifier.width(760.dp) else Modifier.fillMaxSize()) {
+                WeeklyPanel(local, graph.workSessionUseCases, { now }) {}
+            }
+        }
+        fun tag(s: String) = compose.onNodeWithTag(s)
+        fun click(s: String) {
+            compose.waitUntil(10000) { compose.onAllNodesWithTag(s).fetchSemanticsNodes().isNotEmpty() }
+            tag(s).assertIsEnabled().performClick()
+        }
+        click("week-day-$monday")
+        click("week-next")
+        click("week-day-${monday.plusWeeks(1)}")
+        click("week-this")
+        click("week-day-$monday")
+        click("week-day-$monday")
+        click("week-settings")
+        click("week-options")
+        click("pace-EVEN")
+        capture("weekly-hours-options")
+        click("week-options")
+        capture("weekly-hours-initial")
+        click("week-weekend")
+        val saturday = monday.plusDays(5)
+        compose.onNodeWithTag("track-$saturday", useUnmergedTree = true).performTouchInput {
+            swipe(Offset(width * .5f, centerY), Offset(width * .75f, centerY), 350)
+        }
+        tag("day-0-start").assertTextContains("12:00")
+        tag("day-0-end").assertTextContains("18:00")
+        compose.onNodeWithTag("track-$saturday", useUnmergedTree = true).performTouchInput {
+            swipe(Offset(width * .75f, centerY), Offset(width * .875f, centerY), 350)
+        }
+        tag("day-0-end").assertTextContains("21:00")
+        click("week-weekend")
+        click("day-rest")
+        tag("day-0-start").assertTextContains("12:00")
+        tag("day-0-end").assertTextContains("21:00")
+        click("day-rest")
+        click("hours-$monday")
+        click("day-split")
+        click("day-copy")
+        click("hours-${monday.plusDays(2)}")
+        click("day-rest")
+        click("hours-${monday.plusDays(3)}")
+        tag("day-0-end").performTextReplacement("15:00")
+        tag("week-replan").assertIsNotEnabled()
+        tag("routine-save").assertIsNotEnabled()
+        tag("day-0-end").performTextReplacement("12:00")
+        tag("day-1-end").performTextReplacement("17:00")
+        click("day-add")
+        tag("day-2-start").performTextReplacement("19:00")
+        tag("day-2-end").performTextReplacement("21:00")
+        click("routine-save")
+        compose.waitUntil(10000) { compose.onAllNodesWithTag("routine-forget").fetchSemanticsNodes().isNotEmpty() }
+        capture("weekly-hours")
+        small.value = true
+        tag("day-1-start").assertIsDisplayed()
+        capture("weekly-hours-compact")
+        small.value = false
+        click("week-replan")
+        compose.waitUntil(10000) { compose.onAllNodesWithTag("week-adopt").fetchSemanticsNodes().isNotEmpty() }
+        capture("weekly-hours-compare")
+        click("week-adopt")
+        click("week-day-$monday")
+        click("week-day-$monday")
+        tag("week-agenda-$monday").assertIsDisplayed()
+        compose.onNodeWithText("14:00 – 14:30").assertIsDisplayed()
+        capture("weekly-hours-plan")
+        small.value = true
+        tag("week-agenda-$monday").assertIsDisplayed()
+        capture("weekly-hours-agenda-compact")
+        click("bar-draft-1")
+        tag("week-lock").assertIsDisplayed()
+        click("week-day-${monday.plusDays(2)}")
+        tag("week-lock").assertDoesNotExist()
+        tag("week-agenda-${monday.plusDays(2)}").assertIsDisplayed()
+        compose.onNodeWithText("交互设计").assertIsDisplayed()
+        small.value = false
+        click("week-drag")
+        tag("bar-draft-1").assertIsDisplayed()
+        capture("weekly-hours-drag")
+        click("week-agenda")
+        tag("week-agenda-${monday.plusDays(2)}").assertIsDisplayed()
+        assertTrue(runBlocking { local.workSessions.listWorkSessions().isEmpty() })
+        click("week-review")
+        fun allSlotsVisible() {
+            val entries = compose.onAllNodes(SemanticsMatcher("调整时段") {
+                it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("change-") == true
+            })
+            entries.assertCountEquals(14)
+            repeat(14) { entries[it].assertIsDisplayed() }
+        }
+        allSlotsVisible()
+        compose.onNodeWithText("新增 14 段  ·  10小时15分").assertIsDisplayed()
+        capture("weekly-hours-review")
+        small.value = true
+        compose.onNodeWithTag("change-draft-1").assertIsDisplayed()
+        capture("weekly-hours-review-compact")
+        small.value = false
+        click("week-save")
+        compose.waitUntil(10000) { compose.onAllNodesWithText("已写入本机日历").fetchSemanticsNodes().isNotEmpty() }
+        allSlotsVisible()
+        capture("weekly-hours-saved")
+        runBlocking {
+            val routine = requireNotNull(local.weeklyRoutine())
+            assertTrue(routine.days[2].isEmpty() && routine.days[5].isEmpty() && routine.days[6].isEmpty())
+            assertEquals(3, routine.on("2031-05-15").size)
+            val sessions = local.workSessions.listWorkSessions()
+            assertEquals(615L, sessions.sumOf { (it.endsAt - it.startsAt) / MINUTE_MS })
+            assertTrue(sessions.all { slot ->
+                val day = dayOf(slot.startsAt)
+                routine.on(day.toString()).any {
+                    slot.startsAt >= day.atMinute(it.from) && slot.endsAt <= day.atMinute(it.until)
+                }
+            })
+        }
+    }
+
+    @Test fun shortBlocksKeepNamesAndTimesInBothViews() {
+        val title = "准备课程答辩"
+        runBlocking {
+            for (name in listOf("整理用户访谈记录", "绘制核心流程原型", "撰写可用性测试报告")) {
+                graph.taskUseCases.create(Task(title = name, estimatedMinutes = 45, deadlineDate = "2031-05-07"))
+            }
+            graph.taskUseCases.create(Task(title = title, estimatedMinutes = 10))
+            local.fixedEvents.createEvent(FixedEvent(id(), "实验室例会", monday.atMinute(810), monday.atMinute(900)))
+            local.saveWeeklyRoutine(WeeklyRoutine(List(7) { listOf(TimeWindow(540, 695), TimeWindow(810, 1080)) }))
+        }
+        compose.setContent { if (open.value) WeeklyPanel(local, graph.workSessionUseCases, { now }) {} }
+        val tag = "bar-draft-4"
+        compose.waitUntil(10000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        fun checkBlock() {
+            compose.onNodeWithTag(tag).assertTextContains(title)
+                .assertTextContains("15:00 – 15:10").assertHeightIsAtLeast(44.dp)
+        }
+        checkBlock()
+        compose.onNodeWithTag("week-drag").performClick()
+        checkBlock()
+        capture("weekly-short-slot")
+        compose.onNodeWithTag("week-day-$monday").performClick()
+        checkBlock()
+        compose.onNodeWithTag("week-day-$monday").performClick()
+        compose.onNodeWithTag(tag).performTouchInput {
+            swipe(center, center + Offset(width * 1.05f, 0f), 360)
+        }
+        compose.onNodeWithText("2031-05-06  15:00 – 15:10", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("week-review").performClick()
+        compose.onNodeWithTag("week-save").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("已写入本机日历").fetchSemanticsNodes().isNotEmpty() }
+        val saved = runBlocking { local.workSessions.listWorkSessions() }.single { it.startsAt == monday.plusDays(1).atMinute(900) }
+        assertEquals(10 * MINUTE_MS, saved.endsAt - saved.startsAt)
+    }
+
+    @Test fun gridUsesTheSameScaleForRenderingAndDraggingShortSlots() {
+        val axis = WeekAxis(540, 1080, listOf(650..660, 660..665, 659..661, 760..810))
+        assertEquals(540, axis.minute(-1f))
+        assertEquals(1080, axis.minute(axis.height + 1f))
+        assertTrue(axis.position(665) - axis.position(660) >= 56f)
+        assertTrue(axis.position(661) - axis.position(659) >= 56f)
+        for (t in 540..1080) assertEquals(t, axis.minute(axis.position(t)))
+    }
+
+    @Test fun distinctWindowsEnforceGapsRestDaysAndLockedDrafts() = runBlocking {
+        val task = graph.taskUseCases.create(Task(title = "读论文", estimatedMinutes = 90))
+        val ids = setOf(task.id)
+        val custom = rules.copy(days = 2, availability = mapOf(
+            monday.toString() to listOf(TimeWindow(660, 705), TimeWindow(1395, 1440)),
+            monday.plusDays(1).toString() to emptyList(),
+        ))
+        val plan = planner.preview(ids, custom, now, RecordZone)
+        assertEquals(listOf(monday.atMinute(660), monday.atMinute(1395)), plan.proposed.map { it.startsAt })
+        assertEquals(monday.plusDays(1).atMinute(0), plan.proposed.last().endsAt)
+        val first = plan.proposed.first()
+        val crossing = plan.change(first, first.copy(startsAt = monday.atMinute(690), endsAt = monday.atMinute(735)))
+        assertEquals("超出可用时间", crossing.violations()[first.id])
+        assertTrue(runCatching { planner.apply(crossing, now) }.isFailure)
+        val off = custom.copy(availability = custom.dates.associateWith { emptyList() })
+        val none = planner.preview(ids, off, now, RecordZone)
+        assertTrue(none.proposed.isEmpty())
+        assertTrue(none.workload(task).reason!!.contains("休息日"))
+        val locked = plan.change(first, first.copy(isLocked = true))
+        assertTrue(runCatching {
+            planner.preview(ids, rules.copy(date = monday.plusWeeks(1).toString()), now, RecordZone, locked)
+        }.isFailure)
+        val retained = planner.preview(ids, off, now, RecordZone, locked)
+        assertEquals("当天为休息日", retained.violations()[first.id])
+        assertTrue(runCatching { planner.apply(retained, now) }.isFailure)
+        assertTrue(local.workSessions.listWorkSessions().isEmpty())
+    }
+
+    @Test fun openingNextWeekReusesRoutineAndExplicitDeleteLeavesCalendarAlone() {
+        val windows = listOf(TimeWindow(540, 660), TimeWindow(840, 960))
+        val routine = WeeklyRoutine(List(7) { if (it == 0) windows else emptyList() })
+        runBlocking {
+            local.saveWeeklyRoutine(routine)
+            graph.taskUseCases.create(Task(title = "准备复习资料", estimatedMinutes = 90))
+        }
+        compose.setContent { if (open.value) WeeklyPanel(local, graph.workSessionUseCases, { now }) {} }
+        fun click(key: String) {
+            compose.waitUntil(10000) { compose.onAllNodesWithTag(key).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(key).assertIsEnabled().performClick()
+        }
+        click("week-day-$monday")
+        click("week-next")
+        click("week-day-${monday.plusWeeks(1)}")
+        click("week-settings")
+        compose.onNodeWithTag("day-1-start").assertTextContains("14:00")
+        click("day-rest")
+        click("routine-load")
+        compose.onNodeWithTag("day-1-end").assertTextContains("16:00")
+        click("routine-forget")
+        click("routine-delete")
+        compose.waitUntil(10000) { compose.onAllNodesWithTag("routine-forget").fetchSemanticsNodes().isEmpty() }
+        runBlocking {
+            assertNull(local.weeklyRoutine())
+            assertTrue(local.workSessions.listWorkSessions().isEmpty())
+        }
+    }
+
+    @Test fun evenPaceUsesIntactBlockWhenEarlierWindowWouldLeaveATinyRemainder() {
+        val task = Task(title = "准备展示", estimatedMinutes = 45)
+        val input = WeekInput(local.actorId, listOf(task), emptyMap(), emptyList(), emptyList(), now)
+        val custom = rules.copy(days = 1, pace = WeekPace.EVEN, availability = mapOf(
+            monday.toString() to listOf(TimeWindow(540, 580), TimeWindow(840, 900))))
+        val plan = WeeklyPlan(input, custom, RecordZone).recalculate()
+        assertEquals(monday.atMinute(840), plan.proposed.single().startsAt)
+        assertEquals(0, plan.workload(task).missing)
+    }
+
+    @Test fun draggingRespectsNeighboursOnBothSides() {
+        val windows = listOf(TimeWindow(540, 720), TimeWindow(840, 1080))
+        assertEquals(840, dragWindows(windows, 720, 1200).first().until)
+        assertEquals(720, dragWindows(windows, 840, 450).last().from)
+        assertEquals(TimeWindow(720, 780), dragWindows(windows, 780, 450)[1])
+        assertEquals(windows, dragWindows(windows, 780, 780))
+        assertEquals(TimeWindow(0, 1440), dragWindows(emptyList(), 1440, 0).single())
+    }
+
+    @Test fun naturalWeekAndDateExceptionsAcrossYearBoundary() {
+        val sunday = LocalDate.parse("2027-01-03")
+        assertEquals("2026-12-28", sunday.monday().toString())
+        val base = WeekForm(sunday.monday()).weekendOff()
+        val routine = base.asRoutine()
+        val changed = base.edit(base.day, emptyList()).period(base.day, 14, routine)
+        assertEquals(emptyList<TimeWindow>(), changed.rules().windows("2026-12-28"))
+        assertEquals(listOf(TimeWindow(540, 1080)), changed.rules().windows("2027-01-04"))
+        assertEquals(emptyList<TimeWindow>(), changed.rules().windows("2027-01-10"))
+        val back = changed.period(sunday.plusDays(1), 7, routine).period(sunday.monday(), 7, routine)
+        assertTrue(back.rules().windows("2026-12-28").isEmpty())
     }
 
     @Test fun focusedTaskSeparatesSavedAndDraftTime() = runBlocking {

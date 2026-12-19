@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,6 +39,7 @@ internal fun WeekDiff(changes: List<WeekChange>, tasks: List<Task>, modifier: Mo
     val kept = rows.count { it.before == it.after }
     val visible = rows.filter { (showKept || kept == rows.size || it.before != it.after) &&
         (date == null || it.before?.let { s -> dayOf(s.startsAt) } == date || it.after?.let { s -> dayOf(s.startsAt) } == date) }
+    val additionsOnly = !compare && visible.isNotEmpty() && visible.all { it.before == null }
     val state = rememberLazyListState()
     LaunchedEffect(filter, date, showKept) { state.scrollToItem(0) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -56,8 +58,9 @@ internal fun WeekDiff(changes: List<WeekChange>, tasks: List<Task>, modifier: Mo
                     }
                 }
             }
-            Text(visible.groupingBy { it.label }.eachCount().entries.joinToString("    ") { "${it.key} ${it.value}" },
-                Modifier.weight(1f), color = p.muted, fontSize = 13.sp)
+            val caption = if (additionsOnly) "新增 ${visible.size} 段  ·  ${durationLabel(after.values.sum())}"
+            else visible.groupingBy { it.label }.eachCount().entries.joinToString("    ") { "${it.key} ${it.value}" }
+            Text(caption, Modifier.weight(1f), color = p.muted, fontSize = 13.sp)
             if (date != null) DesktopPillButton("全部日期", { date = null }, tone = DesktopPillTone.SOFT)
             if (kept in 1 until rows.size) DesktopPillButton(if (showKept) "隐藏未变时段" else "另有 $kept 段未变",
                 { showKept = !showKept }, Modifier.testTag("week-kept"), DesktopPillTone.GHOST)
@@ -68,6 +71,10 @@ internal fun WeekDiff(changes: List<WeekChange>, tasks: List<Task>, modifier: Mo
                 items(visible.groupBy { it.session.taskId }.entries.toList(), key = { it.key.orEmpty() }) { (id, items) ->
                     val task = tasks.find { it.id == id }
                     val tint = weekColor(tasks.indexOf(task))
+                    if (additionsOnly) {
+                        NewTaskSlots(task, items.map { it.session }, tint)
+                        return@items
+                    }
                     Column(Modifier.fillMaxWidth().border(1.dp, p.muted.copy(alpha = .14f), RoundedCornerShape(13.dp))) {
                         Row(Modifier.fillMaxWidth().background(tint.copy(alpha = .055f), RoundedCornerShape(topStart = 13.dp, topEnd = 13.dp))
                             .padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -121,6 +128,41 @@ internal fun WeekDiff(changes: List<WeekChange>, tasks: List<Task>, modifier: Mo
                 }
             }
             VerticalScrollbar(rememberScrollbarAdapter(state), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+        }
+    }
+}
+
+@Composable
+private fun NewTaskSlots(task: Task?, slots: List<WorkSession>, tint: Color) {
+    val p = currentKaiXuPalette
+    val byDay = slots.sortedBy { it.startsAt }.groupBy { dayOf(it.startsAt) }
+    val minutes = slots.sumOf { (it.endsAt - it.startsAt) / MINUTE_MS }
+    HorizontalDivider(color = p.muted.copy(alpha = .15f))
+    Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp, start = 4.dp)) {
+        Spacer(Modifier.padding(top = 4.dp).size(4.dp, 36.dp).background(tint, RoundedCornerShape(2.dp)))
+        Column(Modifier.fillMaxWidth(.29f).padding(start = 12.dp, end = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(task?.title ?: "已有安排", fontWeight = FontWeight.SemiBold, color = p.ink, fontSize = 15.sp)
+            Text("${durationLabel(minutes)}  ·  ${slots.size} 段", color = p.muted, fontSize = 13.sp)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            byDay.forEach { (day, daySlots) ->
+                Row(Modifier.fillMaxWidth()) {
+                    Text("${day.monthValue}/${day.dayOfMonth}  ${day.weekday()}", Modifier.width(102.dp), color = p.muted, fontSize = 14.sp)
+                    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        daySlots.forEach { slot ->
+                            val end = if (slot.endsAt == day.atMinute(1440)) "24:00" else millisToClock(slot.endsAt)
+                            val stage = task?.stages?.find { it.id == slot.stageId }?.name
+                            val detail = listOfNotNull(stage, "已锁定".takeIf { slot.isLocked }).joinToString(" · ")
+                            Column(Modifier.testTag("change-${slot.id}")) {
+                                Text("${millisToClock(slot.startsAt)} – $end", fontSize = 14.sp, color = p.ink,
+                                    fontWeight = FontWeight.Medium)
+                                if (detail.isNotEmpty()) Text(detail, color = p.muted, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

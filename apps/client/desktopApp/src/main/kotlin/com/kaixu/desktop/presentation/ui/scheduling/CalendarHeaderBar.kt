@@ -242,7 +242,10 @@ internal fun CalendarHeaderBar(
                 modifier = Modifier.weight(1f),
             )
 
-            if (onWeekly != null) com.kaixu.desktop.presentation.components.DesktopPillButton("周计划", onWeekly)
+            if (onWeekly != null) com.kaixu.desktop.presentation.components.DesktopPillButton(
+                "多任务周计划", onWeekly, Modifier.testTag("calendar-week-plan"),
+                com.kaixu.desktop.presentation.components.DesktopPillTone.SOFT,
+            )
             CalendarLegendStrip()
         }
     }

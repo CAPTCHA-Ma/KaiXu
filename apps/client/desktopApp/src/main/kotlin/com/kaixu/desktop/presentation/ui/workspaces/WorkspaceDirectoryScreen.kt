@@ -208,7 +208,10 @@ internal fun WorkspaceDirectoryPanel(
                                 },
                             )
                         }
-                        if (onWeekly != null) DesktopPillButton("周计划", onWeekly, Modifier.testTag("workspace-week"))
+                        if (onWeekly != null) DesktopPillButton(
+                            "多任务周计划", onWeekly, Modifier.testTag("workspace-week"), DesktopPillTone.SOFT,
+                            leading = { WorkspaceVectorIcon(WorkspaceIconKind.CALENDAR, palette.primary, Modifier.size(14.dp)) },
+                        )
                         if (sources != null) DesktopPillButton("导入课表", { importing = true },
                             Modifier.testTag("directory-import"))
                         DesktopPillButton(

@@ -10,17 +10,45 @@ enum class WeekPace { EARLY, EVEN, FOCUS }
 data class WeekRules(
     val date: String, val days: Int = 7, val from: Int = 9 * 60, val until: Int = 18 * 60,
     val block: Int = 45, val rest: Int = 10, val pace: WeekPace = WeekPace.EARLY,
+    // Absence uses the common window. An explicitly empty day is a rest day.
+    val availability: Map<String, List<TimeWindow>> = emptyMap(),
 ) {
     init {
         require(CalendarDate.isValidDate(date) && days in 1..14) { "请选择 1 至 14 天。" }
         require(from in 0..1439 && until in from + 1..1440) { "结束时间必须晚于开始时间。" }
+        require(availability.keys.all { it in dates }) { "可用时间超出排期日期。" }
+        availability.values.forEach { it.validateWindows() }
         require(block in 5..240 && rest in 0..90) { "单段 5–240 分钟，休息 0–90 分钟。" }
     }
     val dates get() = List(days) { CalendarDate.plusDays(date, it.toLong()) }
-    fun window(day: String, zone: LocalZone) = WeekRange(
+    fun windows(day: String) = availability[day] ?: listOf(TimeWindow(from, until))
+    fun ranges(zone: LocalZone) = dates.flatMap { day -> windows(day).map { it.range(day, zone) } }
+    val displayStart get() = dates.flatMap(::windows).minOfOrNull { it.from } ?: from
+    val displayEnd get() = dates.flatMap(::windows).maxOfOrNull { it.until } ?: until
+}
+
+data class TimeWindow(val from: Int, val until: Int) {
+    init {
+        require(from in 0..1439 && until in from + 1..1440) { "结束时间必须晚于开始时间。" }
+    }
+
+    fun range(day: String, zone: LocalZone) = WeekRange(
         zone.atLocalDateTimeMillis(day, from * MINUTE),
         if (until == 1440) zone.startOfNextDayMillis(day) else zone.atLocalDateTimeMillis(day, until * MINUTE),
     )
+}
+
+internal fun List<TimeWindow>.validateWindows() {
+    require(zipWithNext().all { (a, b) -> a.until <= b.from }) { "时段重叠，请调整起止时间。" }
+}
+
+/** Monday first. Only the recurring hours are stored, never tasks, dates or calendar contents. */
+data class WeeklyRoutine(val days: List<List<TimeWindow>>) {
+    init {
+        require(days.size == 7 && days.any { it.isNotEmpty() }) { "每周作息至少需要一段可用时间。" }
+        days.forEach { it.validateWindows() }
+    }
+    fun on(date: String): List<TimeWindow> = days[CalendarDate.isoWeekday(date) - 1]
 }
 
 data class WeekRange(val start: Long, val end: Long)
@@ -83,7 +111,8 @@ data class WeeklyPlan(
             missing == null -> "请先填写预估"
             missing == 0 -> null
             !task.blockedNote.isNullOrBlank() -> "任务受阻，先处理依赖"
-            deadline != null && deadline <= maxOf(input.now, rules.window(rules.date, zone).start) -> "截止前已无可用时间"
+            rules.dates.all { rules.windows(it).isEmpty() } -> "全为休息日，请添加可用时间"
+            deadline != null && deadline <= maxOf(input.now, rules.ranges(zone).first().start) -> "截止前已无可用时间"
             proposed.size >= 100 -> "已达单批 100 段，请分批安排"
             else -> capacityReason(task, missing)
         }
@@ -116,10 +145,10 @@ data class WeeklyPlan(
         val cutoff = task.deadline.cutoff(zone) ?: Long.MAX_VALUE
         val bookings = (existing + proposed).filter { it.status != WorkSessionStatus.CANCELLED }
         val step = nextStage(task, missing, bookings, first)
-        val minLength = minOf(step.quota, if (rules.pace == WeekPace.FOCUS) rules.block else 10) * MINUTE
+        val minLength = minOf(step.quota, rules.block, if (rules.pace == WeekPace.FOCUS) rules.block else 10) * MINUTE
         val rest = rules.rest * MINUTE
         val fixed = input.events.map { WeekRange(it.startsAt, it.endsAt) }
-        val ranges = rules.dates.map { rules.window(it, zone) }
+        val ranges = rules.ranges(zone)
         // Only attribute a shortage to a lock if taking it out actually opens a usable gap.
         fun longest(ignoreLocks: Boolean = false, stages: Boolean = true): Long {
             val busy = (fixed + bookings.filterNot { ignoreLocks && it.isLocked && it.status == WorkSessionStatus.PLANNED }
@@ -142,7 +171,7 @@ data class WeeklyPlan(
             longest(stages = false) >= minLength -> "阶段顺序受限，调整前后阶段"
             longest(ignoreLocks = true) >= minLength -> "锁定时段占用，试解锁调整"
             gap > 0 -> "连续空档不足，试缩短单段或休息"
-            cutoff <= ranges.last().end -> "截止前容量不足，试提前开始"
+            cutoff <= zone.startOfNextDayMillis(rules.dates.last()) -> "截止前容量不足，试提前开始"
             else -> "可用时间不足，试延长排期"
         }
     }
@@ -150,10 +179,13 @@ data class WeeklyPlan(
     fun problem(slot: WorkSession): String? {
         val task = input.tasks.find { it.id == slot.taskId } ?: return "任务已不可用"
         val date = zone.localDateOf(slot.startsAt)
-        val window = rules.window(date, zone)
         if (slot.endsAt <= slot.startsAt || slot.startsAt < input.now) return "时间已过或无效"
-        if (date !in rules.dates || slot.startsAt < window.start || slot.endsAt > window.end)
-            return "超出可用时间"
+        if (date !in rules.dates) return "超出排期日期"
+        if (rules.windows(date).isEmpty()) return "当天为休息日"
+        if (rules.windows(date).none {
+                val range = it.range(date, zone)
+                slot.startsAt >= range.start && slot.endsAt <= range.end
+            }) return "超出可用时间"
         if (slot.endsAt > (task.deadline.cutoff(zone) ?: Long.MAX_VALUE)) return "晚于截止时间"
         if (!task.blockedNote.isNullOrBlank()) return "任务受阻"
         input.events.firstOrNull { it.startsAt < slot.endsAt && it.endsAt > slot.startsAt }?.let { return "与「${it.title}」冲突" }
@@ -221,7 +253,7 @@ data class WeeklyPlan(
             if (!task.blockedNote.isNullOrBlank()) 0
             else task.planningWorkload(saved + result, input.owner, input.now, zone).remainingMinutes ?: 0
         }.toMutableMap()
-        val windows = rules.dates.map { rules.window(it, zone) }
+        val windows = rules.ranges(zone)
         // Leave time to review a plan that starts today, even at an exact minute boundary.
         val first = ((input.now / (5 * MINUTE)) + 1) * 5 * MINUTE
         // Rebuild free intervals after every placement so all tasks share one capacity budget.
@@ -250,9 +282,14 @@ data class WeeklyPlan(
                 if (need <= 0) continue
                 val (stage, quota, earliest, latest) = nextStage(task, need, saved + result, first)
                 val options = windows.mapNotNull { candidate(task, it, quota, earliest, latest) }
-                val chosen = if (rules.pace == WeekPace.EVEN) options.minByOrNull { range ->
-                    result.filter { zone.localDateOf(it.startsAt) == zone.localDateOf(range.start) }
-                        .sumOf { it.endsAt - it.startsAt }
+                val chosen = if (rules.pace == WeekPace.EVEN) {
+                    // Prefer a complete block over splitting the same work around a break.
+                    val full = minOf(quota, rules.block) * MINUTE
+                    val best = options.filter { it.end - it.start == full }.ifEmpty { options }
+                    best.minByOrNull { range ->
+                        val day = zone.localDateOf(range.start)
+                        result.filter { zone.localDateOf(it.startsAt) == day }.sumOf { it.endsAt - it.startsAt }
+                    }
                 } else options.firstOrNull()
                 if (chosen == null) continue
                 val slot = WorkSession(nextId(task), task.id, chosen.start, chosen.end, input.owner, stageId = stage?.id)

@@ -151,17 +151,40 @@ class WorkspaceDetailsScreenTest {
         compose.onNodeWithText(courseName).assertIsDisplayed()
     }
 
+    @Test fun workspaceTaskListStartsWithOnlyItsOwnTasksSelected() {
+        val course = runBlocking {
+            val space = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, courseName)
+            val tasks = AppGraph(sources).taskUseCases
+            tasks.create(com.kaixu.domain.model.tasks.Task(title = "整理用例", workspaceId = space.id, estimatedMinutes = 60))
+            tasks.create(com.kaixu.domain.model.tasks.Task(title = "准备其他课程的展示", estimatedMinutes = 30))
+            space
+        }
+        start()
+        waitFor("workspace-card-${course.id}")
+        tag("workspace-card-${course.id}").performClick()
+        waitFor("overview-week")
+        screenshot("weekly-workspace-entry")
+        tag("overview-week").assertIsDisplayed().performClick()
+        waitFor("week-timeline")
+        compose.onNodeWithText("已选 1 项").assertIsDisplayed()
+        click("退出")
+        waitFor("overview-week")
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+    }
+
     @Test fun bothWeeklyEntriesExitWithoutWrites() {
         runBlocking { AppGraph(sources).taskUseCases.create(com.kaixu.domain.model.tasks.Task(
             title = "准备展示", estimatedMinutes = 60)) }
         start()
+        screenshot("weekly-directory-entry")
         tag("workspace-week").performClick()
         waitFor("week-timeline")
         click("退出")
         waitFor("workspace-week")
         tag("nav-schedule").performSemanticsAction(SemanticsActions.OnClick) { it() }
-        compose.waitUntil(8000) { compose.onAllNodesWithText("周计划").fetchSemanticsNodes().size == 1 }
-        click("周计划")
+        compose.waitUntil(8000) { compose.onAllNodesWithText("多任务周计划").fetchSemanticsNodes().size == 1 }
+        screenshot("weekly-calendar-entry")
+        click("多任务周计划")
         waitFor("week-timeline")
         click("退出")
         assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
