@@ -23,6 +23,13 @@ from .protocol import (
     unique_rows,
 )
 from .providers import StatusCache, WeChat
+from .pywechat_uia import (
+    CooldownGuard,
+    ExperimentalUiaRefresh,
+    PyWeChatUiaReader,
+    is_experimental_uia_enabled,
+    refresh_via_uia,
+)
 
 
 def guard(request, secret):
@@ -102,7 +109,7 @@ async def run(env, action, cmd, secret, cache):
     return page("WECHAT", cmd, rows, secret)
 
 
-def create_bridge(env=None):
+def create_bridge(env=None, *, uia_reader=None, clock=None):
     env = os.environ if env is None else env
     token = env.get("KAIXU_BRIDGE_TOKEN", "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", token) or len(set(token)) < 12:
@@ -111,6 +118,8 @@ def create_bridge(env=None):
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False)
     cache = StatusCache()
     running: dict[UUID, tuple[Command, asyncio.Task]] = {}
+    uia_cooldown = CooldownGuard(clock=clock)
+    reader = uia_reader if uia_reader is not None else PyWeChatUiaReader()
 
     async def dispatch(action, cmd):
         key = cmd.request_id
@@ -141,6 +150,44 @@ def create_bridge(env=None):
         finally:
             running.pop(key, None)
 
+    @app.post("/v1/WECHAT/experimental-uia-refresh")
+    async def experimental_uia_refresh(request: Request):
+        headers = {"Cache-Control": "no-store"}
+        try:
+            if not is_experimental_uia_enabled(env):
+                raise Failure("NOT_FOUND", 404)
+            guard(request, secret)
+            data = bytearray()
+            async for chunk in request.stream():
+                if len(data) + len(chunk) > 131072:
+                    raise Failure("VALIDATION_FAILED", 400)
+                data.extend(chunk)
+            try:
+                cmd = ExperimentalUiaRefresh.model_validate_json(data)
+            except ValueError:
+                raise Failure("VALIDATION_FAILED", 400) from None
+            try:
+                async with asyncio.timeout(120):
+                    result = await asyncio.to_thread(
+                        refresh_via_uia,
+                        env,
+                        cmd,
+                        reader=reader,
+                        cooldown=uia_cooldown,
+                    )
+                return JSONResponse(result, headers=headers)
+            except Failure:
+                raise
+            except TimeoutError:
+                raise Failure("SOURCE_UNAVAILABLE") from None
+            except Exception:
+                # 受控目录、名称、上游正文和解析异常都不得进入响应或日志。
+                raise Failure() from None
+        except Failure as exc:
+            return JSONResponse(
+                exc.body, status_code=exc.status, headers={**headers, **exc.headers}
+            )
+
     @app.post("/v1/WECHAT/{action}")
     async def bridge(request: Request, action: str):
         headers = {"Cache-Control": "no-store"}
@@ -168,6 +215,8 @@ def create_bridge(env=None):
                 # 受控目录、名称、上游正文和解析异常都不得进入响应或日志。
                 raise Failure() from None
         except Failure as exc:
-            return JSONResponse(exc.body, status_code=exc.status, headers=headers)
+            return JSONResponse(
+                exc.body, status_code=exc.status, headers={**headers, **exc.headers}
+            )
 
     return app

@@ -28,13 +28,16 @@ TEXT = {
     "FILE_EXPIRED": "文件已过期，请重新获取。",
     "FILE_EXISTS": "目标中已有同名文件，未覆盖。",
     "CANCELLED": "操作已取消。",
+    "NOT_FOUND": "请求的接口未启用或不存在。",
+    "SOURCE_RATE_LIMITED": "实验性只读刷新冷却中，请稍后再试。",
 }
 
 
 class Failure(Exception):
-    def __init__(self, code="SOURCE_BLOCKED", status=503):
+    def __init__(self, code="SOURCE_BLOCKED", status=503, headers=None):
         self.status = status
         self.body = {"code": code, "detail": TEXT[code]}
+        self.headers = dict(headers) if headers else {}
         super().__init__(code)
 
 
