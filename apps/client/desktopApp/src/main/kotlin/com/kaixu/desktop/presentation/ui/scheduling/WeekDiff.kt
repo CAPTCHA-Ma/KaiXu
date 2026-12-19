@@ -138,30 +138,50 @@ private fun NewTaskSlots(task: Task?, slots: List<WorkSession>, tint: Color) {
     val byDay = slots.sortedBy { it.startsAt }.groupBy { dayOf(it.startsAt) }
     val minutes = slots.sumOf { (it.endsAt - it.startsAt) / MINUTE_MS }
     HorizontalDivider(color = p.muted.copy(alpha = .15f))
-    Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp, start = 4.dp)) {
-        Spacer(Modifier.padding(top = 4.dp).size(4.dp, 36.dp).background(tint, RoundedCornerShape(2.dp)))
-        Column(Modifier.fillMaxWidth(.29f).padding(start = 12.dp, end = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(task?.title ?: "已有安排", fontWeight = FontWeight.SemiBold, color = p.ink, fontSize = 15.sp)
-            Text("${durationLabel(minutes)}  ·  ${slots.size} 段", color = p.muted, fontSize = 13.sp)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            byDay.forEach { (day, daySlots) ->
-                Row(Modifier.fillMaxWidth()) {
-                    Text("${day.monthValue}/${day.dayOfMonth}  ${day.weekday()}", Modifier.width(102.dp), color = p.muted, fontSize = 14.sp)
-                    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        daySlots.forEach { slot ->
-                            val end = if (slot.endsAt == day.atMinute(1440)) "24:00" else millisToClock(slot.endsAt)
-                            val stage = task?.stages?.find { it.id == slot.stageId }?.name
-                            val detail = listOfNotNull(stage, "已锁定".takeIf { slot.isLocked }).joinToString(" · ")
-                            Column(Modifier.testTag("change-${slot.id}")) {
-                                Text("${millisToClock(slot.startsAt)} – $end", fontSize = 14.sp, color = p.ink,
-                                    fontWeight = FontWeight.Medium)
-                                if (detail.isNotEmpty()) Text(detail, color = p.muted, fontSize = 12.sp)
+    val total = "${durationLabel(minutes)}  ·  ${slots.size} 段"
+    val title = task?.title ?: "已有安排"
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp, start = 4.dp)) {
+        val compact = maxWidth < 560.dp
+        @Composable fun times(modifier: Modifier) {
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp)) {
+                byDay.forEach { (day, daySlots) ->
+                    Row(Modifier.fillMaxWidth()) {
+                        Text("${day.monthValue}/${day.dayOfMonth}  ${day.weekday()}", Modifier.width(102.dp), color = p.muted, fontSize = 14.sp)
+                        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            daySlots.forEach { slot ->
+                                val end = if (slot.endsAt == day.atMinute(1440)) "24:00" else millisToClock(slot.endsAt)
+                                val stage = task?.stages?.find { it.id == slot.stageId }?.name
+                                val detail = listOfNotNull(stage, "已锁定".takeIf { slot.isLocked }).joinToString(" · ")
+                                Column(Modifier.testTag("change-${slot.id}")) {
+                                    Text("${millisToClock(slot.startsAt)} – $end", fontSize = 14.sp, color = p.ink,
+                                        fontWeight = FontWeight.Medium)
+                                    if (detail.isNotEmpty()) Text(detail, color = p.muted, fontSize = 12.sp)
+                                }
                             }
                         }
                     }
                 }
+            }
+        }
+        if (compact) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(Modifier.size(4.dp, 16.dp).background(tint, RoundedCornerShape(2.dp)))
+                    Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = p.ink, fontSize = 14.sp)
+                    Text(total, color = p.muted, fontSize = 12.sp)
+                }
+                times(Modifier.fillMaxWidth().padding(start = 12.dp))
+            }
+        } else {
+            Row {
+                Spacer(Modifier.padding(top = 4.dp).size(4.dp, 36.dp).background(tint, RoundedCornerShape(2.dp)))
+                Column(Modifier.fillMaxWidth(.29f).padding(start = 12.dp, end = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(title, fontWeight = FontWeight.SemiBold, color = p.ink, fontSize = 15.sp)
+                    Text(total, color = p.muted, fontSize = 13.sp)
+                }
+                times(Modifier.weight(1f))
             }
         }
     }

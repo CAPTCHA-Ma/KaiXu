@@ -600,7 +600,7 @@ class WorkspaceOverviewScreenTest {
         clickTag("schedule-quick-day-$day")
         saved.forEach { awaitTag("schedule-entry-${it.id}") }
         compose.onNodeWithTag("schedule-entry-${saved[1].id}").assertIsDisplayed()
-            .assertTextContains("10:30–11:07", substring = true).assertTextContains("仅我", substring = true)
+            .assertTextContains("10:30–11:07", substring = true).assert(!hasText("仅我", substring = true))
         screenshot("plan-in-calendar")
         stopApp()
         database.close()

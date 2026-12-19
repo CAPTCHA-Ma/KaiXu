@@ -81,7 +81,8 @@ class WeeklyPlanTest {
         val all = listOf(before, first, last, next)
         val form = WeekForm(monday)
         assertEquals(setOf(first.id, last.id), form.suggest(all, now, null, emptyMap()))
-        val overrides = mapOf(first.id to false, next.id to true)
+        assertEquals(setOf(first.id, last.id, next.id), all.weekSelection(now))
+        val overrides = mapOf(first.id to false, next.id to true, before.id to true)
         assertEquals(setOf(last.id, next.id), form.suggest(all, now, null, overrides))
         assertEquals(setOf(next.id), form.copy(days = 1).suggest(all, now, null, overrides))
     }
