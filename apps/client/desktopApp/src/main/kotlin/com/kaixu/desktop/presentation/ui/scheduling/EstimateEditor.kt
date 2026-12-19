@@ -1,14 +1,33 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaixu.desktop.presentation.components.*
@@ -16,6 +35,225 @@ import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.records.RecordModalShell
 import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
 import com.kaixu.domain.usecase.scheduling.WorkSessionSuggestions
+import kotlin.math.roundToInt
+
+internal enum class EstimateTimeUnit(val label: String, val minutesPerUnit: Int) {
+    MINUTES("分钟", 1),
+    HOURS("小时", 60),
+    DAYS("天", 1440),
+}
+
+/**
+ * 竖向侧边栏内联任务总预估编辑控件：
+ * 左侧直接输入数值，右侧独立单位下拉框支持切换「分钟 / 小时 / 天」，无需跳转到二级预估页。
+ */
+@Composable
+internal fun InlineEstimateUnitControl(
+    data: WorkSessionSuggestions,
+    currentMinutes: Int?,
+    changed: Boolean,
+    enabled: Boolean,
+    onEstimateChange: (Int?) -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    val sanitized = currentMinutes?.takeIf { it > 0 }
+    if (!data.canEditEstimate) {
+        val value = sanitized?.let { "$it 分钟" } ?: "未设置"
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("总预估", color = palette.muted, fontSize = 11.5.sp)
+            DesktopStatusBadge(
+                text = value,
+                backgroundColor = palette.primarySoft,
+                contentColor = palette.primary,
+                borderColor = palette.primaryBorder,
+                modifier = Modifier.testTag("estimate-value"),
+            )
+        }
+        return
+    }
+
+    var unit by remember { mutableStateOf(EstimateTimeUnit.MINUTES) }
+    var inputText by remember { mutableStateOf(sanitized?.toString().orEmpty()) }
+    var lastEmittedMinutes by remember { mutableStateOf(sanitized) }
+    var focused by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(sanitized) {
+        if (sanitized != lastEmittedMinutes) {
+            lastEmittedMinutes = sanitized
+            if (sanitized == null) {
+                inputText = ""
+            } else if (sanitized % unit.minutesPerUnit == 0) {
+                inputText = (sanitized / unit.minutesPerUnit).toString()
+            } else {
+                unit = EstimateTimeUnit.MINUTES
+                inputText = sanitized.toString()
+            }
+        }
+    }
+
+    val fieldShape = RoundedCornerShape(8.dp)
+    val inputBg by animateColorAsState(
+        targetValue = if (focused) Color.White else DesktopSurfaceTokens.SubCardBg,
+        animationSpec = DesktopSurfaceTokens.colorTween(150),
+        label = "inline-est-input-bg",
+    )
+    val inputBorder by animateColorAsState(
+        targetValue = when {
+            focused -> palette.primary
+            changed -> palette.primaryBorder
+            else -> DesktopSurfaceTokens.SubCardBorder
+        },
+        animationSpec = DesktopSurfaceTokens.colorTween(150),
+        label = "inline-est-input-bd",
+    )
+    val triggerBg by animateColorAsState(
+        targetValue = if (menuOpen) palette.primarySoft else DesktopSurfaceTokens.SubCardBg,
+        animationSpec = DesktopSurfaceTokens.colorTween(150),
+        label = "inline-est-unit-bg",
+    )
+    val triggerBorder by animateColorAsState(
+        targetValue = if (menuOpen) palette.primaryBorder else DesktopSurfaceTokens.SubCardBorder,
+        animationSpec = DesktopSurfaceTokens.colorTween(150),
+        label = "inline-est-unit-bd",
+    )
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (menuOpen) 180f else 0f,
+        animationSpec = spring(dampingRatio = .82f, stiffness = 420f),
+        label = "inline-est-chevron",
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(
+            text = "总预估",
+            color = if (changed) palette.primary else palette.muted,
+            fontSize = 11.5.sp,
+            fontWeight = if (changed) FontWeight.SemiBold else FontWeight.Medium,
+        )
+        BasicTextField(
+            value = inputText,
+            onValueChange = { next ->
+                val valid = next.length <= 6 &&
+                    next.count { it == '.' } <= 1 &&
+                    next.all { it.isDigit() || it == '.' }
+                if (valid) {
+                    inputText = next
+                    if (next.isBlank()) {
+                        lastEmittedMinutes = null
+                        onEstimateChange(null)
+                    } else {
+                        val parsed = next.toDoubleOrNull()?.takeIf { it > 0.0 }
+                        if (parsed != null) {
+                            val mins = (parsed * unit.minutesPerUnit).roundToInt().coerceIn(1, 999_999)
+                            lastEmittedMinutes = mins
+                            onEstimateChange(mins)
+                        }
+                    }
+                }
+            },
+            enabled = enabled,
+            singleLine = true,
+            textStyle = TextStyle(
+                color = palette.ink,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum",
+                textAlign = TextAlign.Center,
+            ),
+            cursorBrush = SolidColor(palette.primary),
+            modifier = Modifier
+                .width(50.dp)
+                .height(28.dp)
+                .clip(fieldShape)
+                .background(inputBg)
+                .border(1.dp, inputBorder, fieldShape)
+                .padding(horizontal = 6.dp)
+                .onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = "任务总预估数值" }
+                .testTag("estimate-open"),
+            decorationBox = { inner ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (inputText.isEmpty()) {
+                        Text("未设", color = palette.subtle, fontSize = 11.5.sp)
+                    }
+                    inner()
+                }
+            },
+        )
+
+        Box {
+            Row(
+                modifier = Modifier
+                    .height(28.dp)
+                    .clip(fieldShape)
+                    .background(triggerBg)
+                    .border(1.dp, triggerBorder, fieldShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        enabled = enabled,
+                        role = Role.DropdownList,
+                        onClick = { menuOpen = !menuOpen },
+                    )
+                    .padding(horizontal = 8.dp)
+                    .semantics { contentDescription = "选择预估时间单位" }
+                    .testTag("estimate-unit-trigger"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = unit.label,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (menuOpen) palette.primary else palette.ink,
+                )
+                CalendarDownChevronGlyph(
+                    color = if (menuOpen) palette.primary else palette.muted,
+                    modifier = Modifier
+                        .size(9.dp)
+                        .graphicsLayer { rotationZ = chevronRotation },
+                )
+            }
+
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                containerColor = Color.White,
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                EstimateTimeUnit.entries.forEach { option ->
+                    val selected = option == unit
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = option.label,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) palette.primary else palette.ink,
+                            )
+                        },
+                        onClick = {
+                            unit = option
+                            menuOpen = false
+                            val parsed = inputText.toDoubleOrNull()?.takeIf { it > 0.0 }
+                            if (parsed != null) {
+                                val mins = (parsed * option.minutesPerUnit).roundToInt().coerceIn(1, 999_999)
+                                lastEmittedMinutes = mins
+                                onEstimateChange(mins)
+                            }
+                        },
+                        modifier = Modifier
+                            .background(if (selected) palette.primarySoft.copy(alpha = .6f) else Color.Transparent)
+                            .testTag("estimate-unit-${option.name}"),
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun EstimateButton(

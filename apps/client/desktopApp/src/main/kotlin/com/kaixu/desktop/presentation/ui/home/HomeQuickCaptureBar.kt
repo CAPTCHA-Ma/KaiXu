@@ -1205,6 +1205,8 @@ private fun DateTripletInputBar(
     onMonthChange: (String) -> Unit,
     onDayChange: (String) -> Unit,
     onToggleCalendar: () -> Unit,
+    tagPrefix: String = "home-capture",
+    enabled: Boolean = true,
 ) {
     val monthFocus = remember { FocusRequester() }
     val dayFocus = remember { FocusRequester() }
@@ -1212,11 +1214,11 @@ private fun DateTripletInputBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(34.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .height(32.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(Color.White)
-            .border(1.dp, HomeAgendaStyle.CardBorderTop, RoundedCornerShape(11.dp))
-            .padding(start = 10.dp, end = 4.dp),
+            .border(1.dp, HomeAgendaStyle.CardBorderTop, RoundedCornerShape(10.dp))
+            .padding(start = 8.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -1224,13 +1226,14 @@ private fun DateTripletInputBar(
             value = year,
             maxLength = 4,
             placeholder = "YYYY",
-            tag = "home-capture-date-year",
+            tag = "$tagPrefix-date-year",
+            enabled = enabled,
             onValueChange = { next ->
                 onYearChange(next)
                 if (next.length == 4 && year.length < 4) runCatching { monthFocus.requestFocus() }
             },
             modifier = Modifier
-                .width(46.dp)
+                .width(44.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .background(Color(0xFFF5F6F8))
                 .padding(vertical = 3.dp),
@@ -1240,13 +1243,14 @@ private fun DateTripletInputBar(
             value = month,
             maxLength = 2,
             placeholder = "MM",
-            tag = "home-capture-date-month",
+            tag = "$tagPrefix-date-month",
+            enabled = enabled,
             onValueChange = { next ->
                 onMonthChange(next)
                 if (next.length == 2 && month.length < 2) runCatching { dayFocus.requestFocus() }
             },
             modifier = Modifier
-                .width(30.dp)
+                .width(28.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .background(Color(0xFFF5F6F8))
                 .padding(vertical = 3.dp)
@@ -1257,10 +1261,11 @@ private fun DateTripletInputBar(
             value = day,
             maxLength = 2,
             placeholder = "DD",
-            tag = "home-capture-date-day",
+            tag = "$tagPrefix-date-day",
+            enabled = enabled,
             onValueChange = onDayChange,
             modifier = Modifier
-                .width(30.dp)
+                .width(28.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .background(Color(0xFFF5F6F8))
                 .padding(vertical = 3.dp)
@@ -1272,22 +1277,133 @@ private fun DateTripletInputBar(
         Box(Modifier.width(1.dp).height(16.dp).background(HomeAgendaStyle.CardBorderTop))
         Box(
             modifier = Modifier
-                .size(26.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (calendarOpen) Color(0xFFEEF3F4) else Color.Transparent)
+                .size(25.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(if (calendarOpen) HomeAgendaStyle.Upcoming.copy(alpha = .11f) else Color.Transparent)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
+                    enabled = enabled,
                     role = Role.Button,
                     onClick = onToggleCalendar,
                 )
                 .semantics { contentDescription = "展开或收起日历" }
-                .testTag("home-capture-calendar-toggle"),
+                .testTag("$tagPrefix-calendar-toggle"),
             contentAlignment = Alignment.Center,
         ) {
             CalendarMiniGlyph(
                 color = if (calendarOpen) HomeAgendaStyle.Upcoming else HomeAgendaStyle.Muted,
                 modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 复用首页快捷创建条日期输入与右侧迷你月历展开效果的公共组件：
+ * 支持直接输入年/月/日数字（满位自动跳格），右侧日历按钮平滑展开/收起月历选择。
+ */
+@Composable
+internal fun SharedDateTripletPicker(
+    selectedDate: java.time.LocalDate,
+    today: java.time.LocalDate,
+    onDateChange: (java.time.LocalDate) -> Unit,
+    tagPrefix: String,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    var yearText by remember(selectedDate) { mutableStateOf(selectedDate.year.toString().padStart(4, '0')) }
+    var monthText by remember(selectedDate) { mutableStateOf(selectedDate.monthValue.toString().padStart(2, '0')) }
+    var dayText by remember(selectedDate) { mutableStateOf(selectedDate.dayOfMonth.toString().padStart(2, '0')) }
+    var calendarOpen by remember { mutableStateOf(false) }
+    var calYear by remember(selectedDate) { mutableIntStateOf(selectedDate.year) }
+    var calMonth by remember(selectedDate) { mutableIntStateOf(selectedDate.monthValue) }
+
+    fun tryCommit(yStr: String, mStr: String, dStr: String) {
+        val y = yStr.toIntOrNull()
+        val m = mStr.toIntOrNull()
+        if (y != null && y in 1..9999 && m != null && m in 1..12) {
+            calYear = y
+            calMonth = m
+            val d = dStr.toIntOrNull()
+            if (d != null && d in 1..31) {
+                val parsed = runCatching { java.time.LocalDate.of(y, m, d) }.getOrNull()
+                if (parsed != null && parsed != selectedDate) {
+                    onDateChange(parsed)
+                }
+            }
+        }
+    }
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        DateTripletInputBar(
+            year = yearText,
+            month = monthText,
+            day = dayText,
+            calendarOpen = calendarOpen,
+            tagPrefix = tagPrefix,
+            enabled = enabled,
+            onYearChange = {
+                yearText = it
+                tryCommit(it, monthText, dayText)
+            },
+            onMonthChange = {
+                monthText = it
+                tryCommit(yearText, it, dayText)
+            },
+            onDayChange = {
+                dayText = it
+                tryCommit(yearText, monthText, it)
+            },
+            onToggleCalendar = {
+                val y = yearText.toIntOrNull()
+                val m = monthText.toIntOrNull()
+                if (y != null && y in 1..9999 && m != null && m in 1..12) {
+                    calYear = y
+                    calMonth = m
+                }
+                calendarOpen = !calendarOpen
+            },
+        )
+        AnimatedVisibility(
+            visible = calendarOpen,
+            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(150)),
+        ) {
+            MiniMonthCalendar(
+                year = calYear,
+                month = calMonth,
+                selectedDate = selectedDate.toString(),
+                today = today.toString(),
+                tagPrefix = tagPrefix,
+                onPrevMonth = {
+                    if (calMonth == 1) {
+                        if (calYear > 1) {
+                            calYear -= 1
+                            calMonth = 12
+                        }
+                    } else {
+                        calMonth -= 1
+                    }
+                },
+                onNextMonth = {
+                    if (calMonth == 12) {
+                        if (calYear < 9999) {
+                            calYear += 1
+                            calMonth = 1
+                        }
+                    } else {
+                        calMonth += 1
+                    }
+                },
+                onSelectDate = { picked ->
+                    val parsed = java.time.LocalDate.parse(picked)
+                    yearText = picked.substring(0, 4)
+                    monthText = picked.substring(5, 7)
+                    dayText = picked.substring(8, 10)
+                    calendarOpen = false
+                    if (parsed != selectedDate) onDateChange(parsed)
+                },
             )
         }
     }
@@ -1365,6 +1481,7 @@ private fun NumericSegmentInput(
     tag: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         if (value.isEmpty()) {
@@ -1381,6 +1498,7 @@ private fun NumericSegmentInput(
                 val digits = next.filter(Char::isDigit).take(maxLength)
                 onValueChange(digits)
             },
+            enabled = enabled,
             singleLine = true,
             textStyle = CapsuleChipStyle.copy(
                 color = HomeAgendaStyle.Text,

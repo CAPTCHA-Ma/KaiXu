@@ -25,18 +25,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,6 +49,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.kaixu.desktop.presentation.components.*
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.ui.home.SharedDateTripletPicker
 import com.kaixu.desktop.presentation.ui.records.*
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
@@ -79,7 +85,7 @@ internal fun WorkSessionPlannerDialog(
         val today = dayOf(System.currentTimeMillis())
         val seed = original?.toDraftOrNull() ?: initialDraft
         val first = seed?.let { dayOf(it.startsAt) } ?: maxOf(today, fromDate?.let(LocalDate::parse) ?: today)
-        SessionPlanner(first, seed, original)
+        SessionPlanner(first, seed, original, defaultDurationWhenUnset = embedInDrawer)
     }
     var retry by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
@@ -92,6 +98,7 @@ internal fun WorkSessionPlannerDialog(
     val revision by useCases.revision.collectAsState()
     var loadedRevision by remember { mutableLongStateOf(-1) }
     var loadedRetry by remember { mutableIntStateOf(0) }
+    var lastLoadedData by remember { mutableStateOf<WorkSessionSuggestions?>(null) }
     val page = planner.page
     val lookup by produceState<Result<WorkSessionSuggestions>?>(null, page, retry) {
         value = null
@@ -101,10 +108,12 @@ internal fun WorkSessionPlannerDialog(
             planner.loaded(data, refreshed = loadedRetry != retry || loadedRevision != beforeRead)
             loadedRevision = beforeRead
             loadedRetry = retry
+            lastLoadedData = data
             Result.success(data)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            if (loadedRetry != retry) lastLoadedData = null
             Result.failure(failure)
         }
     }
@@ -167,7 +176,8 @@ internal fun WorkSessionPlannerDialog(
         }
     }
 
-    val data = lookup?.getOrNull()?.takeIf { loadedRetry == retry && it.fromDate == page.toString() }
+    val freshData = lookup?.getOrNull()?.takeIf { loadedRetry == retry && it.fromDate == page.toString() }
+    val data = freshData ?: lastLoadedData?.takeIf { loadedRetry == retry && lookup?.exceptionOrNull() == null }
     val inlineSurface = fullScreen || embedInDrawer
     if (onPreviewChanged != null) {
         val currentParts = planner.displayedParts
@@ -353,7 +363,13 @@ private fun PlannerContent(
                         leading = { CalendarArrowGlyph(forward = false, color = palette.muted, modifier = Modifier.size(12.dp)) },
                     )
                     Spacer(Modifier.weight(1f))
-                    EstimateButton(data, planner.estimateChanged, !saving, onOpenEstimate, compactValueButton = true)
+                    InlineEstimateUnitControl(
+                        data = data,
+                        currentMinutes = planner.estimate,
+                        changed = planner.estimateChanged,
+                        enabled = !saving,
+                        onEstimateChange = planner::setInlineEstimate,
+                    )
                 }
                 Text(data.task.title, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = palette.ink,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -687,15 +703,34 @@ private fun VerticalDrawerTaskPlanner(
     val displayed = planner.displayedParts
     val today = dayOf(data.nowMillis)
     val listState = rememberLazyListState()
+    var splitText by remember { mutableStateOf(displayed.size.toString()) }
+    var splitFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(displayed.size) {
+        if (splitText.toIntOrNull() != displayed.size) {
+            splitText = displayed.size.toString()
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         if (planner.original == null) {
+            val splitFieldShape = RoundedCornerShape(8.dp)
+            val splitFieldBg by animateColorAsState(
+                targetValue = if (splitFocused) Color.White else DesktopSurfaceTokens.SubCardBg,
+                animationSpec = DesktopSurfaceTokens.colorTween(150),
+                label = "plan-split-input-bg",
+            )
+            val splitFieldBorder by animateColorAsState(
+                targetValue = if (splitFocused) palette.primary else DesktopSurfaceTokens.SubCardBorder,
+                animationSpec = DesktopSurfaceTokens.colorTween(150),
+                label = "plan-split-input-bd",
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = "拆分时段",
@@ -704,21 +739,62 @@ private fun VerticalDrawerTaskPlanner(
                     color = palette.muted,
                 )
                 Spacer(Modifier.weight(1f))
-                for (count in 1..4) {
-                    DesktopChoicePill(
-                        label = "${count}段",
-                        selected = displayed.size == count,
-                        onClick = { planner.splitInto(count, data) },
-                        enabled = enabled,
-                        padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                        modifier = Modifier.testTag("plan-split-count-$count"),
-                    )
-                }
+                BasicTextField(
+                    value = splitText,
+                    onValueChange = { next ->
+                        if (next.length <= 2 && next.all(Char::isDigit)) {
+                            splitText = next
+                            val targetCount = next.toIntOrNull()
+                            if (targetCount != null && targetCount in 1..24 && targetCount != planner.parts.size) {
+                                planner.splitInto(targetCount, data)
+                            }
+                        }
+                    },
+                    enabled = enabled,
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = palette.ink,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                        textAlign = TextAlign.Center,
+                    ),
+                    cursorBrush = SolidColor(palette.primary),
+                    modifier = Modifier
+                        .width(44.dp)
+                        .height(28.dp)
+                        .clip(splitFieldShape)
+                        .background(splitFieldBg)
+                        .border(1.dp, splitFieldBorder, splitFieldShape)
+                        .padding(horizontal = 6.dp)
+                        .onFocusChanged { state ->
+                            splitFocused = state.isFocused
+                            if (!state.isFocused && (splitText.toIntOrNull() ?: 0) < 1) {
+                                splitText = displayed.size.toString()
+                            }
+                        }
+                        .semantics { contentDescription = "拆分时段段数" }
+                        .testTag("plan-split-input"),
+                    decorationBox = { inner ->
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            if (splitText.isEmpty()) {
+                                Text("${displayed.size}", color = palette.subtle, fontSize = 12.sp)
+                            }
+                            inner()
+                        }
+                    },
+                )
+                Text(
+                    text = "段",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.muted,
+                )
                 DesktopPillButton(
                     text = "＋",
                     onClick = { planner.add(data) },
                     tone = DesktopPillTone.SECONDARY,
-                    enabled = enabled && planner.active.slot != null,
+                    enabled = enabled,
                     padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
                     modifier = Modifier.testTag("plan-add").semantics { contentDescription = "新增一段" },
                 )
@@ -726,6 +802,7 @@ private fun VerticalDrawerTaskPlanner(
             DesktopHairlineDivider()
         }
 
+        val snapshotCount = planner.snapshotCount
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
@@ -736,7 +813,7 @@ private fun VerticalDrawerTaskPlanner(
                 itemsIndexed(displayed, key = { _, part -> part.id }) { index, part ->
                     val isSelected = index == planner.index
                     val warning = planner.warning(part, data)
-                    val candidates = remember(isSelected, data, displayed, index, part.minutes) {
+                    val candidates = remember(isSelected, data, snapshotCount, displayed, index, part.minutes, part.earliestDate) {
                         if (isSelected) planner.candidatesForPart(index, data, limit = 4) else emptyList()
                     }
                     VerticalSegmentCard(
@@ -750,6 +827,7 @@ private fun VerticalDrawerTaskPlanner(
                         enabled = enabled,
                         onSelect = { planner.select(index) },
                         onRemove = { planner.remove(index) },
+                        onUpdateEarliestDate = { picked -> planner.updateEarliestDate(index, picked, data) },
                         onChooseCandidate = planner::choose,
                         onEditPart = planner::edit,
                     )
@@ -783,6 +861,7 @@ private fun VerticalSegmentCard(
     enabled: Boolean,
     onSelect: () -> Unit,
     onRemove: () -> Unit,
+    onUpdateEarliestDate: (LocalDate) -> Unit,
     onChooseCandidate: (com.kaixu.domain.usecase.scheduling.WorkSessionSlot) -> Unit,
     onEditPart: (PlanPart) -> Unit,
 ) {
@@ -790,9 +869,12 @@ private fun VerticalSegmentCard(
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val shape = RoundedCornerShape(12.dp)
+    val hasWarning = warning != null
 
     val cardBg by animateColorAsState(
         targetValue = when {
+            hasWarning && isSelected -> palette.liveTint.copy(alpha = .74f)
+            hasWarning -> palette.liveTint.copy(alpha = .48f)
             isSelected -> Color.White
             hovered -> palette.primarySoft.copy(alpha = .45f)
             else -> DesktopSurfaceTokens.SubCardBg
@@ -802,9 +884,9 @@ private fun VerticalSegmentCard(
     )
     val cardBorder by animateColorAsState(
         targetValue = when {
-            warning != null && isSelected -> palette.liveAccent.copy(alpha = .55f)
+            hasWarning && isSelected -> palette.liveAccent.copy(alpha = .62f)
+            hasWarning -> palette.liveAccent.copy(alpha = .38f)
             isSelected -> palette.primaryBorder
-            warning != null -> palette.liveAccent.copy(alpha = .32f)
             hovered -> DesktopSurfaceTokens.StrongNeutralBorder
             else -> DesktopSurfaceTokens.SubCardBorder
         },
@@ -837,9 +919,9 @@ private fun VerticalSegmentCard(
             .padding(horizontal = 11.dp, vertical = if (isSelected) 10.dp else 8.dp)
             .testTag("plan-part-$index")
             .semantics { selected = isSelected },
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        // 卡片顶栏：分段序号 + 日期/时间摘要 + 时长/告警 + 移除按钮
+        // 卡片顶栏：分段序号 + 日期/时间摘要 + 时长/重叠告警 + 移除按钮
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -847,14 +929,22 @@ private fun VerticalSegmentCard(
         ) {
             DesktopStatusBadge(
                 text = if (totalCount == 1) "时段" else "第 ${index + 1} 段",
-                backgroundColor = if (isSelected) palette.primarySoft else DesktopSurfaceTokens.PillTrackBg,
-                contentColor = if (isSelected) palette.primary else palette.muted,
+                backgroundColor = when {
+                    hasWarning -> palette.liveAccent.copy(alpha = .12f)
+                    isSelected -> palette.primarySoft
+                    else -> DesktopSurfaceTokens.PillTrackBg
+                },
+                contentColor = when {
+                    hasWarning -> palette.liveAccent
+                    isSelected -> palette.primary
+                    else -> palette.muted
+                },
             )
             Text(
-                text = if (isSelected) dayLabel else "$dayLabel $timeRangeText",
+                text = "$dayLabel $timeRangeText",
                 fontSize = 12.5.sp,
-                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.SemiBold,
-                color = if (isSelected) palette.muted else palette.ink,
+                fontWeight = FontWeight.SemiBold,
+                color = if (hasWarning) palette.liveAccent else palette.ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -862,8 +952,8 @@ private fun VerticalSegmentCard(
             Text(
                 text = warning ?: (part.minutes?.let { "${it}分" } ?: "—"),
                 fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = if (warning != null) palette.liveAccent else palette.muted,
+                fontWeight = if (hasWarning) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (hasWarning) palette.liveAccent else palette.muted,
                 maxLines = 1,
             )
             if (totalCount > 1) {
@@ -880,7 +970,7 @@ private fun VerticalSegmentCard(
             }
         }
 
-        // 选中段展开内容：针对本段的候选安排 + 单一紧凑起止时间与单行备注
+        // 选中段展开内容：最早开始日期 + 至多4个候选安排 + 手动日期与起止时间 + 备注
         AnimatedVisibility(
             visible = isSelected,
             enter = fadeIn(tween(150)) + expandVertically(tween(180)),
@@ -888,8 +978,38 @@ private fun VerticalSegmentCard(
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "最早开始日期",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.muted,
+                        )
+                        Text(
+                            text = compactCandidateDayLabel(part.earliestDate, today) + "及之后",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.primary,
+                        )
+                    }
+                    key(part.id) {
+                        SharedDateTripletPicker(
+                            selectedDate = part.earliestDate,
+                            today = today,
+                            onDateChange = onUpdateEarliestDate,
+                            tagPrefix = "plan-earliest",
+                            enabled = enabled,
+                        )
+                    }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
                         text = "候选安排",
@@ -899,7 +1019,7 @@ private fun VerticalSegmentCard(
                     )
                     if (candidates.isEmpty()) {
                         Text(
-                            text = "截止前暂无空闲候选，可直接修改下方时间",
+                            text = "该日期起暂无合适空闲候选，可在下方手动设定",
                             fontSize = 11.5.sp,
                             color = palette.subtle,
                             modifier = Modifier.testTag("plan-empty"),
@@ -935,12 +1055,29 @@ private fun VerticalSegmentCard(
                     }
                 }
 
-                key(part.id) {
-                    CompactInlineTimePair(
-                        part = part,
-                        enabled = enabled,
-                        onEdit = onEditPart,
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "手动选择日期与起止时间",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.muted,
                     )
+                    key(part.id) {
+                        SharedDateTripletPicker(
+                            selectedDate = part.date,
+                            today = today,
+                            onDateChange = { picked -> onEditPart(part.copy(date = picked)) },
+                            tagPrefix = "plan-date",
+                            enabled = enabled,
+                        )
+                    }
+                    key(part.id) {
+                        CompactInlineTimePair(
+                            part = part,
+                            enabled = enabled,
+                            onEdit = onEditPart,
+                        )
+                    }
                 }
 
                 key(part.id) {

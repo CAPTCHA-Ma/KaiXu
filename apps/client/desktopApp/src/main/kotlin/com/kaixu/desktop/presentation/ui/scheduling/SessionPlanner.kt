@@ -35,6 +35,7 @@ internal data class PlanPart(
     val end: String = "",
     val endDays: Long = 0,
     val note: String = "",
+    val earliestDate: LocalDate = date,
 ) {
     val minutes get() = duration.toIntOrNull()?.takeIf { it > 0 }
     private val startMillis get() = clockMillis(start)?.let { RecordZone.atLocalDateTimeMillis(date.toString(), it) }
@@ -99,6 +100,7 @@ internal class SessionPlanner(
     initialDate: LocalDate,
     private val initialDraft: WorkSessionDraft?,
     val original: WorkSession? = null,
+    private val defaultDurationWhenUnset: Boolean = false,
 ) {
     var page by mutableStateOf(initialDate)
         private set
@@ -113,6 +115,14 @@ internal class SessionPlanner(
     fun reviseEstimate(minutes: Int?, next: List<PlanPart>) {
         val selected = next.indexOfFirst { it.id == active.id }.takeIf { it >= 0 } ?: next.lastIndex
         set(Batch(next, selected, minutes), reversible = true)
+    }
+
+    /** 内联直接修改任务总预估（分钟/小时/天换算后的分钟值）。 */
+    fun setInlineEstimate(minutes: Int?) {
+        if (minutes == batch.estimate) return
+        batch = batch.copy(estimate = minutes)
+        dirty = estimateChanged || parts.size != 1 || active != baseline
+        message = null
     }
 
     /** 只有草稿工时全部有效时才能按时间顺序精简，避免把重叠、超期或未填完整的时段误删。 */
@@ -156,6 +166,7 @@ internal class SessionPlanner(
     // 重新估时会替换尚未编辑的默认推荐，只有保留的草稿才能计入预览。
     val keepsDraftOnRefresh get() = dirty || initialDraft != null
     private val snapshots = mutableStateMapOf<LocalDate, WorkSessionSuggestions>()
+    val snapshotCount get() = snapshots.size
 
     /** 重新读取后保留时段和备注，撤销不能把已过期的预估带回来。 */
     fun reconcileEstimate(latest: Int?, keepDraft: Boolean) {
@@ -168,10 +179,18 @@ internal class SessionPlanner(
         snapshots[LocalDate.parse(data.fromDate)] = data
         if (parts.isNotEmpty() && (!refreshed || keepsDraftOnRefresh ||
                 originalEstimate != data.task.estimatedMinutes)) return
-        val part = PlanPart(page, data.durationMinutes.takeIf { it > 0 }?.toString().orEmpty())
-        val first = initialDraft?.let {
-            part.copy(id = it.id, note = it.note.orEmpty()).place(WorkSessionSlot(it.startsAt, it.endsAt))
-        } ?: data.slots.firstOrNull()?.let(part::place) ?: part
+        val today = dayOf(data.nowMillis)
+        val first = if (defaultDurationWhenUnset && initialDraft == null && data.durationMinutes <= 0) {
+            val part = PlanPart(page, "60", earliestDate = today)
+            val fallbackStart = maxOf(data.nowMillis, page.atMinute(19 * 60))
+            data.freeTime().fitSessions(60).firstOrNull()?.let(part::place)
+                ?: part.place(WorkSessionSlot(fallbackStart, fallbackStart + 60 * MINUTE_MS))
+        } else {
+            val part = PlanPart(page, data.durationMinutes.takeIf { it > 0 }?.toString().orEmpty(), earliestDate = today)
+            initialDraft?.let {
+                part.copy(id = it.id, note = it.note.orEmpty()).place(WorkSessionSlot(it.startsAt, it.endsAt))
+            } ?: data.slots.firstOrNull()?.let(part::place) ?: part
+        }
         baseline = first
         originalEstimate = data.task.estimatedMinutes
         batch = Batch(listOf(first), 0, originalEstimate)
@@ -202,6 +221,26 @@ internal class SessionPlanner(
     fun move(date: LocalDate) = edit(active.copy(date = date))
     fun choose(slot: WorkSessionSlot) = edit(active.place(slot))
 
+    /** 更新指定分段的最早开始日期，并按需预加载对应周的空闲空档与自动对齐早于该日期的草稿。 */
+    fun updateEarliestDate(partIndex: Int, date: LocalDate, data: WorkSessionSuggestions) {
+        val current = parts.getOrNull(partIndex) ?: return
+        if (current.earliestDate == date) return
+        var updated = current.copy(earliestDate = date)
+        val nextParts = parts.toMutableList().also { it[partIndex] = updated }
+        batch = batch.copy(parts = nextParts, index = partIndex)
+        if (updated.date.isBefore(date)) {
+            val matched = candidatesForPart(partIndex, data, limit = 4).firstOrNull()
+            updated = matched?.let(updated::place) ?: updated.copy(date = date)
+            nextParts[partIndex] = updated
+            batch = batch.copy(parts = nextParts, index = partIndex)
+        }
+        dirty = estimateChanged || parts.size != 1 || active != baseline
+        message = null
+        if (date < page || date >= page.plusDays(7)) {
+            page = date
+        }
+    }
+
     fun gaps(data: WorkSessionSuggestions): List<WorkSessionSlot> =
         data.freeTime(window, remainingDrafts)
 
@@ -213,16 +252,21 @@ internal class SessionPlanner(
 
     fun add(data: WorkSessionSuggestions) {
         if (original != null) return
+        val today = dayOf(data.nowMillis)
         val occupied = parts.mapNotNull { it.slot }
         val rest = data.workload(occupied).remainingMinutes ?: 0
         val length = if (rest > 0) minOf(rest, active.minutes ?: 60) else active.minutes ?: 60
-        val after = active.slot?.endsAt ?: active.date.atMinute(0)
-        val available = data.freeTime(window, occupied, after + 10 * MINUTE_MS).fitSessions(length)
+        val segEarliest = active.earliestDate.takeIf { !it.isBefore(today) } ?: today
+        val after = maxOf(
+            active.slot?.endsAt?.plus(10 * MINUTE_MS) ?: active.date.atMinute(0),
+            segEarliest.atMinute(0),
+        )
+        val available = data.freeTime(window, occupied, after).fitSessions(length)
         // 只能向前找空档时，优先保留正在编辑的日期，避免从明天意外退回今天。
-        val next = available.firstOrNull() ?: data.freeTime(window, occupied).fitSessions(length).let { slots ->
+        val next = available.firstOrNull() ?: data.freeTime(window, occupied, segEarliest.atMinute(0)).fitSessions(length).let { slots ->
             slots.firstOrNull { dayOf(it.startsAt) == active.date } ?: slots.firstOrNull()
         }
-        val added = PlanPart(active.date, length.toString())
+        val added = PlanPart(maxOf(active.date, segEarliest), length.toString(), earliestDate = segEarliest)
         set(batch.copy(parts + (next?.let(added::place) ?: added), parts.size), reversible = true)
     }
 
@@ -257,6 +301,7 @@ internal class SessionPlanner(
             List(count) { idx -> base + if (idx < rem) 1 else 0 }
         }
 
+        val today = dayOf(data.nowMillis)
         val placedSlots = mutableListOf<WorkSessionSlot>()
         val nextParts = mutableListOf<PlanPart>()
         var cursor = maxOf(
@@ -267,31 +312,44 @@ internal class SessionPlanner(
 
         for (i in 0 until count) {
             val segMinutes = durations[i]
+            val existing = parts.getOrNull(i)
+            val segEarliest = existing?.earliestDate ?: today
+            val segNotBefore = maxOf(cursor, segEarliest.atMinute(0))
             val buffered = placedSlots.map {
                 WorkSessionSlot((it.startsAt - 10 * MINUTE_MS).coerceAtLeast(0L), it.endsAt + 10 * MINUTE_MS)
             }
-            val matched = data.freeTime(defaultWindow, buffered, notBefore = cursor).fitSessions(segMinutes).firstOrNull()
-                ?: data.freeTime(DailyWorkWindow(0, 1440), buffered, notBefore = cursor).fitSessions(segMinutes).firstOrNull()
+            val snapshot = snapshotForDate(segEarliest, data)
+            val matched = snapshot.freeTime(defaultWindow, buffered, notBefore = segNotBefore).fitSessions(segMinutes).firstOrNull()
+                ?: snapshot.freeTime(DailyWorkWindow(0, 1440), buffered, notBefore = segNotBefore).fitSessions(segMinutes).firstOrNull()
                 ?: run {
                     val quarter = 15 * MINUTE_MS
-                    val roundedStart = ((cursor + quarter - 1) / quarter) * quarter
+                    val roundedStart = ((segNotBefore + quarter - 1) / quarter) * quarter
                     WorkSessionSlot(roundedStart, roundedStart + segMinutes * MINUTE_MS)
                 }
             placedSlots += matched
             cursor = matched.endsAt + 10 * MINUTE_MS
-            val existing = parts.getOrNull(i)
             val seed = PlanPart(
                 date = dayOf(matched.startsAt),
                 duration = segMinutes.toString(),
                 id = existing?.id ?: UUID.randomUUID().toString(),
                 note = if (i == 0) existing?.note ?: parts.firstOrNull()?.note.orEmpty() else existing?.note.orEmpty(),
+                earliestDate = segEarliest,
             )
             nextParts += seed.place(matched)
         }
         set(Batch(nextParts, index.coerceIn(0, nextParts.lastIndex), estimate), reversible = true)
     }
 
-    /** 为指定分段生成互不重叠、跨时段分布的候选安排，供竖向侧栏一键点选。 */
+    private fun snapshotForDate(target: LocalDate, fallback: WorkSessionSuggestions): WorkSessionSuggestions {
+        snapshots[target]?.let { return it }
+        val covering = snapshots.entries
+            .filter { (start, _) -> !target.isBefore(start) && target.isBefore(start.plusDays(7)) }
+            .maxByOrNull { it.key }
+            ?.value
+        return covering ?: fallback
+    }
+
+    /** 根据当前分段的「最早开始日期」计算至多 4 个互不重叠、跨时段分布的候选安排。 */
     fun candidatesForPart(partIndex: Int, data: WorkSessionSuggestions, limit: Int = 4): List<WorkSessionSlot> {
         val part = parts.getOrNull(partIndex) ?: return emptyList()
         val minutes = part.minutes?.takeIf { it > 0 } ?: return emptyList()
@@ -300,8 +358,14 @@ internal class SessionPlanner(
                 WorkSessionSlot((it.startsAt - 10 * MINUTE_MS).coerceAtLeast(0L), it.endsAt + 10 * MINUTE_MS)
             }
         }
-        val gaps = data.freeTime(DailyWorkWindow(480, 1380), otherBuffered)
-            .filter { it.minutes >= minutes }
+        val snapshot = snapshotForDate(part.earliestDate, data)
+        val minStart = maxOf(snapshot.nowMillis, part.earliestDate.atMinute(0))
+        val primaryGaps = snapshot.freeTime(DailyWorkWindow(480, 1380), otherBuffered, notBefore = minStart)
+            .filter { it.minutes >= minutes && !dayOf(it.startsAt).isBefore(part.earliestDate) }
+        val gaps = primaryGaps.ifEmpty {
+            snapshot.freeTime(DailyWorkWindow(0, 1440), otherBuffered, notBefore = minStart)
+                .filter { it.minutes >= minutes && !dayOf(it.startsAt).isBefore(part.earliestDate) }
+        }
         if (gaps.isEmpty()) return emptyList()
 
         val durationMs = minutes * MINUTE_MS
@@ -309,7 +373,9 @@ internal class SessionPlanner(
         val candidates = mutableListOf<WorkSessionSlot>()
 
         fun tryAdd(slot: WorkSessionSlot) {
-            if (candidates.none { kotlin.math.abs(it.startsAt - slot.startsAt) < 45 * MINUTE_MS }) {
+            if (!dayOf(slot.startsAt).isBefore(part.earliestDate) &&
+                candidates.none { kotlin.math.abs(it.startsAt - slot.startsAt) < 45 * MINUTE_MS }
+            ) {
                 candidates += slot
             }
         }
@@ -355,7 +421,8 @@ internal class SessionPlanner(
         val slot = part.slot ?: return "时间未填完整"
         val late = SchedulingInput.exceedsDeadline(slot.startsAt, slot.endsAt, data.task.deadline, RecordZone)
         val other = parts.any { it.id != part.id && it.slot?.overlaps(slot) == true }
-        val busy = snapshots.values.any { snapshot -> snapshot.occupied.any { slot.overlaps(it) } }
+        val busy = data.occupied.any { slot.overlaps(it) } ||
+            snapshots.values.any { snapshot -> snapshot.occupied.any { slot.overlaps(it) } }
         return when {
             other -> "与本次其他时段重叠"
             late && busy -> "与日程重叠，且晚于截止时间"
