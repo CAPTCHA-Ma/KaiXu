@@ -1,15 +1,21 @@
 package com.kaixu.desktop
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -24,8 +30,13 @@ import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.desktop.app.DesktopApp
 import com.kaixu.desktop.presentation.theme.KaiXuThemeStore
+import com.kaixu.desktop.presentation.ui.scheduling.CalendarWeeklyPlannerController
+import com.kaixu.desktop.presentation.ui.scheduling.CalendarWeeklyPlannerDrawer
+import com.kaixu.desktop.presentation.ui.scheduling.atMinute
 import com.kaixu.desktop.preview.seedDesktopCalendarShowcase
 import com.kaixu.domain.model.tasks.Task
+import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.data.datasource.local.entity.newLocalId
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import java.io.File
@@ -89,6 +100,17 @@ class InlineSmartSchedulingUiTest {
         compose.waitForIdle()
     }
 
+    private fun checkHintSize(width: Int, height: Int) {
+        val hint = compose.onNodeWithTag("week-drag-preview").getUnclippedBoundsInRoot()
+        assertTrue("Oversized drag hint: $hint", hint.right - hint.left <= width.dp && hint.bottom - hint.top <= height.dp)
+    }
+
+    private fun awaitReady() {
+        compose.waitUntil(10000) {
+            compose.onAllNodes(hasTestTag("week-review") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     private fun awaitTag(tag: String) {
         compose.waitUntil(8_000) {
             compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
@@ -101,12 +123,14 @@ class InlineSmartSchedulingUiTest {
         }
     }
 
-    private fun captureScreenshot(name: String) {
+    private fun captureScreenshot(name: String, tag: String? = null) {
         val dir = System.getProperty("kaixu.uiRefactorScreenshotDir")
             ?: System.getenv("KAIXU_UI_REFACTOR_SHOT_DIR")
+            ?: System.getenv("KAIXU_SCREENSHOT_DIR")
             ?: return
         compose.waitForIdle()
-        val image = compose.onAllNodes(isRoot()).onFirst().captureToImage()
+        val node = if (tag == null) compose.onAllNodes(isRoot()).onFirst() else compose.onNodeWithTag(tag)
+        val image = node.captureToImage()
         val output = File(dir, "$name.png")
         output.parentFile.mkdirs()
         Image.makeFromBitmap(image.asSkiaBitmap()).use {
@@ -115,7 +139,7 @@ class InlineSmartSchedulingUiTest {
     }
 
     @Test
-    fun inlineWeeklyPlannerOverlaysCalendarPreservesContextAndAppliesPlan() {
+    fun resizableDrawerAndInlineSingleTaskPlannerPreserveCalendar() {
         val today = LocalDate.now(zone)
         runBlocking {
             val graph = AppGraph(sources)
@@ -273,6 +297,45 @@ class InlineSmartSchedulingUiTest {
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag("plan-dialog").fetchSemanticsNodes().isEmpty()
         }
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
+    }
+
+    @Test
+    fun inlineWeeklyPlannerOverlaysCalendarPreservesContextAndAppliesPlan() {
+        val nextMonday = LocalDate.now(zone).with(java.time.DayOfWeek.MONDAY).plusWeeks(1)
+        runBlocking {
+            val graph = AppGraph(sources)
+            val course = sources.workspaces.createWorkspace(
+                name = "系统架构设计",
+                kind = WorkspaceKind.COURSE,
+                description = "周排程与项目协同验证",
+            )
+            graph.taskUseCases.create(
+                Task(
+                    title = "完成架构评审文档",
+                    workspaceId = course.id,
+                    priority = TaskPriority.HIGH,
+                    deadlineDate = nextMonday.plusDays(2).toString(),
+                    estimatedMinutes = 90,
+                ),
+            )
+            graph.taskUseCases.create(
+                Task(
+                    title = "梳理接口测试用例",
+                    workspaceId = course.id,
+                    priority = TaskPriority.NORMAL,
+                    deadlineDate = nextMonday.plusDays(3).toString(),
+                    estimatedMinutes = 60,
+                ),
+            )
+            graph.taskUseCases.create(Task(title = "下阶段复盘", workspaceId = course.id,
+                deadlineDate = nextMonday.plusWeeks(1).toString(), estimatedMinutes = 30))
+        }
+
+        startApp()
+        clickTag("nav-schedule")
+        awaitText("多任务周计划")
+        captureScreenshot("01-schedule-default")
 
         // 打开内嵌智能周排程：不弹弹窗、不替换日历，排程配置默认直接清晰可见，左侧叠加草案预览块
         clickText("多任务周计划")
@@ -280,41 +343,100 @@ class InlineSmartSchedulingUiTest {
         awaitTag("week-config-card")
         awaitTag("week-start")
         awaitTag("week-review")
+        compose.onNodeWithTag("week-replan").assertDoesNotExist()
+        compose.waitUntil(8000) {
+            compose.onAllNodes(hasTestTag("week-next") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        clickTag("week-next")
+        clickTag("week-period")
+        captureScreenshot("02a-date-menu")
+        compose.onNodeWithTag("range-first").assertTextContains(nextMonday.toString())
+        clickTag("range-apply")
+        compose.onNodeWithTag("week-settings").assertDoesNotExist()
         awaitTag("bar-draft-1")
+        awaitReady()
         assertTrue(
             "Inline smart scheduling must not open a popup dialog",
             compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty(),
         )
         captureScreenshot("02-schedule-inline-weekly-planner")
 
-        // 可选收起与重新展开排程配置
-        clickTag("week-settings")
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithTag("week-config-card").fetchSemanticsNodes().isEmpty()
-        }
-        captureScreenshot("03-schedule-inline-weekly-collapsed")
-        clickTag("week-settings")
-        awaitTag("week-config-card")
+        // 输入未完成时禁止提交，输入完成后左右同步，无需切换到对比页面。
+        compose.onNodeWithTag("week-end").performTextReplacement("08:00")
+        compose.onNodeWithTag("week-review").assertIsNotEnabled()
+        compose.onNodeWithTag("week-end").performTextReplacement("18:00")
+        clickTag("pace-EARLY")
+        clickTag("pace-EVEN")
+        awaitReady()
+        clickText("清空")
+        compose.onNodeWithTag("bar-draft-1").assertDoesNotExist()
+        clickText("全选")
+        awaitReady()
+        compose.onNodeWithText("重算方案对比").assertDoesNotExist()
 
-        // 点击日历中的草案块，在右侧抽屉内直接打开单条草案调整面板
+        val bar = compose.onNodeWithTag("bar-draft-1")
+        val before = bar.fetchSemanticsNode().boundsInRoot
+        // The second block may now land in the afternoon. Drag onto its actual time.
+        val target = compose.onNodeWithTag("bar-draft-2").fetchSemanticsNode().boundsInRoot
+        val displacement = target.center - before.center
+        assertTrue(displacement.x > 0)
+        bar.performMouseInput {
+            moveTo(center)
+            press()
+            moveTo(center + displacement)
+        }
+        awaitTag("week-drag-preview")
+        compose.onNodeWithText("时段重叠").assertIsDisplayed()
+        checkHintSize(112, 44)
+        captureScreenshot("03a-week-conflict")
+        bar.performMouseInput { moveTo(center + displacement + Offset(0f, height * 1.1f)) }
+        compose.onNodeWithText("需间隔 10 分钟").assertIsDisplayed()
+        bar.performMouseInput { release() }
+        compose.waitForIdle()
+        assertTrue(bar.fetchSemanticsNode().boundsInRoot == before)
+        compose.onNodeWithTag("week-review").assertIsEnabled()
+        bar.performMouseInput {
+            moveTo(center)
+            press()
+            moveTo(center + displacement + Offset(0f, height * 1.5f))
+        }
+        awaitTag("week-drag-preview")
+        checkHintSize(124, 30)
+        captureScreenshot("03-week-drag")
+        bar.performMouseInput { release() }
+        compose.waitForIdle()
+        val moved = bar.fetchSemanticsNode().boundsInRoot
+        assertTrue(moved.left > before.left && moved.top > before.top)
         clickTag("bar-draft-1")
-        awaitTag("week-lock")
+        awaitTag("slot-apply")
+        compose.onNodeWithTag("week-lock").assertDoesNotExist()
+        compose.onNodeWithTag("week-remove").assertDoesNotExist()
         captureScreenshot("04-schedule-inline-draft-inspector")
-        clickTag("week-time")
-        awaitTag("slot-minutes")
         compose.onNodeWithTag("slot-minutes").performTextReplacement("5")
         compose.onNodeWithTag("slot-apply").assertIsEnabled()
         clickTag("slot-apply")
-        awaitTag("week-undo")
-        clickTag("week-time")
-        compose.onNodeWithTag("slot-minutes").assertTextContains("5")
-        clickText("取消")
-        clickTag("week-undo")
         clickTag("bar-draft-1")
-        awaitTag("week-lock")
-        clickTag("week-lock")
-        awaitTag("week-undo")
-        clickTag("week-undo")
+        compose.onNodeWithTag("slot-minutes").assertTextContains("5")
+        compose.onNodeWithTag("slot-minutes").performTextReplacement("1440")
+        compose.onNodeWithTag("slot-apply").assertIsNotEnabled()
+        compose.onNodeWithTag("slot-start").performTextReplacement("14:15")
+        compose.onNodeWithTag("slot-end").performTextReplacement("14:00")
+        compose.onNodeWithTag("slot-apply").assertIsNotEnabled()
+        compose.onNodeWithTag("slot-end").performTextReplacement("15:00")
+        compose.onNodeWithTag("slot-minutes").assertTextContains("45")
+        compose.onNodeWithTag("slot-apply").assertIsEnabled()
+        captureScreenshot("04b-inline-time-edit")
+        clickTag("slot-apply")
+        assertTrue(compose.onAllNodesWithText("14:15", substring = true).fetchSemanticsNodes().isNotEmpty())
+        clickTag("pace-EARLY")
+        awaitReady()
+        clickTag("bar-draft-1")
+        compose.onNodeWithTag("slot-start").assertTextContains("14:15")
+        clickText("关闭")
+        clickText("清空")
+        bar.assertDoesNotExist()
+        compose.onNodeWithTag("week-review").assertIsNotEnabled()
+        compose.onNodeWithTag("week-undo").assertDoesNotExist()
 
         // 退出时不写入任何工作时段，且保持原有日程上下文完整
         clickText("退出")
@@ -327,6 +449,10 @@ class InlineSmartSchedulingUiTest {
         clickText("多任务周计划")
         awaitTag("week-review")
         awaitTag("bar-draft-1")
+        clickTag("bar-draft-1")
+        compose.onNodeWithTag("slot-start").performTextReplacement("14:15")
+        compose.onNodeWithTag("slot-end").performTextReplacement("15:00")
+        clickTag("slot-apply")
         clickTag("week-review")
         awaitTag("week-save")
         captureScreenshot("05-schedule-inline-review")
@@ -338,7 +464,271 @@ class InlineSmartSchedulingUiTest {
             compose.onAllNodesWithTag("week-timeline").fetchSemanticsNodes().isEmpty()
         }
         val persisted = runBlocking { sources.workSessions.listWorkSessions() }
-        assertTrue("Expected applied weekly sessions to be persisted", persisted.isNotEmpty())
+        assertTrue(persisted.map { it.taskId }.distinct().size == 2)
+        assertTrue(persisted.sumOf { it.endsAt - it.startsAt } == 150 * 60_000L)
+        assertTrue(persisted.any { it.startsAt == nextMonday.atTime(14, 15).atZone(zone).toInstant().toEpochMilli() })
+    }
+
+    @Test
+    fun inlineWeeklyPlannerOpensWithDraftFromNowThroughSunday() {
+        val saturday = LocalDate.parse("2026-12-19")
+        val sunday = saturday.plusDays(1)
+        val now = saturday.atMinute(16 * 60 + 7)
+        val graph = AppGraph(sources)
+        val due = runBlocking {
+            graph.taskUseCases.create(Task(title = "下周交付", estimatedMinutes = 30, deadlineDate = "2026-12-21"))
+            graph.taskUseCases.create(Task(title = "今天已过期", estimatedMinutes = 30, deadlineAt = now - 60000))
+            graph.taskUseCases.create(Task(title = "周末复盘", estimatedMinutes = 45, deadlineDate = sunday.toString()))
+            graph.taskUseCases.create(Task(title = "整理实验报告", estimatedMinutes = 30, deadlineDate = saturday.toString()))
+        }
+        var clock = now
+        lateinit var planner: CalendarWeeklyPlannerController
+        compose.setContent {
+            if (visible.value) {
+                val scope = rememberCoroutineScope()
+                planner = remember { CalendarWeeklyPlannerController(scope, sources, graph.workSessionUseCases) { clock } }
+                LaunchedEffect(planner) { planner.open("2026-12-14") }
+                Box(Modifier.width(376.dp).height(720.dp).background(Color.White)) {
+                    CalendarWeeklyPlannerDrawer(planner, accountSync = false, onExit = {}, onNavigateToDate = {})
+                }
+            }
+        }
+        awaitReady()
+        compose.onNodeWithTag("week-period").assertTextContains("12/19 – 12/20", substring = true)
+        compose.onNodeWithText("已选 2 / 3").assertExists()
+        compose.onNodeWithText("2 段 · 1小时15分").assertExists()
+        val slots = compose.runOnIdle { requireNotNull(planner.plan).proposed }
+        assertTrue(slots.single { it.taskId == due.id }.startsAt == saturday.atMinute(16 * 60 + 10))
+        assertTrue(slots.all { it.startsAt > now && it.endsAt <= sunday.plusDays(1).atMinute(0) })
+        captureScreenshot("01a-week-open", "weekly-panel")
+        clickTag("week-next")
+        awaitReady()
+        compose.onNodeWithTag("week-period").assertTextContains("12/21 – 12/27", substring = true)
+        compose.onNodeWithText("已选 1 / 3").assertExists()
+        clickTag("week-this")
+        awaitReady()
+        compose.onNodeWithText("已选 2 / 3").assertExists()
+        compose.onNodeWithTag("week-period").assertTextContains("12/19 – 12/20", substring = true)
+        compose.runOnIdle {
+            clock = sunday.atMinute(12 * 60)
+            planner.open(sunday.toString())
+        }
+        awaitReady()
+        compose.onNodeWithTag("week-period").assertTextContains("12月20日", substring = true)
+        compose.onNodeWithText("已选 1 / 2").assertExists()
+        assertTrue(compose.runOnIdle { requireNotNull(planner.plan).proposed.single().startsAt > clock })
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions() }.isEmpty())
+    }
+
+    @Test
+    fun inlineWeeklyPlannerRespectsEveningAvailabilityInCalendarShowcase() = runBlocking {
+        val saturday = LocalDate.parse("2026-12-19")
+        val now = saturday.atMinute(21 * 60 + 7)
+        seedDesktopCalendarShowcase(sources, now)
+        val before = sources.workSessions.listWorkSessions()
+        val planner = CalendarWeeklyPlannerController(this, sources, AppGraph(sources).workSessionUseCases) { now }
+        suspend fun awaitPreview() {
+            kotlinx.coroutines.withTimeout(8000) {
+                while (planner.calculating) kotlinx.coroutines.delay(10)
+            }
+            assertTrue(planner.current)
+        }
+        planner.open(saturday.toString())
+        awaitPreview()
+        assertTrue(planner.selected.size == 1 && planner.plan!!.proposed.isEmpty())
+        val all = requireNotNull(planner.tasks)
+        planner.toggleAll(all.map { it.id })
+        planner.toggleAll(all.map { it.id })
+        awaitPreview()
+        assertTrue(planner.selected.size == 8)
+        assertTrue(planner.plan!!.input.tasks.none { it.deadlineAt?.let { cutoff -> cutoff <= now } == true ||
+            (it.deadlineDate ?: "9999") < saturday.toString() })
+        planner.open(saturday.toString())
+        awaitPreview()
+        val form = planner.form
+        planner.updateForm(form.copy(common = form.common.copy(end = "23:30")))
+        awaitPreview()
+        val slots = planner.plan!!.proposed
+        assertTrue(slots.size == 2 && slots.all { it.startsAt > now && it.endsAt <= saturday.atMinute(23 * 60 + 30) })
+        assertTrue(planner.followCalendar(saturday.plusWeeks(1)))
+        awaitPreview()
+        assertTrue(planner.selected.size == 4 && planner.plan!!.proposed.isNotEmpty())
+        assertTrue(sources.workSessions.listWorkSessions() == before)
+    }
+
+    @Test
+    fun inlineWeeklyPlannerTracksCalendarSelectionAndLastValidWindow() {
+        val monday = LocalDate.now(zone).with(java.time.DayOfWeek.MONDAY).plusWeeks(1)
+        runBlocking {
+            val tasks = AppGraph(sources).taskUseCases
+            for ((index, title) in listOf("访谈整理", "交互原型", "测试报告", "答辩演练").withIndex()) {
+                tasks.create(Task(title = title, estimatedMinutes = 135,
+                    deadlineDate = monday.plusDays(index + 2L).toString()))
+            }
+        }
+        val ids = runBlocking { sources.tasks.listTasks().sortedBy { it.deadlineDate }.map { it.id } }
+        startApp()
+        clickTag("nav-schedule")
+        awaitText("多任务周计划")
+        clickText("多任务周计划")
+        awaitTag("week-start")
+        compose.waitUntil(8000) { compose.onAllNodes(hasTestTag("week-next") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        clickTag("schedule-next-week")
+        awaitReady()
+        clickTag("schedule-prev-week")
+        val today = LocalDate.now(zone)
+        clickTag("week-period")
+        compose.onNodeWithTag("range-first").assertTextContains(today.toString())
+        compose.onNodeWithTag("range-last").assertTextContains(monday.minusDays(1).toString())
+        clickTag("range-apply")
+        clickTag("week-next")
+        awaitReady()
+        compose.onNodeWithText("12 段 · 9小时").assertExists()
+        captureScreenshot("07-week-multiple")
+        for (pace in listOf("EARLY", "FOCUS", "EVEN")) {
+            clickTag("pace-$pace")
+            awaitReady()
+            compose.onNodeWithText("12 段 · 9小时").assertExists()
+            if (pace != "EVEN") captureScreenshot("07-week-${pace.lowercase()}")
+        }
+        clickTag("week-task-${ids[0]}")
+        clickTag("week-task-${ids[1]}")
+        awaitReady()
+        compose.onNodeWithText("6 段 · 4小时30分").assertExists()
+        compose.onNodeWithTag("week-end").performTextReplacement("23:00")
+        compose.onNodeWithTag("week-start").performTextReplacement("18:00")
+        compose.onNodeWithTag("week-start").performTextReplacement("19:30")
+        awaitReady()
+        compose.onAllNodes(hasText("19:30", substring = true) and hasClickAction() and !hasSetTextAction()).onFirst().assertIsDisplayed()
+        captureScreenshot("08-week-evening")
+        clickTag("week-period")
+        compose.onNodeWithTag("range-last").performTextReplacement(monday.plusDays(14).toString())
+        compose.onNodeWithTag("range-apply").assertIsNotEnabled()
+        compose.onNodeWithTag("range-last").performTextReplacement(monday.plusDays(4).toString())
+        clickTag("range-apply")
+        awaitReady()
+        // Friday is now the last day. Saturday's task drops out until explicitly chosen.
+        compose.onNodeWithText("3 段 · 2小时15分").assertExists()
+        compose.onNodeWithText("已选 1 / 4").assertExists()
+        compose.onNodeWithText("其他任务").assertDoesNotExist()
+        clickTag("week-task-${ids.last()}")
+        awaitReady()
+        compose.onNodeWithText("已选 2 / 4").assertExists()
+        captureScreenshot("08a-week-single-list", "weekly-panel")
+        clickTag("week-review")
+        clickTag("week-save")
+        awaitText("完成并返回日程")
+        val saved = runBlocking { sources.workSessions.listWorkSessions() }
+        assertTrue(saved.size == 6 && saved.all { it.taskId in ids.drop(2) && !it.isLocked })
+        val first = java.time.Instant.ofEpochMilli(saved.minOf { it.startsAt }).atZone(zone)
+        assertTrue(first.hour == 19 && first.minute == 30)
+    }
+
+    @Test
+    fun inlineWeeklyPlannerUsesOneListAndKeepsSavedSessionControlsMinimal() {
+        val monday = LocalDate.now(zone).with(java.time.DayOfWeek.MONDAY).plusWeeks(1)
+        val ids = runBlocking {
+            val titles = listOf("整理软件工程用户访谈纪要", "复习动态规划与最短路专题",
+                "梳理平铺视图滚动与大面板布局方案，补充窄窗口与键盘导航的交互细节", "绘制交互原型", "准备现场演示")
+            val tasks = titles.mapIndexed { index, title ->
+                sources.tasks.createTask(Task(newLocalId(), title,
+                    deadlineDate = monday.plusDays(index.toLong()).toString(), estimatedMinutes = 45 + index * 15))
+            }
+            sources.tasks.createTask(Task(newLocalId(), "补交计网 Wireshark 抓包分析",
+                deadlineDate = monday.minusDays(8).toString(), estimatedMinutes = 60))
+            tasks.mapIndexed { index, task ->
+                val from = monday.plusDays(index.toLong()).atTime(10, 30).atZone(zone).toInstant().toEpochMilli()
+                val slot = WorkSession(newLocalId(), task.id, from, from + 30 * 60_000L, isLocked = index == 1)
+                sources.workSessions.createWorkSession(slot)
+                task.id to slot.id
+            }
+        }
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-next-week")
+        clickTag("schedule-next-week")
+        awaitTag("schedule-entry-${ids.first().second}")
+        compose.onNodeWithText("仅我", substring = true).assertDoesNotExist()
+        captureScreenshot("09-week-saved")
+        clickText("多任务周计划")
+        awaitReady()
+        val (task, session) = ids.first()
+        compose.onNodeWithTag("week-task-$task").assertIsOn().assertIsDisplayed()
+        compose.onNodeWithTag("bar-$session").assert(!hasText("已有", substring = true))
+        compose.onNodeWithTag("week-task-${ids[3].first}").performMouseInput { click() }
+        awaitReady()
+        compose.onNodeWithTag("week-task-${ids[3].first}").assertIsOff()
+        captureScreenshot("10-week-task-list")
+        captureScreenshot("10a-week-drawer", "weekly-panel")
+        compose.onNodeWithTag("week-focus-$task").performMouseInput { click() }
+        compose.onNodeWithTag("week-task-$task").assertIsOn()
+        compose.onNodeWithText("已排 30分").assertExists()
+        compose.onNodeWithText("草案 15分").assertExists()
+        captureScreenshot("11-week-task-detail")
+        clickTag("week-focus-$task")
+        compose.onNodeWithText("已排 30分").assertDoesNotExist()
+        val longTask = ids[2].first
+        compose.onNodeWithTag("week-focus-$longTask").performMouseInput { click() }
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNode(hasText("补充窄窗口", substring = true) and hasAnyAncestor(hasTestTag("week-focus-$longTask")),
+            useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val title = layouts.single()
+        assertTrue(title.lineCount > 1 && !title.hasVisualOverflow && !title.isLineEllipsized(title.lineCount - 1))
+        captureScreenshot("12-week-long-title")
+        captureScreenshot("12a-week-drawer-detail", "weekly-panel")
+        compose.onNodeWithTag("week-task-$longTask").assertIsOn()
+        clickTag("week-focus-$longTask")
+        compose.onNodeWithText("已选 4 / 5").assertExists()
+        compose.onNodeWithTag("week-task-list").performScrollToNode(hasTestTag("week-expired"))
+        compose.onNodeWithTag("week-expired").assertHasNoClickAction()
+        compose.onNodeWithTag("week-task-list").performScrollToNode(hasText("补交计网 Wireshark 抓包分析"))
+        compose.onNodeWithText("补交计网 Wireshark 抓包分析").assertHasNoClickAction()
+        captureScreenshot("13-expired", "weekly-panel")
+        compose.onNodeWithText("其他任务").assertDoesNotExist()
+        compose.onNodeWithText("排期任务").assertDoesNotExist()
+        compose.onNodeWithTag("week-task-list").performScrollToIndex(0)
+        clickTag("bar-$session")
+        awaitTag("slot-start")
+        compose.onNodeWithTag("week-lock").assertDoesNotExist()
+        compose.onNodeWithTag("week-remove").assertDoesNotExist()
+        clickText("关闭")
+        clickTag("bar-${ids[1].second}")
+        awaitTag("week-lock")
+        clickTag("week-lock")
+        clickText("退出")
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions() }.single { it.id == ids[1].second }.isLocked)
+    }
+
+    @Test
+    fun inlineWeeklyPlannerBulkSelectionFollowsVisibleOrder() {
+        val monday = LocalDate.now(zone).with(java.time.DayOfWeek.MONDAY).plusWeeks(1)
+        val (first, last) = runBlocking {
+            sources.tasks.createTask(Task(newLocalId(), "过期任务", deadlineDate = monday.minusDays(12).toString()))
+            val later = (1..50).map { index ->
+                sources.tasks.createTask(Task(newLocalId(), "后续任务 $index",
+                    deadlineDate = monday.plusDays(7L + index).toString(), estimatedMinutes = 30))
+            }
+            val current = sources.tasks.createTask(Task(newLocalId(), "本周汇报",
+                deadlineDate = monday.plusDays(3).toString(), estimatedMinutes = 45))
+            current.id to later.last().id
+        }
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-next-week")
+        clickTag("schedule-next-week")
+        clickText("多任务周计划")
+        awaitReady()
+        compose.onNodeWithText("已选 1 / 51").assertExists()
+        clickText("清空")
+        clickText("选前 50 项")
+        awaitReady()
+        compose.onNodeWithText("已选 50 / 51").assertExists()
+        compose.onNodeWithTag("week-task-$first").assertIsDisplayed().assertIsOn()
+        compose.onNodeWithTag("week-task-list").performScrollToNode(hasTestTag("week-task-$last"))
+        compose.onNodeWithTag("week-task-$last").assertIsOff().assertIsNotEnabled()
+        clickText("退出")
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions() }.isEmpty())
     }
 
     @Test

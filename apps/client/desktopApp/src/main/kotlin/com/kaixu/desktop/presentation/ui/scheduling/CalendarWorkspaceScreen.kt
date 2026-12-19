@@ -52,6 +52,7 @@ import java.awt.Cursor
 internal fun CalendarWorkspaceScreen(
     onWeekly: (() -> Unit)? = null,
     weeklyActive: Boolean = false,
+    weeklyPlanner: CalendarWeeklyPlannerController? = null,
     previewModeActive: Boolean = false,
     weeklyDrawerContent: (@Composable () -> Unit)? = null,
     taskPlannerDrawerContent: (@Composable () -> Unit)? = null,
@@ -200,6 +201,7 @@ internal fun CalendarWorkspaceScreen(
                             ) { activePresentation ->
                                 when (activePresentation) {
                                     CalendarPresentationMode.CALENDAR -> CalendarTimeGrid(
+                                        weeklyPlanner = weeklyPlanner,
                                         snapshot = snapshot,
                                         scopeMode = scopeMode,
                                         anchorDate = anchorDate,

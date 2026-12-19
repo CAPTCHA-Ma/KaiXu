@@ -135,7 +135,8 @@ internal fun WeeklyPanel(
             val fresh = load()
             val now = clock()
             val changedDates = plan?.rules?.let { it.date != target.day.toString() || it.days != target.days } == true
-            val ids = if (changedDates) target.suggest(fresh, now, initialWorkspace, choices) else selected
+            val ids = if (changedDates) target.suggest(fresh, now, initialWorkspace, choices)
+                else fresh.filter { it.id in selected }.weekSelection(now)
             val next = sessions.weekly.preview(ids, target.rules(), now, RecordZone, plan)
             tasks = fresh
             settings = false
@@ -270,8 +271,9 @@ internal fun WeeklyPanel(
             }
             val snapshotTime = plan?.input?.now ?: clock()
             val grouped = remember(rows, form.day, form.days, snapshotTime) {
-                rows.groupBy { it.dueGroup(form, snapshotTime) }.toSortedMap()
+                rows.groupBy { it.dueGroup(form, snapshotTime) }.toSortedMap(compareBy({ it == DueGroup.OVERDUE }, { it.ordinal }))
             }
+            val eligible = grouped.filterKeys { it != DueGroup.OVERDUE }.values.flatten()
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Column(Modifier.width(226.dp).fillMaxHeight().testTag("week-task-rail")
                     .background(p.muted.copy(alpha = .046f), RoundedCornerShape(14.dp)).padding(12.dp)) {
@@ -293,8 +295,8 @@ internal fun WeeklyPanel(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("已选 ${selected.size} 项", color = p.muted, fontSize = 13.sp)
                         Spacer(Modifier.weight(1f))
-                        Text(if (selected.isNotEmpty()) "清空" else if (rows.size > 50) "选前 50 项" else "全选", Modifier.clickable(enabled = !busy) {
-                            selected = if (selected.isEmpty()) rows.take(50).mapTo(mutableSetOf()) { it.id } else emptySet()
+                        Text(if (selected.isNotEmpty()) "清空" else if (eligible.size > 50) "选前 50 项" else "全选", Modifier.clickable(enabled = !busy && eligible.isNotEmpty()) {
+                            selected = if (selected.isEmpty()) eligible.weekSelection(clock()) else emptySet()
                             choices = if (selected.isEmpty()) {
                                 choices.filterValues { !it } + rows.filter { it.dueGroup(form, snapshotTime) == DueGroup.CURRENT }
                                     .associate { it.id to false }
@@ -317,7 +319,7 @@ internal fun WeeklyPanel(
                                     Checkbox(task.id in selected, { checked ->
                                         choices = choices + (task.id to checked)
                                         selected = if (checked) selected + task.id else selected - task.id
-                                    }, Modifier.size(34.dp).testTag("week-task-${task.id}"), enabled = !busy && (task.id in selected || selected.size < 50),
+                                    }, Modifier.size(34.dp).testTag("week-task-${task.id}"), enabled = !busy && group != DueGroup.OVERDUE && (task.id in selected || selected.size < 50),
                                         colors = CheckboxDefaults.colors(checkedColor = color))
                                     Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                         Text(task.title, color = p.ink, fontWeight = FontWeight.SemiBold,

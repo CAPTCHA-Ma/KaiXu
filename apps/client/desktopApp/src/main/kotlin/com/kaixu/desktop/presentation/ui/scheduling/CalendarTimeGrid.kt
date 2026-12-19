@@ -86,6 +86,7 @@ internal fun CalendarTimeGrid(
     onClickSlot: (String, Int) -> Unit,
     modifier: Modifier = Modifier,
     previewModeActive: Boolean = false,
+    weeklyPlanner: CalendarWeeklyPlannerController? = null,
 ) {
     val hasAnyDeadlines = remember(snapshot) { snapshot.columns.any { it.deadlines.isNotEmpty() } }
     val scrollState = rememberScrollState()
@@ -108,6 +109,25 @@ internal fun CalendarTimeGrid(
         if (top < scrollState.value || bottom > scrollState.value + viewport) {
             scrollState.animateScrollTo((top - viewport / 3).coerceAtLeast(0))
         }
+    }
+
+    // A newly chosen evening window may be entirely below the current viewport.
+    // Keep the user's scroll position when any of the affected blocks is visible.
+    val reveal = weeklyPlanner?.reveal
+    val weekRules = weeklyPlanner?.plan?.rules
+    LaunchedEffect(weekRules, reveal, snapshot.dates, weeklyPlanner?.selected, weeklyPlanner?.calculating) {
+        if (weeklyPlanner == null || !weeklyPlanner.current || selectedBlockKey != null) return@LaunchedEffect
+        val slots = snapshot.columns.flatMap { it.slices }.filter {
+            if (reveal != null) it.previewSessionId == reveal.id else it.isPreview && it.previewIsDraft
+        }
+        val hour = with(density) { CalendarWorkspaceStyle.HourHeight.toPx() }
+        val viewport = scrollState.viewportSize
+        if (slots.isEmpty() || viewport == 0 || slots.any {
+                hour * it.startMinuteOfDay / 60 >= scrollState.value &&
+                    hour * it.endMinuteOfDay / 60 <= scrollState.value + viewport
+            }) return@LaunchedEffect
+        val top = hour * slots.first().startMinuteOfDay / 60
+        scrollState.animateScrollTo((top.toInt() - viewport / 4).coerceAtLeast(0))
     }
 
     // 切周或切换日/周时施加轻巧的单树弹簧收敛动效，保持纵向滚动位置不跳动。
@@ -195,6 +215,10 @@ internal fun CalendarTimeGrid(
                     snapshot.columns.forEachIndexed { index, column ->
                         CalendarDayGridColumn(
                             column = column,
+                            weeklyPlanner = weeklyPlanner,
+                            scroll = scrollState,
+                            index = index,
+                            days = snapshot.columns.size,
                             isToday = column.date == today,
                             nowMinuteOfDay = nowMinuteOfDay,
                             showLeftDivider = index > 0,
@@ -715,6 +739,10 @@ private val TextStyleNow = androidx.compose.ui.text.TextStyle(
 @Composable
 private fun CalendarDayGridColumn(
     column: CalendarDayUiColumn,
+    weeklyPlanner: CalendarWeeklyPlannerController?,
+    scroll: androidx.compose.foundation.ScrollState,
+    index: Int,
+    days: Int,
     isToday: Boolean,
     nowMinuteOfDay: Int,
     showLeftDivider: Boolean,
@@ -726,8 +754,9 @@ private fun CalendarDayGridColumn(
 ) {
     val hourHeight = CalendarWorkspaceStyle.HourHeight
 
+    var moving by remember(column.date) { mutableStateOf(false) }
     BoxWithConstraints(
-        modifier = modifier.testTag("schedule-day-${column.date}"),
+        modifier = modifier.zIndex(if (moving) 1f else 0f).testTag("schedule-day-${column.date}"),
     ) {
         val columnWidth = maxWidth
 
@@ -753,7 +782,7 @@ private fun CalendarDayGridColumn(
             }
         }
 
-        Column(Modifier.fillMaxSize()) {
+        if (weeklyPlanner == null) Column(Modifier.fillMaxSize()) {
             for (hour in 0..23) {
                 EmptyHourSlot(
                     hour = hour,
@@ -799,17 +828,17 @@ private fun CalendarDayGridColumn(
             val blockHeight = (hourHeight * (durationMinutes / 60f) - 2.dp).coerceAtLeast(24.dp)
             val cardWidth = (sliceWidth - 2.dp).coerceAtLeast(16.dp)
 
-            CalendarBlockCard(
-                slice = slice,
-                selected = selectedBlockKey == slice.key,
-                cardWidth = cardWidth,
-                cardHeight = blockHeight,
-                onClick = { onClickBlock(slice) },
-                modifier = Modifier
-                    .offset(x = xOffset, y = topY + 1.dp)
-                    .width(cardWidth)
-                    .height(blockHeight),
-            )
+            val position = Modifier.offset(x = xOffset, y = topY + 1.dp).width(cardWidth).height(blockHeight)
+            @Composable fun card(modifier: Modifier) {
+                CalendarBlockCard(slice, selectedBlockKey == slice.key, cardWidth, blockHeight,
+                    onClick = { onClickBlock(slice) }, modifier = modifier, weekly = weeklyPlanner != null)
+            }
+            if (weeklyPlanner != null && slice.isPreview && slice.previewSessionId != null) {
+                key(slice.key) {
+                    WeeklyGridBlock(weeklyPlanner, slice, position, columnWidth, index, days, scroll,
+                        { moving = it }) { card(it) }
+                }
+            } else card(position)
         }
 
         if (isToday) {
@@ -893,6 +922,7 @@ private fun CalendarBlockCard(
     selected: Boolean,
     cardWidth: Dp,
     cardHeight: Dp,
+    weekly: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -921,11 +951,10 @@ private fun CalendarBlockCard(
     val cornerRadius = if (cardHeight < 44.dp || isUltraNarrow) 9.dp else 12.dp
     val shape = RoundedCornerShape(cornerRadius)
     val previewBadgeText = when {
-        !slice.isPreview -> "仅我"
         slice.previewWarning != null -> "冲突"
         slice.isLocked -> "已锁"
-        slice.previewIsDraft -> "草案"
-        else -> "已有"
+        slice.isPreview && slice.previewIsDraft -> "草案"
+        else -> null
     }
     val blockTag = if (slice.isPreview && slice.previewSessionId != null) {
         "bar-${slice.previewSessionId}"
@@ -933,10 +962,6 @@ private fun CalendarBlockCard(
         "schedule-entry-${slice.recordId}"
     }
 
-    val glyphType = when (slice.kind) {
-        CalendarBlockKindUi.FIXED_EVENT, CalendarBlockKindUi.SHARED_EVENT -> CalendarGlyphType.EVENT_DOT
-        CalendarBlockKindUi.WORK_SESSION -> CalendarGlyphType.SESSION_PILL
-    }
     val timeText = buildString {
         append(millisToClock(slice.sliceStartMillis))
         if (!isUltraNarrow) {
@@ -995,6 +1020,18 @@ private fun CalendarBlockCard(
             )
             .testTag(blockTag),
     ) {
+        if (weekly && slice.previewIsDraft && slice.isPreview) {
+            val short = cardHeight < 39.dp
+            Column(Modifier.fillMaxSize().padding(horizontal = if (isUltraNarrow) 5.dp else 7.dp),
+                verticalArrangement = Arrangement.Center) {
+                Text(slice.title, color = accent, fontSize = if (isCompact) 11.sp else 12.sp,
+                    fontWeight = FontWeight.SemiBold, lineHeight = 14.sp,
+                    maxLines = if (cardHeight >= 65.dp) 2 else 1, overflow = TextOverflow.Ellipsis)
+                if (!short) Text(if (cardWidth < 86.dp) millisToClock(slice.sliceStartMillis) else timeText,
+                    fontSize = 10.5.sp, lineHeight = 13.sp, color = CalendarWorkspaceStyle.Muted, maxLines = 1)
+            }
+            return@Box
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1024,15 +1061,11 @@ private fun CalendarBlockCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        if (!isNarrow) {
+                        if (!isNarrow && slice.kind != CalendarBlockKindUi.WORK_SESSION) {
                             CalendarKindGlyph(
-                                type = glyphType,
+                                type = CalendarGlyphType.EVENT_DOT,
                                 color = accent,
-                                modifier = if (glyphType == CalendarGlyphType.SESSION_PILL) {
-                                    Modifier.size(9.dp, 5.dp)
-                                } else {
-                                    Modifier.size(6.dp)
-                                },
+                                modifier = Modifier.size(6.dp),
                             )
                         }
                         Text(
@@ -1051,7 +1084,7 @@ private fun CalendarBlockCard(
                             Text(timeText, style = CalendarWorkspaceStyle.CardMetaStyle,
                                 color = CalendarWorkspaceStyle.Muted, maxLines = 1)
                         }
-                        if (slice.kind == CalendarBlockKindUi.WORK_SESSION && !isCompact) {
+                        if (previewBadgeText != null && !isCompact) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
@@ -1067,10 +1100,11 @@ private fun CalendarBlockCard(
                     if (cardHeight >= 46.dp) {
                         val narrowSession = isUltraNarrow && slice.kind == CalendarBlockKindUi.WORK_SESSION
                         val meta = if (narrowSession) {
-                            if (cardHeight >= 60.dp) "$previewBadgeText\n$timeText" else previewBadgeText
+                            if (previewBadgeText == null) timeText
+                            else if (cardHeight >= 60.dp) "$previewBadgeText\n$timeText" else previewBadgeText
                         } else buildString {
                             append(timeText)
-                            if (isCompact && slice.kind == CalendarBlockKindUi.WORK_SESSION) append(" · $previewBadgeText")
+                            if (isCompact && previewBadgeText != null) append(" · $previewBadgeText")
                             if (slice.kind == CalendarBlockKindUi.SHARED_EVENT) append(" · 共享")
                             if (!isUltraNarrow) {
                                 slice.workspaceName?.let { append(" · $it") }
@@ -1088,9 +1122,9 @@ private fun CalendarBlockCard(
                             maxLines = if (narrowSession) 2 else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                    } else if (slice.kind == CalendarBlockKindUi.WORK_SESSION && isCompact) {
+                    } else if (slice.kind == CalendarBlockKindUi.WORK_SESSION && cardHeight >= 39.dp) {
                         Text(
-                            text = previewBadgeText,
+                            text = if (isCompact && previewBadgeText != null) previewBadgeText else timeText,
                             style = TextStyleNow,
                             color = accent,
                             maxLines = 1,
@@ -1544,7 +1578,7 @@ private fun StreamBlockRowCard(
     val kindLabel = when (slice.kind) {
         CalendarBlockKindUi.FIXED_EVENT -> "固定事件"
         CalendarBlockKindUi.SHARED_EVENT -> "共享事件"
-        CalendarBlockKindUi.WORK_SESSION -> "个人时段 · 仅我"
+        CalendarBlockKindUi.WORK_SESSION -> "个人时段"
     }
     val cornerRadius = 16.dp
     val shape = RoundedCornerShape(cornerRadius)

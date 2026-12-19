@@ -922,7 +922,7 @@ class LocalScheduleScreenTest {
         compose.onNodeWithTag("schedule-entry-${fixture.sharedEvent.id}")
             .assertTextContains("共享", substring = true)
         compose.onNodeWithTag("schedule-entry-${fixture.session.id}")
-            .assertTextContains("仅我", substring = true)
+            .assertIsDisplayed().assert(!hasText("仅我", substring = true))
         compose.onNodeWithTag("schedule-deadline-${fixture.deadlineTask.id}").assertExists()
         compose.onNodeWithTag("schedule-task-${fixture.deadlineTask.id}").assertExists()
         compose.onNodeWithTag("schedule-task-${fixture.completedTask.id}").assertDoesNotExist()

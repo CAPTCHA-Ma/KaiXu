@@ -313,7 +313,9 @@ class WeeklyPlanTest {
             for (name in listOf("整理用户访谈记录", "绘制核心流程原型", "撰写可用性测试报告")) {
                 graph.taskUseCases.create(Task(title = name, estimatedMinutes = 45, deadlineDate = "2031-05-07"))
             }
-            graph.taskUseCases.create(Task(title = title, estimatedMinutes = 10, deadlineDate = "2031-05-08"))
+            // Make the short task first and leave only the post-meeting opening on Monday.
+            graph.taskUseCases.create(Task(title = title, estimatedMinutes = 10, deadlineDate = "2031-05-06"))
+            local.fixedEvents.createEvent(FixedEvent(id(), "上午课程", monday.atMinute(540), monday.atMinute(695)))
             local.fixedEvents.createEvent(FixedEvent(id(), "实验室例会", monday.atMinute(810), monday.atMinute(900)))
             local.saveWeeklyRoutine(WeeklyRoutine(List(7) { listOf(TimeWindow(540, 695), TimeWindow(810, 1080)) }))
         }
@@ -323,7 +325,7 @@ class WeeklyPlanTest {
             compose.waitUntil(10000) { compose.onAllNodesWithTag(key).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag(key).performClick()
         }
-        val tag = "bar-draft-4"
+        val tag = "bar-draft-1"
         compose.waitUntil(10000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
         fun checkBlock() {
             compose.onNodeWithTag(tag).assertTextContains(title)
@@ -421,7 +423,8 @@ class WeeklyPlanTest {
         val all = listOf(before, first, last, next)
         val form = WeekForm(monday)
         assertEquals(setOf(first.id, last.id), form.suggest(all, now, null, emptyMap()))
-        val overrides = mapOf(first.id to false, next.id to true)
+        assertEquals(setOf(first.id, last.id, next.id), all.weekSelection(now))
+        val overrides = mapOf(first.id to false, next.id to true, before.id to true)
         assertEquals(setOf(last.id, next.id), form.suggest(all, now, null, overrides))
         assertEquals(setOf(next.id), form.copy(days = 1).suggest(all, now, null, overrides))
     }
