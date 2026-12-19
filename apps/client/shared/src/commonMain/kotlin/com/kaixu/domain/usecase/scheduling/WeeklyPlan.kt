@@ -247,6 +247,13 @@ data class WeeklyPlan(
             busy += WeekRange(slot.startsAt - rest, slot.endsAt + rest)
         }
         (saved + result).filter { it.status != WorkSessionStatus.CANCELLED }.forEach(::occupy)
+        // Include earlier commitments in the daily load, even when they belong to another task.
+        val dailyLoad = mutableMapOf<String, Long>()
+        fun countLoad(slot: WorkSession) {
+            val day = zone.localDateOf(slot.startsAt)
+            dailyLoad[day] = (dailyLoad[day] ?: 0L) + slot.endsAt - slot.startsAt
+        }
+        (saved + result).filter { it.status != WorkSessionStatus.CANCELLED }.forEach(::countLoad)
         val targets = input.tasks.sortedWith(compareBy<Task> { it.deadline.cutoff(zone) ?: Long.MAX_VALUE }
             .thenByDescending { it.priority.ordinal }.thenBy { it.id })
         val remaining = targets.associateWith { task ->
@@ -288,13 +295,14 @@ data class WeeklyPlan(
                     val best = options.filter { it.end - it.start == full }.ifEmpty { options }
                     best.minByOrNull { range ->
                         val day = zone.localDateOf(range.start)
-                        result.filter { zone.localDateOf(it.startsAt) == day }.sumOf { it.endsAt - it.startsAt }
+                        dailyLoad[day] ?: 0L
                     }
                 } else options.firstOrNull()
                 if (chosen == null) continue
                 val slot = WorkSession(nextId(task), task.id, chosen.start, chosen.end, input.owner, stageId = stage?.id)
                 result += slot
                 occupy(slot)
+                countLoad(slot)
                 remaining[task] = need - ((slot.endsAt - slot.startsAt) / MINUTE).toInt()
                 placed = true
                 break
