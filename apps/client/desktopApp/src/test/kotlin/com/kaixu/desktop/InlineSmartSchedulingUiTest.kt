@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -146,26 +147,74 @@ class InlineSmartSchedulingUiTest {
         startApp()
         clickTag("nav-schedule")
         awaitText("多任务周计划")
+        awaitTag("schedule-drawer-resizer")
         captureScreenshot("01-schedule-default")
 
-        // 单任务智能排期：在右侧抽屉仅保留起止时间与备注，高亮总预估时长本身作为编辑入口（无“修改”和“还需”按钮）
+        // 验证日程与侧边栏交界处支持鼠标左右拖拽调宽，并严格遵守两侧最小宽度限制
+        val initialDrawerWidth = compose.onNodeWithTag("schedule-side-drawer").fetchSemanticsNode().size.width
+        compose.onNodeWithTag("schedule-drawer-resizer").performTouchInput {
+            down(center)
+            moveBy(Offset(-110f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        val widenedDrawerWidth = compose.onNodeWithTag("schedule-side-drawer").fetchSemanticsNode().size.width
+        assertTrue("Dragging resizer left should widen side drawer", widenedDrawerWidth > initialDrawerWidth + 50)
+        captureScreenshot("13-schedule-resized-wide-drawer")
+
+        // 向右大幅拖动，验证侧边栏不会小于最小宽度限制 (304.dp)
+        compose.onNodeWithTag("schedule-drawer-resizer").performTouchInput {
+            down(center)
+            moveBy(Offset(900f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        val minClampedDrawerWidth = compose.onNodeWithTag("schedule-side-drawer").fetchSemanticsNode().size.width
+        assertTrue("Side drawer must respect minimum width", minClampedDrawerWidth >= 300)
+
+        // 向左大幅拖动，验证主日历面板同样保留最小宽度限制 (540.dp)
+        compose.onNodeWithTag("schedule-drawer-resizer").performTouchInput {
+            down(center)
+            moveBy(Offset(-1400f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        val minClampedMainWidth = compose.onNodeWithTag("calendar-main-panel").fetchSemanticsNode().size.width
+        assertTrue("Calendar main panel must respect minimum width", minClampedMainWidth >= 535)
+
+        // 双击分隔条恢复默认宽度
+        compose.onNodeWithTag("schedule-drawer-resizer").performTouchInput { doubleClick() }
+        compose.waitForIdle()
+
+        // 单任务智能排期：竖向精简界面，仅保留拆分时段与每段专属候选安排 + 单一紧凑起止/备注（无冗余加减步进/小日历/拖条）
         compose.onAllNodesWithText("智能排期")[0].performSemanticsAction(SemanticsActions.OnClick) { it() }
         compose.waitForIdle()
+        awaitTag("plan-split-count-2")
+        awaitTag("plan-part-0")
+        awaitTag("plan-choice-0")
         awaitTag("plan-start")
         awaitTag("plan-end")
         awaitTag("plan-note")
         compose.onNodeWithTag("plan-duration").assertDoesNotExist()
         compose.onNodeWithTag("plan-today").assertDoesNotExist()
+        compose.onNodeWithTag("plan-start-up").assertDoesNotExist()
         compose.onNodeWithTag("plan-personal-open").assertDoesNotExist()
         compose.onNodeWithText("修改").assertDoesNotExist()
         compose.onNodeWithTag("estimate-open").assertTextEquals("90 分钟")
-        captureScreenshot("11-schedule-single-task-planner")
-        clickTag("estimate-open")
-        awaitTag("estimate-editor")
-        captureScreenshot("12-schedule-single-task-estimate-editor")
-        clickTag("estimate-close")
-        awaitTag("plan-start")
+        captureScreenshot("11-schedule-single-task-1seg")
+
+        // 拆分为 2 段，验证每段独立展示并拥有各自无冲突的候选安排，同时在左侧日历实时预览所有拆分段
+        clickTag("plan-split-count-2")
+        awaitTag("plan-part-1")
+        captureScreenshot("12-schedule-single-task-2seg-part1")
+        compose.onNodeWithTag("plan-part-1").performClick()
+        compose.waitForIdle()
+        awaitTag("plan-choice-0")
+        captureScreenshot("14-schedule-single-task-2seg-part2")
+
         clickTag("plan-dismiss")
+        awaitTag("plan-discard")
+        clickTag("plan-discard")
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag("plan-dialog").fetchSemanticsNodes().isEmpty()
         }

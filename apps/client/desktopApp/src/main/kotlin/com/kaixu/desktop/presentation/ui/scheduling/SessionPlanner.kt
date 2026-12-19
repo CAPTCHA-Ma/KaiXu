@@ -233,6 +233,104 @@ internal class SessionPlanner(
         set(batch.copy(left, target), reversible = true)
     }
 
+    /** 将待排时长按指定段数均匀拆分，并为每一段自动匹配不重叠的候选时段。 */
+    fun splitInto(count: Int, data: WorkSessionSuggestions) {
+        if (original != null || count < 1) return
+        val work = data.workload()
+        val targetTotal: Int = work.planningTarget
+            ?.let { (it - work.savedMinutes).toInt().coerceAtLeast(count * 15) }
+            ?: parts.sumOf { it.minutes ?: 0 }.takeIf { it > 0 }
+            ?: data.durationMinutes.takeIf { it > 0 }
+            ?: (count * 45)
+
+        val durations = if (count == 1) {
+            listOf(targetTotal.coerceAtLeast(15))
+        } else if (targetTotal >= count * 15 && targetTotal % 5 == 0) {
+            val units = targetTotal / 5
+            val base = units / count
+            val rem = units % count
+            List(count) { idx -> (base + if (idx < rem) 1 else 0) * 5 }
+        } else {
+            val safeTotal = targetTotal.coerceAtLeast(count * 15)
+            val base = safeTotal / count
+            val rem = safeTotal % count
+            List(count) { idx -> base + if (idx < rem) 1 else 0 }
+        }
+
+        val placedSlots = mutableListOf<WorkSessionSlot>()
+        val nextParts = mutableListOf<PlanPart>()
+        var cursor = maxOf(
+            data.nowMillis,
+            initialDraft?.startsAt?.takeIf { count == 1 && !dirty } ?: data.nowMillis,
+        )
+        val defaultWindow = DailyWorkWindow(480, 1380)
+
+        for (i in 0 until count) {
+            val segMinutes = durations[i]
+            val buffered = placedSlots.map {
+                WorkSessionSlot((it.startsAt - 10 * MINUTE_MS).coerceAtLeast(0L), it.endsAt + 10 * MINUTE_MS)
+            }
+            val matched = data.freeTime(defaultWindow, buffered, notBefore = cursor).fitSessions(segMinutes).firstOrNull()
+                ?: data.freeTime(DailyWorkWindow(0, 1440), buffered, notBefore = cursor).fitSessions(segMinutes).firstOrNull()
+                ?: run {
+                    val quarter = 15 * MINUTE_MS
+                    val roundedStart = ((cursor + quarter - 1) / quarter) * quarter
+                    WorkSessionSlot(roundedStart, roundedStart + segMinutes * MINUTE_MS)
+                }
+            placedSlots += matched
+            cursor = matched.endsAt + 10 * MINUTE_MS
+            val existing = parts.getOrNull(i)
+            val seed = PlanPart(
+                date = dayOf(matched.startsAt),
+                duration = segMinutes.toString(),
+                id = existing?.id ?: UUID.randomUUID().toString(),
+                note = if (i == 0) existing?.note ?: parts.firstOrNull()?.note.orEmpty() else existing?.note.orEmpty(),
+            )
+            nextParts += seed.place(matched)
+        }
+        set(Batch(nextParts, index.coerceIn(0, nextParts.lastIndex), estimate), reversible = true)
+    }
+
+    /** 为指定分段生成互不重叠、跨时段分布的候选安排，供竖向侧栏一键点选。 */
+    fun candidatesForPart(partIndex: Int, data: WorkSessionSuggestions, limit: Int = 4): List<WorkSessionSlot> {
+        val part = parts.getOrNull(partIndex) ?: return emptyList()
+        val minutes = part.minutes?.takeIf { it > 0 } ?: return emptyList()
+        val otherBuffered = parts.mapIndexedNotNull { idx, item ->
+            if (idx == partIndex) null else item.slot?.let {
+                WorkSessionSlot((it.startsAt - 10 * MINUTE_MS).coerceAtLeast(0L), it.endsAt + 10 * MINUTE_MS)
+            }
+        }
+        val gaps = data.freeTime(DailyWorkWindow(480, 1380), otherBuffered)
+            .filter { it.minutes >= minutes }
+        if (gaps.isEmpty()) return emptyList()
+
+        val durationMs = minutes * MINUTE_MS
+        val anchorMinutesOfDay = listOf(540, 840, 960, 1140) // 09:00, 14:00, 16:00, 19:00
+        val candidates = mutableListOf<WorkSessionSlot>()
+
+        fun tryAdd(slot: WorkSessionSlot) {
+            if (candidates.none { kotlin.math.abs(it.startsAt - slot.startsAt) < 45 * MINUTE_MS }) {
+                candidates += slot
+            }
+        }
+
+        for (gap in gaps) {
+            tryAdd(WorkSessionSlot(gap.startsAt, gap.startsAt + durationMs))
+            if (gap.minutes >= minutes + 90) {
+                val gapDay = dayOf(gap.startsAt)
+                for (anchorMin in anchorMinutesOfDay) {
+                    val anchorStart = gapDay.atMinute(anchorMin)
+                    val anchorEnd = anchorStart + durationMs
+                    if (anchorStart >= gap.startsAt && anchorEnd <= gap.endsAt) {
+                        tryAdd(WorkSessionSlot(anchorStart, anchorEnd))
+                    }
+                }
+            }
+            if (candidates.size >= limit * 2) break
+        }
+        return candidates.sortedBy { it.startsAt }.take(limit)
+    }
+
     /** 补齐只追加，拆分只替换选中项；部分方案同样保留可一键撤销的完整批次。 */
     fun applyAllocation(allocation: SessionAllocation, append: Boolean) {
         if (original != null || allocation.slots.isEmpty()) return

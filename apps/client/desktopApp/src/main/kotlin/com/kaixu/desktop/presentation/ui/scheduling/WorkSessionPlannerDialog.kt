@@ -1,7 +1,20 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollbarStyle
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -9,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -16,6 +30,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -319,9 +334,10 @@ private fun PlannerContent(
     val deadline = RecordTimeFormatter.formatDeadline(data.task.deadline, false, data.nowMillis)
     Column(if (fullScreen) Modifier.fillMaxSize() else Modifier) {
         if (compactDrawer) {
+            val draftTotal = planner.displayedParts.sumOf { it.minutes ?: 0 }
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -339,11 +355,11 @@ private fun PlannerContent(
                     Spacer(Modifier.weight(1f))
                     EstimateButton(data, planner.estimateChanged, !saving, onOpenEstimate, compactValueButton = true)
                 }
-                Text(data.task.title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.ink,
+                Text(data.task.title, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = palette.ink,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val context = when {
                     planner.original != null -> "调整工作时段"
-                    data.sharedProjectName != null -> "我的排期"
+                    draftTotal > 0 -> "已排 $draftTotal 分钟"
                     else -> "安排工作时段"
                 }
                 Text(listOfNotNull(context, deadline?.label ?: "无截止时间", deadline?.hint, data.sharedProjectName)
@@ -383,30 +399,11 @@ private fun PlannerContent(
         }
         BoxWithConstraints(bodyMod) {
             if (compactDrawer) {
-                val active = planner.active
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    key(active.id) {
-                        StartEndTimeControls(planner, !saving)
-                    }
-                    key(active.id) {
-                        DesktopSoftInput(
-                            label = "个人备注",
-                            value = active.note,
-                            onValueChange = { planner.edit(active.copy(note = it)) },
-                            placeholder = "为这段时间添加备注（选填）",
-                            enabled = !saving,
-                            singleLine = false,
-                            minHeight = 96.dp,
-                            inputTag = "plan-note",
-                        )
-                    }
-                }
+                VerticalDrawerTaskPlanner(
+                    planner = planner,
+                    data = data,
+                    enabled = !saving,
+                )
             } else if (maxWidth >= 775.dp) {
                 Row(Modifier.fillMaxSize()) {
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
@@ -673,4 +670,299 @@ private fun BatchSummary(
                 padding = PaddingValues(vertical = 10.dp))
         }
     }
+}
+
+/**
+ * 适配竖形右侧抽屉的单任务智能排期主体：
+ * - 顶部紧凑「拆分时段」快捷条（1~4 段智能均分 + 追加一段）；
+ * - 下方按段展示紧凑卡片，选中段平滑展开，直接提供针对该段的无冲突「候选安排」与单一紧凑起止/备注行。
+ */
+@Composable
+private fun VerticalDrawerTaskPlanner(
+    planner: SessionPlanner,
+    data: WorkSessionSuggestions,
+    enabled: Boolean,
+) {
+    val palette = currentKaiXuPalette
+    val displayed = planner.displayedParts
+    val today = dayOf(data.nowMillis)
+    val listState = rememberLazyListState()
+
+    Column(Modifier.fillMaxSize()) {
+        if (planner.original == null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = "拆分时段",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.muted,
+                )
+                Spacer(Modifier.weight(1f))
+                for (count in 1..4) {
+                    DesktopChoicePill(
+                        label = "${count}段",
+                        selected = displayed.size == count,
+                        onClick = { planner.splitInto(count, data) },
+                        enabled = enabled,
+                        padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("plan-split-count-$count"),
+                    )
+                }
+                DesktopPillButton(
+                    text = "＋",
+                    onClick = { planner.add(data) },
+                    tone = DesktopPillTone.SECONDARY,
+                    enabled = enabled && planner.active.slot != null,
+                    padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("plan-add").semantics { contentDescription = "新增一段" },
+                )
+            }
+            DesktopHairlineDivider()
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().padding(end = 4.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(displayed, key = { _, part -> part.id }) { index, part ->
+                    val isSelected = index == planner.index
+                    val warning = planner.warning(part, data)
+                    val candidates = remember(isSelected, data, displayed, index, part.minutes) {
+                        if (isSelected) planner.candidatesForPart(index, data, limit = 4) else emptyList()
+                    }
+                    VerticalSegmentCard(
+                        index = index,
+                        totalCount = displayed.size,
+                        part = part,
+                        today = today,
+                        isSelected = isSelected,
+                        warning = warning,
+                        candidates = candidates,
+                        enabled = enabled,
+                        onSelect = { planner.select(index) },
+                        onRemove = { planner.remove(index) },
+                        onChooseCandidate = planner::choose,
+                        onEditPart = planner::edit,
+                    )
+                }
+            }
+            VerticalScrollbar(
+                adapter = rememberScrollbarAdapter(listState),
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 2.dp),
+                style = ScrollbarStyle(
+                    minimalHeight = 28.dp,
+                    thickness = 4.dp,
+                    shape = RoundedCornerShape(999.dp),
+                    hoverDurationMillis = 250,
+                    unhoverColor = palette.subtle.copy(alpha = .22f),
+                    hoverColor = palette.muted.copy(alpha = .45f),
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun VerticalSegmentCard(
+    index: Int,
+    totalCount: Int,
+    part: PlanPart,
+    today: LocalDate,
+    isSelected: Boolean,
+    warning: String?,
+    candidates: List<com.kaixu.domain.usecase.scheduling.WorkSessionSlot>,
+    enabled: Boolean,
+    onSelect: () -> Unit,
+    onRemove: () -> Unit,
+    onChooseCandidate: (com.kaixu.domain.usecase.scheduling.WorkSessionSlot) -> Unit,
+    onEditPart: (PlanPart) -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val shape = RoundedCornerShape(12.dp)
+
+    val cardBg by animateColorAsState(
+        targetValue = when {
+            isSelected -> Color.White
+            hovered -> palette.primarySoft.copy(alpha = .45f)
+            else -> DesktopSurfaceTokens.SubCardBg
+        },
+        animationSpec = DesktopSurfaceTokens.colorTween(160),
+        label = "seg-card-bg-$index",
+    )
+    val cardBorder by animateColorAsState(
+        targetValue = when {
+            warning != null && isSelected -> palette.liveAccent.copy(alpha = .55f)
+            isSelected -> palette.primaryBorder
+            warning != null -> palette.liveAccent.copy(alpha = .32f)
+            hovered -> DesktopSurfaceTokens.StrongNeutralBorder
+            else -> DesktopSurfaceTokens.SubCardBorder
+        },
+        animationSpec = DesktopSurfaceTokens.colorTween(160),
+        label = "seg-card-bd-$index",
+    )
+
+    val dayLabel = compactCandidateDayLabel(part.date, today)
+    val timeRangeText = part.slot?.let { RecordTimeFormatter.formatClockRange(it.startsAt, it.endsAt) } ?: "待定时间"
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = spring(dampingRatio = .84f, stiffness = 400f))
+            .clip(shape)
+            .background(cardBg)
+            .border(if (isSelected) 1.2.dp else 1.dp, cardBorder, shape)
+            .then(
+                if (!isSelected) {
+                    Modifier.clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        enabled = enabled,
+                        onClick = onSelect,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 11.dp, vertical = if (isSelected) 10.dp else 8.dp)
+            .testTag("plan-part-$index")
+            .semantics { selected = isSelected },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // 卡片顶栏：分段序号 + 日期/时间摘要 + 时长/告警 + 移除按钮
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            DesktopStatusBadge(
+                text = if (totalCount == 1) "时段" else "第 ${index + 1} 段",
+                backgroundColor = if (isSelected) palette.primarySoft else DesktopSurfaceTokens.PillTrackBg,
+                contentColor = if (isSelected) palette.primary else palette.muted,
+            )
+            Text(
+                text = if (isSelected) dayLabel else "$dayLabel $timeRangeText",
+                fontSize = 12.5.sp,
+                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.SemiBold,
+                color = if (isSelected) palette.muted else palette.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = warning ?: (part.minutes?.let { "${it}分" } ?: "—"),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (warning != null) palette.liveAccent else palette.muted,
+                maxLines = 1,
+            )
+            if (totalCount > 1) {
+                DesktopPillButton(
+                    text = "×",
+                    onClick = onRemove,
+                    tone = DesktopPillTone.GHOST,
+                    enabled = enabled,
+                    padding = PaddingValues(horizontal = 6.dp, vertical = 1.dp),
+                    modifier = Modifier
+                        .testTag("plan-remove-$index")
+                        .semantics { contentDescription = "移除第 ${index + 1} 段" },
+                )
+            }
+        }
+
+        // 选中段展开内容：针对本段的候选安排 + 单一紧凑起止时间与单行备注
+        AnimatedVisibility(
+            visible = isSelected,
+            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+            exit = fadeOut(tween(110)) + shrinkVertically(tween(140)),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = "候选安排",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.muted,
+                    )
+                    if (candidates.isEmpty()) {
+                        Text(
+                            text = "截止前暂无空闲候选，可直接修改下方时间",
+                            fontSize = 11.5.sp,
+                            color = palette.subtle,
+                            modifier = Modifier.testTag("plan-empty"),
+                        )
+                    } else {
+                        val rows = candidates.chunked(2)
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            rows.forEachIndexed { rowIdx, pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    pair.forEachIndexed { colIdx, candidate ->
+                                        val flatIdx = rowIdx * 2 + colIdx
+                                        val candDay = compactCandidateDayLabel(dayOf(candidate.startsAt), today)
+                                        val candRange = RecordTimeFormatter.formatClockRange(candidate.startsAt, candidate.endsAt)
+                                        val isCurrentSlot = part.slot == candidate
+                                        DesktopChoicePill(
+                                            label = "$candDay $candRange",
+                                            selected = isCurrentSlot,
+                                            onClick = { onChooseCandidate(candidate) },
+                                            enabled = enabled,
+                                            padding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                                            modifier = Modifier.weight(1f).testTag("plan-choice-$flatIdx"),
+                                        )
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                key(part.id) {
+                    CompactInlineTimePair(
+                        part = part,
+                        enabled = enabled,
+                        onEdit = onEditPart,
+                    )
+                }
+
+                key(part.id) {
+                    DesktopSoftInput(
+                        label = "",
+                        value = part.note,
+                        onValueChange = { onEditPart(part.copy(note = it)) },
+                        placeholder = "备注（选填）",
+                        enabled = enabled,
+                        singleLine = true,
+                        minHeight = 32.dp,
+                        inputTag = "plan-note",
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun compactCandidateDayLabel(day: LocalDate, today: LocalDate): String = when (day) {
+    today -> "今天"
+    today.plusDays(1) -> "明天"
+    today.plusDays(2) -> "后天"
+    else -> "${day.monthValue}/${day.dayOfMonth} ${RecordTimeFormatter.weekdayLabel(day.toString())}"
 }

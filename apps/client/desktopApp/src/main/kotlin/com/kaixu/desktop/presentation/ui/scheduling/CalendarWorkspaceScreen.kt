@@ -1,6 +1,8 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -9,22 +11,36 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.kaixu.domain.model.scheduling.CalendarWorkspaceFilter
+import java.awt.Cursor
 
 /**
  * 桌面端统一日历工作台视图容器：
@@ -112,7 +128,11 @@ internal fun CalendarWorkspaceScreen(
         } else {
             CalendarWorkspaceStyle.DrawerWidth
         }
-        val targetDrawerWidth = preferredDrawerWidth.coerceAtMost(maxWidth * .44f)
+        var customDrawerWidthDp by rememberSaveable { mutableFloatStateOf(-1f) }
+        val maxDrawerWidth = (maxWidth - CalendarWorkspaceStyle.MinCalendarPanelWidth - CalendarWorkspaceStyle.PanelGap)
+            .coerceAtLeast(CalendarWorkspaceStyle.MinDrawerWidth)
+        val requestedDrawerWidth = if (customDrawerWidthDp > 0f) customDrawerWidthDp.dp else preferredDrawerWidth
+        val targetDrawerWidth = requestedDrawerWidth.coerceIn(CalendarWorkspaceStyle.MinDrawerWidth, maxDrawerWidth)
         val occupiedDrawerWidth = (targetDrawerWidth + CalendarWorkspaceStyle.PanelGap) * inlineDrawerProgress
         val mainPanelWidth = (maxWidth - occupiedDrawerWidth).coerceAtLeast(0.dp)
         val renderedDrawerWidth = (targetDrawerWidth * inlineDrawerProgress).coerceAtLeast(0.dp)
@@ -221,6 +241,20 @@ internal fun CalendarWorkspaceScreen(
             val clamped = inlineDrawerProgress.coerceIn(0f, 1f)
             val drawerAlpha = (1f - (1f - clamped) * (1f - clamped)).coerceIn(0f, 1f)
             val drawerScaleY = .96f + .04f * clamped
+            if (inlineDrawerProgress > .9f) {
+                CalendarPaneResizeHandle(
+                    currentDrawerWidth = targetDrawerWidth,
+                    minDrawerWidth = CalendarWorkspaceStyle.MinDrawerWidth,
+                    maxDrawerWidth = maxDrawerWidth,
+                    onResizeDrawerWidth = { next -> customDrawerWidthDp = next.value },
+                    onResetDrawerWidth = { customDrawerWidthDp = -1f },
+                    modifier = Modifier
+                        .offset(x = (mainPanelWidth - 1.dp).coerceAtLeast(0.dp))
+                        .width(CalendarWorkspaceStyle.PanelGap + 2.dp)
+                        .fillMaxHeight()
+                        .zIndex(3f),
+                )
+            }
             CalendarSideDrawer(
                 drawerMode = drawerMode,
                 tasks = tasks,
@@ -298,5 +332,94 @@ internal fun CalendarWorkspaceScreen(
                     },
             )
         }
+    }
+}
+
+/**
+ * 日程主画布与右侧边栏交界处的左右拖拽分隔条：
+ * - 平时完全融入浅灰间隔，悬停或拖拽时渐显细长高亮把手与左右拉伸指针；
+ * - 严格保留主日历与右侧边栏的最小宽度限制，双击可恢复默认宽度。
+ */
+@Composable
+private fun CalendarPaneResizeHandle(
+    currentDrawerWidth: Dp,
+    minDrawerWidth: Dp,
+    maxDrawerWidth: Dp,
+    onResizeDrawerWidth: (Dp) -> Unit,
+    onResetDrawerWidth: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    var dragging by remember { mutableStateOf(false) }
+
+    val latestCurrent by rememberUpdatedState(currentDrawerWidth)
+    val latestMin by rememberUpdatedState(minDrawerWidth)
+    val latestMax by rememberUpdatedState(maxDrawerWidth)
+    val latestOnResize by rememberUpdatedState(onResizeDrawerWidth)
+    val latestOnReset by rememberUpdatedState(onResetDrawerWidth)
+
+    val handleAlpha by animateFloatAsState(
+        targetValue = when {
+            dragging -> 1f
+            hovered -> .68f
+            else -> 0f
+        },
+        animationSpec = tween(150),
+        label = "resize-handle-alpha",
+    )
+    val handleHeight by animateDpAsState(
+        targetValue = when {
+            dragging -> 54.dp
+            hovered -> 36.dp
+            else -> 24.dp
+        },
+        animationSpec = spring(dampingRatio = .78f, stiffness = 420f),
+        label = "resize-handle-height",
+    )
+    val handleColor by animateColorAsState(
+        targetValue = if (dragging) CalendarWorkspaceStyle.PrimaryAccent else CalendarWorkspaceStyle.Muted.copy(alpha = .55f),
+        animationSpec = CalendarMotion.colorTween(140),
+        label = "resize-handle-color",
+    )
+    val resizeCursor = remember { PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)) }
+
+    Box(
+        modifier = modifier
+            .testTag("schedule-drawer-resizer")
+            .semantics { contentDescription = "拖动调整日程与侧边栏宽度" }
+            .hoverable(interaction)
+            .pointerHoverIcon(resizeCursor)
+            .pointerInput(Unit) {
+                detectTapGestures(onDoubleTap = { latestOnReset() })
+            }
+            .pointerInput(density) {
+                var dragWidth = latestCurrent
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        dragging = true
+                        dragWidth = latestCurrent
+                    },
+                    onDragEnd = { dragging = false },
+                    onDragCancel = { dragging = false },
+                    onHorizontalDrag = { change, dragAmountPx ->
+                        change.consume()
+                        val deltaDp = with(density) { dragAmountPx.toDp() }
+                        dragWidth = (dragWidth - deltaDp).coerceIn(latestMin, latestMax)
+                        latestOnResize(dragWidth)
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.5.dp)
+                .height(handleHeight)
+                .graphicsLayer { alpha = handleAlpha }
+                .clip(RoundedCornerShape(999.dp))
+                .background(handleColor),
+        )
     }
 }

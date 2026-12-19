@@ -29,57 +29,110 @@ import com.kaixu.desktop.presentation.ui.records.RecordModalShell
 import com.kaixu.domain.usecase.scheduling.DailyWorkWindow
 import com.kaixu.domain.usecase.scheduling.WorkSessionSlot
 
-/** 精简起止时间卡片：仅保留「开始」与「结束（含当天/次日）」，在窄抽屉内完整显示时间数字无截断。 */
+/**
+ * 竖向侧边栏专用的极简起止时间行：
+ * 仅提供一种直接紧凑的时间编辑方式，去除加减步进按钮与独立时长框等冗余入口。
+ */
 @Composable
-internal fun StartEndTimeControls(planner: SessionPlanner, enabled: Boolean) {
-    val part = planner.displayed
-    val slot = part.slot
+internal fun CompactInlineTimePair(
+    part: PlanPart,
+    enabled: Boolean,
+    onEdit: (PlanPart) -> Unit,
+) {
+    val palette = currentKaiXuPalette
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(DesktopSurfaceTokens.SubCardBg, RoundedCornerShape(12.dp))
-            .border(1.dp, DesktopSurfaceTokens.SubCardBorder, RoundedCornerShape(12.dp))
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        NumberControl(
-            label = "开始",
+        Text("起止", color = palette.muted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+        CompactClockField(
             value = part.start,
             tag = "plan-start",
+            label = "开始时间",
             enabled = enabled,
+            onInput = { onEdit(part.startAt(it)) },
             modifier = Modifier.weight(1f),
-            onInput = { planner.edit(part.startAt(it)) },
-            onStep = { delta ->
-                val at = (slot?.startsAt ?: part.date.atMinute(540)) + delta * MINUTE_MS
-                planner.choose(WorkSessionSlot(at, at + (part.minutes ?: 60) * MINUTE_MS))
-            },
         )
-        Box(Modifier.size(1.dp, 40.dp).background(DesktopSurfaceTokens.NeutralBorder))
-        NumberControl(
-            label = "结束",
+        Text("—", color = palette.subtle, fontSize = 12.sp)
+        CompactClockField(
             value = part.end,
             tag = "plan-end",
+            label = "结束时间",
             enabled = enabled,
+            onInput = { onEdit(part.finishAt(it)) },
             modifier = Modifier.weight(1f),
-            onInput = { planner.edit(part.finishAt(it)) },
-            onStep = { delta ->
-                val length = ((part.minutes ?: 60) + delta).coerceAtLeast(1)
-                planner.edit(part.resize(length.toString()))
+        )
+        DesktopPillButton(
+            text = if (part.endDays == 0L) "当天" else if (part.endDays == 1L) "次日" else "+${part.endDays}天",
+            onClick = { onEdit(part.finishAt(part.end, if (part.endDays > 0) 0 else 1)) },
+            modifier = Modifier.testTag("plan-overnight").semantics {
+                contentDescription = if (part.endDays == 0L) "切换到次日结束" else "切换到当天结束"
             },
-            trailing = {
-                DesktopPillButton(
-                    if (part.endDays == 0L) "当天" else if (part.endDays == 1L) "次日" else "+${part.endDays} 天",
-                    { planner.edit(part.finishAt(part.end, if (part.endDays > 0) 0 else 1)) },
-                    Modifier.testTag("plan-overnight").semantics {
-                        contentDescription = if (part.endDays == 0L) "切换到次日结束" else "切换到当天结束"
-                    },
-                    DesktopPillTone.GHOST,
-                    enabled = enabled,
-                    padding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                )
-            },
+            tone = if (part.endDays > 0L) DesktopPillTone.SOFT else DesktopPillTone.GHOST,
+            enabled = enabled,
+            padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
         )
     }
+}
+
+@Composable
+private fun CompactClockField(
+    value: String,
+    tag: String,
+    label: String,
+    enabled: Boolean,
+    onInput: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = currentKaiXuPalette
+    var focused by remember { mutableStateOf(false) }
+    var editor by remember { mutableStateOf(TextFieldValue(value)) }
+    val display = if (!focused) {
+        clockMillis(value)?.let { minuteToClock((it / MINUTE_MS).toInt()) } ?: value
+    } else value
+    val text = if (editor.text == display) editor else TextFieldValue(display, TextRange(display.length))
+    val shape = RoundedCornerShape(8.dp)
+
+    BasicTextField(
+        value = text,
+        onValueChange = { next ->
+            val input = next.text
+            if (input.length <= 5 && input.all { it.isDigit() || it == ':' || it == '：' }) {
+                editor = next
+                if (input != value) onInput(input)
+            }
+        },
+        enabled = enabled,
+        singleLine = true,
+        modifier = modifier
+            .height(30.dp)
+            .background(if (focused) Color.White else DesktopSurfaceTokens.SubCardBg, shape)
+            .border(1.dp, if (focused) palette.primary else DesktopSurfaceTokens.SubCardBorder, shape)
+            .padding(horizontal = 8.dp)
+            .testTag(tag)
+            .semantics { contentDescription = label }
+            .onFocusChanged {
+                if (it.isFocused && !focused) editor = text.copy(selection = TextRange(0, value.length))
+                focused = it.isFocused
+            },
+        textStyle = TextStyle(
+            color = palette.ink,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = "tnum",
+            textAlign = TextAlign.Center,
+        ),
+        cursorBrush = SolidColor(palette.primary),
+        decorationBox = { field ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (value.isEmpty()) {
+                    Text("00:00", color = palette.subtle, fontSize = 12.5.sp)
+                }
+                field()
+            }
+        },
+    )
 }
 
 @Composable
