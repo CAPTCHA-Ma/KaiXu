@@ -29,6 +29,59 @@ import com.kaixu.desktop.presentation.ui.records.RecordModalShell
 import com.kaixu.domain.usecase.scheduling.DailyWorkWindow
 import com.kaixu.domain.usecase.scheduling.WorkSessionSlot
 
+/** 精简起止时间卡片：仅保留「开始」与「结束（含当天/次日）」，在窄抽屉内完整显示时间数字无截断。 */
+@Composable
+internal fun StartEndTimeControls(planner: SessionPlanner, enabled: Boolean) {
+    val part = planner.displayed
+    val slot = part.slot
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(DesktopSurfaceTokens.SubCardBg, RoundedCornerShape(12.dp))
+            .border(1.dp, DesktopSurfaceTokens.SubCardBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NumberControl(
+            label = "开始",
+            value = part.start,
+            tag = "plan-start",
+            enabled = enabled,
+            modifier = Modifier.weight(1f),
+            onInput = { planner.edit(part.startAt(it)) },
+            onStep = { delta ->
+                val at = (slot?.startsAt ?: part.date.atMinute(540)) + delta * MINUTE_MS
+                planner.choose(WorkSessionSlot(at, at + (part.minutes ?: 60) * MINUTE_MS))
+            },
+        )
+        Box(Modifier.size(1.dp, 40.dp).background(DesktopSurfaceTokens.NeutralBorder))
+        NumberControl(
+            label = "结束",
+            value = part.end,
+            tag = "plan-end",
+            enabled = enabled,
+            modifier = Modifier.weight(1f),
+            onInput = { planner.edit(part.finishAt(it)) },
+            onStep = { delta ->
+                val length = ((part.minutes ?: 60) + delta).coerceAtLeast(1)
+                planner.edit(part.resize(length.toString()))
+            },
+            trailing = {
+                DesktopPillButton(
+                    if (part.endDays == 0L) "当天" else if (part.endDays == 1L) "次日" else "+${part.endDays} 天",
+                    { planner.edit(part.finishAt(part.end, if (part.endDays > 0) 0 else 1)) },
+                    Modifier.testTag("plan-overnight").semantics {
+                        contentDescription = if (part.endDays == 0L) "切换到次日结束" else "切换到当天结束"
+                    },
+                    DesktopPillTone.GHOST,
+                    enabled = enabled,
+                    padding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                )
+            },
+        )
+    }
+}
+
 @Composable
 internal fun TimeControls(planner: SessionPlanner, enabled: Boolean) {
     val part = planner.displayed
@@ -91,15 +144,15 @@ internal fun NumberControl(
             Text(label, color = palette.muted, fontSize = 12.sp)
             trailing?.invoke()
         }
-        val shape = RoundedCornerShape(if (compact) 7.dp else 11.dp)
-        Row(Modifier.fillMaxWidth().heightIn(min = 30.dp)
-            .background(if (compact) Color.White else DesktopSurfaceTokens.SubCardBg, shape)
-            .border(1.dp, if (focused) palette.primary else if (compact) DesktopSurfaceTokens.NeutralBorder else Color.Transparent, shape)
-            .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        val shape = RoundedCornerShape(if (compact) 7.dp else 10.dp)
+        Row(Modifier.fillMaxWidth().heightIn(min = 32.dp)
+            .background(if (compact) Color.White else Color.White, shape)
+            .border(1.dp, if (focused) palette.primary else DesktopSurfaceTokens.SubCardBorder, shape)
+            .padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             @Composable fun step(delta: Int) {
                 val plus = delta > 0
                 DesktopPillButton(if (plus) "＋" else "−", { onStep(delta) },
-                    Modifier.size(30.dp).testTag(if (plus) "$tag-up" else "$tag-down")
+                    Modifier.size(26.dp).testTag(if (plus) "$tag-up" else "$tag-down")
                         .semantics { contentDescription = label + if (plus) "加五分钟" else "减五分钟" },
                     tone = DesktopPillTone.GHOST, enabled = enabled, padding = PaddingValues(0.dp))
             }
@@ -130,7 +183,7 @@ internal fun NumberControl(
                             else -> false
                         }
                     },
-                textStyle = TextStyle(color = palette.ink, fontSize = if (compact) 14.sp else 17.sp, fontWeight = FontWeight.SemiBold,
+                textStyle = TextStyle(color = palette.ink, fontSize = if (compact) 14.sp else 16.sp, fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = "tnum", textAlign = TextAlign.Center),
                 cursorBrush = SolidColor(palette.primary),
                 decorationBox = { field ->

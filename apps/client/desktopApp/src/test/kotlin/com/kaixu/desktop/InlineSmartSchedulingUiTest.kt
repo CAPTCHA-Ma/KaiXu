@@ -148,6 +148,20 @@ class InlineSmartSchedulingUiTest {
         awaitText("多任务周计划")
         captureScreenshot("01-schedule-default")
 
+        // 单任务智能排期：在右侧抽屉仅保留起止时间与备注，无截断、无冗杂控件
+        compose.onAllNodesWithText("智能排期")[0].performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.waitForIdle()
+        awaitTag("plan-start")
+        awaitTag("plan-end")
+        awaitTag("plan-note")
+        compose.onNodeWithTag("plan-duration").assertDoesNotExist()
+        compose.onNodeWithTag("plan-today").assertDoesNotExist()
+        captureScreenshot("11-schedule-single-task-planner")
+        clickTag("plan-dismiss")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("plan-dialog").fetchSemanticsNodes().isEmpty()
+        }
+
         // 打开内嵌智能周排程：不弹弹窗、不替换日历，排程配置默认直接清晰可见，左侧叠加草案预览块
         clickText("多任务周计划")
         awaitTag("week-timeline")

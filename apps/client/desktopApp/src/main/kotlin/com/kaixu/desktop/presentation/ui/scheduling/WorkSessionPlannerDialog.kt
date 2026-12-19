@@ -384,7 +384,32 @@ private fun PlannerContent(
             Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 514.dp)
         }
         BoxWithConstraints(bodyMod) {
-            if (maxWidth >= 775.dp) {
+            if (compactDrawer) {
+                val active = planner.active
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    key(active.id) {
+                        StartEndTimeControls(planner, !saving)
+                    }
+                    key(active.id) {
+                        DesktopSoftInput(
+                            label = "个人备注",
+                            value = active.note,
+                            onValueChange = { planner.edit(active.copy(note = it)) },
+                            placeholder = "为这段时间添加备注（选填）",
+                            enabled = !saving,
+                            singleLine = false,
+                            minHeight = 96.dp,
+                            inputTag = "plan-note",
+                        )
+                    }
+                }
+            } else if (maxWidth >= 775.dp) {
                 Row(Modifier.fillMaxSize()) {
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
