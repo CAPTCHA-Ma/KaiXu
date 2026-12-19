@@ -2027,6 +2027,8 @@ private fun WorkspaceKanbanCard(
 
 // ==================== 面板 3 默认态：档案 + 关联项目 + 近期日程与时段 + 资料摘要 ====================
 
+private const val TIMELINE_PREVIEW_LIMIT = 4
+
 private sealed interface WorkspaceTimelineItem {
     val startsAt: Long
     val sortKey: String
@@ -2072,16 +2074,20 @@ private fun WorkspaceRightOverviewColumn(
     val palette = currentKaiXuPalette
 
     var includeCancelled by rememberSaveable(space.id) { mutableStateOf(false) }
-    val cancelled = overview?.workSessions.orEmpty().count { it.status == WorkSessionStatus.CANCELLED }
+    var showAllSchedule by rememberSaveable(space.id, includeCancelled) { mutableStateOf(false) }
+    val upcomingSessions = remember(overview) {
+        overview?.workSessions?.filter { it.startsAt > overview.execution.nowMillis }.orEmpty()
+    }
+    val cancelled = upcomingSessions.count { it.status == WorkSessionStatus.CANCELLED }
     val timelineItems = remember(overview, includeCancelled) {
         if (overview == null) {
             emptyList()
         } else {
             val occMap = overview.recurringOccurrences.associateBy { it.eventId to it.startsAt }
-            val events = overview.fixedEvents.map { ev ->
-                WorkspaceTimelineItem.EventItem(ev, occMap[ev.id to ev.startsAt])
-            }
-            val sessions = overview.workSessions
+            val events = overview.fixedEvents
+                .filter { it.startsAt > overview.execution.nowMillis }
+                .map { ev -> WorkspaceTimelineItem.EventItem(ev, occMap[ev.id to ev.startsAt]) }
+            val sessions = upcomingSessions
                 .filter { includeCancelled || it.status != WorkSessionStatus.CANCELLED }
                 .map { ws ->
                     val title = ws.taskId?.let { overview.sessionTaskTitles[it] }
@@ -2248,8 +2254,12 @@ private fun WorkspaceRightOverviewColumn(
                 if (overview != null && timelineItems.isEmpty()) {
                     WorkspaceSectionEmptyHint("暂无相关日程")
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        timelineItems.forEach { item ->
+                    val visible = if (showAllSchedule) timelineItems else timelineItems.take(TIMELINE_PREVIEW_LIMIT)
+                    Column(
+                        modifier = Modifier.animateContentSize(spring(dampingRatio = .86f, stiffness = 500f)),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        visible.forEach { item ->
                             when (item) {
                                 is WorkspaceTimelineItem.EventItem -> {
                                     val ev = item.event
@@ -2412,6 +2422,15 @@ private fun WorkspaceRightOverviewColumn(
                                 }
                             }
                         }
+                    }
+                    if (timelineItems.size > TIMELINE_PREVIEW_LIMIT) {
+                        DesktopPillButton(
+                            text = if (showAllSchedule) "收起日程" else "展开剩余 ${timelineItems.size - visible.size} 条日程",
+                            onClick = { showAllSchedule = !showAllSchedule },
+                            modifier = Modifier.align(Alignment.CenterHorizontally).testTag("overview-toggle-schedule"),
+                            tone = DesktopPillTone.GHOST,
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        )
                     }
                 }
             }

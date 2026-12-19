@@ -1733,7 +1733,7 @@ class WorkspaceOverviewScreenTest {
     @Test
     fun weeklyOccurrencesOpenUnifiedEventDetailMoveAndCancelOnSelectedDateAndSurviveReopeningRoom() {
         val zone = ZoneId.of("Asia/Shanghai")
-        val today = LocalDate.now(zone)
+        val today = LocalDate.now(zone).plusDays(1)
         val first = today.minusWeeks(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
         val (course, project, series) = runBlocking {
             val course = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "示例课程")
@@ -1826,6 +1826,41 @@ class WorkspaceOverviewScreenTest {
     }
 
     @Test
+    fun upcomingTimelineFiltersStartedItemsAndFoldsMixedSchedule() {
+        val space = runBlocking { sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "近期日程筛选") }
+        val now = System.currentTimeMillis()
+        val hour = 3_600_000L
+        val events = runBlocking {
+            val task = sources.tasks.createTask(Task(title = "准备报告", workspaceId = space.id))
+            for (offset in listOf(-3, 2)) {
+                val start = now + offset * hour
+                sources.workSessions.createWorkSession(WorkSession(newLocalId(), task.id, start, start + hour))
+            }
+            listOf(-2, 0, 5, 4, 1, 3).associateWith { offset ->
+                val start = now + offset * hour
+                sources.fixedEvents.createEvent(
+                    FixedEvent(newLocalId(), "活动 $offset", start, start + hour, workspaceId = space.id),
+                )
+            }
+        }
+        startApp()
+        clickTag("nav-workspaces")
+        awaitTag("workspace-card-${space.id}")
+        clickTag("workspace-card-${space.id}")
+        awaitTag("overview-toggle-schedule")
+        fun event(offset: Int) = compose.onNodeWithTag("overview-event-${events.getValue(offset).id}")
+        event(4).assertExists()
+        event(5).assertDoesNotExist()
+        compose.onNodeWithTag("overview-toggle-schedule").assertTextContains("展开剩余 1 条日程")
+        clickTag("overview-toggle-schedule", scroll = true)
+        event(5).assertExists()
+        event(-2).assertDoesNotExist()
+        event(0).assertDoesNotExist()
+        clickTag("overview-toggle-schedule", scroll = true)
+        event(5).assertDoesNotExist()
+    }
+
+    @Test
     fun emptyOverviewRetriesAFailedRoomReadAndDisplaysThePersistedEvent() {
         val workspace = runBlocking { sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "读取复验") }
         startApp()
@@ -1843,7 +1878,7 @@ class WorkspaceOverviewScreenTest {
         } finally {
             runBlocking { database.useWriterConnection { it.execSQL("ALTER TABLE unavailable_events RENAME TO fixed_events") } }
         }
-        val now = System.currentTimeMillis()
+        val now = System.currentTimeMillis() + 3_600_000L
         val event = runBlocking {
             sources.fixedEvents.createEvent(
                 FixedEvent(newLocalId(), "重读后的安排", now, now + 3_600_000L, workspaceId = workspace.id),
@@ -1858,7 +1893,7 @@ class WorkspaceOverviewScreenTest {
     @Test
     fun archivedWorkspaceRecurringOccurrenceCanBeViewedButNotEdited() {
         val zone = ZoneId.of("Asia/Shanghai")
-        val today = LocalDate.now(zone)
+        val today = LocalDate.now(zone).plusDays(1)
         val first = today.minusWeeks(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
         val (course, event) = runBlocking {
             val workspace = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "已归档的重复课程")
@@ -1890,7 +1925,7 @@ class WorkspaceOverviewScreenTest {
     @Test
     fun sharedRecurringOccurrenceInOwnedWorkspaceIsVisibleAndReadOnly() {
         val zone = ZoneId.of("Asia/Shanghai")
-        val today = LocalDate.now(zone)
+        val today = LocalDate.now(zone).plusDays(1)
         val first = today.minusWeeks(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
         val (course, series) = runBlocking {
             val workspace = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "共享课程工作区")
@@ -1919,7 +1954,7 @@ class WorkspaceOverviewScreenTest {
     @Test
     fun occurrenceMovedFromActiveSeriesToArchivedWorkspaceIsReadOnly() {
         val zone = ZoneId.of("Asia/Shanghai")
-        val today = LocalDate.now(zone)
+        val today = LocalDate.now(zone).plusDays(1)
         val first = today.minusWeeks(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
         val movedStart = today.atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
         val (archived, series, moved) = runBlocking {
@@ -1961,7 +1996,7 @@ class WorkspaceOverviewScreenTest {
     @Test
     fun editingAnExistingOccurrencePreservesItsOwnReminder() {
         val zone = ZoneId.of("Asia/Shanghai")
-        val today = LocalDate.now(zone)
+        val today = LocalDate.now(zone).plusDays(1)
         val first = today.minusWeeks(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
         val changedStart = today.atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
         val (course, series, exception) = runBlocking {
@@ -2125,6 +2160,9 @@ class WorkspaceOverviewScreenTest {
         compose.onNodeWithTag("edit-record").assertExists()
         clickTag("record-back")
 
+        awaitTag("overview-toggle-schedule")
+        compose.onNodeWithTag("overview-session-${fixture.ownSession.id}").assertDoesNotExist()
+        clickTag("overview-toggle-schedule", scroll = true)
         awaitTag("overview-session-${fixture.ownSession.id}")
         awaitEnabledTag("workspace-refresh")
         compose.onNodeWithTag("overview-session-${fixture.ownSession.id}").performScrollTo()
