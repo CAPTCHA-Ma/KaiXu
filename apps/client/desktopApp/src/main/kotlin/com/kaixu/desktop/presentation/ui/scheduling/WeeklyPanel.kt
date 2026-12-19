@@ -24,25 +24,10 @@ import com.kaixu.domain.usecase.scheduling.*
 import kotlinx.coroutines.*
 import java.time.LocalDate
 
-private data class WeekForm(
-    val day: LocalDate, val days: Int = 7, val start: String = "09:00", val end: String = "18:00",
-    val length: String = "45", val rest: String = "10", val pace: WeekPace = WeekPace.EARLY,
-) {
-    fun rules(): WeekRules {
-        fun minute(text: String) = if (text == "24:00") 1440 else
-            requireNotNull(clockMillis(text)) { "请输入完整时间。" }.div(MINUTE_MS).toInt()
-        return WeekRules(day.toString(), days, minute(start), minute(end),
-            length.toIntOrNull() ?: 0, rest.toIntOrNull() ?: -1, pace)
-    }
-}
-
-private fun WeeklyPlan.form() = WeekForm(LocalDate.parse(rules.date), rules.days,
-    minuteToClock(rules.from), endClock(rules.until), rules.block.toString(), rules.rest.toString(), rules.pace)
-
 @Composable
 internal fun WeeklyPanel(
     sources: LocalDataSources, sessions: WorkSessionUseCases,
-    clock: () -> Long = System::currentTimeMillis, close: () -> Unit,
+    clock: () -> Long = System::currentTimeMillis, initialWorkspace: String? = null, close: () -> Unit,
 ) {
     val p = currentKaiXuPalette
     val scope = rememberCoroutineScope()
@@ -58,15 +43,19 @@ internal fun WeeklyPanel(
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(0) }
-    var form by remember { mutableStateOf(WeekForm(dayOf(clock()))) }
+    val monday = dayOf(clock()).monday()
+    var routine by remember(sources) { mutableStateOf<WeeklyRoutine?>(null) }
+    var form by remember(sources) { mutableStateOf(WeekForm(monday)) }
+    var beforeSettings by remember { mutableStateOf(form) }
     val plan = week
     val preview = comparison
-    val rules = runCatching { form.rules() }.getOrNull()
+    val validation = remember(form) { runCatching { form.rules() } }
+    val rules = validation.getOrNull()
     val dirty = rules != plan?.rules || selected != plan?.input?.tasks?.map { it.id }?.toSet()
     val problems = remember(plan) { plan?.violations().orEmpty() }
     val warnings = remember(plan) { plan?.lockWarnings().orEmpty() }
     val gaps = remember(plan) { plan?.input?.tasks.orEmpty().associate { it.id to requireNotNull(plan).workload(it) } }
-    val shortDays = plan != null && plan.rules.until - plan.rules.from <= 180
+    val shortDays = plan != null && plan.rules.displayEnd - plan.rules.displayStart <= 180
     val slot = plan?.let { (it.proposed + it.existing).find { s -> s.id == active } }
     fun run(action: suspend () -> Unit) {
         if (busy) return
@@ -93,13 +82,17 @@ internal fun WeeklyPanel(
     }
     fun refresh() = run {
         val rows = load()
+        routine = sources.weeklyRoutine()
+        form = form.period(form.day, form.days, routine)
         tasks = rows
-        selected = rows.take(12).mapTo(mutableSetOf()) { it.id }
+        selected = rows.filter { initialWorkspace == null || it.workspaceId == initialWorkspace }
+            .take(12).mapTo(mutableSetOf()) { it.id }
         if (selected.isNotEmpty()) week = sessions.weekly.preview(selected, form.rules(), clock(), RecordZone)
     }
     LaunchedEffect(sources) { refresh() }
     fun restore(value: WeeklyPlan) {
-        form = value.form()
+        val next = value.form()
+        form = next.copy(custom = form.custom.filterKeys { it !in next.dates } + next.custom)
         selected = value.input.tasks.mapTo(mutableSetOf()) { it.id }
         week = value
         focused = null
@@ -121,29 +114,79 @@ internal fun WeeklyPanel(
             error = e.message ?: "无法调整此时段。"
         }
     }
+    fun openSettings() {
+        beforeSettings = form
+        settings = true
+        error = null
+    }
+    fun cancelSettings() {
+        form = beforeSettings
+        settings = false
+        error = null
+    }
+    fun replan(target: WeekForm = form, jump: Boolean = false) {
+        run {
+            val fresh = load()
+            val next = sessions.weekly.preview(selected, target.rules(), clock(), RecordZone, plan)
+            tasks = fresh
+            settings = false
+            if (plan == null || jump && !dirty && history.isEmpty() && plan.edits.isEmpty()) {
+                restore(next)
+            } else {
+                comparison = next
+            }
+        }
+    }
+    fun navigate(date: LocalDate, count: Int) {
+        val target = form.period(date, count, routine)
+        if (target == form) return
+        if (settings || selected.isEmpty()) form = target else replan(target, jump = true)
+    }
     DesktopPanelSurface(modifier = Modifier.fillMaxSize().testTag("weekly-panel")) {
         Column(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DesktopPillButton(if (saved == 0 && !reviewing && preview == null) "退出" else "← 返回", { when { preview != null && plan != null -> restore(plan); reviewing -> reviewing = false; else -> close() } }, tone = DesktopPillTone.GHOST, enabled = !busy)
+                val atOverview = saved == 0 && !reviewing && preview == null && !settings
+                DesktopPillButton(if (atOverview) "退出" else "← 返回", {
+                    when {
+                        settings -> cancelSettings()
+                        preview != null && plan != null -> restore(plan)
+                        reviewing -> reviewing = false
+                        else -> close()
+                    }
+                }, tone = DesktopPillTone.GHOST, enabled = !busy)
                 Text(when { saved > 0 -> "已保存 $saved 项变更"; reviewing -> "确认变更"
-                    preview != null -> "重算对比"; else -> "周计划" }, color = p.ink,
+                    preview != null -> "重算对比"; settings -> "可用时间"; else -> "周计划" }, color = p.ink,
                     fontWeight = FontWeight.Bold, fontSize = 22.sp)
                 Spacer(Modifier.weight(1f))
+                if (preview != null) {
+                    val target = preview.rules
+                    Text("${target.date}   –   ${target.dates.last()}", color = p.muted, fontSize = 13.sp)
+                }
                 if (preview == null && !reviewing && saved == 0) {
-                    DesktopPillButton("‹", { form = form.copy(day = form.day.minusDays(form.days.toLong())) }, enabled = !busy)
-                    val end = form.day.plusDays(form.days - 1L)
-                    val start = "${form.day.year} 年 ${form.day.monthValue} 月 ${form.day.dayOfMonth} 日"
-                    val until = when {
-                        form.days == 1 -> ""
-                        end.year != form.day.year -> " – ${end.year} 年 ${end.monthValue} 月 ${end.dayOfMonth} 日"
-                        end.month != form.day.month -> " – ${end.monthValue} 月 ${end.dayOfMonth} 日"
-                        else -> " – ${end.dayOfMonth} 日"
+                    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        @Composable fun jump(label: String, start: LocalDate, tag: String) {
+                            val current = form.day == start && form.days == 7
+                            DesktopPillButton(label, { navigate(start, 7) }, Modifier.testTag(tag),
+                                if (current) DesktopPillTone.SOFT else DesktopPillTone.GHOST, enabled = !busy)
+                        }
+                        jump("本周", monday, "week-this")
+                        jump("下周", monday.plusWeeks(1), "week-next")
+                        DesktopPillButton("‹", { navigate(form.day.minusDays(form.days.toLong()), form.days) }, enabled = !busy)
+                        val last = form.day.plusDays(form.days - 1L)
+                        val start = "${form.day.year} 年 ${form.day.monthValue} 月 ${form.day.dayOfMonth} 日"
+                        val until = when {
+                            form.days == 1 -> ""
+                            last.year != form.day.year -> " – ${last.year} 年 ${last.monthValue} 月 ${last.dayOfMonth} 日"
+                            last.month != form.day.month -> " – ${last.monthValue} 月 ${last.dayOfMonth} 日"
+                            else -> " – ${last.dayOfMonth} 日"
+                        }
+                        Text(start + until, Modifier.testTag("week-period"), color = p.ink, fontSize = 14.sp)
+                        DesktopPillButton("›", { navigate(form.day.plusDays(form.days.toLong()), form.days) }, enabled = !busy)
+                        if (!settings) DesktopPillButton("可用时间", ::openSettings,
+                            Modifier.testTag("week-settings"), DesktopPillTone.SOFT, enabled = !busy && tasks != null)
                     }
-                    Text(start + until,
-                        color = p.ink, fontSize = 14.sp)
-                    DesktopPillButton("›", { form = form.copy(day = form.day.plusDays(form.days.toLong())) }, enabled = !busy)
-                    DesktopPillButton("可用时间", { settings = !settings }, Modifier.testTag("week-settings"), enabled = !busy)
                 }
             }
             if (saved > 0) {
@@ -163,7 +206,11 @@ internal fun WeeklyPanel(
                     Spacer(Modifier.weight(1f))
                     if (preview != null) {
                         val missing = preview.input.tasks.sumOf { preview.workload(it).missing ?: 0 }
-                        if (missing > 0) Text("还差 ${durationLabel(missing.toLong())}", color = Color(0xFFAF4A12), fontSize = 13.sp)
+                        val invalid = preview.violations().size
+                        when {
+                            invalid > 0 -> Text("$invalid 段需调整，解决后可保存", color = p.liveAccent, fontSize = 13.sp)
+                            missing > 0 -> Text("还差 ${durationLabel(missing.toLong())}", color = Color(0xFFAF4A12), fontSize = 13.sp)
+                        }
                     }
                     if (preview != null) DesktopPillButton("采用新方案", {
                         change(preview)
@@ -176,7 +223,30 @@ internal fun WeeklyPanel(
                 return@Column
             }
             HorizontalDivider(color = p.muted.copy(alpha = .14f))
-            if (settings) WeekPreferences(form, !busy) { form = it }
+            if (settings) {
+                WeekPreferences(form, routine, !busy, Modifier.weight(1f), { value ->
+                    run {
+                        sources.saveWeeklyRoutine(value)
+                        routine = value
+                        // Future dates should use the new template rather than a cached copy.
+                        form = form.copy(custom = form.custom.filterKeys { it in form.dates })
+                        beforeSettings = beforeSettings.copy(custom = beforeSettings.custom.filterKeys { it in beforeSettings.dates })
+                    }
+                }) { form = it; error = null }
+                HorizontalDivider(color = p.muted.copy(alpha = .12f))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (rules == null) Text(validation.exceptionOrNull()?.message.orEmpty(),
+                        Modifier.weight(1f), color = p.liveAccent, fontSize = 13.sp)
+                    else Spacer(Modifier.weight(1f))
+                    DesktopPillButton("取消", ::cancelSettings, enabled = !busy)
+                    if (selected.isEmpty()) DesktopPillButton("完成设置", { settings = false },
+                        tone = DesktopPillTone.PRIMARY, enabled = !busy && rules != null)
+                    else DesktopPillButton(if (busy) "计算中…" else "重新计算", { replan() },
+                        Modifier.testTag("week-replan"), DesktopPillTone.PRIMARY, enabled = !busy && rules != null)
+                }
+                return@Column
+            }
             val rows = tasks
             if (rows.isNullOrEmpty()) {
                 Text(if (busy) "读取任务中…" else "没有可排期的任务，请先创建未完成的任务。", color = p.muted)
@@ -240,12 +310,15 @@ internal fun WeeklyPanel(
                         }
                     }
                 }
+                if (plan == null && !busy) {
+                    Text("勾选任务后点「重新计算」，查看整周安排。", color = p.muted, fontSize = 13.sp)
+                }
                 if (plan != null) Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (dirty) Text("条件已变更，重新计算后显示新方案", color = p.primary, fontSize = 13.sp)
                     val summary = shortDays && slot == null && !settings && !dirty
                     WeekTimeline(plan, rows, focused, active, warnings + problems,
                         if (summary) Modifier.weight(1.9f) else Modifier.weight(1f),
-                        { active = it.id; focused = it.taskId }, ::edit)
+                        { active = it?.id; focused = it?.taskId }, ::edit)
                     if (summary) {
                         val pending = rows.filter { gaps[it.id]?.reason != null }
                         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -254,7 +327,7 @@ internal fun WeeklyPanel(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(if (pending.isEmpty()) "本周安排" else "还需安排", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                 Spacer(Modifier.weight(1f))
-                                DesktopPillButton("调整可用时间", { settings = true }, tone = DesktopPillTone.SOFT)
+                                DesktopPillButton("调整可用时间", ::openSettings, tone = DesktopPillTone.SOFT)
                             }
                             if (pending.isEmpty()) Text("已覆盖所选任务的剩余工时", color = p.muted, fontSize = 13.sp)
                             pending.forEach { task ->
@@ -290,50 +363,12 @@ internal fun WeeklyPanel(
                 }, Modifier.testTag("week-undo"), enabled = !busy)
                 if (plan != null && dirty) DesktopPillButton("还原条件", { restore(plan) }, enabled = !busy)
                 Spacer(Modifier.weight(1f))
-                if (rules == null) Text(runCatching { form.rules() }.exceptionOrNull()?.message.orEmpty(), color = p.liveAccent)
-                DesktopPillButton(if (busy) "计算中…" else "重新计算", {
-                    run {
-                        val fresh = load()
-                        tasks = fresh
-                        val next = sessions.weekly.preview(selected, requireNotNull(rules), clock(), RecordZone, plan)
-                        settings = false
-                        if (plan == null) restore(next) else comparison = next
-                    }
-                }, Modifier.testTag("week-replan"), enabled = !busy && rules != null && selected.size in 1..50)
+                if (rules == null) Text(validation.exceptionOrNull()?.message.orEmpty(), color = p.liveAccent)
+                DesktopPillButton(if (busy) "计算中…" else "重新计算", { replan() }, Modifier.testTag("week-replan"), enabled = !busy && rules != null && selected.size in 1..50)
                 DesktopPillButton("核对安排", { reviewing = true },
                     Modifier.testTag("week-review"), DesktopPillTone.PRIMARY,
                     enabled = !busy && !dirty && problems.isEmpty() && plan.changes.size in 1..100)
             }
         }
-    }
-}
-
-@Composable
-private fun WeekPreferences(form: WeekForm, enabled: Boolean, update: (WeekForm) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        DesktopPillButton("前一天", { update(form.copy(day = form.day.minusDays(1))) }, enabled = enabled)
-        DesktopPillButton("后一天", { update(form.copy(day = form.day.plusDays(1))) }, enabled = enabled)
-        listOf(1, 3, 7, 14).forEach { n ->
-            DesktopPillButton("$n 天", { update(form.copy(days = n)) }, enabled = enabled,
-                tone = if (n == form.days) DesktopPillTone.PRIMARY else DesktopPillTone.SECONDARY)
-        }
-        WeekPace.entries.forEach { mode ->
-            DesktopPillButton(listOf("尽早完成", "分天均衡", "整段专注")[mode.ordinal],
-                { update(form.copy(pace = mode)) }, Modifier.testTag("pace-$mode"), enabled = enabled,
-                tone = if (mode == form.pace) DesktopPillTone.PRIMARY else DesktopPillTone.SECONDARY)
-        }
-    }
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
-        @Composable fun control(label: String, text: String, key: String, duration: Boolean, change: (String) -> Unit) {
-            NumberControl(label, text, "week-$key", enabled, Modifier.width(182.dp), change, { step ->
-                if (duration) change(((text.toIntOrNull() ?: 0) + step).coerceAtLeast(0).toString())
-                else change(endClock((((clockMillis(text)?.div(MINUTE_MS)?.toInt() ?: 0) + step)).coerceIn(0, 1440)))
-            }, duration)
-        }
-        control("每天开始", form.start, "start", false) { update(form.copy(start = it)) }
-        control("每天结束", form.end, "end", false) { update(form.copy(end = it)) }
-        control("每段上限 · 分", form.length, "length", true) { update(form.copy(length = it)) }
-        control("休息 · 分", form.rest, "rest", true) { update(form.copy(rest = it)) }
     }
 }

@@ -1,6 +1,8 @@
 package com.kaixu.data.datasource.local.database
 
 import com.kaixu.data.datasource.local.dao.SyncDao
+import com.kaixu.data.datasource.local.dao.WeeklyRoutineDao
+import com.kaixu.data.datasource.local.entity.RoutineWindowEntity
 import com.kaixu.data.datasource.local.entity.PersonalEstimateEntity
 import com.kaixu.data.datasource.local.entity.ResourceEventLink
 import com.kaixu.data.datasource.local.entity.ResourceTaskLink
@@ -30,9 +32,10 @@ import com.kaixu.data.datasource.local.database.migrations.Migration4To5Spec
 @Database(
     entities = [TaskEntity::class, FixedEventEntity::class, WorkSessionEntity::class, WorkspaceEntity::class,
         ResourceEntity::class, ResourceTaskLink::class, ResourceEventLink::class, FocusSessionEntity::class, FocusSegmentEntity::class,
-        SyncOutboxEntity::class, SyncScopeStateEntity::class, PersonalEstimateEntity::class],
-    version = 13,
+        SyncOutboxEntity::class, SyncScopeStateEntity::class, PersonalEstimateEntity::class, RoutineWindowEntity::class],
+    version = 14,
     autoMigrations = [
+        AutoMigration(from = 13, to = 14),
         AutoMigration(from = 12, to = 13),
         AutoMigration(from = 11, to = 12),
         AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11),
@@ -43,6 +46,7 @@ import com.kaixu.data.datasource.local.database.migrations.Migration4To5Spec
 )
 @ConstructedBy(KaiXuDatabaseConstructor::class)
 abstract class KaiXuDatabase : RoomDatabase() {
+    abstract fun weeklyRoutineDao(): WeeklyRoutineDao
     abstract fun syncDao(): SyncDao
     abstract fun taskDao(): TaskDao
     abstract fun fixedEventDao(): FixedEventDao

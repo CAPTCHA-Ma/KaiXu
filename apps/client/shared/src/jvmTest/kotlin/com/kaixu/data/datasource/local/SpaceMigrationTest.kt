@@ -155,14 +155,14 @@ class SpaceMigrationTest {
                 val structure = mutableListOf<String>()
                 file.sqlite {
                     prepare("PRAGMA foreign_key_check").use { assertTrue(!it.step()) }
-                    prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(13L, it.getLong(0)) }
+                    prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(14L, it.getLong(0)) }
                     prepare("SELECT status, depends_on_json, revision FROM sync_outbox, sync_scope_state WHERE operation_id='op'").use {
                         assertTrue(it.step())
                         assertEquals("PENDING", it.getText(0))
                         assertEquals("[]", it.getText(1))
                         assertEquals("90071992547409930001", it.getText(2))
                     }
-                    for (table in listOf("tasks", "workspaces", "sync_scope_state", "sync_outbox")) {
+                    for (table in listOf("tasks", "workspaces", "sync_scope_state", "sync_outbox", "weekly_routine_windows")) {
                         for (pragma in listOf("table_info", "index_list", "foreign_key_list")) {
                             prepare("PRAGMA $pragma($table)").use { rows ->
                                 while (rows.step()) {
