@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.sp
 import com.kaixu.desktop.presentation.components.*
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.sources.Note
+import com.kaixu.desktop.sync.FileState
 import com.kaixu.desktop.sync.SourceType
 import com.kaixu.domain.model.workspaces.Workspace
 
@@ -131,7 +132,10 @@ internal fun FeedCard(
                         file.download?.let { Note(it.label, it.failed) }
                     }
                     if (!retired) {
-                        DesktopPillButton("下载到本机", { download(file) }, Modifier.testTag("feed-download-$tag-${file.id}"),
+                        val received = binding.type == SourceType.WECHAT && file.status == FileState.VERIFIED.label
+                        DesktopPillButton(if (received) "已接收" else "下载到本机", { download(file) },
+                            Modifier.testTag("feed-download-$tag-${file.id}"),
+                            tone = if (received) DesktopPillTone.GHOST else DesktopPillTone.SECONDARY,
                             enabled = !busy && file.available)
                         DesktopPillButton("存为工作区资料", { review(false, file) },
                             Modifier.testTag("feed-upload-$tag-${file.id}"), DesktopPillTone.SOFT,

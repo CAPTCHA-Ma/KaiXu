@@ -2,6 +2,7 @@
 
 | 日期 | 关联事项 | 工具与用途 | 核验记录 |
 | --- | --- | --- | --- |
+| 2026-12-19 | [#120](https://github.com/CAPTCHA-Ma/KaiXu/issues/120) · [#121](https://github.com/CAPTCHA-Ma/KaiXu/issues/121) · [微信附件体验修复 PR](https://github.com/CAPTCHA-Ma/KaiXu/pulls?q=is%3Apr+head%3Afix%2F120-wechat-attachment-ux) | Antigravity，微信附件重复下载防撞、清晰错误提示、安全初始目录定位、合成单测与 UI 回归 | [AI 使用报告](120-wechat-attachment-ux.md)。本机定向测试与 Client CI 验证通过后，待非作者人工复核及实盘联调复验。 |
 | 2026-12-18 | [#120](https://github.com/CAPTCHA-Ma/KaiXu/issues/120) · [#121](https://github.com/CAPTCHA-Ma/KaiXu/issues/121) · [Windows 体验修复 PR](https://github.com/CAPTCHA-Ma/KaiXu/pulls?q=is%3Apr+head%3Afix%2F120-121-windows-source-feed-ux) | Codex，选课名称、附件反馈、微信标题和快照提示，合成回归 | [AI 使用报告](120-windows-source-feed-ux.md) · [验证与截图](../04-testing/120-windows-source-feed-ux/README.md)。待测试和产品非作者复核及授权实盘复验。 |
 | 2026-12-18 | [#120](https://github.com/CAPTCHA-Ma/KaiXu/issues/120) · [#121](https://github.com/CAPTCHA-Ma/KaiXu/issues/121) · [Windows PR #123](https://github.com/CAPTCHA-Ma/KaiXu/pull/123) | Codex，工作区多源绑定、自动更新、本地动态与转化、合成测试 | [综合 AI 使用报告](120-windows.md) · [界面报告](120-feed-ui.md) · [验证记录](../04-testing/120-windows/README.md)。待独立复验与正式人工审核。 |
 | 2026-12-18 | [#120](https://github.com/CAPTCHA-Ma/KaiXu/issues/120) · [#121](https://github.com/CAPTCHA-Ma/KaiXu/issues/121) · [来源动态后端 PR #122](https://github.com/CAPTCHA-Ma/KaiXu/pull/122) | Codex，Canvas 独立文件与版本观察、微信只读指纹与授权范围、合成回归 | [AI 使用报告](120-workspace-source-feeds.md) · [验证记录](../04-testing/120-workspace-source-feeds.md)。待非作者复验。 |

@@ -508,7 +508,11 @@ internal class DesktopFeeds(
         try {
             val receipt = files.transfer(slot.rule, row, fileId, saveToWorkspace, now(), ::authorized) ?: return
             if (!authorized()) return
-            if (!saveToWorkspace && receipt.hash == null) feedback = DownloadFeedback(receipt.label)
+            if (!saveToWorkspace) {
+                (receipt.feedback ?: receipt.label.takeIf { receipt.hash == null })?.let {
+                    feedback = DownloadFeedback(it)
+                }
+            }
             update(slot) { journal ->
                 val old = requireNotNull(journal.records[entryId])
                 if (!authorized() || old.entry.version != version) return@update journal

@@ -7,6 +7,7 @@ import com.kaixu.desktop.presentation.viewmodel.sources.FeedSourcePicker
 import com.kaixu.desktop.presentation.ui.workspaces.*
 import com.kaixu.desktop.sync.*
 import java.io.File
+import java.nio.file.Files
 import java.time.OffsetDateTime
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -55,6 +56,8 @@ class WorkspaceFeedTest {
     private var downloading: CompletableDeferred<Unit>? = null
     private var releaseDownload: CompletableDeferred<Unit>? = null
     private var selected = listOf("7", "8")
+    private var receiptCalls = 0
+    private var receiptState = FileState.VERIFIED
     private lateinit var prefs: ChatPreferences
     private val home = MutableStateFlow<ChatInbox?>(null)
     private lateinit var runtime: DesktopFeeds
@@ -145,8 +148,13 @@ class WorkspaceFeedTest {
         override suspend fun members(account: String, groupId: String, query: String, cursor: String?) = error("unexpected")
         override suspend fun receive(filter: MessageFilter, row: LocalMessage, file: LocalFile, auto: Boolean) =
             error("no automatic downloads")
-        override suspend fun receipt(filter: MessageFilter, row: LocalMessage, file: LocalFile) =
-            ReceivedFile(FileState.VERIFIED, com.kaixu.desktop.app.WorkspaceFiles.digest("test".toByteArray()))
+        override suspend fun receipt(filter: MessageFilter, row: LocalMessage, file: LocalFile): ReceivedFile {
+            receiptCalls++
+            return ReceivedFile(
+                receiptState,
+                if (receiptState == FileState.VERIFIED) com.kaixu.desktop.app.WorkspaceFiles.digest("test".toByteArray()) else null,
+            )
+        }
     }
 
     private val repo = SourceRepository(false, { mounted }, true, bridge,
@@ -682,5 +690,177 @@ class WorkspaceFeedTest {
         runtime.refresh(b)
         assertEquals(4, feed(b).entries.size)
         assertEquals(0, feed(b).unreadCount)
+    }
+
+    @Test fun wechatRepeatDownloadSkipsBridgeAndShowsNeutralFeedback() = runTest {
+        messages += message("1")
+        val rule = wechat(a)
+        mount(rule)
+        val entry = feed(a).entries.single()
+        runtime.attachment(a, entry.id, "file", false, entry.version)
+        assertEquals(1, receiptCalls)
+        val first = feed(a).entries.single().attachments.single()
+        assertEquals(FileState.VERIFIED.label, first.status)
+        assertNull(first.download)
+
+        receiptState = FileState.EXISTS
+        runtime.attachment(a, entry.id, "file", false, entry.version)
+        assertEquals(1, receiptCalls)
+        val repeat = feed(a).entries.single().attachments.single()
+        assertEquals(FileState.VERIFIED.label, repeat.status)
+        assertEquals(DownloadFeedback("已接收到本机接收目录，无需重复下载。", false), repeat.download)
+        val stored = FeedStore(temp.root.resolve(account).resolve("feeds"), account).read(rule).toString()
+        assertFalse("无需重复下载" in stored)
+        assertFalse(temp.root.path in stored)
+    }
+
+    @Test fun wechatReceiveErrorsMapToActionableMessagesWithoutGenericFallback() = runTest {
+        val cases = listOf(
+            FileState.EXISTS to "接收目录内已有同名文件，未覆盖。请清理接收目录中的同名文件或更换接收目录后重试。",
+            FileState.MISSING to "未找到匹配的微信缓存文件，请先在微信中缓存或核对导出目录后重试。",
+            FileState.EXPIRED to "文件已过期，无法接收。",
+            FileState.AMBIGUOUS to "缓存中存在多个同名文件且无法唯一匹配，请清理多余副本后重试。",
+            FileState.INVALID to "文件大小或摘要校验未通过，未保存。",
+            FileState.BLOCKED to "自动接收受限，请先手动缓存后重试。",
+            FileState.FAILED to "本机接收未完成，请核对微信桥接状态后重试。",
+        )
+        messages += message("1")
+        val rule = wechat(a)
+        mount(rule)
+        val entry = feed(a).entries.single()
+        val record = rule.messageRecord(message("1"))
+        val files = FeedFiles(repo, { _, _, _ -> error("unexpected upload") }, { _, _, _, _ -> error("unexpected picker") })
+        for ((state, expected) in cases) {
+            receiptState = state
+            runtime.attachment(a, entry.id, "file", false, entry.version)
+            val feedback = feed(a).entries.single().attachments.single().download
+            assertNotNull(feedback)
+            assertTrue(feedback!!.failed)
+            assertEquals(expected, feedback.label)
+            assertNotEquals("下载失败，请检查网络、来源授权和保存位置后重试。", feedback.label)
+
+            val uploadError = runCatching {
+                files.transfer(rule, record, "file", true, start) { true }
+            }.exceptionOrNull()
+            assertTrue("Expected FeedTransferError for $state", uploadError is FeedTransferError)
+            assertEquals(expected, (uploadError as FeedTransferError).userMessage)
+            assertNotEquals("操作未完成，请核对来源授权、网络和工作区权限后重试。", uploadError.userMessage)
+        }
+        assertEquals("请选择普通文件。", downloadFailure(ResourceFileError("请选择普通文件。")))
+    }
+
+    @Test fun wechatUploadValidationReportsClearErrorsWithoutPathOrWrongNameLeak() = runTest {
+        val receiveDir = temp.newFolder("receive-dir")
+        val wrongName = receiveDir.resolve("敏感草稿_secret.pdf").apply { writeText("test") }
+        val expectedFile = receiveDir.resolve("讲义.pdf")
+        val expectedHash = com.kaixu.desktop.app.WorkspaceFiles.digest("test".toByteArray())
+        val rule = wechat(a)
+        val record = rule.messageRecord(message("1")).copy(receipts = mapOf("file" to expectedHash))
+        val uploads = mutableListOf<String>()
+        var pickedFile: File? = wrongName
+        val files = FeedFiles(
+            repo,
+            { id, attempt, valid ->
+                check(valid() && id == a)
+                uploads += attempt.file.readText()
+            },
+            { _, _, _, _ -> pickedFile },
+            { receiveDir.absolutePath },
+        )
+
+        val wrongNameError = runCatching {
+            files.transfer(rule, record, "file", true, start) { true }
+        }.exceptionOrNull() as? FeedTransferError
+        assertNotNull(wrongNameError)
+        assertEquals("所选文件名与附件「讲义.pdf」不一致，请在本机接收目录中选择同名原文件。", wrongNameError!!.userMessage)
+        assertFalse("敏感草稿_secret.pdf" in wrongNameError.userMessage)
+        assertFalse(receiveDir.absolutePath in wrongNameError.userMessage)
+        assertFalse(temp.root.absolutePath in wrongNameError.userMessage)
+        assertTrue(uploads.isEmpty())
+
+        pickedFile = expectedFile.apply { writeText("too-long") }
+        val wrongSizeError = runCatching {
+            files.transfer(rule, record, "file", true, start) { true }
+        }.exceptionOrNull() as? FeedTransferError
+        assertNotNull(wrongSizeError)
+        assertEquals("所选文件内容与已校验附件不一致，请在本机接收目录中选择原文件。", wrongSizeError!!.userMessage)
+        assertFalse(receiveDir.absolutePath in wrongSizeError.userMessage)
+        assertFalse(expectedHash in wrongSizeError.userMessage)
+        assertTrue(uploads.isEmpty())
+
+        pickedFile = expectedFile.apply { writeText("fake") }
+        val wrongDigestError = runCatching {
+            files.transfer(rule, record, "file", true, start) { true }
+        }.exceptionOrNull() as? FeedTransferError
+        assertNotNull(wrongDigestError)
+        assertEquals("所选文件内容与已校验附件不一致，请在本机接收目录中选择原文件。", wrongDigestError!!.userMessage)
+        assertFalse(expectedHash in wrongDigestError.userMessage)
+        assertTrue(uploads.isEmpty())
+
+        pickedFile = expectedFile.apply { writeText("test") }
+        val receipt = files.transfer(rule, record, "file", true, start) { true }
+        assertEquals("已存为资料", receipt?.label)
+        assertEquals(expectedHash, receipt?.hash)
+        assertEquals(listOf("test"), uploads)
+        assertEquals(0, receiptCalls)
+    }
+
+    @Test fun wechatUploadPassesOnlyValidatedRealReceiveDirectoryToPicker() = runTest {
+        val realDir = temp.newFolder("wechat-receive")
+        val regularFile = temp.newFile("not-a-dir.txt")
+        val missingDir = temp.root.resolve("does-not-exist")
+        val linkPath = temp.root.toPath().resolve("receive-link")
+        val createdLink = runCatching {
+            Files.createSymbolicLink(linkPath, realDir.toPath())
+            true
+        }.getOrElse {
+            if (System.getProperty("os.name").orEmpty().lowercase().contains("win")) {
+                runCatching {
+                    val proc = ProcessBuilder("cmd", "/c", "mklink", "/J", linkPath.toString(), realDir.absolutePath)
+                        .redirectErrorStream(true).start()
+                    proc.waitFor() == 0 && Files.exists(linkPath)
+                }.getOrDefault(false)
+            } else false
+        }
+
+        val expectedHash = com.kaixu.desktop.app.WorkspaceFiles.digest("test".toByteArray())
+        val rule = wechat(a)
+        val record = rule.messageRecord(message("1")).copy(receipts = mapOf("file" to expectedHash))
+        var configured: String? = null
+        var observed: File? = File("sentinel")
+        val files = FeedFiles(
+            repo,
+            { _, _, _ -> error("unexpected upload") },
+            { save, title, name, initialDirectory ->
+                assertFalse(save)
+                assertEquals("选择本机已接收的同名原文件", title)
+                assertEquals("讲义.pdf", name)
+                observed = initialDirectory
+                null
+            },
+            { configured },
+        )
+
+        configured = realDir.absolutePath
+        assertNull(files.transfer(rule, record, "file", true, start) { true })
+        assertEquals(realDir.toPath().normalize().toFile(), observed)
+
+        val invalidCandidates = mutableListOf<String?>(
+            null,
+            "",
+            "   ",
+            "relative/receive",
+            missingDir.absolutePath,
+            regularFile.absolutePath,
+            "\\\\server\\share\\receive",
+            "//server/share/receive",
+        )
+        if (createdLink) invalidCandidates += linkPath.toAbsolutePath().toString()
+        for (candidate in invalidCandidates) {
+            observed = File("sentinel")
+            configured = candidate
+            assertNull(files.transfer(rule, record, "file", true, start) { true })
+            assertNull("Expected null initialDirectory for candidate: $candidate", observed)
+        }
     }
 }
