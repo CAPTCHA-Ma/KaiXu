@@ -151,7 +151,7 @@ class WorkspaceDetailsScreenTest {
         compose.onNodeWithText(courseName).assertIsDisplayed()
     }
 
-    @Test fun workspaceTaskListStartsWithOnlyItsOwnTasksSelected() {
+    @Test fun workspaceTaskListShowsOnlyItsOwnTasksWithoutWeeklyPlanner() {
         val course = runBlocking {
             val space = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, courseName)
             val tasks = AppGraph(sources).taskUseCases
@@ -164,13 +164,11 @@ class WorkspaceDetailsScreenTest {
         start()
         waitFor("workspace-card-${course.id}")
         tag("workspace-card-${course.id}").performClick()
-        waitFor("overview-week")
-        screenshot("weekly-workspace-entry")
-        tag("overview-week").assertIsDisplayed().performClick()
-        waitFor("week-timeline")
-        compose.onNodeWithText("已选 1 项").assertIsDisplayed()
-        click("退出")
-        waitFor("overview-week")
+        val task = runBlocking { sources.tasks.listTasksByWorkspace(course.id).single() }
+        waitFor("overview-task-${task.id}")
+        tag("overview-week").assertDoesNotExist()
+        compose.onNodeWithText("整周排期").assertDoesNotExist()
+        compose.onNodeWithText("准备其他课程的展示").assertDoesNotExist()
         assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
     }
 
@@ -331,7 +329,9 @@ class WorkspaceDetailsScreenTest {
         waitFor("course-saved")
         val event = runBlocking { sources.fixedEvents.listEventsByWorkspace(course.id).single() }
         assertEquals(setOf(firstLesson.dayOfWeek.value, extraDay), event.repeatWeekdays)
-        waitFor("course-event-${event.id}@$firstLesson")
+        waitFor("overview-event-${event.id}@$firstLesson")
+        tag("course-event-${event.id}@$firstLesson").assertDoesNotExist()
+        compose.onNodeWithText("近 3 次").assertDoesNotExist()
         screenshot("course-profile")
         stop()
         val reopened = openDesktopDatabase(file)

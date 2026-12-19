@@ -141,7 +141,6 @@ private enum class WorkspaceFullScreenLayer {
     EXECUTION,
     TIMETABLE_IMPORT,
     PLANNER,
-    WEEKLY_PLANNER,
     SESSION_MANAGE,
     FUTURE_SESSIONS,
 }
@@ -190,7 +189,6 @@ internal fun WorkspaceDetailScaffold(
     var executionPage by rememberSaveable(space.id, state.detailNavigationRevision) {
         mutableStateOf<ExecutionPage?>(null)
     }
-    var weekly by remember(space.id, sources) { mutableStateOf(false) }
     var importingTimetable by rememberSaveable(space.id) { mutableStateOf(false) }
     var courseSavedNotice by remember(space.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(courseSavedNotice) {
@@ -225,9 +223,9 @@ internal fun WorkspaceDetailScaffold(
     val actions = if (overviewViewModel != null && sources != null && workSessionUseCases != null && taskUseCases != null) {
         rememberWorkspaceActions(space, overviewViewModel, sources.actorId, workSessionUseCases, taskUseCases)
     } else null
-    val tools = if (sources != null && fixedEventUseCases != null && onOpenRecord != null) {
-        remember(sources, fixedEventUseCases, onOpenRecord, overviewViewModel) {
-            WorkspaceTools(sources.actorId, fixedEventUseCases, onOpenRecord, allowImport = true) {
+    val tools = if (sources != null && fixedEventUseCases != null) {
+        remember(sources, fixedEventUseCases, overviewViewModel) {
+            WorkspaceTools(sources.actorId, fixedEventUseCases, allowImport = true) {
                 overviewViewModel?.refresh(it)
             }
         }
@@ -310,7 +308,6 @@ internal fun WorkspaceDetailScaffold(
         actions?.decision != null -> WorkspaceFullScreenLayer.FUTURE_SESSIONS
         actions?.sessionRequest != null && workSessionUseCases != null -> WorkspaceFullScreenLayer.SESSION_MANAGE
         actions?.planningTaskId != null && workSessionUseCases != null -> WorkspaceFullScreenLayer.PLANNER
-        weekly && sources != null && workSessionUseCases != null && actions?.canPlan == true -> WorkspaceFullScreenLayer.WEEKLY_PLANNER
         importingTimetable && tools != null -> WorkspaceFullScreenLayer.TIMETABLE_IMPORT
         executionPage != null && activeOverview != null -> WorkspaceFullScreenLayer.EXECUTION
         else -> WorkspaceFullScreenLayer.DETAIL
@@ -356,17 +353,6 @@ internal fun WorkspaceDetailScaffold(
                         onApplied = actions.onManageApplied,
                         fullScreen = true,
                     )
-                }
-            }
-            WorkspaceFullScreenLayer.WEEKLY_PLANNER -> {
-                if (sources != null && workSessionUseCases != null) {
-                    com.kaixu.desktop.presentation.ui.scheduling.WeeklyPanel(
-                        sources, workSessionUseCases, initialWorkspace = space.id,
-                    ) {
-                        weekly = false
-                        overviewViewModel?.refresh(space.id)
-                        refreshSeq++
-                    }
                 }
             }
             WorkspaceFullScreenLayer.PLANNER -> {
@@ -560,7 +546,6 @@ internal fun WorkspaceDetailScaffold(
                                     },
                                     savedTaskId = savedTaskId,
                                     onDismissSavedTask = { savedTaskId = null },
-                                    onOpenWeekly = { weekly = true },
                                     onOpenExecutionPage = { targetPage -> executionPage = targetPage },
                                     onOpenRecord = onOpenRecord,
                                     scrollState = if (scrollable) leftScroll else null,
@@ -1440,7 +1425,6 @@ private fun WorkspaceTasksPanelBody(
     onTaskCreated: (Task) -> Unit,
     savedTaskId: String?,
     onDismissSavedTask: () -> Unit,
-    onOpenWeekly: () -> Unit,
     onOpenExecutionPage: (ExecutionPage) -> Unit,
     onOpenRecord: ((LocalRecordTarget) -> Unit)?,
     scrollState: ScrollState?,
@@ -1533,10 +1517,6 @@ private fun WorkspaceTasksPanelBody(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (actions?.canPlan == true && !showInlineComposer && (data?.incompleteTaskCount ?: 0) > 0) {
-                        DesktopPillButton("整周排期", onOpenWeekly, Modifier.testTag("overview-week"),
-                            DesktopPillTone.SOFT, padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp))
-                    }
                     if (viewMode == WorkspaceTaskViewMode.LIST && (data?.tasks?.size ?: 0) > 4) {
                         DesktopPillButton(
                             text = if (showAllTasks) "收起任务" else "全部任务 (${data?.tasks?.size ?: 0})",

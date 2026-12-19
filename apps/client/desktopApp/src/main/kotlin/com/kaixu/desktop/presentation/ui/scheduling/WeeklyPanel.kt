@@ -27,7 +27,7 @@ import java.time.LocalDate
 @Composable
 internal fun WeeklyPanel(
     sources: LocalDataSources, sessions: WorkSessionUseCases,
-    clock: () -> Long = System::currentTimeMillis, initialWorkspace: String? = null, close: () -> Unit,
+    clock: () -> Long = System::currentTimeMillis, close: () -> Unit,
 ) {
     val p = currentKaiXuPalette
     val scope = rememberCoroutineScope()
@@ -91,7 +91,7 @@ internal fun WeeklyPanel(
         routine = sources.weeklyRoutine()
         form = form.period(form.day, form.days, routine)
         tasks = rows
-        selected = form.suggest(rows, clock(), initialWorkspace, choices)
+        selected = form.suggest(rows, clock(), null, choices)
         if (rows.isNotEmpty()) week = sessions.weekly.preview(selected, form.rules(), clock(), RecordZone)
     }
     LaunchedEffect(sources) { refresh() }
@@ -135,7 +135,7 @@ internal fun WeeklyPanel(
             val fresh = load()
             val now = clock()
             val changedDates = plan?.rules?.let { it.date != target.day.toString() || it.days != target.days } == true
-            val ids = if (changedDates) target.suggest(fresh, now, initialWorkspace, choices) else selected
+            val ids = if (changedDates) target.suggest(fresh, now, null, choices) else selected
             val next = sessions.weekly.preview(ids, target.rules(), now, RecordZone, plan)
             tasks = fresh
             settings = false
@@ -411,7 +411,7 @@ internal fun WeeklyPanel(
                 }, Modifier.testTag("week-undo"), enabled = !busy)
                 if (choices.isNotEmpty()) DesktopPillButton("按截止日期选", {
                     choices = emptyMap()
-                    selected = form.suggest(rows, clock(), initialWorkspace, choices)
+                    selected = form.suggest(rows, clock(), null, choices)
                 }, Modifier.testTag("week-reset-selection"), DesktopPillTone.GHOST, enabled = !busy)
                 if (plan != null && dirty) DesktopPillButton("还原条件", { restore(plan) }, enabled = !busy)
                 Spacer(Modifier.weight(1f))
