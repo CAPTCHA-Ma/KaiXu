@@ -658,3 +658,40 @@ async def test_empty_observation_is_not_missing(api_client, connected, monkeypat
     assert receipt["canvasObservation"] is None and receipt["jobId"]
     status = (await api_client.get(path + "/status", headers=h)).json()
     assert status["canvasObservation"] == {"jobId": receipt["jobId"], "candidateIds": []}
+
+
+async def test_canvas_origin_per_connection(api_app, api_client, connected):
+    settings = api_app.state.settings
+    other = "https://courses.example"
+    settings.canvas_allowed_origins = [other]
+    calls = []
+
+    def handler(request):
+        calls.append((request.url.host, request.headers["Authorization"]))
+        return httpx.Response(200, json=[{"id": 7, "name": "Math"}])
+
+    headers, legacy = await connected(handler)
+    payload = {
+        "sourceType": "CANVAS",
+        "externalAccountId": "second",
+        "displayName": "Math",
+        "credential": "second-secret",
+        "canvasUrl": other + "/",
+    }
+    created = await api_client.post(API + "/sources", headers=headers, json=payload)
+    assert created.status_code == 201
+    assert created.json()["canvasUrl"] == other
+    path = API + "/sources/" + created.json()["sourceId"] + "/courses"
+    for url in (legacy + "/courses", path):
+        assert (await api_client.get(url, headers=headers)).status_code == 200
+    settings.canvas_allowed_origins = []
+    assert (await api_client.get(path, headers=headers)).status_code == 503
+    for site in (other, ORIGIN + "/path", ORIGIN + ".invalid", "http://canvas.example"):
+        result = await api_client.post(
+            API + "/sources", headers=headers, json={**payload, "canvasUrl": site}
+        )
+        assert result.status_code == 503
+    assert calls == [
+        ("canvas.example", "Bearer mock-credential"),
+        ("courses.example", "Bearer second-secret"),
+    ]

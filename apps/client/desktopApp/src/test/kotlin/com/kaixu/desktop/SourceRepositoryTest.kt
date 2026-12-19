@@ -252,7 +252,10 @@ class SourceRepositoryTest {
                 "/sources/$id" -> { deleted = true; buildJsonObject {} }
                 "/candidates?sourceId=$id&limit=20" -> page(item())
                 "/candidates?limit=20" -> page(historical)
-                "/candidates?limit=20&cursor=a%2B%2F%3D" -> page(item(other))
+                "/candidates?limit=20&cursor=a%2B%2F%3D" -> buildJsonObject {
+                    put("items", JsonArray(listOf(item(other))))
+                    put("hasMore", false)
+                }
                 "/candidates/$candidateId" -> historical
                 else -> error("unexpected call $path")
             }
@@ -266,12 +269,11 @@ class SourceRepositoryTest {
         assertEquals(other, model.state.value.sources.items.single().id)
         assertNull(model.state.value.selected)
         assertNull(model.state.value.progress)
-        model.showAllCandidates()
-        val prior = model.state.value.candidates.items.single()
+        val history = repository.candidates(null, null)
+        val prior = history.items.single()
         assertNull(prior.sourceId)
-        model.detail(prior)
-        assertEquals("stable", model.state.value.detail?.recordKey)
-        model.preview(true)
+        assertEquals("stable", repository.detail(prior).recordKey)
+        repository.candidates(null, history.next)
         assertEquals("GET /candidates?limit=20&cursor=a%2B%2F%3D", calls.last())
     }
 

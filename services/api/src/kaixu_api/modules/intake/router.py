@@ -90,6 +90,7 @@ async def source_view(db: Database, row: Source, saved=None):
         "isTest": is_simulated(row.external_account_id),
         "sourceType": row.source_type,
         "externalAccountId": row.external_account_id,
+        **({"canvasUrl": row.canvas_url} if row.canvas_url else {}),
         "displayName": row.display_name,
         "scope": row.scope,
         "status": row.status,
@@ -156,6 +157,10 @@ def check_configuration(kind, account, scope, credential):
     responses=problem_responses(422),
 )
 async def create_source(req: SourceCreate, request: Request, actor: Actor, db: Database):
+    if req.canvas_url is not None:
+        req.canvas_url = endpoint(
+            request.app.state.settings, req.source_type, req.external_account_id, req.canvas_url
+        )
     if is_simulated(req.external_account_id):
         endpoint(request.app.state.settings, req.source_type, req.external_account_id)
         if req.credential is not None:
@@ -224,6 +229,10 @@ async def patch_source(
     sourceId: UUID, req: SourcePatch, request: Request, actor: Actor, db: Database
 ):
     row = await editable_source(db, actor, sourceId)
+    if row.canvas_url and req.credential:
+        endpoint(
+            request.app.state.settings, row.source_type, row.external_account_id, row.canvas_url
+        )
     if is_simulated(row.external_account_id) and req.credential is not None:
         raise conflict("TEST_CREDENTIAL", "测试来源无需凭据。")
     check_configuration(
@@ -440,7 +449,7 @@ async def queue_retrieval(
         raise conflict("LOCAL_SELECTION_REQUIRED", "请在本机浏览并勾选后再入箱。")
     if (
         row.source_type == "CANVAS"
-        and request.app.state.settings.canvas_base_url
+        and (row.canvas_url or request.app.state.settings.canvas_base_url)
         and not is_simulated(row.external_account_id)
         and not row.scope.get("courseIds")
     ):
@@ -451,7 +460,7 @@ async def queue_retrieval(
     if active_job(row, now):
         return await source_view(db, row)
     try:
-        endpoint(state.settings, row.source_type, row.external_account_id)
+        endpoint(state.settings, row.source_type, row.external_account_id, row.canvas_url)
     except AppError as exc:
         row.status = "ERROR"
         row.job_id = row.queued_at = None

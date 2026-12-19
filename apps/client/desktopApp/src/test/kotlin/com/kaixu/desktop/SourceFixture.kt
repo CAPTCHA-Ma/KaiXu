@@ -259,11 +259,15 @@ internal class SourceFixture : AutoCloseable {
             path == "/sources" || x.requestMethod == "PATCH" -> {
                 val sourceId = if (path == "/sources") uuid() else id
                 val old = sources[sourceId].orEmpty()
+                if (path == "/sources" && data.value("sourceType") == "CANVAS") {
+                    check(data.value("canvasUrl") == "https://canvas.example")
+                }
                 if (old.isNotEmpty() && "credential" in data) check(data.keys == setOf("credential"))
                 val result = buildJsonObject {
                     put("id", sourceId)
                     put("status", "CONNECTED")
                     put("hasCredential", "credential" in data || old["hasCredential"] == JsonPrimitive(true))
+                    (data["canvasUrl"] ?: old["canvasUrl"])?.let { put("canvasUrl", it) }
                     for (field in listOf("externalAccountId", "sourceType", "scope", "displayName"))
                         put(field, data[field] ?: old.getValue(field))
                 }

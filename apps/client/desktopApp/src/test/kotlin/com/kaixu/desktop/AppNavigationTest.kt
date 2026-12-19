@@ -92,9 +92,9 @@ class AppNavigationTest {
             compose.runOnUiThread { click() }
             compose.waitForIdle()
         }
-        tap(compose.onNodeWithTag("nav-sources"))
-        tap(compose.onNodeWithText("前往设置登录"))
-        compose.onNodeWithText("前往设置登录").assertDoesNotExist()
+        compose.onNodeWithTag("nav-sources").assertDoesNotExist()
+        tap(compose.onNodeWithTag("titlebar-settings"))
+        compose.onNodeWithTag("settings-sources").assertIsNotEnabled()
     }
 
     @Test

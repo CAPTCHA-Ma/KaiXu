@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     onBack: () -> Unit, backLabel: String = "返回首页",
     accountHost: DesktopAppContainer? = null, accountSpace: Boolean = false,
+    onOpenSources: (() -> Unit)? = null,
 ) {
     val space = accountHost?.state?.collectAsState()?.value as? DesktopSpace
     val p = currentKaiXuPalette
@@ -71,6 +72,14 @@ fun SettingsScreen(
                 if (accountHost != null) AccountPanel(accountHost, accountSpace)
                 else Text("独立本地", color = p.muted, fontSize = 13.sp)
             }
+            if (onOpenSources != null) SettingsBlock(
+                title = "来源管理",
+                subtitle = if (accountSpace) "连接 Canvas 课程与微信群，管理授权和获取范围" else "登录账号后可连接 Canvas 课程与微信群",
+                trailing = {
+                    DesktopPillButton("管理来源", onOpenSources, Modifier.testTag("settings-sources"),
+                        tone = DesktopPillTone.SOFT, enabled = accountSpace)
+                },
+            )
             key(space) { AiSettings(space?.chatPreferences, space?.invalidChatSettings == true) }
             SettingsBlock(
                 title = "配色方案",
@@ -97,7 +106,7 @@ private fun SettingsBlock(
     title: String,
     subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit = {},
 ) {
     val p = currentKaiXuPalette
     DesktopPanelSurface(Modifier.fillMaxWidth(), fillMaxSize = false) {

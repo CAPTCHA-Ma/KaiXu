@@ -129,23 +129,16 @@ class CandidateFilesUiTest {
     }
 
     @Test
-    fun allCandidatesReceivesWeChatAndRetainsDetachedHistory() {
+    fun sourceReceivesWeChatAndRestrictsLegacyFiles() {
         CandidateFileServer("WECHAT").use { server ->
             preview(server) {
                 shown("课程资料更新")
-                shown("全部候选").assertIsEnabled().performClick()
                 click("查看详情")
                 click("接收文件")
                 capture("all-wechat", "已接收，大小和摘要校验通过。")
                 server.detail = JsonObject(server.detail - "sourceMessageId")
                 click("查看详情")
                 capture("legacy", FileRestriction.HISTORY.label)
-                shown("接收文件").assertIsNotEnabled()
-                server.detail = JsonObject(server.detail + ("sourceId" to JsonNull))
-                click("刷新候选")
-                shown("来源已删除")
-                click("查看详情")
-                shown(FileRestriction.DETACHED.label)
                 shown("接收文件").assertIsNotEnabled()
                 assertEquals(1, server.receipts.size)
             }

@@ -489,13 +489,20 @@ internal fun CalendarWeeklyPlannerDrawer(
                 borderColor = palette.primaryBorder,
             ) {
                 Box(Modifier.padding(10.dp)) {
-                    WeekInspector(
+                    var editingTime by remember(slot) { mutableStateOf(false) }
+                    if (editingTime) {
+                        WeekTimeEditor(plan, slot, { editingTime = false }) { next ->
+                            controller.edit(slot, next)
+                            editingTime = false
+                        }
+                    } else WeekInspector(
                         plan = plan,
                         slot = slot,
                         tasks = rows.orEmpty(),
                         problem = problems[slot.id] ?: warnings[slot.id],
                         busy = controller.busy,
                         edit = controller::edit,
+                        editTime = { editingTime = true },
                         close = {
                             controller.active = null
                             controller.focused = null

@@ -98,9 +98,10 @@ class SourceLiveTest {
             val a = login(first)
             val b = login(second)
             fun open(online: Boolean = true) {
-                compose.waitUntil(60_000) { compose.onAllNodesWithTag("nav-sources").fetchSemanticsNodes().isNotEmpty() }
-                tap(compose.onNodeWithTag("nav-sources"))
-                waitText(if (online) "连接来源" else "前往设置登录")
+                compose.waitUntil(60_000) { compose.onAllNodesWithTag("titlebar-settings").fetchSemanticsNodes().isNotEmpty() }
+                tap(compose.onNodeWithTag("titlebar-settings"))
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("settings-sources").fetchSemanticsNodes().isNotEmpty() }
+                if (online) tap(compose.onNodeWithTag("settings-sources"))
                 if (online) compose.waitUntil(60_000) {
                     compose.onAllNodes(hasText("＋  连接来源") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
                 }

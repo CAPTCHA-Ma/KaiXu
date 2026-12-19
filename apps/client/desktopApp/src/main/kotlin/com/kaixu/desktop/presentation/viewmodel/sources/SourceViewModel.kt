@@ -70,7 +70,6 @@ internal data class RetrievalProgress(
 internal data class SourceState(
     val sources: Page<Source> = Page(emptyList()),
     val selected: Source? = null,
-    val allCandidates: Boolean = false,
     val listing: Boolean = false,
     val listError: String? = null,
     val busy: Boolean = false,
@@ -128,7 +127,7 @@ internal class SourceViewModel(
                 val result = repository.sources(cursor)
                 val rows = if (more) (ui.sources.items + result.items).distinctBy { it.id } else result.items
                 ui = ui.copy(sources = Page(rows, result.next), listing = false)
-                if (!more && autoSelect && !ui.allCandidates) {
+                if (!more && autoSelect) {
                     val id = ui.selected?.id
                     select(rows.firstOrNull { it.id == id } ?: rows.firstOrNull())
                 }
@@ -160,18 +159,7 @@ internal class SourceViewModel(
         if (ui.busy || ui.listing || !create && ui.selected?.config?.type?.retired == true) return
         files.close()
         chat.close()
-        if (ui.allCandidates) {
-            previewJob?.cancel()
-            ui = SourceState(sources = ui.sources)
-        }
         ui = ui.copy(editing = true, creating = create, notice = null, courses = null)
-    }
-
-    fun showAllCandidates() {
-        if (ui.busy || ui.editing || ui.listing) return
-        select(null)
-        ui = ui.copy(allCandidates = true)
-        preview()
     }
 
     fun delete(source: Source) {
@@ -304,7 +292,7 @@ internal class SourceViewModel(
                 notice = when {
                     !keepEditor -> null
                     result.config.local -> "范围已保存。"
-                    else -> "令牌已提交。请获取课程并保存范围。"
+                    else -> null
                 })
             publish(result, next)
             if (!result.running) preview()
@@ -358,8 +346,8 @@ internal class SourceViewModel(
     }
 
     fun preview(more: Boolean = false) {
-        if (ui.busy || ui.selected == null && !ui.allCandidates) return
-        val id = ui.selected?.id
+        if (ui.busy) return
+        val id = ui.selected?.id ?: return
         val cursor = if (more) ui.candidates.next ?: return else null
         loadPreview {
             val page = repository.candidates(id, cursor)
@@ -369,7 +357,7 @@ internal class SourceViewModel(
     }
 
     fun detail(item: Candidate) {
-        if (ui.busy || item !in ui.candidates.items || !ui.allCandidates && item.sourceId != ui.selected?.id) return
+        if (ui.busy || item !in ui.candidates.items || item.sourceId != ui.selected?.id) return
         loadPreview {
             val result = repository.detail(item)
             ui = ui.copy(detail = result)

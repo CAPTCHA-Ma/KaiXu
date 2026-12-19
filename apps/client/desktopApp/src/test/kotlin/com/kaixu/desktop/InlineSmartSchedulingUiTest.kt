@@ -220,7 +220,8 @@ class InlineSmartSchedulingUiTest {
         captureScreenshot("08-workspaces-unified")
 
         // 来源与动态
-        clickTag("nav-sources")
+        clickTag("titlebar-settings")
+        awaitTag("settings-screen")
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("来源管理").fetchSemanticsNodes().isNotEmpty()
         }

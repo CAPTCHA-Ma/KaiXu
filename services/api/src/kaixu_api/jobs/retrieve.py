@@ -65,7 +65,19 @@ def unavailable(code: str) -> AppError:
     )
 
 
-def endpoint(settings: Settings, source_type: str, account: str) -> str:
+def endpoint(
+    settings: Settings, source_type: str, account: str, canvas_url: str | None = None
+) -> str:
+    if canvas_url is not None:
+        # 用户只能选择部署方授权的源站，移出白名单后不得回退至另一站点。
+        allowed = [settings.canvas_base_url, *settings.canvas_allowed_origins]
+        if (
+            source_type != "CANVAS"
+            or is_simulated(account)
+            or canvas_url.removesuffix("/").lower()
+            not in {site.removesuffix("/").lower() for site in allowed if site}
+        ):
+            raise unavailable("SOURCE_NOT_CONFIGURED")
     if source_type not in ACTIVE_SOURCE_TYPES:
         raise unavailable("SOURCE_BLOCKED")
     if is_simulated(account):
@@ -73,12 +85,12 @@ def endpoint(settings: Settings, source_type: str, account: str) -> str:
             return "TEST"
         raise unavailable("SOURCE_NOT_CONFIGURED")
     url = settings.source_endpoints.get(source_type, "")
-    native = settings.canvas_base_url if source_type == "CANVAS" else None
+    native = (canvas_url or settings.canvas_base_url) if source_type == "CANVAS" else None
     if native:
         if url:
             # 不能让同一凭据在两种不同的授权目标间静默切换。
             raise unavailable("SOURCE_NOT_CONFIGURED")
-        # 原始配置只允许管理员指定的单个 HTTPS origin；在 URL 规范化前拒绝路径等。
+        # 原始配置只允许管理员指定的 HTTPS origin；在 URL 规范化前拒绝路径等。
         if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/?", native):
             raise unavailable("SOURCE_NOT_CONFIGURED")
         url = native.removesuffix("/")
@@ -110,9 +122,9 @@ def credential_headers(settings, source, credential):
 async def list_canvas_courses(settings, source, credential, active):
     if source.source_type != "CANVAS" or is_simulated(source.external_account_id):
         raise unavailable("SOURCE_BLOCKED")
-    if not settings.canvas_base_url:
+    if not (source.canvas_url or settings.canvas_base_url):
         raise unavailable("SOURCE_NOT_CONFIGURED")
-    origin = endpoint(settings, "CANVAS", source.external_account_id)
+    origin = endpoint(settings, "CANVAS", source.external_account_id, source.canvas_url)
     if not credential:
         raise unavailable("SOURCE_AUTH_FAILED")
     try:
@@ -143,11 +155,11 @@ async def fetch_records(
     active: Callable[[], Awaitable[bool]],
     warnings: list[dict],
 ):
-    url = endpoint(settings, source.source_type, source.external_account_id)
+    url = endpoint(settings, source.source_type, source.external_account_id, source.canvas_url)
     if is_simulated(source.external_account_id):
         return await simulate(source.scope)
     headers = credential_headers(settings, source, credential)
-    canvas = source.source_type == "CANVAS" and settings.canvas_base_url
+    canvas = source.source_type == "CANVAS" and (source.canvas_url or settings.canvas_base_url)
     if canvas and not credential:
         raise PermissionError
     payload = {"externalAccountId": source.external_account_id, "scope": source.scope}
@@ -221,7 +233,7 @@ async def retrieve(
             # 同一事务记录最后一次成功观察，复用历史 A 也能区分 A → B → A。
             if (
                 source.source_type == "CANVAS"
-                and settings.canvas_base_url
+                and (source.canvas_url or settings.canvas_base_url)
                 and not is_simulated(source.external_account_id)
             ):
                 source.canvas_observation = {

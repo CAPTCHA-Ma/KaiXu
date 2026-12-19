@@ -100,7 +100,8 @@ class SourceSidebarTest {
                     }
                 }
             }
-            tap(hasTestTag("nav-sources"))
+            tap(hasTestTag("titlebar-settings"))
+            tap(hasTestTag("settings-sources"))
             actions(host)
         } finally {
             compose.runOnIdle { mounted.value = false }
@@ -165,28 +166,23 @@ class SourceSidebarTest {
         click("确认删除")
         shown("来源已删除。已导入的候选和已有任务均保留。")
         compose.onNodeWithText("往期课程群").assertDoesNotExist()
-        click("全部候选")
-        shown("往期实验安排")
-        waitFor(hasText("来源已删除"))
-        compose.onNodeWithText("仅供核对，确认与入库请在收件箱中完成。").assertDoesNotExist()
-        verifyHistory()
-        capture(prefix + "detached", hasText(FileRestriction.RETIRED.label))
+        compose.onNodeWithText("全部候选").assertDoesNotExist()
     }
 
     @Test
-    fun retiredHistoryIsReadOnlyBeforeAndAfterConfirmedDelete() {
+    fun retiredHistoryIsReadOnlyUntilConfirmedDelete() {
         SourceFixture().use { stub ->
             stub.savedHistory()
             withHost(stub.api, "example@example.test", UUID.randomUUID().toString()) {
                 verifyRetiredHistory { check(stub.deletes == 0) }
             }
-            check(stub.detailRequests == 2 && stub.deleted && stub.historyRequests == listOf("DELETE"))
+            check(stub.detailRequests == 1 && stub.deleted && stub.historyRequests == listOf("DELETE"))
             check(stub.bridgeRequests.isEmpty() && stub.ingestAttempts == 0)
         }
     }
 
     @Test
-    fun cancelDenyThenDeleteFromEditorAndReadDetachedHistory() {
+    fun cancelDenyThenDeleteFromEditor() {
         SourceFixture().use { stub ->
             stub.savedCourses()
             stub.canvasRequests = 1
@@ -210,13 +206,7 @@ class SourceSidebarTest {
                 shown("来源已删除。已导入的候选和已有任务均保留。")
                 check(stub.deletes == 2 && stub.deleted)
                 compose.onNodeWithText("课程公告").assertDoesNotExist()
-                click("全部候选")
-                shown("第八周实验安排")
-                shown("来源已删除")
-                click("查看原文")
-                waitFor(hasTestTag("candidate-original"))
-                capture("history", hasTestTag("candidate-original"))
-                check(stub.detailRequests == 1)
+                compose.onNodeWithText("全部候选").assertDoesNotExist()
             }
         }
     }
@@ -335,13 +325,14 @@ class SourceSidebarTest {
             }
             click("＋  连接来源")
             input("source-name", "课程发现")
-            input("source-account", "school")
+            input("source-url", "https://canvas.example/")
             input("canvas-pat", UUID.randomUUID().toString())
-            click("连接并保存令牌")
-            shown("个人访问令牌已配置")
+            click("保存令牌")
+            shown("令牌已保存")
             input("canvas-pat", UUID.randomUUID().toString())
             click("更新令牌")
-            click("获取我的课程列表")
+            click("获取课程列表")
+            click("选择课程")
             tap(hasTestTag("course-101"))
             click("保存配置")
             shown("课程  101")
@@ -408,24 +399,32 @@ class SourceSidebarTest {
             withHost(stub.api, "example@example.test", UUID.randomUUID().toString()) { host ->
                 click("＋  连接来源")
                 input("source-name", "课程发现")
-                input("source-account", "school")
+                input("source-url", "https://canvas.example/courses/7")
+                input("canvas-pat", stub.syntheticInput())
+                compose.onNodeWithText("保存令牌").assertIsNotEnabled()
+                input("source-url", "https://canvas.example/")
+                capture("canvas-connection", hasTestTag("canvas-pat"))
                 val semantics = tag("canvas-pat").fetchSemanticsNode().config
                 check(SemanticsProperties.Password in semantics)
                 check(SemanticsActions.CopyText !in semantics && SemanticsActions.CutText !in semantics)
                 input("canvas-pat", stub.syntheticInput())
-                click("连接并保存令牌")
-                shown("个人访问令牌已配置")
+                click("保存令牌")
+                shown("令牌已保存")
                 check(tag("canvas-pat").fetchSemanticsNode().config[SemanticsProperties.EditableText].isEmpty())
                 check(stub.writes == 1)
                 stub.courseError = true
-                click("获取我的课程列表")
+                click("获取课程列表")
                 shown("来源授权已失效")
                 stub.courseError = false
                 stub.empty = true
-                click("获取我的课程列表")
-                shown("暂无可选课程")
+                click("获取课程列表")
+                shown("共 0 门课程")
                 stub.empty = false
-                click("获取我的课程列表")
+                click("获取课程列表")
+                shown("共 8 门课程")
+                capture("canvas-count", hasTestTag("canvas-course-count"))
+                tag("course-1").assertDoesNotExist()
+                click("选择课程")
                 tap(hasTestTag("course-1"))
                 click("下一页")
                 tap(hasTestTag("course-8"))
@@ -566,8 +565,8 @@ class SourceSidebarTest {
                 waitFor(hasTestTag("candidate-original"))
                 tag("candidate-original").assertTextEquals(stub.chatText)
                 compose.runOnIdle { host.logout() }
-                tap(hasTestTag("nav-sources"))
-                shown("前往设置登录")
+                tap(hasTestTag("titlebar-settings"))
+                waitFor(hasTestTag("settings-sources") and !isEnabled())
                 tag("message-m1").assertDoesNotExist()
             }
         }
