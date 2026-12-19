@@ -29,6 +29,112 @@ import com.kaixu.desktop.presentation.ui.records.RecordModalShell
 import com.kaixu.domain.usecase.scheduling.DailyWorkWindow
 import com.kaixu.domain.usecase.scheduling.WorkSessionSlot
 
+/**
+ * 竖向侧边栏专用的极简起止时间行：
+ * 仅提供一种直接紧凑的时间编辑方式，去除加减步进按钮与独立时长框等冗余入口。
+ */
+@Composable
+internal fun CompactInlineTimePair(
+    part: PlanPart,
+    enabled: Boolean,
+    onEdit: (PlanPart) -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("起止", color = palette.muted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+        CompactClockField(
+            value = part.start,
+            tag = "plan-start",
+            label = "开始时间",
+            enabled = enabled,
+            onInput = { onEdit(part.startAt(it)) },
+            modifier = Modifier.weight(1f),
+        )
+        Text("—", color = palette.subtle, fontSize = 12.sp)
+        CompactClockField(
+            value = part.end,
+            tag = "plan-end",
+            label = "结束时间",
+            enabled = enabled,
+            onInput = { onEdit(part.finishAt(it)) },
+            modifier = Modifier.weight(1f),
+        )
+        DesktopPillButton(
+            text = if (part.endDays == 0L) "当天" else if (part.endDays == 1L) "次日" else "+${part.endDays}天",
+            onClick = { onEdit(part.finishAt(part.end, if (part.endDays > 0) 0 else 1)) },
+            modifier = Modifier.testTag("plan-overnight").semantics {
+                contentDescription = if (part.endDays == 0L) "切换到次日结束" else "切换到当天结束"
+            },
+            tone = if (part.endDays > 0L) DesktopPillTone.SOFT else DesktopPillTone.GHOST,
+            enabled = enabled,
+            padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun CompactClockField(
+    value: String,
+    tag: String,
+    label: String,
+    enabled: Boolean,
+    onInput: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = currentKaiXuPalette
+    var focused by remember { mutableStateOf(false) }
+    var editor by remember { mutableStateOf(TextFieldValue(value)) }
+    val display = if (!focused) {
+        clockMillis(value)?.let { minuteToClock((it / MINUTE_MS).toInt()) } ?: value
+    } else value
+    val text = if (editor.text == display) editor else TextFieldValue(display, TextRange(display.length))
+    val shape = RoundedCornerShape(8.dp)
+
+    BasicTextField(
+        value = text,
+        onValueChange = { next ->
+            val input = next.text
+            if (input.length <= 5 && input.all { it.isDigit() || it == ':' || it == '：' }) {
+                editor = next
+                if (input != value) onInput(input)
+            }
+        },
+        enabled = enabled,
+        singleLine = true,
+        modifier = modifier
+            .height(30.dp)
+            .background(if (focused) Color.White else DesktopSurfaceTokens.SubCardBg, shape)
+            .border(1.dp, if (focused) palette.primary else DesktopSurfaceTokens.SubCardBorder, shape)
+            .padding(horizontal = 8.dp)
+            .testTag(tag)
+            .semantics { contentDescription = label }
+            .onFocusChanged {
+                if (it.isFocused && !focused) editor = text.copy(selection = TextRange(0, value.length))
+                focused = it.isFocused
+            },
+        textStyle = TextStyle(
+            color = palette.ink,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = "tnum",
+            textAlign = TextAlign.Center,
+        ),
+        cursorBrush = SolidColor(palette.primary),
+        decorationBox = { field ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (value.isEmpty()) {
+                    Text("00:00", color = palette.subtle, fontSize = 12.5.sp)
+                }
+                field()
+            }
+        },
+    )
+}
+
 @Composable
 internal fun TimeControls(planner: SessionPlanner, enabled: Boolean) {
     val part = planner.displayed
@@ -91,15 +197,15 @@ internal fun NumberControl(
             Text(label, color = palette.muted, fontSize = 12.sp)
             trailing?.invoke()
         }
-        val shape = RoundedCornerShape(if (compact) 7.dp else 11.dp)
-        Row(Modifier.fillMaxWidth().heightIn(min = 30.dp)
-            .background(if (compact) Color.White else DesktopSurfaceTokens.SubCardBg, shape)
-            .border(1.dp, if (focused) palette.primary else if (compact) DesktopSurfaceTokens.NeutralBorder else Color.Transparent, shape)
-            .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        val shape = RoundedCornerShape(if (compact) 7.dp else 10.dp)
+        Row(Modifier.fillMaxWidth().heightIn(min = 32.dp)
+            .background(if (compact) Color.White else Color.White, shape)
+            .border(1.dp, if (focused) palette.primary else DesktopSurfaceTokens.SubCardBorder, shape)
+            .padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             @Composable fun step(delta: Int) {
                 val plus = delta > 0
                 DesktopPillButton(if (plus) "＋" else "−", { onStep(delta) },
-                    Modifier.size(30.dp).testTag(if (plus) "$tag-up" else "$tag-down")
+                    Modifier.size(26.dp).testTag(if (plus) "$tag-up" else "$tag-down")
                         .semantics { contentDescription = label + if (plus) "加五分钟" else "减五分钟" },
                     tone = DesktopPillTone.GHOST, enabled = enabled, padding = PaddingValues(0.dp))
             }
@@ -130,7 +236,7 @@ internal fun NumberControl(
                             else -> false
                         }
                     },
-                textStyle = TextStyle(color = palette.ink, fontSize = if (compact) 14.sp else 17.sp, fontWeight = FontWeight.SemiBold,
+                textStyle = TextStyle(color = palette.ink, fontSize = if (compact) 14.sp else 16.sp, fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = "tnum", textAlign = TextAlign.Center),
                 cursorBrush = SolidColor(palette.primary),
                 decorationBox = { field ->
