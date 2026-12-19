@@ -27,6 +27,8 @@ import com.kaixu.desktop.presentation.components.*
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.records.RecordCompactInput
 import com.kaixu.desktop.presentation.ui.sources.Note
+import com.kaixu.desktop.sync.FeedTransferError
+import com.kaixu.desktop.sync.ResourceFileError
 import com.kaixu.desktop.sync.SourceRepository
 import com.kaixu.desktop.sync.SourceType
 import com.kaixu.domain.model.workspaces.Workspace
@@ -91,6 +93,10 @@ internal class FeedActions(private val scope: CoroutineScope) {
                 block()
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: FeedTransferError) {
+                error = e.userMessage
+            } catch (e: ResourceFileError) {
+                error = e.message?.takeIf { it.isNotBlank() } ?: "操作未完成，请核对来源授权、网络和工作区权限后重试。"
             } catch (_: Exception) {
                 error = "操作未完成，请核对来源授权、网络和工作区权限后重试。"
             } finally {

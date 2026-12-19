@@ -630,4 +630,126 @@ class WorkspaceFeedUiTest {
             assertFalse(fixture.failure)
         }
     }
+
+    @Test fun wechatAttachmentShowsReceivedLabelNeutralRepeatHintAndClearUploadErrors() {
+        val sourceId = UUID.randomUUID().toString()
+        val binding = group.copy(sourceId = sourceId, bindingId = UUID.randomUUID().toString())
+        val rule = FeedRule(a, "demo", binding, OffsetDateTime.parse("2031-05-07T10:00:00+08:00"))
+        val prefs = ChatPreferences(directory, "wechat-ux")
+        runBlocking { prefs.edit({ true }) { it.copy(rules = listOf(rule)) } }
+        val store = FeedStore(directory.resolve("feeds"), "wechat-ux")
+        val row = LocalMessage(
+            "m-1", "demo", "group", "one", "课程助教",
+            OffsetDateTime.parse("2031-05-07T10:15:00+08:00"), "讨论材料见附件",
+            listOf(LocalFile("doc", "讨论提纲.pdf", 4, FileState.AVAILABLE)),
+        )
+        val record = rule.messageRecord(row)
+        val entryId = record.entry.id
+        store.write(rule, FeedJournal().merge(listOf(record), time, false)) { true }
+
+        val validHash = com.kaixu.desktop.app.WorkspaceFiles.digest("test".toByteArray())
+        var receiptState = FileState.EXISTS
+        var receiptCalls = 0
+        val bridge = object : LocalBridge {
+            override suspend fun status() = "demo"
+            override suspend fun snapshot() = BridgeSnapshot("demo", "v1")
+            override suspend fun groups(account: String, cursor: String?, query: String) = error("unexpected")
+            override suspend fun members(account: String, groupId: String, query: String, cursor: String?) = error("unexpected")
+            override suspend fun messages(filter: MessageFilter, cursor: String?) = Page(listOf(row))
+            override suspend fun receive(filter: MessageFilter, row: LocalMessage, file: LocalFile, auto: Boolean) = error("unexpected")
+            override suspend fun receipt(filter: MessageFilter, row: LocalMessage, file: LocalFile): ReceivedFile {
+                receiptCalls++
+                return ReceivedFile(receiptState, if (receiptState == FileState.VERIFIED) validHash else null)
+            }
+        }
+        val repo = SourceRepository(false, { true }, true, bridge) { path, _, _ ->
+            check(path.endsWith("/status"))
+            buildJsonObject {
+                put("sourceId", sourceId)
+                put("sourceType", "WECHAT")
+                put("externalAccountId", "demo")
+                put("displayName", "实验答疑群")
+                put("status", "CONNECTED")
+                put("jobStatus", "IDLE")
+                putJsonObject("scope") {
+                    putJsonArray("groupIds") { add("group") }
+                    putJsonArray("memberIds") { add("one") }
+                }
+            }
+        }
+
+        val receiveDir = directory.resolve("receive-dir").apply { mkdirs() }
+        val wrongName = receiveDir.resolve("隐私草稿.pdf").apply { writeText("test") }
+        val goodFile = receiveDir.resolve("讨论提纲.pdf").apply { writeText("test") }
+        var picked: File? = wrongName
+        var observedInitialDir: File? = null
+        val uploaded = mutableListOf<String>()
+        val scope = CoroutineScope(Dispatchers.Swing + SupervisorJob())
+        val files = FeedFiles(
+            repo,
+            { _, attempt, _ -> uploaded += attempt.file.readText() },
+            { _, _, _, initialDir ->
+                observedInitialDir = initialDir
+                picked
+            },
+            { receiveDir.absolutePath },
+        )
+        val runtime = DesktopFeeds(
+            scope, prefs, repo, store, directory.resolve("inbox"), MutableStateFlow(null),
+            { true }, { it == a }, {}, files,
+            now = { OffsetDateTime.parse("2031-05-07T10:20:00+08:00") },
+        )
+        try {
+            runBlocking {
+                withContext(Dispatchers.Swing) { runtime.permissions(mapOf(a to FeedAccess(project.name, true, true))) }
+                withTimeout(15_000) { runtime.state.first { it.workspaces[a]?.entries?.isNotEmpty() == true } }
+            }
+            account.value = runtime
+            open(1)
+            val downloadBtn = "feed-download-$entryId-doc"
+            val uploadBtn = "feed-upload-$entryId-doc"
+            waitEnabled(downloadBtn)
+            tag(downloadBtn).assertTextEquals("下载到本机")
+
+            tap(downloadBtn)
+            waitText("接收目录内已有同名文件，未覆盖。")
+            assertEquals(1, receiptCalls)
+            compose.onNodeWithText("下载失败，请检查网络", substring = true).assertDoesNotExist()
+            compose.onNodeWithText(receiveDir.absolutePath, substring = true).assertDoesNotExist()
+
+            receiptState = FileState.VERIFIED
+            tap(downloadBtn)
+            waitText("已接收 · 校验通过")
+            assertEquals(2, receiptCalls)
+            tag(downloadBtn).assertTextEquals("已接收")
+
+            receiptState = FileState.EXISTS
+            tap(downloadBtn)
+            waitText("已接收到本机接收目录，无需重复下载。")
+            assertEquals(2, receiptCalls)
+            val repeated = runtime.state.value.workspaces.getValue(a).entries.single().attachments.single().download
+            assertEquals(DownloadFeedback("已接收到本机接收目录，无需重复下载。", false), repeated)
+            assertFalse("无需重复下载" in store.read(rule).toString())
+
+            tap(uploadBtn)
+            waitFor("feed-upload-confirm")
+            tap("feed-upload-confirm")
+            waitText("所选文件名与附件「讨论提纲.pdf」不一致")
+            assertEquals(receiveDir.toPath().normalize().toFile(), observedInitialDir)
+            compose.onNodeWithText("隐私草稿.pdf", substring = true).assertDoesNotExist()
+            compose.onNodeWithText(receiveDir.absolutePath, substring = true).assertDoesNotExist()
+            compose.onNodeWithText("操作未完成", substring = true).assertDoesNotExist()
+
+            picked = directory.resolve("same-name-dir").apply { mkdirs() }.resolve("讨论提纲.pdf").apply { mkdirs() }
+            tap("feed-upload-confirm")
+            waitText("请选择普通文件。")
+
+            picked = goodFile
+            tap("feed-upload-confirm")
+            waitFor("feed-list")
+            assertEquals(listOf("test"), uploaded)
+        } finally {
+            compose.runOnUiThread { runtime.close(); scope.cancel() }
+        }
+    }
 }

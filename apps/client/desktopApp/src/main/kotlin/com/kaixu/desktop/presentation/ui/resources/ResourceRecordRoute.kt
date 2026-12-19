@@ -759,12 +759,20 @@ internal fun chooseLocalFile(save: Boolean, title: String, defaultName: String? 
 }.getOrNull()
 
 /** A null filename is user cancellation. Feed callers need to distinguish native dialog failures. */
-internal fun showFileDialog(save: Boolean, title: String, defaultName: String?): File? {
+internal fun showFileDialog(
+    save: Boolean,
+    title: String,
+    defaultName: String?,
+    initialDirectory: File? = null,
+): File? {
     val active = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
     val owner = generateSequence(active) { it.owner }.filterIsInstance<Frame>().firstOrNull { it.isShowing }
         ?: Frame.getFrames().firstOrNull { it.isShowing }
     val dialog = FileDialog(owner, title, if (save) FileDialog.SAVE else FileDialog.LOAD)
     try {
+        if (initialDirectory != null && initialDirectory.isDirectory) {
+            dialog.directory = initialDirectory.absolutePath
+        }
         if (defaultName != null) dialog.file = defaultName
         dialog.isVisible = true
         val name = dialog.file ?: return null
