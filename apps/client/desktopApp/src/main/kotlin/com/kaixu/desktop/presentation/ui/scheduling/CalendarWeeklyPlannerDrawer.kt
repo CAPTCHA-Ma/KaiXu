@@ -41,43 +41,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-internal data class InlineWeekForm(
-    val day: LocalDate,
-    val days: Int = 7,
-    val start: String = "09:00",
-    val end: String = "18:00",
-    val length: String = "45",
-    val rest: String = "10",
-    val pace: WeekPace = WeekPace.EARLY,
-) {
-    fun rules(): WeekRules {
-        fun minute(text: String) = if (text == "24:00") 1440 else
-            requireNotNull(clockMillis(text)) { "请输入完整时间。" }.div(MINUTE_MS).toInt()
-        return WeekRules(
-            date = day.toString(),
-            days = days,
-            from = minute(start),
-            until = minute(end),
-            block = length.toIntOrNull() ?: 0,
-            rest = rest.toIntOrNull() ?: -1,
-            pace = pace,
-        )
-    }
-}
-
-private fun WeeklyPlan.toInlineForm() = InlineWeekForm(
-    day = LocalDate.parse(rules.date),
-    days = rules.days,
-    start = minuteToClock(rules.from),
-    end = endClock(rules.until),
-    length = rules.block.toString(),
-    rest = rules.rest.toString(),
-    pace = rules.pace,
-)
-
 /**
  * 日程页内嵌智能周排程控制器：
- * 在不卸载日历画布、不破坏滚动与筛选状态的前提下，维护排程配置、任务勾选、重算对比与实时日历预览数据。
+ * 在不卸载日历画布、不破坏滚动与筛选状态的前提下，维护排程配置（含自然周与个人作息模板）、任务勾选、重算对比与实时日历预览数据。
  */
 internal class CalendarWeeklyPlannerController(
     private val scope: CoroutineScope,
@@ -103,7 +69,9 @@ internal class CalendarWeeklyPlannerController(
         private set
     var savedCount by mutableStateOf(0)
         private set
-    var form by mutableStateOf(InlineWeekForm(dayOf(clock())))
+    var routine by mutableStateOf<WeeklyRoutine?>(null)
+        private set
+    var form by mutableStateOf(WeekForm(dayOf(clock()).monday()))
 
     val rules: WeekRules?
         get() = runCatching { form.rules() }.getOrNull()
@@ -129,7 +97,7 @@ internal class CalendarWeeklyPlannerController(
     fun open(anchorDate: String) {
         val today = dayOf(clock())
         val parsed = runCatching { LocalDate.parse(anchorDate) }.getOrDefault(today)
-        form = InlineWeekForm(day = maxOf(today, parsed))
+        form = WeekForm(day = parsed.monday())
         focused = null
         active = null
         history = emptyList()
@@ -151,6 +119,15 @@ internal class CalendarWeeklyPlannerController(
         settingsOpen = true
         error = null
         savedCount = 0
+    }
+
+    fun saveRoutine(value: WeeklyRoutine?) = run {
+        sources.saveWeeklyRoutine(value)
+        routine = value
+    }
+
+    fun navigatePeriod(first: LocalDate, count: Int) {
+        form = form.period(first, count, routine)
     }
 
     private fun run(action: suspend () -> Unit) {
@@ -183,6 +160,8 @@ internal class CalendarWeeklyPlannerController(
 
     fun refresh() = run {
         val rows = loadTasks()
+        routine = sources.weeklyRoutine()
+        form = form.period(form.day, form.days, routine)
         tasks = rows
         selected = rows.take(12).mapTo(mutableSetOf()) { it.id }
         plan = if (selected.isNotEmpty()) {
@@ -193,7 +172,8 @@ internal class CalendarWeeklyPlannerController(
     }
 
     fun restore(value: WeeklyPlan) {
-        form = value.toInlineForm()
+        val next = value.form()
+        form = next.copy(custom = form.custom.filterKeys { it !in next.dates } + next.custom)
         selected = value.input.tasks.mapTo(mutableSetOf()) { it.id }
         plan = value
         focused = null
@@ -556,7 +536,13 @@ internal fun CalendarWeeklyPlannerDrawer(
                     if (controller.settingsOpen) {
                         InlineWeekPreferencesCard(
                             form = controller.form,
+                            routine = controller.routine,
                             enabled = !controller.busy,
+                            onSaveRoutine = controller::saveRoutine,
+                            onNavigatePeriod = { first, count ->
+                                controller.navigatePeriod(first, count)
+                                onNavigateToDate(first.toString())
+                            },
                             onChange = { next ->
                                 val dayChanged = next.day != controller.form.day
                                 controller.form = next
@@ -779,7 +765,7 @@ internal fun CalendarWeeklyPlannerDrawer(
 
 @Composable
 private fun InlineWeekPreferencesSummaryBar(
-    form: InlineWeekForm,
+    form: WeekForm,
     onExpand: () -> Unit,
 ) {
     val palette = currentKaiXuPalette
@@ -805,7 +791,7 @@ private fun InlineWeekPreferencesSummaryBar(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("排程配置", color = palette.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
             Text(
-                text = "$range（${form.days}天）· $paceLabel · ${form.start}–${form.end} · ${form.length}分/段",
+                text = "$range（${form.days}天）· $paceLabel · ${form.common.start}–${form.common.end} · ${form.length}分/段",
                 color = palette.muted,
                 fontSize = 11.5.sp,
                 maxLines = 1,
@@ -819,13 +805,17 @@ private fun InlineWeekPreferencesSummaryBar(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InlineWeekPreferencesCard(
-    form: InlineWeekForm,
+    form: WeekForm,
+    routine: WeeklyRoutine?,
     enabled: Boolean,
-    onChange: (InlineWeekForm) -> Unit,
+    onSaveRoutine: (WeeklyRoutine?) -> Unit,
+    onNavigatePeriod: (LocalDate, Int) -> Unit,
+    onChange: (WeekForm) -> Unit,
 ) {
     val palette = currentKaiXuPalette
     val startDay = form.day
     val endDay = startDay.plusDays(form.days - 1L)
+    val thisMonday = LocalDate.now().monday()
     val rangeText = if (form.days == 1) {
         "${startDay.monthValue}月${startDay.dayOfMonth}日 ${startDay.weekday()}"
     } else {
@@ -836,6 +826,8 @@ private fun InlineWeekPreferencesCard(
         WeekPace.EVEN -> "按天均匀分配工作量，避免单日过载"
         WeekPace.FOCUS -> "尽量合并为更连贯的专注块，减少切换"
     }
+    val hasWeekendHours = form.dates.any { it.dayOfWeek.value > 5 && form.hours(it).isNotEmpty() }
+    val customDayCount = form.dates.count { it in form.custom }
     DesktopSubSurface(
         modifier = Modifier.fillMaxWidth().testTag("week-config-card"),
         backgroundColor = DesktopSurfaceTokens.SubCardBg,
@@ -852,16 +844,38 @@ private fun InlineWeekPreferencesCard(
             ) {
                 Text("排程配置", color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 DesktopStatusBadge(
-                    text = "${form.start}–${form.end} · ${form.length}分/段",
+                    text = "${form.common.start}–${form.common.end} · ${form.length}分/段",
                     backgroundColor = Color.White,
                     contentColor = palette.muted,
                     borderColor = DesktopSurfaceTokens.SubCardBorder,
                 )
             }
 
-            // 1. 排程日期与跨度（日期切页 + 跨度胶囊合一，减少重复控件）
+            // 1. 排程区间与跨度（支持自然周快捷切周 + 自定义跨度）
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("排程区间与跨度", color = palette.muted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("排程区间与跨度", color = palette.muted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    DesktopChoicePill(
+                        label = "本周",
+                        selected = form.day == thisMonday && form.days == 7,
+                        onClick = { onNavigatePeriod(thisMonday, 7) },
+                        enabled = enabled,
+                        modifier = Modifier.testTag("week-this"),
+                        padding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                    DesktopChoicePill(
+                        label = "下周",
+                        selected = form.day == thisMonday.plusWeeks(1) && form.days == 7,
+                        onClick = { onNavigatePeriod(thisMonday.plusWeeks(1), 7) },
+                        enabled = enabled,
+                        modifier = Modifier.testTag("week-next"),
+                        padding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -874,7 +888,7 @@ private fun InlineWeekPreferencesCard(
                 ) {
                     DesktopPillButton(
                         text = "‹ 前移",
-                        onClick = { onChange(form.copy(day = form.day.minusDays(1))) },
+                        onClick = { onNavigatePeriod(form.day.minusDays(form.days.toLong()), form.days) },
                         tone = DesktopPillTone.GHOST,
                         enabled = enabled,
                         padding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
@@ -890,7 +904,7 @@ private fun InlineWeekPreferencesCard(
                     )
                     DesktopPillButton(
                         text = "后移 ›",
-                        onClick = { onChange(form.copy(day = form.day.plusDays(1))) },
+                        onClick = { onNavigatePeriod(form.day.plusDays(form.days.toLong()), form.days) },
                         tone = DesktopPillTone.GHOST,
                         enabled = enabled,
                         padding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
@@ -904,7 +918,7 @@ private fun InlineWeekPreferencesCard(
                         DesktopChoicePill(
                             label = "$n 天",
                             selected = n == form.days,
-                            onClick = { onChange(form.copy(days = n)) },
+                            onClick = { onNavigatePeriod(form.day, n) },
                             enabled = enabled,
                             modifier = Modifier.weight(1f),
                             padding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
@@ -937,7 +951,16 @@ private fun InlineWeekPreferencesCard(
 
             // 3. 每日可用时段（对齐新建事项的起止时间布局）
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("每日可用时段", color = palette.muted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("每日可用时段", color = palette.muted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    if (customDayCount > 0) {
+                        Text("已定制 $customDayCount 天", color = palette.primary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -945,8 +968,8 @@ private fun InlineWeekPreferencesCard(
                 ) {
                     DesktopSoftInput(
                         label = "",
-                        value = form.start,
-                        onValueChange = { onChange(form.copy(start = it)) },
+                        value = form.common.start,
+                        onValueChange = { onChange(form.copy(common = form.common.copy(start = it))) },
                         placeholder = "09:00",
                         enabled = enabled,
                         inputTag = "week-start",
@@ -955,8 +978,8 @@ private fun InlineWeekPreferencesCard(
                     Text("—", color = palette.subtle, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     DesktopSoftInput(
                         label = "",
-                        value = form.end,
-                        onValueChange = { onChange(form.copy(end = it)) },
+                        value = form.common.end,
+                        onValueChange = { onChange(form.copy(common = form.common.copy(end = it))) },
                         placeholder = "18:00",
                         enabled = enabled,
                         inputTag = "week-end",
@@ -985,6 +1008,44 @@ private fun InlineWeekPreferencesCard(
                     inputTag = "week-rest",
                     modifier = Modifier.weight(1f),
                 )
+            }
+
+            // 5. 快捷作息控制：周末休息 + 个人作息模板
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val compactPad = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                DesktopPillButton(
+                    text = "周末休息",
+                    onClick = { onChange(form.weekendOff()) },
+                    tone = DesktopPillTone.SECONDARY,
+                    enabled = enabled && hasWeekendHours,
+                    modifier = Modifier.testTag("week-weekend"),
+                    padding = compactPad,
+                )
+                if (form.days == 7) {
+                    val canSaveRoutine = runCatching { form.asRoutine() }.isSuccess
+                    DesktopPillButton(
+                        text = if (routine == null) "存为作息模板" else "更新作息模板",
+                        onClick = { runCatching { form.asRoutine() }.getOrNull()?.let(onSaveRoutine) },
+                        tone = DesktopPillTone.SOFT,
+                        enabled = enabled && canSaveRoutine,
+                        padding = compactPad,
+                    )
+                }
+                if (routine != null || customDayCount > 0) {
+                    DesktopPillButton(
+                        text = "恢复默认",
+                        onClick = {
+                            if (routine != null) onSaveRoutine(null)
+                            onChange(form.copy(custom = emptyMap()))
+                        },
+                        tone = DesktopPillTone.GHOST,
+                        enabled = enabled,
+                        padding = compactPad,
+                    )
+                }
             }
         }
     }

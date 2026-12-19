@@ -23,6 +23,9 @@ import com.kaixu.desktop.presentation.ui.workspaces.CourseTimetableCsv
 import com.kaixu.desktop.presentation.ui.workspaces.importCourses
 import com.kaixu.desktop.presentation.ui.workspaces.reviewCourses
 import com.kaixu.domain.repository.SessionField
+import com.kaixu.domain.usecase.scheduling.TimeWindow
+import com.kaixu.domain.usecase.scheduling.WeeklyRoutine
+import com.kaixu.domain.usecase.scheduling.WeekRules
 import java.nio.file.Files
 import java.util.UUID
 import kotlinx.coroutines.flow.first
@@ -391,7 +394,12 @@ private suspend fun verifyWeeklyDraft(
         graph.taskUseCases.create(Task(title = it, estimatedMinutes = 45)).id
     }
     val zone = com.kaixu.desktop.presentation.ui.records.RecordZone
-    val rules = com.kaixu.domain.usecase.scheduling.WeekRules("2032-09-06")
+    val hours = WeeklyRoutine(List(7) { day ->
+        if (day == 0) listOf(TimeWindow(540, 585), TimeWindow(840, 1020)) else emptyList()
+    })
+    a.saveWeeklyRoutine(hours)
+    val initial = WeekRules("2032-09-06")
+    val rules = initial.copy(availability = initial.dates.associateWith(hours::on))
     val now = zone.startOfDayMillis(rules.date)
     val weekly = graph.workSessionUseCases.weekly
     val plan = weekly.preview(ids, rules, now, zone)
@@ -402,6 +410,8 @@ private suspend fun verifyWeeklyDraft(
     sync(b, second)
     val peer = b.workSessions.listWorkSessions().filter { it.taskId in ids }
     check(peer.size == 2 && peer.count { it.isLocked } == 1)
+    check(a.weeklyRoutine() == hours && b.weeklyRoutine() == null)
+    check(peer.map { zone.localTimeOfDayMillis(it.startsAt) / 60000L }.sorted() == listOf(540L, 840L))
     val original = peer.single { !it.isLocked }
     val next = weekly.preview(ids, rules, now, zone)
     check(next.proposed.isEmpty())
@@ -415,7 +425,7 @@ private suspend fun verifyWeeklyDraft(
     sync(a, first)
     sync(b, second)
     check(b.workSessions.listWorkSessions().filter { it.taskId in ids }.single() == peer.single { it.isLocked })
-    println("PASS weekly multi-task preview, locked session, movement and removal across two replicas")
+    println("PASS weekly split windows, local-only routine, locked session, movement and removal across two replicas")
 }
 
 private suspend fun verifyProfiles(

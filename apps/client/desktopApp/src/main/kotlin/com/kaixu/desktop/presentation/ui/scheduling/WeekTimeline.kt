@@ -9,6 +9,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
@@ -44,19 +46,59 @@ internal fun durationLabel(minutes: Long): String = when {
 
 internal fun LocalDate.weekday() = "周" + "一二三四五六日"[dayOfWeek.value - 1]
 
+// One shared clock keeps columns aligned. Expand a short interval only as far as needed
+// to fit its label, and use the inverse of the very same mapping for drag gestures.
+internal class WeekAxis(val from: Int, val until: Int, ranges: List<IntRange>) {
+    private val positions = FloatArray(until - from + 1)
+
+    init {
+        val lengths = FloatArray(until - from) { .76f }
+        for (range in ranges.distinct().sortedBy { it.last - it.first }) {
+            val start = range.first.coerceIn(from, until) - from
+            val end = range.last.coerceIn(from, until) - from
+            if (start >= end) continue
+            var extra = 57f
+            for (i in start until end) extra -= lengths[i]
+            if (extra > 0f) for (i in start until end) lengths[i] += extra / (end - start)
+        }
+        for (i in lengths.indices) positions[i + 1] = positions[i] + lengths[i]
+    }
+
+    val height get() = positions.last()
+    fun position(minute: Int) = positions[minute.coerceIn(from, until) - from]
+    fun minute(y: Float): Int {
+        val i = positions.binarySearch(y)
+        if (i >= 0) return i + from
+        val right = -i - 1
+        if (right == 0) return from
+        if (right == positions.size) return until
+        return from + if (y - positions[right - 1] < positions[right] - y) right - 1 else right
+    }
+}
+
 @Composable
-internal fun WeekTimeline(
-    plan: WeeklyPlan, tasks: List<Task>, focused: String?, active: String?, problems: Map<String, String>,
-    modifier: Modifier, select: (WorkSession) -> Unit, edit: (WorkSession, WorkSession?) -> Unit,
+internal fun WeekGrid(
+    plan: WeeklyPlan, dates: List<LocalDate>, blocks: Map<LocalDate, List<DisplayBlock>>,
+    focused: String?, active: String?, modifier: Modifier, select: (WorkSession) -> Unit,
+    edit: (WorkSession, WorkSession?) -> Unit,
 ) {
     val p = currentKaiXuPalette
-    val dates = remember(plan.rules) { plan.rules.dates.map(LocalDate::parse) }
     var zoom by remember(dates) { mutableStateOf<LocalDate?>(null) }
     val days = zoom?.let { listOf(it) } ?: dates
-    val slots = remember(plan) { plan.visible }
-    val draft = remember(plan) { plan.proposed.mapTo(hashSetOf()) { it.id } }
-    val from = if (zoom != null) 0 else plan.rules.from
-    val span = if (zoom != null) 1440 else plan.rules.until - from
+    val lanes = remember(blocks) { blocks.mapValues { it.value.withLanes() } }
+    val axis = remember(plan.rules, days, blocks) {
+        val ranges = days.flatMap { day ->
+            val start = day.atMinute(0)
+            blocks.getValue(day).map {
+                it.startMinute(start)..it.endMinute(start)
+            }
+        }
+        val first = minOf(plan.rules.displayStart, ranges.minOfOrNull { it.first } ?: 1440).coerceAtLeast(0)
+        val last = maxOf(plan.rules.displayEnd, ranges.maxOfOrNull { it.last } ?: 0).coerceAtMost(1440)
+        if (zoom == null) WeekAxis(first, last, ranges) else WeekAxis(0, 1440, ranges)
+    }
+    val from = axis.from
+    val span = axis.until - from
     val line = p.muted.copy(alpha = .10f)
     val gutter = 48.dp
     val header = 60.dp
@@ -64,19 +106,28 @@ internal fun WeekTimeline(
     val yScroll = rememberScrollState()
     val px = LocalDensity.current
     LaunchedEffect(zoom, plan.rules) {
-        val minutes = if (zoom != null) plan.rules.from else 0
-        yScroll.scrollTo(with(px) { (minutes.dp * 1.02f).roundToPx() })
+        val start = if (zoom == null) 0f else axis.position(plan.rules.displayStart)
+        yScroll.scrollTo(with(px) { start.dp.roundToPx() })
+        xScroll.scrollTo(0)
     }
-    BoxWithConstraints(modifier.fillMaxWidth().testTag("week-timeline")) {
-        val col = ((maxWidth - gutter) / days.size).coerceAtLeast(87.dp)
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val tracks = days.maxOf { day -> lanes.getValue(day).maxOfOrNull { it.third } ?: 1 }
+        val available = with(px) { ((constraints.maxWidth - gutter.roundToPx()) / days.size).toDp() }
+        val col = available.coerceAtLeast(96.dp * tracks)
         val grid = col * days.size
-        val height = (maxHeight - header - 14.dp).coerceIn(span.dp * 1.02f, span.dp * 2.3f)
-        val ticks = (from until (from + span) step when {
+        val height = axis.height.dp
+        val step = when {
             span < 30 -> 5
             span < 120 -> 15
             span <= 240 -> 30
             else -> 60
-        }).toList()
+        }
+        val ticks = buildList {
+            add(from)
+            for (tick in (from / step + 1) * step until axis.until step step) {
+                if (axis.position(tick) - axis.position(last()) >= 18f && axis.height - axis.position(tick) >= 18f) add(tick)
+            }
+        }
         Row(Modifier.fillMaxSize()) {
             Column(Modifier.width(gutter)) {
                 Box(Modifier.height(header).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
@@ -87,8 +138,8 @@ internal fun WeekTimeline(
                     Column(Modifier.offset { IntOffset(0, -yScroll.value) }.wrapContentHeight(Alignment.Top, unbounded = true)) {
                         Box(Modifier.height(height + 14.dp).width(gutter)) {
                             (ticks + (from + span)).forEach { t ->
-                                if (t == from + span || height.value * (from + span - t) / span > 20)
-                                    Text(endClock(t), Modifier.offset(y = height * ((t - from).toFloat() / span)),
+                                if (t == from + span || axis.height - axis.position(t) >= 18f)
+                                    Text(endClock(t), Modifier.offset(y = axis.position(t).dp),
                                         color = p.muted, fontSize = 11.sp)
                             }
                         }
@@ -98,9 +149,9 @@ internal fun WeekTimeline(
             Column(Modifier.weight(1f).horizontalScroll(xScroll).width(grid)) {
                 Row(Modifier.height(header)) {
                     days.forEach { day ->
-                        val total = plan.proposed.filter { dayOf(it.startsAt) == day }.sumOf { (it.endsAt - it.startsAt) / MINUTE_MS }
+                        val total = blocks.getValue(day).filter { it.draft }.sumOf { it.minutes }
                         val today = day == dayOf(plan.input.now)
-                        Column(Modifier.width(col).fillMaxHeight().testTag("week-day-$day").clickable {
+                        Column(Modifier.width(col).fillMaxHeight().testTag("week-day-$day").pointerHoverIcon(PointerIcon.Hand).clickable {
                             zoom = if (zoom == null) day else null
                         }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -110,50 +161,55 @@ internal fun WeekTimeline(
                                     RoundedCornerShape(8.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
                                     color = if (today) Color.White else p.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                             }
-                            Text(if (total == 0L) "—" else durationLabel(total), color = p.muted, fontSize = 11.sp)
+                            Text(if (total > 0L) durationLabel(total) else if (plan.rules.windows(day.toString()).isEmpty()) "休息" else "—", color = p.muted, fontSize = 11.sp)
                         }
                     }
                 }
                 Box(Modifier.weight(1f).verticalScroll(yScroll).padding(vertical = 7.dp).size(grid, height)) {
                     val density = LocalDensity.current
                     val cellPx = with(density) { col.toPx() }
-                    val heightPx = with(density) { height.toPx() }
+                    val pixelsPerDp = density.density
                     days.forEachIndexed { i, day ->
                         val x = col * i
-                        val window = if (zoom == null) plan.rules.window(day.toString(), plan.zone) else WeekRange(day.atMinute(0), day.atMinute(1440))
-                        fun y(time: Long) = height * ((time - window.start).toFloat() / (span * MINUTE_MS)).coerceIn(0f, 1f)
-                        Box(Modifier.offset(x).size(col, height).background(if (day.dayOfWeek.value > 5)
-                            p.muted.copy(alpha = .032f) else Color.Transparent))
+                        val midnight = day.atMinute(0)
+                        val availability = plan.rules.windows(day.toString())
+                        Canvas(Modifier.offset(x).size(col, height)) {
+                            val shade = p.muted.copy(alpha = .075f)
+                            var edge = 0f
+                            for (range in availability) {
+                                val top = axis.position(range.from) * pixelsPerDp
+                                drawRect(shade, androidx.compose.ui.geometry.Offset(0f, edge),
+                                    androidx.compose.ui.geometry.Size(size.width, top - edge))
+                                edge = axis.position(range.until) * pixelsPerDp
+                            }
+                            drawRect(shade, androidx.compose.ui.geometry.Offset(0f, edge),
+                                androidx.compose.ui.geometry.Size(size.width, size.height - edge))
+                        }
                         Box(Modifier.offset(x).width(1.dp).height(height).background(line))
                         for (t in ticks + (from + span)) {
-                            Box(Modifier.offset(x, height * ((t - from).toFloat() / span)).width(col).height(1.dp).background(line))
+                            Box(Modifier.offset(x, axis.position(t).dp).width(col).height(1.dp).background(line))
                         }
-                        val events = plan.input.events.filter { it.startsAt < window.end && it.endsAt > window.start }
-                        val sessions = slots.filter { it.startsAt < window.end && it.endsAt > window.start }
-                        val blocks = (events.map { DisplayBlock(it.startsAt, it.endsAt, it.title, null) } +
-                            sessions.map { slot -> DisplayBlock(slot.startsAt, slot.endsAt,
-                                tasks.find { it.id == slot.taskId }?.title ?: "已有安排", slot) }).sortedBy { it.start }
-                        blocks.withLanes().forEach { (block, lane, count) ->
+                        lanes.getValue(day).forEach { (block, lane, count) ->
                             val track = col / count
-                            val top = y(block.start)
-                            val h = (y(block.end) - top - 2.dp).coerceAtLeast(3.dp)
+                            val startMinute = block.startMinute(midnight)
+                            val top = axis.position(startMinute).dp
+                            val h = axis.position(block.endMinute(midnight)).dp - top - 4.dp
                             key(day, block) {
                                 val slot = block.slot
-                                val color = when {
-                                    slot == null -> p.muted
-                                    slot.id in problems -> p.liveAccent
-                                    slot.id !in draft -> p.muted
-                                    else -> weekColor(tasks.indexOfFirst { it.id == slot.taskId })
-                                }
+                                val color = block.color
                                 var dx by remember { mutableFloatStateOf(0f) }
                                 var dy by remember { mutableFloatStateOf(0f) }
-                                val shift = (dy * span / heightPx / 5).roundToInt() * 5
+                                fun shiftMinutes(delta: Float): Int {
+                                    val at = axis.minute(top.value + delta / pixelsPerDp)
+                                    return ((at - startMinute) / 5f).roundToInt() * 5
+                                }
+                                val shift = shiftMinutes(dy)
                                 val dateShift = (dx / cellPx).roundToInt().coerceIn(-i, days.lastIndex - i)
-                                val drag = if (slot == null || slot.id !in draft || slot.isLocked) Modifier
-                                else Modifier.pointerInput(slot, plan, grid, height) {
+                                val drag = if (slot == null || !block.draft || slot.isLocked) Modifier
+                                else Modifier.pointerHoverIcon(PointerIcon.Hand).pointerInput(slot, plan, grid, axis) {
                                     detectDragGestures(onDragCancel = { dx = 0f; dy = 0f }, onDragEnd = {
                                         val delta = ((dx / cellPx).roundToInt().coerceIn(-i, days.lastIndex - i) * 1440 +
-                                            (dy * span / heightPx / 5).roundToInt() * 5) * MINUTE_MS
+                                            shiftMinutes(dy)) * MINUTE_MS
                                         dx = 0f; dy = 0f
                                         if (delta != 0L) edit(slot, slot.copy(startsAt = slot.startsAt + delta, endsAt = slot.endsAt + delta))
                                         select(slot)
@@ -166,35 +222,29 @@ internal fun WeekTimeline(
                                 val start = block.start + shift * MINUTE_MS
                                 val clock = millisToClock(start)
                                 val title = if (slot?.isLocked == true) "锁 · ${block.title}" else block.title
-                                val compact = track < 120.dp
-                                val label = if (compact && h >= 42.dp && title.length in 8..12 &&
-                                    title.all { it in '\u4e00'..'\u9fff' }) {
+                                // Avoid leaving a single Chinese character on a second line in narrow columns.
+                                val caption = if (track < 114.dp && title.length in 8..12 &&
+                                    title.all { it in '一'..'鿿' }) {
                                     val mid = (title.length + 1) / 2
                                     title.take(mid) + "\n" + title.drop(mid)
                                 } else title
+                                val range = if (dragging) "$clock – ${millisToClock(block.end + shift * MINUTE_MS)}"
+                                    else block.time(day)
                                 val interaction = if (slot == null) Modifier else Modifier.testTag("bar-${slot.id}")
                                     .then(drag).clickable { select(slot) }
                                 Box(Modifier.zIndex(if (dragging) 2f else 1f)
-                                    .offset(x + track * lane + 2.dp + col * dateShift, top + height * (shift.toFloat() / span))
-                                    .size((track - 4.dp).coerceAtLeast(3.dp), h)
-                                    .semantics { contentDescription = "$title  $clock – ${millisToClock(block.end)}" }
+                                    .offset(x + track * lane + 2.dp + col * dateShift, axis.position(startMinute + shift).dp + 2.dp)
+                                    .size(track - 4.dp, h)
+                                    .semantics { contentDescription = "$title  $range" }
                                     .then(interaction).clip(shape).background(Color.White)
                                     .background(color.copy(alpha = when { dim -> .045f; chosen || dragging -> .21f; else -> .089f }))
                                     .then(if (chosen || dragging) Modifier.border(1.dp, color, shape) else Modifier)) {
                                     Box(Modifier.width(3.dp).fillMaxHeight().background(color.copy(alpha = if (dim) .28f else .92f)))
-                                    if (h >= 16.dp) Column(Modifier.padding(start = 7.dp, end = 2.dp).fillMaxSize(),
-                                        verticalArrangement = if (h >= 65.dp) Arrangement.Top else Arrangement.Center) {
-                                        if (h >= 65.dp) Spacer(Modifier.height(10.dp))
-                                        val caption = when {
-                                            dragging -> clock
-                                            h < 32.dp -> if (track >= 93.dp) "$clock – ${millisToClock(block.end)}" else clock
-                                            else -> label
-                                        }
-                                        Text(caption, color = if (dim) p.muted else p.ink,
-                                            fontWeight = FontWeight.SemiBold, fontSize = if (h < 32.dp) 11.sp else 12.sp, lineHeight = 13.sp,
-                                            maxLines = if (h >= 42.dp) 2 else 1, overflow = TextOverflow.Ellipsis)
-                                        if (h >= 32.dp && !dragging) Text(if (track >= 93.dp) "$clock – ${millisToClock(block.end)}" else clock,
-                                            color = if (dim) p.muted else color, fontSize = 11.sp, lineHeight = 12.sp, maxLines = 1)
+                                    Column(Modifier.padding(start = 8.dp, end = 3.dp).fillMaxSize(),
+                                        verticalArrangement = Arrangement.Center) {
+                                        Text(caption, color = if (dim) p.muted else p.ink, fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(range, color = if (dim) p.muted else color, fontSize = 11.sp, maxLines = 1)
                                     }
                                 }
                             }
@@ -207,8 +257,6 @@ internal fun WeekTimeline(
         if (xScroll.maxValue > 0) HorizontalScrollbar(rememberScrollbarAdapter(xScroll), Modifier.align(Alignment.BottomStart).fillMaxWidth())
     }
 }
-
-private data class DisplayBlock(val start: Long, val end: Long, val title: String, val slot: WorkSession?)
 
 // Use the same width throughout an overlapping cluster, even when the first block ends earlier.
 private fun List<DisplayBlock>.withLanes(): List<Triple<DisplayBlock, Int, Int>> = buildList {

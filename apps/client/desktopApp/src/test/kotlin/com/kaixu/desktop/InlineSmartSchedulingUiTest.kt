@@ -145,11 +145,11 @@ class InlineSmartSchedulingUiTest {
 
         startApp()
         clickTag("nav-schedule")
-        awaitText("周计划")
+        awaitText("多任务周计划")
         captureScreenshot("01-schedule-default")
 
         // 打开内嵌智能周排程：不弹弹窗、不替换日历，排程配置默认直接清晰可见，左侧叠加草案预览块
-        clickText("周计划")
+        clickText("多任务周计划")
         awaitTag("week-timeline")
         awaitTag("week-config-card")
         awaitTag("week-start")
@@ -186,7 +186,7 @@ class InlineSmartSchedulingUiTest {
         assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
 
         // 重新打开并确认应用，验证真正落库
-        clickText("周计划")
+        clickText("多任务周计划")
         awaitTag("week-review")
         awaitTag("bar-draft-1")
         clickTag("week-review")

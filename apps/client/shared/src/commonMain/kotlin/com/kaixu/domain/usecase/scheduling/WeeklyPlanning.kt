@@ -15,11 +15,19 @@ class WeeklyPlanning(private val repository: WorkSessionRepository) {
         require(previous == null || previous.input.owner == input.owner)
         val protected = previous?.proposed.orEmpty().filter { it.isLocked }
         require(protected.all { it.taskId in ids }) { "移除任务前，请先解锁它的草案时段。" }
+        require(protected.all { zone.localDateOf(it.startsAt) in rules.dates }) {
+            "切换日期前，请先解锁范围外的草案时段。"
+        }
         val edits = previous?.edits.orEmpty()
         for (id in edits.keys) {
             val before = previous?.input?.sessions?.singleOrNull { it.id == id }
             require(before != null && before.taskId in ids && before in input.sessions) {
                 "原计划已变更，请先撤销相关调整再重算。"
+            }
+            val after = edits[id]
+            require(zone.localDateOf(before.startsAt) in rules.dates &&
+                (after == null || zone.localDateOf(after.startsAt) in rules.dates)) {
+                "日期范围外有未保存的调整，请先核对或撤销。"
             }
         }
         return WeeklyPlan(input, rules, zone, previous?.proposed.orEmpty().filter { it.taskId in ids }, edits)

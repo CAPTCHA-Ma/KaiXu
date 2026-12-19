@@ -46,6 +46,18 @@ Gradle 依赖已缓存时，两条测试命令都可以追加 `--offline`。此�
 
 Windows 端一次事务保存业务数据和同步队列。离线提交仍逐条接收服务端回执，跨设备同步没有整批原子保证。服务端在线草案接口单独验证事务和重试。
 
+## 2026-12-19 自然周和个人作息
+
+| 验收场景 | 操作与预期 | 复现入口 |
+| --- | --- | --- |
+| 找到整周规划 | 从工作区首页、日历的「多任务周计划」进入，或从课程、项目的任务栏点「整周排期」。后者只预选该工作区任务，仍可勾选其他任务。 | WorkspaceDetailsScreenTest 的 bothWeeklyEntriesExitWithoutWrites、workspaceTaskListStartsWithOnlyItsOwnTasksSelected |
+| 日程与课表 | 点日期查看当天的完整日程。上方彩条按全期单日最高草案工时等比显示，不计已有课次与会议。切到「周课表 · 拖动调整」，同一时刻跨天对齐。为保证短段也能看清标题和起止时间，局部刻度会展开，拖动按对应刻度逆算，每 5 分钟吸附。把紧接例会的 15:00–15:10 拖到次日并核对保存，回读仍为 10 分钟。 | WeeklyPlanTest 的 shortBlocksKeepNamesAndTimesInBothViews、gridUsesTheSameScaleForRenderingAndDraggingShortSlots |
+| 按天排期 | 本周、下周按上海日期的周一至周日切换。选「可用时间」，点日期原位编辑，或在时间条空白处拖选，拖动端点调整。在「排期规则」选择天数、节奏、时长上限及休息间隔。设置周末和周三休息，周四设 09:00–12:00、14:00–17:00、19:00–21:00。可用时段合计含尚未扣除的课程与会议。 | WeeklyPlanTest 的 editWeekdaysSaveRoutineAndApplyWithBreaks、naturalWeekAndDateExceptionsAcrossYearBoundary |
+| 预览和保存 | 重叠输入不能计算。分天均衡，重新计算后核对差异，采用方案前后均不写日历。纯新增时按任务和日期核对 14 个时段，移动或删除时逐项对照。确认后 4 个任务共 615 分钟，全部在可用窗口内。越过午休、移到休息日、锁定草案跨出日期范围时禁止静默保存。 | WeeklyPlanTest 的 distinctWindowsEnforceGapsRestDaysAndLockedDrafts 及以上交互用例 |
+| 模板和隔离 | 选择 7 天并点「设为每周作息」，立即单独保存这七天的可用时段。下次打开按星期自动复用，删除模板不会删除日历记录。Room v13 自动升级至 v14，原行保留。两个实例间仅同步确认后的工作时段，作息不入同步队列。 | WeeklyRoutineTest、SpaceMigrationTest、openingNextWeekReusesRoutineAndExplicitDeleteLeavesCalendarAlone、verifyWindowsWrites 的 weekly split windows |
+
+从 `apps/client` 运行 `.\gradlew.bat -PdesktopOnly=true :shared:jvmTest :desktopApp:test`。周计划截图默认在 `desktopApp/build/reports/workspaces/`，包括 `weekly-hours.png`、`weekly-hours-compact.png`、`weekly-hours-plan.png`、`weekly-hours-agenda-compact.png`、`weekly-hours-drag.png`、`weekly-short-slot.png`、`weekly-hours-review-compact.png` 和 `weekly-hours-saved.png`。CI 通过 `KAIXU_SCREENSHOT_DIR` 收集周计划图。
+
 ## 数据边界
 
 - 账号库在同一事务中保存业务行和待提交命令。个人任务和私人时段进入本人范围，项目任务、项目事件、链接和文本资料进入所属工作区。时段备注不会出现在共享任务载荷里。

@@ -13,6 +13,9 @@ import com.kaixu.data.datasource.ResourceDataSource
 import com.kaixu.data.datasource.FocusDataSource
 import com.kaixu.data.datasource.local.database.KaiXuDatabase
 import com.kaixu.domain.repository.LocalTransaction
+import com.kaixu.data.datasource.local.entity.RoutineWindowEntity
+import com.kaixu.domain.usecase.scheduling.TimeWindow
+import com.kaixu.domain.usecase.scheduling.WeeklyRoutine
 
 /** 本地数据源共享数据库；实例的打开和关闭由宿主管理。 */
 class LocalDataSources(
@@ -60,6 +63,24 @@ class LocalDataSources(
     suspend fun isLocalFileDeleted(id: String): Boolean? = access.read {
         check(context.accountId == null)
         database.resourceDao().fileDeleted(id)
+    }
+
+    /** Device-local preference, scoped to the mounted owner. No rows means no saved routine. */
+    suspend fun weeklyRoutine(): WeeklyRoutine? = access.read {
+        val rows = database.weeklyRoutineDao().list(actorId)
+        if (rows.isEmpty()) return@read null
+        check(rows.all { it.weekday in 1..7 })
+        WeeklyRoutine((1..7).map { day ->
+            rows.filter { it.weekday == day }.map { TimeWindow(it.start, it.end) }
+        })
+    }
+
+    suspend fun saveWeeklyRoutine(routine: WeeklyRoutine?) = writeTransaction {
+        val dao = database.weeklyRoutineDao()
+        dao.clear(actorId)
+        if (routine != null) dao.insert(routine.days.flatMapIndexed { index, windows ->
+            windows.map { RoutineWindowEntity(actorId, index + 1, it.from, it.until) }
+        })
     }
 
     fun invalidate() = access.invalidate()

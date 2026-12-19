@@ -245,12 +245,13 @@ internal fun CalendarHeaderBar(
 
             if (onWeekly != null) {
                 com.kaixu.desktop.presentation.components.DesktopPillButton(
-                    text = "周计划",
+                    text = "多任务周计划",
                     onClick = onWeekly,
+                    modifier = Modifier.testTag("calendar-week-plan"),
                     tone = if (weeklyActive) {
                         com.kaixu.desktop.presentation.components.DesktopPillTone.PRIMARY
                     } else {
-                        com.kaixu.desktop.presentation.components.DesktopPillTone.SECONDARY
+                        com.kaixu.desktop.presentation.components.DesktopPillTone.SOFT
                     },
                 )
             }
