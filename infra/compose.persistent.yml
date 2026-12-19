@@ -1,0 +1,98 @@
+name: kaixu-persistent
+x-service: &service
+  restart: unless-stopped
+  logging:
+    options:
+      max-size: 10m
+      max-file: "3"
+
+x-app: &app
+  <<: *service
+  image: kaixu-persistent-api:local
+  environment:
+    KAIXU_DATABASE_URL: postgresql+asyncpg://kaixu:${PG_SECRET:?}@postgres:5432/kaixu
+    KAIXU_REDIS_URL: redis://:${CACHE_SECRET:?}@redis:6379/0
+    KAIXU_RETRIEVAL_BACKEND: arq
+    KAIXU_CREDENTIAL_MASTER_KEY: ${MASTER_KEY:?}
+    KAIXU_JWT_PRIVATE_KEY: ${SIGNING_KEY:?}
+    KAIXU_JWT_PUBLIC_KEY: ${VERIFY_KEY:?}
+    KAIXU_S3_ENDPOINT: http://objects:8333
+    KAIXU_S3_BUCKET: kaixu-private
+    AWS_ACCESS_KEY_ID: kaixu
+    AWS_SECRET_ACCESS_KEY: ${OBJECT_SECRET:?}
+    AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+
+services:
+  postgres:
+    <<: *service
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: kaixu
+      POSTGRES_USER: kaixu
+      POSTGRES_PASSWORD: ${PG_SECRET:?}
+    ports: ["127.0.0.1:15432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "kaixu", "-d", "kaixu"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+  redis:
+    <<: *service
+    image: redis:7-alpine
+    environment:
+      REDISCLI_AUTH: ${CACHE_SECRET:?}
+    command: ["sh","-ec",'exec redis-server --appendonly yes --appendfsync everysec --requirepass "$$REDISCLI_AUTH"']
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  objects:
+    <<: *service
+    image: chrislusf/seaweedfs:3.85
+    working_dir: /data
+    command: >-
+      server -s3 -ip=objects -ip.bind=0.0.0.0 -s3.config=/etc/seaweedfs/s3.json
+      -master.volumeSizeLimitMB=256 -volume.max=32
+    volumes: [s3data:/data]
+    ports: ["127.0.0.1:18333:8333"]
+    configs:
+      - source: s3_policy
+        target: /etc/seaweedfs/s3.json
+  api:
+    <<: *app
+    build:
+      context: ../services/api
+      dockerfile: Dockerfile.persistent
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      objects: {condition: service_started}
+    command: ["sh","-ec","alembic upgrade head && python bootstrap.py && exec python -m kaixu_api --host 0.0.0.0"]
+    volumes:
+      - ./persistent_bootstrap.py:/app/services/api/bootstrap.py:ro
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/readyz',timeout=4)"]
+      interval: 10s
+      timeout: 6s
+      retries: 12
+      start_period: 30s
+  worker:
+    <<: *app
+    depends_on:
+      api: {condition: service_healthy}
+    command: ["python","-m","kaixu_api.jobs.worker"]
+
+configs:
+  s3_policy:
+    content: |
+      {"identities":[{"name":"kaixu","credentials":[
+        {"accessKey":"kaixu","secretKey":"${OBJECT_SECRET:?}"}
+      ],"actions":["Admin","Read","Write","List"]}]}
+volumes:
+  pgdata:
+  redisdata:
+  s3data:

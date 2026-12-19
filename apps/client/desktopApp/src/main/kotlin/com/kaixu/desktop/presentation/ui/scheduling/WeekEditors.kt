@@ -69,21 +69,51 @@ internal fun WeekRangeEditor(form: WeekForm, cancel: () -> Unit, compact: Boolea
     }
 }
 
+/** Keep elapsed minutes and the two clocks in sync in both weekly editors. */
+internal class WeekSlotTimes(slot: WorkSession) {
+    var start by mutableStateOf(millisToClock(slot.startsAt))
+        private set
+    var end by mutableStateOf(if (slot.endsAt == dayOf(slot.startsAt).atMinute(1440)) "24:00" else millisToClock(slot.endsAt))
+        private set
+    private var typedMinutes by mutableStateOf<String?>(null)
+
+    private val range get() = runCatching { WindowInput(start, end).value() }
+    val minutes get() = typedMinutes ?: range.getOrNull()?.let { (it.until - it.from).toString() }.orEmpty()
+    val error get() = if (typedMinutes != null && end.isEmpty()) "请填写有效分钟数，结束不能超过 24:00"
+        else range.exceptionOrNull()?.message
+
+    fun updateStart(value: String) {
+        start = value
+        typedMinutes = null
+    }
+
+    fun updateEnd(value: String) {
+        end = value
+        typedMinutes = null
+    }
+
+    fun updateMinutes(value: String) {
+        typedMinutes = value
+        val from = clockMillis(start)?.div(MINUTE_MS)?.toInt()
+        val length = value.toIntOrNull()
+        end = if (from != null && length != null && length in 1..(1440 - from)) endClock(from + length) else ""
+    }
+
+    fun adjusted(slot: WorkSession, date: LocalDate) = range.getOrNull()?.let {
+        slot.copy(startsAt = date.atMinute(it.from), endsAt = date.atMinute(it.until))
+    }
+}
+
 @Composable
 internal fun WeekTimeEditor(plan: WeeklyPlan, slot: WorkSession, cancel: () -> Unit, apply: (WorkSession) -> Unit) {
     val p = currentKaiXuPalette
     val day = dayOf(slot.startsAt)
     val task = plan.input.tasks.first { it.id == slot.taskId }
-    var start by remember(slot) { mutableStateOf(millisToClock(slot.startsAt)) }
-    var end by remember(slot) { mutableStateOf(if (slot.endsAt == day.atMinute(1440)) "24:00" else millisToClock(slot.endsAt)) }
-    var typedMinutes by remember(slot) { mutableStateOf<String?>(null) }
-    val range = runCatching { WindowInput(start, end).value() }
-    val next = range.getOrNull()?.let { slot.copy(startsAt = day.atMinute(it.from), endsAt = day.atMinute(it.until)) }
+    val times = remember(slot) { WeekSlotTimes(slot) }
+    val next = times.adjusted(slot, day)
     val candidate = next?.let { plan.change(slot, it) }
-    val issue = if (typedMinutes != null && end.isEmpty()) "请填写有效分钟数，结束不能超过 24:00"
-        else range.exceptionOrNull()?.message ?: candidate?.problem(requireNotNull(next))
+    val issue = times.error ?: candidate?.problem(requireNotNull(next))
     val gap = candidate?.workload(task)?.missing
-    val minutes = typedMinutes ?: range.getOrNull()?.let { (it.until - it.from).toString() }.orEmpty()
     Column(Modifier.fillMaxWidth().background(p.primary.copy(alpha = .045f), RoundedCornerShape(12.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("${task.title}    ·    ${period(slot)}", color = p.ink, fontSize = 14.sp, maxLines = 2)
@@ -93,14 +123,9 @@ internal fun WeekTimeEditor(plan: WeeklyPlan, slot: WorkSession, cancel: () -> U
                 Text(label, fontSize = 12.sp, color = p.muted)
                 NumberControl(label, value, tag, true, Modifier.width(68.dp), set, {}, duration = tag == "slot-minutes", compact = true)
             }
-            field("开始", "slot-start", start) { start = it; typedMinutes = null }
-            field("结束", "slot-end", end) { end = it; typedMinutes = null }
-            field("分钟", "slot-minutes", minutes) {
-                typedMinutes = it
-                val from = clockMillis(start)?.div(MINUTE_MS)?.toInt()
-                val length = it.toIntOrNull()
-                end = if (from != null && length != null && length in 1..(1440 - from)) endClock(from + length) else ""
-            }
+            field("开始", "slot-start", times.start, times::updateStart)
+            field("结束", "slot-end", times.end, times::updateEnd)
+            field("分钟", "slot-minutes", times.minutes, times::updateMinutes)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(issue ?: when (gap) {

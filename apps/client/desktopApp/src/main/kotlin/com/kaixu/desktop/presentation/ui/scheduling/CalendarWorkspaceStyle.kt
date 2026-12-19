@@ -57,6 +57,8 @@ internal object CalendarWorkspaceStyle {
     val PanelGap = 10.dp
 
     val DrawerWidth = 340.dp
+    val MinDrawerWidth = 304.dp
+    val MinCalendarPanelWidth = 540.dp
     val OverlayThreshold = 900.dp
 
     val HourHeight = 64.dp

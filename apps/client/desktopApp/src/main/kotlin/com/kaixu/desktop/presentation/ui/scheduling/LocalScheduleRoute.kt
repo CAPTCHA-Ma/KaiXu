@@ -560,26 +560,6 @@ internal fun LocalScheduleRoute(
         onSearchKeywordChange = { searchKeyword = it },
         onToggleTaskComplete = { editor.toggleTask(it) },
         onOpenTaskEditor = { openExisting(LocalRecordTarget(RecordKind.TASK, it.id)) },
-        onScheduleTask = { task ->
-            editor.leave {
-                selectedBlockKey = null
-                val duration = task.unplannedMinutes?.takeIf { it > 0 } ?: 60
-                val startMin = 19 * 60
-                val endMin = (startMin + duration).coerceAtMost(23 * 60 + 45)
-                openEditorWith(
-                    CalendarEditorDraft(
-                        kind = CalendarEditorKind.WORK_SESSION,
-                        workspaceName = task.workspaceName,
-                        date = anchorDate,
-                        startTimeText = minuteToClock(startMin),
-                        endTimeText = minuteToClock(endMin),
-                        workspaceId = task.workspaceId,
-                        linkedTaskId = task.id,
-                        linkedTaskTitle = task.title,
-                    ),
-                )
-            }
-        },
         onStartCreateTask = {
             editor.leave {
                 selectedBlockKey = null

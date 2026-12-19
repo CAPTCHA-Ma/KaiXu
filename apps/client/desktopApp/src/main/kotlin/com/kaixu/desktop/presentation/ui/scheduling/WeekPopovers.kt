@@ -84,11 +84,9 @@ internal fun DraftTimePopover(controller: CalendarWeeklyPlannerController, slot:
         slot.status == WorkSessionStatus.PLANNED && slot.detachedAt == null
     val day = dayOf(slot.startsAt)
     var date by remember(slot) { mutableStateOf(day) }
-    var start by remember(slot) { mutableStateOf(millisToClock(slot.startsAt)) }
-    var end by remember(slot) { mutableStateOf(if (slot.endsAt == day.atMinute(1440)) "24:00" else millisToClock(slot.endsAt)) }
-    val range = runCatching { WindowInput(start, end).value() }
-    val next = range.getOrNull()?.let { slot.copy(startsAt = date.atMinute(it.from), endsAt = date.atMinute(it.until)) }
-    val issue = range.exceptionOrNull()?.message ?: next?.let { plan.problem(it) }
+    val times = remember(slot) { WeekSlotTimes(slot) }
+    val next = times.adjusted(slot, date)
+    val issue = times.error ?: next?.let { plan.problem(it) }
     val close = { controller.active = null }
     WeekPopover(true, close) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -109,8 +107,9 @@ internal fun DraftTimePopover(controller: CalendarWeeklyPlannerController, slot:
             DesktopPillButton("›", { date = date.plusDays(1) }, enabled = date < controller.form.dates.last())
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DesktopSoftInput("开始", start, { start = it }, Modifier.weight(1f), inputTag = "slot-start")
-            DesktopSoftInput("结束", end, { end = it }, Modifier.weight(1f), inputTag = "slot-end")
+            DesktopSoftInput("开始", times.start, times::updateStart, Modifier.weight(1f), inputTag = "slot-start")
+            DesktopSoftInput("结束", times.end, times::updateEnd, Modifier.weight(1f), inputTag = "slot-end")
+            DesktopSoftInput("分钟", times.minutes, times::updateMinutes, Modifier.weight(.86f), inputTag = "slot-minutes")
         }
         if (issue != null) Text(issue, color = p.liveAccent, fontSize = 12.sp, modifier = Modifier.testTag("slot-feedback"))
         DesktopPillButton("应用到草案", { controller.edit(slot, requireNotNull(next)) },

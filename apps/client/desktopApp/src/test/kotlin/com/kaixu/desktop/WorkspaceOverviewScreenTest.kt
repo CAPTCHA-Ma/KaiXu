@@ -1129,12 +1129,13 @@ class WorkspaceOverviewScreenTest {
         clickTag("nav-schedule")
         val plan = "schedule-task-plan-${task.id}"
         awaitTag(plan)
+        compose.onNodeWithTag("schedule-task-schedule-${task.id}").assertDoesNotExist()
         clickTag(plan)
         awaitTag("plan-start")
         compose.onNodeWithTag("estimate-open").assertIsEnabled()
+        compose.onNodeWithTag("estimate-unit-trigger").assertIsEnabled()
         clickTag("plan-dismiss")
-        clickTag("schedule-task-schedule-${task.id}")
-        awaitTag("schedule-editor-save")
+        awaitTag(plan)
     }
 
     @Test

@@ -129,13 +129,175 @@ class InlineSmartSchedulingUiTest {
             ?: System.getenv("KAIXU_SCREENSHOT_DIR")
             ?: return
         compose.waitForIdle()
-        val node = if (tag == null) compose.onAllNodes(isRoot())[0] else compose.onNodeWithTag(tag)
+        val node = if (tag == null) compose.onAllNodes(isRoot()).onFirst() else compose.onNodeWithTag(tag)
         val image = node.captureToImage()
         val output = File(dir, "$name.png")
         output.parentFile.mkdirs()
         Image.makeFromBitmap(image.asSkiaBitmap()).use {
             output.writeBytes(requireNotNull(it.encodeToData()).bytes)
         }
+    }
+
+    @Test
+    fun resizableDrawerAndInlineSingleTaskPlannerPreserveCalendar() {
+        val today = LocalDate.now(zone)
+        runBlocking {
+            val graph = AppGraph(sources)
+            val course = sources.workspaces.createWorkspace(
+                name = "系统架构设计",
+                kind = WorkspaceKind.COURSE,
+                description = "周排程与项目协同验证",
+            )
+            graph.taskUseCases.create(
+                Task(
+                    title = "完成架构评审文档",
+                    workspaceId = course.id,
+                    priority = TaskPriority.HIGH,
+                    deadlineDate = today.plusDays(2).toString(),
+                    estimatedMinutes = 90,
+                ),
+            )
+            graph.taskUseCases.create(
+                Task(
+                    title = "梳理接口测试用例",
+                    workspaceId = course.id,
+                    priority = TaskPriority.NORMAL,
+                    deadlineDate = today.plusDays(3).toString(),
+                    estimatedMinutes = 60,
+                ),
+            )
+        }
+
+        startApp()
+        clickTag("nav-schedule")
+        awaitText("多任务周计划")
+        awaitTag("schedule-drawer-resizer")
+        captureScreenshot("01-schedule-default")
+
+        // 验证日程与侧边栏交界处支持鼠标左右拖拽调宽，并严格遵守两侧最小宽度限制
+        val initialDrawerWidth = compose.onNodeWithTag("schedule-side-drawer").fetchSemanticsNode().size.width
+        compose.onNodeWithTag("schedule-drawer-resizer").performTouchInput {
+            down(center)
+            moveBy(Offset(-110f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        val widenedDrawerWidth = compose.onNodeWithTag("schedule-side-drawer").fetchSemanticsNode().size.width
+        assertTrue("Dragging resizer left should widen side drawer", widenedDrawerWidth > initialDrawerWidth + 50)
+        captureScreenshot("13-schedule-resized-wide-drawer")
+
+        // 向右大幅拖动，验证侧边栏不会小于最小宽度限制 (304.dp)
+        compose.onNodeWithTag("schedule-drawer-resizer").performTouchInput {
+            down(center)
+            moveBy(Offset(900f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        val minClampedDrawerWidth = compose.onNodeWithTag("schedule-side-drawer").fetchSemanticsNode().size.width
+        assertTrue("Side drawer must respect minimum width", minClampedDrawerWidth >= 300)
+
+        // 向左大幅拖动，验证主日历面板同样保留最小宽度限制 (540.dp)
+        compose.onNodeWithTag("schedule-drawer-resizer").performTouchInput {
+            down(center)
+            moveBy(Offset(-1400f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        val minClampedMainWidth = compose.onNodeWithTag("calendar-main-panel").fetchSemanticsNode().size.width
+        assertTrue("Calendar main panel must respect minimum width", minClampedMainWidth >= 535)
+
+        // 双击分隔条恢复默认宽度
+        compose.onNodeWithTag("schedule-drawer-resizer").performTouchInput { doubleClick() }
+        compose.waitForIdle()
+
+        // 验证任务卡片已移除「单段」按钮，并将「智能排期」统一为「安排」
+        compose.onNodeWithText("单段").assertDoesNotExist()
+        compose.onNodeWithText("智能排期").assertDoesNotExist()
+        awaitText("安排")
+
+        // 单任务安排：内联总预估数值输入 + 独立单位下拉（分钟/小时/天）、拆分段数输入框 + 新增按钮、最早开始日期（含日历）计算至多4个候选、手动日期与起止时间、备注与重叠变色
+        compose.onAllNodesWithText("安排")[0].performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.waitForIdle()
+        awaitTag("plan-split-input")
+        awaitTag("plan-add")
+        awaitTag("plan-part-0")
+        awaitTag("plan-earliest-date-year")
+        awaitTag("plan-earliest-calendar-toggle")
+        awaitTag("plan-choice-0")
+        awaitTag("plan-date-date-year")
+        awaitTag("plan-start")
+        awaitTag("plan-end")
+        awaitTag("plan-note")
+        compose.onNodeWithTag("plan-duration").assertDoesNotExist()
+        compose.onNodeWithTag("plan-today").assertDoesNotExist()
+        compose.onNodeWithTag("plan-start-up").assertDoesNotExist()
+        compose.onNodeWithTag("plan-personal-open").assertDoesNotExist()
+        compose.onNodeWithText("修改").assertDoesNotExist()
+        compose.onNodeWithTag("estimate-open").assertTextContains("90")
+        compose.onNodeWithTag("estimate-unit-trigger").assertTextContains("分钟")
+        captureScreenshot("11-schedule-single-task-default")
+
+        // 1. 内联修改任务总预估：切换单位下拉框（分钟 / 小时 / 天）并输入数字，不跳转任何二级页面
+        clickTag("estimate-unit-trigger")
+        awaitTag("estimate-unit-HOURS")
+        awaitTag("estimate-unit-DAYS")
+        captureScreenshot("12-schedule-single-task-unit-dropdown")
+        clickTag("estimate-unit-HOURS")
+        compose.onNodeWithTag("estimate-open").performTextReplacement("2")
+        compose.waitForIdle()
+        compose.onNodeWithTag("estimate-editor").assertDoesNotExist()
+        compose.onNodeWithTag("estimate-unit-trigger").assertTextContains("小时")
+        awaitTag("estimate-only")
+
+        // 2. 拆分时段输入框 + 保留新增按钮
+        compose.onNodeWithTag("plan-split-input").performTextReplacement("2")
+        compose.waitForIdle()
+        awaitTag("plan-part-1")
+        clickTag("plan-add")
+        awaitTag("plan-part-2")
+        compose.onNodeWithTag("plan-split-input").assertTextContains("3")
+        clickTag("plan-remove-2")
+        compose.waitForIdle()
+        compose.onNodeWithTag("plan-split-input").assertTextContains("2")
+
+        // 3. 最早开始日期（复用首页快捷日期输入 + 右侧日历展开）动态计算至多 4 个候选时段
+        compose.onNodeWithTag("plan-part-0").performClick()
+        compose.waitForIdle()
+        clickTag("plan-earliest-calendar-toggle")
+        val tomorrow = today.plusDays(1)
+        awaitTag("plan-earliest-cal-day-$tomorrow")
+        captureScreenshot("14-schedule-single-task-earliest-calendar")
+        clickTag("plan-earliest-cal-day-$tomorrow")
+        awaitTag("plan-choice-0")
+        compose.onNodeWithTag("plan-choice-0").assertTextContains("明天", substring = true)
+        compose.onNodeWithTag("plan-choice-4").assertDoesNotExist()
+        captureScreenshot("15-schedule-single-task-candidates-after-earliest")
+
+        // 4 & 5. 手动输入日期、起止时间、备注，并验证时段重叠时的变色告警效果
+        compose.onNodeWithTag("plan-date-date-day").performTextReplacement(tomorrow.dayOfMonth.toString().padStart(2, '0'))
+        compose.onNodeWithTag("plan-start").performTextReplacement("10:00")
+        compose.onNodeWithTag("plan-end").performTextReplacement("11:00")
+        compose.onNodeWithTag("plan-note").performTextReplacement("第一阶段核心设计")
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("plan-part-1").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("plan-date-date-year").performTextReplacement(tomorrow.year.toString().padStart(4, '0'))
+        compose.onNodeWithTag("plan-date-date-month").performTextReplacement(tomorrow.monthValue.toString().padStart(2, '0'))
+        compose.onNodeWithTag("plan-date-date-day").performTextReplacement(tomorrow.dayOfMonth.toString().padStart(2, '0'))
+        compose.onNodeWithTag("plan-start").performTextReplacement("10:00")
+        compose.onNodeWithTag("plan-end").performTextReplacement("11:00")
+        compose.waitForIdle()
+        awaitText("与本次其他时段重叠")
+        captureScreenshot("16-schedule-single-task-overlap-tint")
+
+        clickTag("plan-dismiss")
+        awaitTag("plan-discard")
+        clickTag("plan-discard")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("plan-dialog").fetchSemanticsNodes().isEmpty()
+        }
+        assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
     }
 
     @Test
@@ -250,10 +412,18 @@ class InlineSmartSchedulingUiTest {
         compose.onNodeWithTag("week-lock").assertDoesNotExist()
         compose.onNodeWithTag("week-remove").assertDoesNotExist()
         captureScreenshot("04-schedule-inline-draft-inspector")
+        compose.onNodeWithTag("slot-minutes").performTextReplacement("5")
+        compose.onNodeWithTag("slot-apply").assertIsEnabled()
+        clickTag("slot-apply")
+        clickTag("bar-draft-1")
+        compose.onNodeWithTag("slot-minutes").assertTextContains("5")
+        compose.onNodeWithTag("slot-minutes").performTextReplacement("1440")
+        compose.onNodeWithTag("slot-apply").assertIsNotEnabled()
         compose.onNodeWithTag("slot-start").performTextReplacement("14:15")
         compose.onNodeWithTag("slot-end").performTextReplacement("14:00")
         compose.onNodeWithTag("slot-apply").assertIsNotEnabled()
         compose.onNodeWithTag("slot-end").performTextReplacement("15:00")
+        compose.onNodeWithTag("slot-minutes").assertTextContains("45")
         compose.onNodeWithTag("slot-apply").assertIsEnabled()
         captureScreenshot("04b-inline-time-edit")
         clickTag("slot-apply")
