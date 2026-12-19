@@ -35,6 +35,7 @@ internal fun SmartSessionStudioView(
     data: WorkSessionSuggestions,
     request: AllocationRequest,
     fullScreen: Boolean = false,
+    embedInDrawer: Boolean = false,
     onClose: () -> Unit,
 ) {
     val palette = currentKaiXuPalette
@@ -204,7 +205,11 @@ internal fun SmartSessionStudioView(
         }
     }
 
-    if (fullScreen) {
+    if (embedInDrawer) {
+        Box(Modifier.fillMaxSize().testTag("plan-studio")) {
+            studioBody()
+        }
+    } else if (fullScreen) {
         DesktopPanelSurface(Modifier.fillMaxSize().testTag("plan-studio")) {
             studioBody()
         }

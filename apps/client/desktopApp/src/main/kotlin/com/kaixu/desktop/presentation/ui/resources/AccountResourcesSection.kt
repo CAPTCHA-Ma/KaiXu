@@ -16,11 +16,14 @@ import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceAlertBanner
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceSectionEmptyHint
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceSlimLoadingBar
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.sync.*
+import com.kaixu.desktop.presentation.components.DesktopModalDialog
 import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
 import com.kaixu.desktop.presentation.components.DesktopSubSurface
+import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.sync.*
 import com.kaixu.domain.model.resources.Resource
 import com.kaixu.domain.model.resources.ResourceKind
@@ -236,28 +239,41 @@ internal fun DeleteResource(client: ResourceClient, scope: ResourceScope, row: C
         padding = if (compact) PaddingValues(horizontal = 9.dp, vertical = 4.dp) else PaddingValues(horizontal = 14.dp, vertical = 7.dp))
     if (confirm || refused) {
         val linked = refused || row.hasUnresolvedLinks || row.linkedTaskIds.isNotEmpty()
-        AlertDialog(onDismissRequest = { confirm = false; refused = false }, modifier = Modifier.testTag("delete-resource-dialog"),
-            title = { Text(if (linked) "资料仍在使用" else "删除资料？") },
-            text = {
-                if (linked) ReferenceNotice(row.linkedTaskIds, scope.taskTitles)
-                else Text("从工作区删除「${row.resource.name}」，保留任务和本机源文件。")
-            },
-            dismissButton = { if (!linked) TextButton(onClick = { confirm = false }) { Text("取消") } },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirm = false
-                    refused = false
-                    if (!linked) actions.run {
-                        try {
-                            client.delete(row)
-                        } catch (e: SyncProblem) {
-                            if (e.code == "RESOURCE_IN_USE") refused = true
-                            throw e
+        DesktopModalDialog(
+            title = if (linked) "资料仍在使用" else "删除资料？",
+            onDismissRequest = { confirm = false; refused = false },
+            modifier = Modifier.testTag("delete-resource-dialog"),
+            actions = {
+                if (!linked) {
+                    DesktopPillButton("取消", { confirm = false }, tone = DesktopPillTone.SECONDARY)
+                }
+                DesktopPillButton(
+                    text = if (linked) "知道了" else "确认删除",
+                    tone = if (linked) DesktopPillTone.PRIMARY else DesktopPillTone.DANGER,
+                    onClick = {
+                        confirm = false
+                        refused = false
+                        if (!linked) actions.run {
+                            try {
+                                client.delete(row)
+                            } catch (e: SyncProblem) {
+                                if (e.code == "RESOURCE_IN_USE") refused = true
+                                throw e
+                            }
+                            withContext(Dispatchers.Main.immediate) { deleted() }
                         }
-                        withContext(Dispatchers.Main.immediate) { deleted() }
-                    }
-                }) { Text(if (linked) "知道了" else "确认删除") }
-            })
+                    },
+                )
+            },
+        ) {
+            if (linked) ReferenceNotice(row.linkedTaskIds, scope.taskTitles)
+            else Text(
+                "从工作区删除「${row.resource.name}」，保留任务和本机源文件。",
+                color = currentKaiXuPalette.ink,
+                fontSize = 13.sp,
+                lineHeight = 20.sp,
+            )
+        }
     }
 }
 

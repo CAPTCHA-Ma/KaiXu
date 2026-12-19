@@ -1,6 +1,7 @@
 package com.kaixu.desktop.presentation.ui.sources
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -8,11 +9,11 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -21,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kaixu.desktop.presentation.components.*
+import com.kaixu.desktop.presentation.theme.DesktopChromeColors
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.viewmodel.sources.CandidateFileModel
 import com.kaixu.desktop.presentation.viewmodel.sources.RetrievalPhase
@@ -36,10 +38,18 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun SourceRoute(repository: SourceRepository?, active: Boolean = true, onLogin: () -> Unit) {
     if (repository == null) {
-        Column(Modifier.fillMaxSize(), Arrangement.spacedBy(14.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-            Heading("来源管理")
-            Note("登录后可连接课程或群组，查看获取状态和候选记录。")
-            DesktopPillButton("前往设置登录", onLogin, tone = DesktopPillTone.PRIMARY)
+        Box(Modifier.fillMaxSize().background(DesktopChromeColors.Color0), contentAlignment = Alignment.Center) {
+            DesktopPanelSurface(Modifier.widthIn(max = 460.dp).fillMaxWidth(.9f), fillMaxSize = false) {
+                Column(
+                    Modifier.fillMaxWidth().padding(32.dp),
+                    Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+                    Alignment.CenterHorizontally,
+                ) {
+                    Heading("来源管理")
+                    Note("登录后可连接课程或群组，查看获取状态和候选记录。")
+                    DesktopPillButton("前往设置登录", onLogin, tone = DesktopPillTone.PRIMARY)
+                }
+            }
         }
         return
     }
@@ -47,26 +57,35 @@ internal fun SourceRoute(repository: SourceRepository?, active: Boolean = true, 
     val ui by model.state.collectAsStateWithLifecycle()
     // 切走时立即停止本机请求，不等导航退出动画结束。
     if (active) DisposableEffect(model) { onDispose { model.chat.close(); model.files.close() } }
-    Row(Modifier.fillMaxSize().testTag("source-management")) {
-        Directory(ui, model)
-        Box(Modifier.fillMaxHeight().width(1.dp).background(DesktopSurfaceTokens.HairlineDivider))
-        Box(Modifier.weight(1f).fillMaxHeight().padding(22.dp)) {
-            val selected = ui.selected
-            when {
-                ui.editing -> key(if (ui.creating) null else selected?.id) { SourceEditor(ui, model, repository.allowTest) }
-                selected != null -> key(selected.id) {
-                    SourcePanel(ui, model, selected, repository.enabled(selected))
-                }
-                ui.allCandidates -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    candidatePreview(ui, model)
-                }
-                else -> Column(Modifier.align(Alignment.Center), Arrangement.spacedBy(10.dp)) {
-                    Heading(when {
-                        ui.listing -> "正在读取来源…"
-                        ui.sources.items.isNotEmpty() -> "选择一个来源"
-                        else -> "连接新的来源"
-                    })
-                    Note(ui.notice ?: "选择已授权的账号与范围，获取后可在此预览候选。")
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DesktopChromeColors.Color0)
+            .testTag("source-management"),
+        horizontalArrangement = Arrangement.spacedBy(DesktopSurfaceTokens.PanelGap),
+    ) {
+        DesktopPanelSurface(Modifier.width(264.dp).fillMaxHeight()) {
+            Directory(ui, model)
+        }
+        DesktopPanelSurface(Modifier.weight(1f).fillMaxHeight()) {
+            Box(Modifier.fillMaxSize().padding(22.dp)) {
+                val selected = ui.selected
+                when {
+                    ui.editing -> key(if (ui.creating) null else selected?.id) { SourceEditor(ui, model, repository.allowTest) }
+                    selected != null -> key(selected.id) {
+                        SourcePanel(ui, model, selected, repository.enabled(selected))
+                    }
+                    ui.allCandidates -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        candidatePreview(ui, model)
+                    }
+                    else -> Column(Modifier.align(Alignment.Center), Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Heading(when {
+                            ui.listing -> "正在读取来源…"
+                            ui.sources.items.isNotEmpty() -> "选择一个来源"
+                            else -> "连接新的来源"
+                        })
+                        Note(ui.notice ?: "选择已授权的账号与范围，获取后可在此预览候选。")
+                    }
                 }
             }
         }
@@ -106,27 +125,33 @@ private fun Directory(ui: SourceState, model: SourceViewModel) {
     val colors = currentKaiXuPalette
     val enabled = !ui.busy && !ui.editing && !ui.listing
     val switchable = !ui.busy && !ui.listing && (!ui.editing || ui.selected?.config?.local == true && !ui.creating)
-    Column(Modifier.width(242.dp).fillMaxHeight().padding(16.dp, 22.dp), Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().padding(16.dp, 18.dp), Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Heading("来源管理", Modifier.weight(1f))
             DesktopPillButton("刷新", { model.list() }, tone = DesktopPillTone.GHOST, enabled = enabled)
         }
         DesktopPillButton("＋  连接来源", { model.edit(true) }, Modifier.fillMaxWidth(), DesktopPillTone.PRIMARY,
-            enabled = enabled)
+            enabled = enabled, padding = PaddingValues(vertical = 8.dp))
         DesktopPillButton("全部候选", model::showAllCandidates, Modifier.fillMaxWidth(),
-            if (ui.allCandidates) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY, enabled = enabled)
+            if (ui.allCandidates) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY, enabled = enabled,
+            padding = PaddingValues(vertical = 7.dp))
+        DesktopHairlineDivider()
         ui.listError?.let { Note(it, warning = true) }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(ui.sources.items, key = { it.id }) { source ->
                 val selected = source.id == ui.selected?.id && !ui.creating
+                val shape = RoundedCornerShape(12.dp)
                 Column(
-                    Modifier.fillMaxWidth().background(
-                        if (selected) colors.primarySoft else androidx.compose.ui.graphics.Color.Transparent,
-                        RoundedCornerShape(10.dp),
-                    ).clickable(enabled = switchable) { model.closeEditor(); model.select(source) }.padding(12.dp),
-                    Arrangement.spacedBy(6.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(if (selected) colors.primarySoft else DesktopSurfaceTokens.SubCardBg)
+                        .border(1.dp, if (selected) colors.primaryBorder else DesktopSurfaceTokens.SubCardBorder, shape)
+                        .clickable(enabled = switchable) { model.closeEditor(); model.select(source) }
+                        .padding(12.dp),
+                    Arrangement.spacedBy(5.dp),
                 ) {
-                    Text(source.config.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    Text(source.config.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                         color = if (selected) colors.primaryDeep else colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Note("${source.config.type.label}  ·  ${source.label}")
                     if (source.isTest) DemoLabel()
@@ -145,23 +170,25 @@ private fun OffsetDateTime.display() = format(DateTimeFormatter.ofPattern("uuuu-
 internal fun DeleteSourceButton(source: Source, model: SourceViewModel, enabled: Boolean) {
     var confirming by remember(source.id) { mutableStateOf(false) }
     DesktopPillButton("删除来源", { confirming = true }, tone = DesktopPillTone.DANGER, enabled = enabled)
-    if (confirming) AlertDialog(
+    if (confirming) DesktopModalDialog(
+        title = "确认删除来源？",
+        subtitle = "${source.config.name}  ·  ${source.config.type.label}  ·  ${source.config.account}",
         onDismissRequest = { confirming = false },
-        title = { Heading("确认删除来源？") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${source.config.name}  ·  ${source.config.type.label}  ·  ${source.config.account}")
-                Text("将停止获取，删除连接和已保存的凭据。此操作无法撤销。已导入的候选和已有任务会保留。")
-            }
-        },
-        confirmButton = {
+        actions = {
+            DesktopPillButton("取消", { confirming = false }, tone = DesktopPillTone.SECONDARY)
             DesktopPillButton("确认删除", {
                 confirming = false
                 model.delete(source)
             }, tone = DesktopPillTone.DANGER, enabled = enabled)
         },
-        dismissButton = { DesktopPillButton("取消", { confirming = false }) },
-    )
+    ) {
+        Text(
+            "将停止获取，删除连接和已保存的凭据。此操作无法撤销。已导入的候选和已有任务会保留。",
+            color = currentKaiXuPalette.ink,
+            fontSize = 13.sp,
+            lineHeight = 20.sp,
+        )
+    }
 }
 
 @Composable

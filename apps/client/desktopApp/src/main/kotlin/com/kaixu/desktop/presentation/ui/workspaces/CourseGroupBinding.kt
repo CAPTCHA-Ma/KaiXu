@@ -54,10 +54,14 @@ internal fun FeedBindings(
         if (editor) {
             if (repository == null) {
                 WorkspaceSectionEmptyHint("请登录账号并连接服务，再选择已授权的微信群或 Canvas 课程。")
-            } else CourseGroupDialog(bound, feed.bindings, state.aiEnabled, repository, actions.busy) { binding ->
-                actions.run {
-                    feeds.save(id, binding)
-                    editing = null
+            } else DesktopSubSurface(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CourseGroupDialog(bound, feed.bindings, state.aiEnabled, repository, actions.busy) { binding ->
+                        actions.run {
+                            feeds.save(id, binding)
+                            editing = null
+                        }
+                    }
                 }
             }
             return@Column

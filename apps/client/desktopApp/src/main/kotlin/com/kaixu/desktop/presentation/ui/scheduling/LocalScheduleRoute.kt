@@ -97,6 +97,8 @@ internal fun LocalScheduleRoute(
     initialDrawerOpen: Boolean = true,
     focusDateRequest: Pair<Long, String>? = null,
     focusWorkspaceRequest: Pair<Long, String>? = null,
+    openWeeklyRequest: Pair<Long, Boolean>? = null,
+    onExitWeeklyToCaller: (() -> Unit)? = null,
 ) {
     val activeFixedEventUseCases = fixedEventUseCases ?: remember(sources) { localFixedEventUseCases(sources) }
     val activeTaskUseCases = taskUseCases ?: remember(sources) { localTaskUseCases(sources) }
@@ -105,6 +107,10 @@ internal fun LocalScheduleRoute(
     val editor = remember(activeFixedEventUseCases, activeTaskUseCases, activeSessions) {
         CalendarDrawerEditor(scope, activeFixedEventUseCases, activeTaskUseCases, activeSessions)
     }
+    val weeklyController = remember(sources, activeSessions) {
+        CalendarWeeklyPlannerController(scope, sources, activeSessions)
+    }
+    var taskPlannerPreview by remember { mutableStateOf<Pair<List<CalendarPreviewSessionItem>, Set<String>>>(emptyList<CalendarPreviewSessionItem>() to emptySet()) }
     val sessionRevision by activeSessions.revision.collectAsState()
     val eventRevision by activeFixedEventUseCases.revision.collectAsState()
     val taskRevision by activeTaskUseCases.revision.collectAsState()
@@ -130,6 +136,8 @@ internal fun LocalScheduleRoute(
     var drawerOpen by rememberSaveable { mutableStateOf(initialDrawerOpen) }
     var drawerMode by remember { mutableStateOf(CalendarDrawerMode.TASK_LIST) }
     var restoreDrawerClosedOnExit by remember { mutableStateOf(false) }
+    var exitWeeklyReturnsToCaller by remember { mutableStateOf(false) }
+    var handledWeeklyRequest by rememberSaveable { mutableLongStateOf(0L) }
 
     var taskBucket by rememberSaveable { mutableStateOf(CalendarTaskBucket.INCOMPLETE) }
     var taskFilterCriteria by rememberSaveable(stateSaver = taskFiltersSaver) { mutableStateOf(CalendarTaskFilterCriteria()) }
@@ -266,10 +274,73 @@ internal fun LocalScheduleRoute(
         drawerMode = CalendarDrawerMode.TASK_LIST
         selectedBlockKey = null
         selectedSlot = null
+        taskPlannerPreview = emptyList<CalendarPreviewSessionItem>() to emptySet()
         if (restoreDrawerClosedOnExit) {
             restoreDrawerClosedOnExit = false
             drawerOpen = false
         }
+    }
+
+    fun openWeeklyPlanner(returnToCaller: Boolean = false) {
+        editor.leave {
+            editor.cancel()
+            selectedBlockKey = null
+            selectedSlot = null
+            taskPlannerPreview = emptyList<CalendarPreviewSessionItem>() to emptySet()
+            if (!drawerOpen) {
+                restoreDrawerClosedOnExit = true
+                drawerOpen = true
+            }
+            exitWeeklyReturnsToCaller = returnToCaller
+            weeklyController.open(anchorDate)
+            drawerMode = CalendarDrawerMode.WEEKLY_PLANNER
+        }
+    }
+
+    fun closeWeeklyPlanner() {
+        val shouldReturn = exitWeeklyReturnsToCaller
+        exitWeeklyReturnsToCaller = false
+        weeklyController.reset()
+        closeEditorToList()
+        if (shouldReturn) onExitWeeklyToCaller?.invoke()
+    }
+
+    LaunchedEffect(openWeeklyRequest) {
+        val (requestId, returnToCaller) = openWeeklyRequest ?: return@LaunchedEffect
+        if (handledWeeklyRequest == requestId) return@LaunchedEffect
+        handledWeeklyRequest = requestId
+        openWeeklyPlanner(returnToCaller = returnToCaller)
+    }
+
+    // 单任务智能排期 / 时段管理统一在右侧抽屉内展开，绝不弹出大型独立窗口。
+    val hasInlineTaskPlanner = editor.planning != null || editor.managing != null
+    LaunchedEffect(hasInlineTaskPlanner) {
+        if (hasInlineTaskPlanner && !drawerOpen) {
+            restoreDrawerClosedOnExit = true
+            drawerOpen = true
+        }
+        if (!hasInlineTaskPlanner) {
+            taskPlannerPreview = emptyList<CalendarPreviewSessionItem>() to emptySet()
+        }
+    }
+    val effectiveDrawerMode = if (hasInlineTaskPlanner) CalendarDrawerMode.TASK_PLANNER else drawerMode
+    val palette = com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+    val activePreviewOverlay = when (effectiveDrawerMode) {
+        CalendarDrawerMode.WEEKLY_PLANNER -> weeklyController.buildPreviewOverlay(palette.liveAccent, palette.subtle)
+        CalendarDrawerMode.TASK_PLANNER -> taskPlannerPreview
+        else -> emptyList<CalendarPreviewSessionItem>() to emptySet()
+    }
+    val renderedSnapshot = remember(displayedSnapshot, activePreviewOverlay) {
+        displayedSnapshot?.withPreviewOverlay(activePreviewOverlay.first, activePreviewOverlay.second)
+    }
+    val effectiveSelectedBlockKey = if (effectiveDrawerMode == CalendarDrawerMode.WEEKLY_PLANNER) {
+        weeklyController.active?.let { activeId ->
+            renderedSnapshot?.columns?.firstNotNullOfOrNull { col ->
+                col.slices.firstOrNull { it.isPreview && it.previewSessionId == activeId }?.key
+            }
+        }
+    } else {
+        selectedBlockKey
     }
 
     fun openExisting(target: LocalRecordTarget, blockKey: String? = null) {
@@ -296,45 +367,69 @@ internal fun LocalScheduleRoute(
         }
     }
 
-    editor.managing?.let { request ->
-        SessionManagementDialog(request, activeSessions, onDismiss = editor::dismissSession) { action, session ->
-            editor.reset()
-            closeEditorToList()
-            if (action == SessionOperation.EDIT) {
-                anchorDate = ScheduleLocalZone.localDateOf(session.startsAt)
-                savedSessionId = session.id
-                dateFocusSeq++
-            }
-        }
-    }
-    editor.planning?.let { request ->
-        WorkSessionPlannerDialog(
-            taskId = request.taskId,
-            useCases = activeSessions,
-            fromDate = anchorDate,
-            initialDraft = request.draft,
-            onDismiss = editor::dismissPlanner,
-            onSaved = { sessions ->
-                val first = sessions.minBy { it.startsAt }
-                editor.reset()
-                closeEditorToList()
-                anchorDate = ScheduleLocalZone.localDateOf(first.startsAt)
-                savedSessionId = first.id
-                dateFocusSeq++
-                if (!workspaceFilter.matches(request.workspaceId)) workspaceFilter = CalendarWorkspaceFilter.All
-            },
-        )
-    }
     editor.Dialogs(onSaved = ::closeEditorToList)
     val errorMessage = calendarResult?.exceptionOrNull()?.let { "读取日程失败，请重试。" }
 
-    var weekOpen by remember(sources) { mutableStateOf(false) }
-    if (weekOpen) {
-        WeeklyPanel(sources, activeSessions) { weekOpen = false }
-        return
-    }
     CalendarWorkspaceScreen(
-        onWeekly = { weekOpen = true },
+        onWeekly = {
+            if (drawerMode == CalendarDrawerMode.WEEKLY_PLANNER && !hasInlineTaskPlanner) {
+                closeWeeklyPlanner()
+            } else {
+                openWeeklyPlanner(returnToCaller = false)
+            }
+        },
+        weeklyActive = effectiveDrawerMode == CalendarDrawerMode.WEEKLY_PLANNER,
+        previewModeActive = effectiveDrawerMode == CalendarDrawerMode.WEEKLY_PLANNER || effectiveDrawerMode == CalendarDrawerMode.TASK_PLANNER,
+        weeklyDrawerContent = {
+            CalendarWeeklyPlannerDrawer(
+                controller = weeklyController,
+                accountSync = sources.sync != null,
+                onExit = ::closeWeeklyPlanner,
+                onNavigateToDate = { targetDate ->
+                    anchorDate = targetDate
+                    dateFocusSeq++
+                },
+            )
+        },
+        taskPlannerDrawerContent = {
+            val manageRequest = editor.managing
+            val planRequest = editor.planning
+            when {
+                manageRequest != null -> SessionManagementDialog(
+                    request = manageRequest,
+                    cases = activeSessions,
+                    embedInDrawer = true,
+                    onPreviewChanged = { items, superseded -> taskPlannerPreview = items to superseded },
+                    onDismiss = editor::dismissSession,
+                ) { action, session ->
+                    editor.reset()
+                    closeEditorToList()
+                    if (action == SessionOperation.EDIT) {
+                        anchorDate = ScheduleLocalZone.localDateOf(session.startsAt)
+                        savedSessionId = session.id
+                        dateFocusSeq++
+                    }
+                }
+                planRequest != null -> WorkSessionPlannerDialog(
+                    taskId = planRequest.taskId,
+                    useCases = activeSessions,
+                    fromDate = anchorDate,
+                    initialDraft = planRequest.draft,
+                    embedInDrawer = true,
+                    onPreviewChanged = { items, superseded -> taskPlannerPreview = items to superseded },
+                    onDismiss = editor::dismissPlanner,
+                    onSaved = { sessions ->
+                        val first = sessions.minBy { it.startsAt }
+                        editor.reset()
+                        closeEditorToList()
+                        anchorDate = ScheduleLocalZone.localDateOf(first.startsAt)
+                        savedSessionId = first.id
+                        dateFocusSeq++
+                        if (!workspaceFilter.matches(planRequest.workspaceId)) workspaceFilter = CalendarWorkspaceFilter.All
+                    },
+                )
+            }
+        },
         scopeMode = scopeMode,
         presentationMode = presentationMode,
         anchorDate = anchorDate,
@@ -342,17 +437,17 @@ internal fun LocalScheduleRoute(
         nowMillis = nowMillis,
         workspaceFilter = workspaceFilter,
         workspaces = workspaceChips,
-        snapshot = displayedSnapshot,
+        snapshot = renderedSnapshot,
         isLoading = calendarResult == null,
         errorMessage = errorMessage,
         drawerOpen = drawerOpen,
-        drawerMode = drawerMode,
+        drawerMode = effectiveDrawerMode,
         tasks = displayedTasks,
         pendingTaskCount = incompleteTasks.size,
         taskBucket = taskBucket,
         taskFilterCriteria = taskFilterCriteria,
         searchKeyword = searchKeyword,
-        selectedBlockKey = selectedBlockKey,
+        selectedBlockKey = effectiveSelectedBlockKey,
         selectedSlot = selectedSlot,
         editor = editor,
         availableTasks = remember(incompleteTasks) { incompleteTasks.filter { it.canPlan } },
@@ -396,21 +491,31 @@ internal fun LocalScheduleRoute(
             }
         },
         onToggleDrawer = {
-            editor.leave {
-                if (drawerOpen) {
-                    editor.cancel()
-                    drawerOpen = false
-                    drawerMode = CalendarDrawerMode.TASK_LIST
-                    selectedBlockKey = null
-                    selectedSlot = null
-                    restoreDrawerClosedOnExit = false
-                } else {
-                    drawerOpen = true
+            if (effectiveDrawerMode == CalendarDrawerMode.WEEKLY_PLANNER) {
+                closeWeeklyPlanner()
+            } else {
+                editor.leave {
+                    if (drawerOpen) {
+                        editor.cancel()
+                        drawerOpen = false
+                        drawerMode = CalendarDrawerMode.TASK_LIST
+                        selectedBlockKey = null
+                        selectedSlot = null
+                        restoreDrawerClosedOnExit = false
+                    } else {
+                        drawerOpen = true
+                    }
                 }
             }
         },
         onRetryLoad = { reload++ },
-        onClickBlock = { openExisting(it.target, it.key) },
+        onClickBlock = { block ->
+            if (block.isPreview && effectiveDrawerMode == CalendarDrawerMode.WEEKLY_PLANNER) {
+                block.previewSessionId?.let(weeklyController::selectPreviewSession)
+            } else if (!block.isPreview) {
+                openExisting(block.target, block.key)
+            }
+        },
         onClickDeadline = { openExisting(LocalRecordTarget(RecordKind.TASK, it.taskId)) },
         onClickSlot = { date, startMinute ->
             editor.leave {

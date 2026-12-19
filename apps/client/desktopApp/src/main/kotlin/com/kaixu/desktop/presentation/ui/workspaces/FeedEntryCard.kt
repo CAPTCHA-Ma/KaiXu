@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.workspaces
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -82,9 +83,13 @@ internal fun FeedCard(
     var expanded by remember(entry.version) { mutableStateOf(false) }
     var more by remember(entry.version) { mutableStateOf(false) }
     DesktopSubSurface(Modifier.fillMaxWidth().testTag("feed-entry-$tag"),
-        backgroundColor = if (entry.unread) palette.primarySoft.copy(alpha = .38f) else DesktopSurfaceTokens.SubCardBg,
-        borderColor = if (entry.unread) palette.primaryBorder else DesktopSurfaceTokens.SubCardBorder) {
-        Column(Modifier.padding(16.dp, 14.dp), Arrangement.spacedBy(9.dp)) {
+        backgroundColor = if (entry.unread) palette.primarySoft.copy(alpha = .24f) else DesktopSurfaceTokens.SubCardBg,
+        borderColor = if (entry.unread) palette.primaryBorder.copy(alpha = .75f) else DesktopSurfaceTokens.SubCardBorder) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            if (entry.unread) {
+                Box(Modifier.width(3.dp).fillMaxHeight().background(palette.primary))
+            }
+            Column(Modifier.weight(1f).padding(16.dp, 14.dp), Arrangement.spacedBy(9.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp),
                 itemVerticalAlignment = Alignment.CenterVertically) {
                 Text(listOfNotNull(binding.type.label, binding.name, entry.kind.label, entry.senderName).joinToString(" · "),
@@ -146,6 +151,7 @@ internal fun FeedCard(
                 DesktopPillButton("忽略", { mark(FeedMark.IGNORE) },
                     Modifier.testTag("feed-ignore-$tag"), DesktopPillTone.GHOST, enabled = !busy)
             }
+        }
         }
     }
 }

@@ -3,13 +3,24 @@ package com.kaixu.desktop.presentation.ui.scheduling
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.WorkspaceDataSource
+import com.kaixu.desktop.presentation.components.DesktopChoicePill
+import com.kaixu.desktop.presentation.components.DesktopModalDialog
+import com.kaixu.desktop.presentation.components.DesktopPillButton
+import com.kaixu.desktop.presentation.components.DesktopPillTone
+import com.kaixu.desktop.presentation.components.DesktopSoftInput
+import com.kaixu.desktop.presentation.components.DesktopSubSurface
+import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.domain.model.scheduling.EditScope
 import com.kaixu.domain.model.scheduling.FixedEventDetail
 import com.kaixu.domain.model.scheduling.FixedEventDraft
@@ -161,162 +172,234 @@ internal fun FixedEventEditorDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = { if (!saving && !deleting) onDismiss() },
-        title = { Text("编辑重复课次") },
-        modifier = Modifier.widthIn(min = 520.dp, max = 640.dp).testTag("event-editor-dialog"),
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("时间使用上海时区（UTC+8）。")
-                OutlinedTextField(
-                    title, { title = it; error = null; confirmation = null },
-                    Modifier.fillMaxWidth().testTag("event-editor-title"),
-                    label = { Text("标题") }, enabled = !saving, singleLine = true,
-                )
-                OutlinedTextField(
-                    description, { description = it; error = null; confirmation = null },
-                    Modifier.fillMaxWidth().testTag("event-editor-description"),
-                    label = { Text("说明（选填）") }, enabled = !saving, minLines = 2, maxLines = 4,
-                )
-                OutlinedTextField(
-                    start, { start = it; error = null; confirmation = null },
-                    Modifier.fillMaxWidth().testTag("event-editor-start"),
-                    label = { Text("开始时间") }, placeholder = { Text("yyyy-MM-dd HH:mm") },
-                    enabled = !saving, singleLine = true,
-                )
-                OutlinedTextField(
-                    end, { end = it; error = null; confirmation = null },
-                    Modifier.fillMaxWidth().testTag("event-editor-end"),
-                    label = { Text("结束时间") }, placeholder = { Text("yyyy-MM-dd HH:mm") },
-                    enabled = !saving, singleLine = true,
-                )
-                workspaces?.getOrNull()?.let { choices ->
-                    WorkspacePicker(choices, workspaceId) { workspaceId = it; error = null; confirmation = null }
-                }
-                if (workspaces?.isFailure == true) {
-                    Text("读取工作区失败。")
-                    TextButton(onClick = { workspaceLoad++ }) { Text("重试读取工作区") }
-                }
-                ReminderPicker(reminder) { reminder = it; error = null; confirmation = null }
+    val palette = currentKaiXuPalette
 
-                if (scope == EditScope.THIS_AND_FUTURE) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for ((value, label) in weekdayLabels) {
-                            FilterChip(
-                                selected = value in weekdays,
-                                onClick = {
-                                    weekdays = if (value in weekdays) weekdays - value else weekdays + value
-                                    error = null
-                                    confirmation = null
-                                },
-                                enabled = !saving,
-                                label = { Text(label) },
-                                modifier = Modifier.testTag("event-editor-weekday-$value"),
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        repeatUntil, { repeatUntil = it; error = null; confirmation = null },
-                        Modifier.fillMaxWidth().testTag("event-editor-until"),
-                        label = { Text("重复结束日期（含当天）") },
-                        placeholder = { Text("yyyy-MM-dd") }, enabled = !saving, singleLine = true,
+    DesktopModalDialog(
+        title = "编辑重复课次",
+        subtitle = "时间使用上海时区（UTC+8）。",
+        onDismissRequest = { if (!saving && !deleting) onDismiss() },
+        maxWidth = 600.dp,
+        modifier = Modifier.testTag("event-editor-dialog"),
+        actions = {
+            DesktopPillButton(
+                text = "删除",
+                onClick = { showDeleteConfirm = true },
+                tone = DesktopPillTone.DANGER,
+                enabled = !saving && !deleting,
+                modifier = Modifier.testTag("event-editor-delete"),
+            )
+            Spacer(Modifier.weight(1f))
+            DesktopPillButton(
+                text = "取消",
+                onClick = onDismiss,
+                tone = DesktopPillTone.SECONDARY,
+                enabled = !saving && !deleting,
+            )
+            DesktopPillButton(
+                text = if (saving) "保存中…" else "保存",
+                onClick = { submit() },
+                tone = DesktopPillTone.PRIMARY,
+                enabled = !saving && !deleting,
+                modifier = Modifier.testTag("event-editor-save"),
+            )
+        },
+    ) {
+        Column(
+            Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            DesktopSoftInput(
+                label = "标题",
+                value = title,
+                onValueChange = { title = it; error = null; confirmation = null },
+                enabled = !saving,
+                singleLine = true,
+                inputTag = "event-editor-title",
+            )
+            DesktopSoftInput(
+                label = "说明（选填）",
+                value = description,
+                onValueChange = { description = it; error = null; confirmation = null },
+                enabled = !saving,
+                singleLine = false,
+                minHeight = 68.dp,
+                inputTag = "event-editor-description",
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DesktopSoftInput(
+                    label = "开始时间",
+                    value = start,
+                    onValueChange = { start = it; error = null; confirmation = null },
+                    placeholder = "yyyy-MM-dd HH:mm",
+                    enabled = !saving,
+                    singleLine = true,
+                    inputTag = "event-editor-start",
+                    modifier = Modifier.weight(1f),
+                )
+                DesktopSoftInput(
+                    label = "结束时间",
+                    value = end,
+                    onValueChange = { end = it; error = null; confirmation = null },
+                    placeholder = "yyyy-MM-dd HH:mm",
+                    enabled = !saving,
+                    singleLine = true,
+                    inputTag = "event-editor-end",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            workspaces?.getOrNull()?.let { choices ->
+                WorkspacePicker(choices, workspaceId) { workspaceId = it; error = null; confirmation = null }
+            }
+            if (workspaces?.isFailure == true) {
+                DesktopSubSurface(
+                    backgroundColor = palette.liveAccent.copy(alpha = .08f),
+                    borderColor = palette.liveAccent.copy(alpha = .28f),
+                ) {
+                    Text("读取工作区失败。", fontSize = 12.5.sp, color = palette.liveAccent)
+                    DesktopPillButton(
+                        text = "重试读取工作区",
+                        onClick = { workspaceLoad++ },
+                        tone = DesktopPillTone.SECONDARY,
                     )
                 }
+            }
+            ReminderPicker(reminder) { reminder = it; error = null; confirmation = null }
 
-                Text("修改范围", style = MaterialTheme.typography.labelLarge)
+            if (scope == EditScope.THIS_AND_FUTURE) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((value, label) in weekdayLabels) {
+                        DesktopChoicePill(
+                            label = label,
+                            selected = value in weekdays,
+                            onClick = {
+                                weekdays = if (value in weekdays) weekdays - value else weekdays + value
+                                error = null
+                                confirmation = null
+                            },
+                            enabled = !saving,
+                            modifier = Modifier.testTag("event-editor-weekday-$value"),
+                        )
+                    }
+                }
+                DesktopSoftInput(
+                    label = "重复结束日期（含当天）",
+                    value = repeatUntil,
+                    onValueChange = { repeatUntil = it; error = null; confirmation = null },
+                    placeholder = "yyyy-MM-dd",
+                    enabled = !saving,
+                    singleLine = true,
+                    inputTag = "event-editor-until",
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("修改范围", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = palette.muted)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                    DesktopChoicePill(
+                        label = "仅本次",
                         selected = scope == EditScope.THIS_OCCURRENCE,
                         onClick = { scope = EditScope.THIS_OCCURRENCE; error = null; confirmation = null },
                         enabled = !saving,
-                        label = { Text("仅本次") },
                         modifier = Modifier.testTag("event-editor-scope-this"),
                     )
-                    FilterChip(
+                    DesktopChoicePill(
+                        label = "本次及后续",
                         selected = scope == EditScope.THIS_AND_FUTURE,
                         onClick = { scope = EditScope.THIS_AND_FUTURE; error = null; confirmation = null },
                         enabled = !saving,
-                        label = { Text("本次及后续") },
                         modifier = Modifier.testTag("event-editor-scope-future"),
                     )
                 }
-                error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("event-editor-error"))
+            }
+            error?.let {
+                DesktopSubSurface(
+                    backgroundColor = palette.liveAccent.copy(alpha = .08f),
+                    borderColor = palette.liveAccent.copy(alpha = .28f),
+                ) {
+                    Text(it, fontSize = 12.5.sp, color = palette.liveAccent, modifier = Modifier.testTag("event-editor-error"))
                 }
             }
-        },
-        confirmButton = {
-            Button(onClick = { submit() }, enabled = !saving && !deleting, modifier = Modifier.testTag("event-editor-save")) {
-                Text(if (saving) "保存中…" else "保存")
-            }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(
-                    onClick = { showDeleteConfirm = true },
-                    enabled = !saving && !deleting,
-                    modifier = Modifier.testTag("event-editor-delete"),
-                ) { Text("删除", color = MaterialTheme.colorScheme.error) }
-                TextButton(onClick = onDismiss, enabled = !saving && !deleting) { Text("取消") }
-            }
-        },
-    )
+        }
+    }
 
     confirmation?.let { pending ->
-        AlertDialog(
+        DesktopModalDialog(
+            title = "与本人日程重叠",
+            subtitle = "以下安排与本次事件重叠。可返回修改，或明确保留重叠后保存。",
             onDismissRequest = { if (!saving) confirmation = null },
-            title = { Text("与本人日程重叠") },
+            maxWidth = 480.dp,
             modifier = Modifier.testTag("event-conflict-dialog"),
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("以下安排与本次事件重叠。可返回修改，或明确保留重叠后保存。")
-                    pending.conflicts.forEach { conflict ->
-                        val label = if (conflict.kind == ScheduleConflictKind.WORK_SESSION) "我的工作时段" else conflict.title
-                        Text("$label\n${formatEventEditTime(conflict.startsAt)} — ${formatEventEditTime(conflict.endsAt)}")
+            actions = {
+                DesktopPillButton(
+                    text = "返回修改",
+                    onClick = { confirmation = null },
+                    tone = DesktopPillTone.SECONDARY,
+                    enabled = !saving,
+                )
+                DesktopPillButton(
+                    text = if (saving) "正在复查…" else "仍然保存",
+                    onClick = { submit(pending) },
+                    tone = DesktopPillTone.PRIMARY,
+                    enabled = !saving,
+                )
+            },
+        ) {
+            Column(
+                Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                pending.conflicts.forEach { conflict ->
+                    val label = if (conflict.kind == ScheduleConflictKind.WORK_SESSION) "我的工作时段" else conflict.title
+                    DesktopSubSurface {
+                        Text(
+                            "$label\n${formatEventEditTime(conflict.startsAt)} — ${formatEventEditTime(conflict.endsAt)}",
+                            fontSize = 12.5.sp,
+                            color = palette.ink,
+                        )
                     }
                 }
-            },
-            confirmButton = {
-                Button(onClick = { submit(pending) }, enabled = !saving) {
-                    Text(if (saving) "正在复查…" else "仍然保存")
-                }
-            },
-            dismissButton = { TextButton(onClick = { confirmation = null }, enabled = !saving) { Text("返回修改") } },
-        )
+            }
+        }
     }
 
     if (showDeleteConfirm) {
-        AlertDialog(
+        DesktopModalDialog(
+            title = "删除固定事件？",
+            subtitle = "删除后不会出现在日程中。",
             onDismissRequest = { if (!deleting) showDeleteConfirm = false },
-            title = { Text("删除固定事件？") },
+            maxWidth = 440.dp,
             modifier = Modifier.testTag("event-delete-dialog"),
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("删除后不会出现在日程中。")
-                    Text("这是重复事件的一次课次，请选择删除范围。")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = scope == EditScope.THIS_OCCURRENCE,
-                            onClick = { scope = EditScope.THIS_OCCURRENCE },
-                            enabled = !deleting,
-                            label = { Text("仅本次") },
-                        )
-                        FilterChip(
-                            selected = scope == EditScope.THIS_AND_FUTURE,
-                            onClick = { scope = EditScope.THIS_AND_FUTURE },
-                            enabled = !deleting,
-                            label = { Text("本次及后续") },
-                        )
-                    }
-                }
+            actions = {
+                DesktopPillButton(
+                    text = "取消",
+                    onClick = { showDeleteConfirm = false },
+                    tone = DesktopPillTone.SECONDARY,
+                    enabled = !deleting,
+                )
+                DesktopPillButton(
+                    text = if (deleting) "删除中…" else "确认删除",
+                    onClick = { confirmDelete() },
+                    tone = DesktopPillTone.DANGER,
+                    enabled = !deleting,
+                )
             },
-            confirmButton = {
-                Button(onClick = { confirmDelete() }, enabled = !deleting) {
-                    Text(if (deleting) "删除中…" else "确认删除")
-                }
-            },
-            dismissButton = { TextButton(onClick = { showDeleteConfirm = false }, enabled = !deleting) { Text("取消") } },
-        )
+        ) {
+            Text("这是重复事件的一次课次，请选择删除范围。", fontSize = 12.5.sp, color = palette.muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DesktopChoicePill(
+                    label = "仅本次",
+                    selected = scope == EditScope.THIS_OCCURRENCE,
+                    onClick = { scope = EditScope.THIS_OCCURRENCE },
+                    enabled = !deleting,
+                )
+                DesktopChoicePill(
+                    label = "本次及后续",
+                    selected = scope == EditScope.THIS_AND_FUTURE,
+                    onClick = { scope = EditScope.THIS_AND_FUTURE },
+                    enabled = !deleting,
+                )
+            }
+        }
     }
 }
 
@@ -329,12 +412,12 @@ private fun WorkspacePicker(
     var expanded by remember { mutableStateOf(false) }
     val selectedName = workspaces.firstOrNull { it.id == selectedId }?.name
     Box(Modifier.fillMaxWidth()) {
-        OutlinedButton(
+        DesktopPillButton(
+            text = if (selectedId == null) "不关联工作区（独立事件）" else "工作区：${selectedName ?: "已不可用"}",
             onClick = { expanded = true },
+            tone = DesktopPillTone.SECONDARY,
             modifier = Modifier.fillMaxWidth().testTag("event-editor-workspace"),
-        ) {
-            Text(if (selectedId == null) "不关联工作区（独立事件）" else "工作区：${selectedName ?: "已不可用"}")
-        }
+        )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(
                 text = { Text("不关联工作区（独立事件）") },
@@ -359,12 +442,12 @@ private fun ReminderPicker(selected: Int?, onSelected: (Int?) -> Unit) {
     }
     var expanded by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
-        OutlinedButton(
+        DesktopPillButton(
+            text = "站内提醒：${label(selected)}",
             onClick = { expanded = true },
+            tone = DesktopPillTone.SECONDARY,
             modifier = Modifier.fillMaxWidth().testTag("event-editor-reminder"),
-        ) {
-            Text("站内提醒：${label(selected)}")
-        }
+        )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             for (option in reminderOptions) {
                 DropdownMenuItem(

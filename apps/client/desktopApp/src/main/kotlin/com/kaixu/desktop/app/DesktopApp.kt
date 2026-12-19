@@ -1,10 +1,16 @@
 package com.kaixu.desktop.app
 
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -54,8 +60,27 @@ fun DesktopApp(
                             )
                         }
                     }
-                    DesktopSpaceState.Failed -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        TextButton(onClick = host::retry) { Text("空间打开失败，点击重试") }
+                    DesktopSpaceState.Failed -> Box(
+                        Modifier.fillMaxSize().background(com.kaixu.desktop.presentation.theme.DesktopChromeColors.Color0),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        com.kaixu.desktop.presentation.components.DesktopPanelSurface(
+                            Modifier.widthIn(max = 380.dp).fillMaxWidth(.9f),
+                            fillMaxSize = false,
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                Text("空间打开失败，请重试", color = com.kaixu.desktop.presentation.theme.currentKaiXuPalette.ink)
+                                com.kaixu.desktop.presentation.components.DesktopPillButton(
+                                    "空间打开失败，点击重试",
+                                    host::retry,
+                                    tone = com.kaixu.desktop.presentation.components.DesktopPillTone.PRIMARY,
+                                )
+                            }
+                        }
                     }
                     DesktopSpaceState.Switching, DesktopSpaceState.Closed -> Unit
                 }

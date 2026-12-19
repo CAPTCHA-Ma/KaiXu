@@ -53,6 +53,8 @@ internal fun WorkSessionPlannerDialog(
     initialDraft: WorkSessionDraft? = null,
     original: WorkSession? = null,
     fullScreen: Boolean = false,
+    embedInDrawer: Boolean = false,
+    onPreviewChanged: ((List<CalendarPreviewSessionItem>, Set<String>) -> Unit)? = null,
     onDismiss: () -> Unit,
     onEstimateSaved: () -> Unit = onDismiss,
     onSaved: (List<WorkSession>) -> Unit,
@@ -151,6 +153,29 @@ internal fun WorkSessionPlannerDialog(
     }
 
     val data = lookup?.getOrNull()?.takeIf { loadedRetry == retry && it.fromDate == page.toString() }
+    val inlineSurface = fullScreen || embedInDrawer
+    if (onPreviewChanged != null) {
+        val currentParts = planner.displayedParts
+        LaunchedEffect(currentParts, data?.task?.title, original?.id) {
+            val superseded = setOfNotNull(original?.id)
+            val items = currentParts.mapNotNull { part ->
+                val slot = part.slot ?: return@mapNotNull null
+                CalendarPreviewSessionItem(
+                    sessionId = part.id,
+                    taskId = taskId,
+                    title = data?.task?.title ?: "个人时段",
+                    startsAt = slot.startsAt,
+                    endsAt = slot.endsAt,
+                    isDraft = true,
+                    warning = data?.let { planner.warning(part, it) },
+                )
+            }
+            onPreviewChanged(items, superseded)
+        }
+        DisposableEffect(Unit) {
+            onDispose { onPreviewChanged(emptyList(), emptySet()) }
+        }
+    }
     val review = confirmation
     fun adjust(id: String?) {
         if (saving) return
@@ -164,13 +189,13 @@ internal fun WorkSessionPlannerDialog(
             onDismiss = { adjust(review.conflicts.firstOrNull()?.proposedSessionIds?.firstOrNull()
                 ?: review.pastDeadlineIds.firstOrNull()) },
             onAdjust = ::adjust,
-            fullScreen = fullScreen,
+            fullScreen = inlineSurface,
         )
         onlyEstimate -> RecordConfirmModal(
             "只保存任务预估？",
             "任务预估将${planner.estimate?.let { "改为 $it 分钟" } ?: "被清除"}。已保存的时段保持不变，本次时段草稿将丢弃。",
             "只保存预估", danger = false, busy = saving, confirmTag = "estimate-confirm-only",
-            fullScreen = fullScreen,
+            fullScreen = inlineSurface,
             onConfirm = ::saveEstimate, onDismiss = { onlyEstimate = false },
         )
         discard -> RecordConfirmModal(
@@ -178,14 +203,14 @@ internal fun WorkSessionPlannerDialog(
             if (planner.estimateChanged) "任务预估和本次时段都不会更改。"
             else if (original == null) "还有 ${planner.parts.size} 段没有保存。" else "原时段和备注将保持不变。",
             "放弃草稿",
-            confirmTag = "plan-discard", fullScreen = fullScreen,
+            confirmTag = "plan-discard", fullScreen = inlineSurface,
             onConfirm = onDismiss, onDismiss = { discard = false },
         )
         data != null && data.task.estimatedMinutes != planner.originalEstimate ->
-            EstimateReview(planner, data, fullScreen = fullScreen, onClose = ::close)
+            EstimateReview(planner, data, fullScreen = inlineSurface, onClose = ::close)
         editingPersonal && data != null -> PersonalEstimateEditor(
             data.task, data.workload(if (planner.keepsDraftOnRefresh) planner.parts.mapNotNull { it.slot } else emptyList()),
-            useCases, fullScreen,
+            useCases, inlineSurface,
             onClose = { editingPersonal = false },
             onSaved = {
                 editingPersonal = false
@@ -194,14 +219,14 @@ internal fun WorkSessionPlannerDialog(
         )
         editingEstimate && data != null -> {
             val current = data.copy(task = data.task.copy(estimatedMinutes = planner.estimate))
-            EstimateEditor(planner, current, fullScreen = fullScreen) { editingEstimate = false }
+            EstimateEditor(planner, current, fullScreen = inlineSurface) { editingEstimate = false }
         }
         else -> {
             val activeAllocation = allocationRequest
             @Composable
             fun plannerSurfaceContent() {
                 if (data == null) {
-                    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Column(Modifier.padding(if (embedInDrawer) 16.dp else 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         val failure = lookup?.exceptionOrNull()
                         if (failure == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                         else {
@@ -217,7 +242,8 @@ internal fun WorkSessionPlannerDialog(
                         planner = planner,
                         data = current,
                         saving = saving,
-                        fullScreen = fullScreen,
+                        fullScreen = inlineSurface,
+                        compactDrawer = embedInDrawer,
                         onClose = ::close,
                         onSubmit = ::submit,
                         onOpenEstimate = { editingEstimate = true },
@@ -228,7 +254,18 @@ internal fun WorkSessionPlannerDialog(
                 }
             }
 
-            if (fullScreen) {
+            if (embedInDrawer) {
+                if (activeAllocation != null && data != null) {
+                    val current = data.copy(task = data.task.copy(estimatedMinutes = planner.estimate))
+                    SmartSessionStudioView(planner, current, activeAllocation, fullScreen = true, embedInDrawer = true) {
+                        allocationRequest = null
+                    }
+                } else {
+                    Box(Modifier.fillMaxSize().testTag("plan-dialog")) {
+                        plannerSurfaceContent()
+                    }
+                }
+            } else if (fullScreen) {
                 if (activeAllocation != null && data != null) {
                     val current = data.copy(task = data.task.copy(estimatedMinutes = planner.estimate))
                     SmartSessionStudioView(planner, current, activeAllocation, fullScreen = true) {
@@ -269,6 +306,7 @@ private fun PlannerContent(
     data: WorkSessionSuggestions,
     saving: Boolean,
     fullScreen: Boolean,
+    compactDrawer: Boolean = false,
     onClose: () -> Unit,
     onSubmit: () -> Unit,
     onOpenEstimate: () -> Unit,
@@ -280,28 +318,64 @@ private fun PlannerContent(
     val palette = currentKaiXuPalette
     val deadline = RecordTimeFormatter.formatDeadline(data.task.deadline, false, data.nowMillis)
     Column(if (fullScreen) Modifier.fillMaxSize() else Modifier) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 18.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Canvas(Modifier.size(38.dp).background(palette.sessionTint, RoundedCornerShape(12.dp)).padding(9.dp)) {
-                drawCircle(palette.sessionAccent, size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.8.dp.toPx()))
-                drawLine(palette.sessionAccent, center, center - Offset(0f, 5.dp.toPx()), 1.8.dp.toPx())
-                drawLine(palette.sessionAccent, center, center + Offset(4.dp.toPx(), 2.dp.toPx()), 1.8.dp.toPx())
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(data.task.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.ink,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (compactDrawer) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DesktopPillButton(
+                        text = "返回",
+                        onClick = onClose,
+                        tone = DesktopPillTone.GHOST,
+                        enabled = !saving,
+                        padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        leading = { CalendarArrowGlyph(forward = false, color = palette.muted, modifier = Modifier.size(12.dp)) },
+                    )
+                    Spacer(Modifier.weight(1f))
+                    EstimateButton(data, planner.estimateChanged, !saving, onOpenEstimate)
+                    if (planner.original == null) PersonalEstimateButton(data.task, data.workload(),
+                        !saving && !planner.estimateChanged, "plan-personal-open", onOpenPersonal)
+                }
+                Text(data.task.title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.ink,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val context = when {
                     planner.original != null -> "调整工作时段"
                     data.sharedProjectName != null -> "我的排期"
                     else -> "安排工作时段"
                 }
                 Text(listOfNotNull(context, deadline?.label ?: "无截止时间", deadline?.hint, data.sharedProjectName)
-                    .joinToString("   ·   "), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    .joinToString("  ·  "), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (deadline?.isOverdue == true) palette.liveAccent else palette.muted)
             }
-            EstimateButton(data, planner.estimateChanged, !saving, onOpenEstimate)
-            if (planner.original == null) PersonalEstimateButton(data.task, data.workload(),
-                !saving && !planner.estimateChanged, "plan-personal-open", onOpenPersonal)
+        } else {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Canvas(Modifier.size(38.dp).background(palette.sessionTint, RoundedCornerShape(12.dp)).padding(9.dp)) {
+                    drawCircle(palette.sessionAccent, size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.8.dp.toPx()))
+                    drawLine(palette.sessionAccent, center, center - Offset(0f, 5.dp.toPx()), 1.8.dp.toPx())
+                    drawLine(palette.sessionAccent, center, center + Offset(4.dp.toPx(), 2.dp.toPx()), 1.8.dp.toPx())
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(data.task.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.ink,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val context = when {
+                        planner.original != null -> "调整工作时段"
+                        data.sharedProjectName != null -> "我的排期"
+                        else -> "安排工作时段"
+                    }
+                    Text(listOfNotNull(context, deadline?.label ?: "无截止时间", deadline?.hint, data.sharedProjectName)
+                        .joinToString("   ·   "), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (deadline?.isOverdue == true) palette.liveAccent else palette.muted)
+                }
+                EstimateButton(data, planner.estimateChanged, !saving, onOpenEstimate)
+                if (planner.original == null) PersonalEstimateButton(data.task, data.workload(),
+                    !saving && !planner.estimateChanged, "plan-personal-open", onOpenPersonal)
+            }
         }
         DesktopHairlineDivider()
         val bodyMod = if (fullScreen) {
@@ -328,37 +402,85 @@ private fun PlannerContent(
             }
         }
         DesktopHairlineDivider()
-        Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val tip = planner.message ?: planner.warning(planner.displayed, data)
-            if (refresh != null) DesktopPillButton("刷新空档", refresh, Modifier.testTag("plan-refresh"),
-                DesktopPillTone.SOFT, enabled = !saving)
-            if (data.sharedProjectName != null && tip == null && refresh == null && !planner.estimateChanged) {
-                RecordVectorIcon(RecordMenuIconKind.LOCK, palette.sessionAccent, Modifier.size(15.dp))
+        if (compactDrawer) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val tip = planner.message ?: planner.warning(planner.displayed, data)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (refresh != null) DesktopPillButton("刷新空档", refresh, Modifier.testTag("plan-refresh"),
+                        DesktopPillTone.SOFT, enabled = !saving, padding = PaddingValues(horizontal = 9.dp, vertical = 4.dp))
+                    Text(
+                        tip ?: when {
+                            refresh != null -> "日程有更新，刷新会保留草稿"
+                            planner.estimateChanged -> "预估与时段将在保存时一起更新"
+                            else -> "仅自己可见 · 上海时间"
+                        },
+                        modifier = Modifier.weight(1f).testTag(if (planner.message != null) "plan-error" else "plan-summary"),
+                        color = if (tip != null) palette.liveAccent else palette.muted,
+                        fontSize = 11.5.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (planner.estimateChanged) DesktopPillButton("只保存预估", onEstimateOnly,
+                        Modifier.testTag("estimate-only"), DesktopPillTone.GHOST, enabled = !saving,
+                        padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp))
+                    if (planner.canUndo) DesktopPillButton("撤销", planner::restore, Modifier.testTag("plan-undo"),
+                        DesktopPillTone.GHOST, enabled = !saving, padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DesktopPillButton("取消", onClose, Modifier.weight(1f).testTag("plan-dismiss"),
+                        DesktopPillTone.SECONDARY, enabled = !saving, padding = PaddingValues(vertical = 9.dp))
+                    val label = when {
+                        saving -> "保存中…"
+                        planner.estimateChanged -> "保存预估与时段"
+                        planner.original != null -> "保存调整"
+                        else -> "保存 ${planner.parts.size} 个时段"
+                    }
+                    DesktopPillButton(label, onSubmit,
+                        Modifier.weight(1.3f).testTag("plan-save"), DesktopPillTone.PRIMARY,
+                        enabled = !saving && (planner.original == null || planner.dirty),
+                        padding = PaddingValues(vertical = 9.dp))
+                }
             }
-            Text(tip ?: when {
-                refresh != null -> "日程有更新，刷新会保留草稿"
-                planner.estimateChanged -> "预估与时段将在保存时一起更新"
-                data.sharedProjectName != null -> "时段和备注仅自己可见   ·   上海时间"
-                account -> "保存后同步到个人账号   ·   上海时间"
-                else -> "个人时段仅自己可见   ·   上海时间"
-            },
-                modifier = Modifier.weight(1f).testTag(if (planner.message != null) "plan-error" else "plan-summary"),
-                color = if (tip != null) palette.liveAccent else palette.muted, fontSize = 12.sp)
-            if (planner.estimateChanged) DesktopPillButton("只保存预估", onEstimateOnly,
-                Modifier.testTag("estimate-only"), DesktopPillTone.GHOST, enabled = !saving)
-            if (planner.canUndo) DesktopPillButton("撤销", planner::restore, Modifier.testTag("plan-undo"), enabled = !saving)
-            DesktopPillButton("取消", onClose, Modifier.testTag("plan-dismiss"), DesktopPillTone.GHOST, enabled = !saving)
-            val label = when {
-                saving -> "保存中…"
-                planner.estimateChanged -> "保存预估与时段"
-                planner.original != null -> "保存调整"
-                else -> "保存 ${planner.parts.size} 个时段"
+        } else {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val tip = planner.message ?: planner.warning(planner.displayed, data)
+                if (refresh != null) DesktopPillButton("刷新空档", refresh, Modifier.testTag("plan-refresh"),
+                    DesktopPillTone.SOFT, enabled = !saving)
+                if (data.sharedProjectName != null && tip == null && refresh == null && !planner.estimateChanged) {
+                    RecordVectorIcon(RecordMenuIconKind.LOCK, palette.sessionAccent, Modifier.size(15.dp))
+                }
+                Text(tip ?: when {
+                    refresh != null -> "日程有更新，刷新会保留草稿"
+                    planner.estimateChanged -> "预估与时段将在保存时一起更新"
+                    data.sharedProjectName != null -> "时段和备注仅自己可见   ·   上海时间"
+                    account -> "保存后同步到个人账号   ·   上海时间"
+                    else -> "个人时段仅自己可见   ·   上海时间"
+                },
+                    modifier = Modifier.weight(1f).testTag(if (planner.message != null) "plan-error" else "plan-summary"),
+                    color = if (tip != null) palette.liveAccent else palette.muted, fontSize = 12.sp)
+                if (planner.estimateChanged) DesktopPillButton("只保存预估", onEstimateOnly,
+                    Modifier.testTag("estimate-only"), DesktopPillTone.GHOST, enabled = !saving)
+                if (planner.canUndo) DesktopPillButton("撤销", planner::restore, Modifier.testTag("plan-undo"), enabled = !saving)
+                DesktopPillButton("取消", onClose, Modifier.testTag("plan-dismiss"), DesktopPillTone.GHOST, enabled = !saving)
+                val label = when {
+                    saving -> "保存中…"
+                    planner.estimateChanged -> "保存预估与时段"
+                    planner.original != null -> "保存调整"
+                    else -> "保存 ${planner.parts.size} 个时段"
+                }
+                DesktopPillButton(label, onSubmit,
+                    Modifier.testTag("plan-save"), DesktopPillTone.PRIMARY,
+                    enabled = !saving && (planner.original == null || planner.dirty),
+                    padding = PaddingValues(horizontal = 20.dp, vertical = 10.dp))
             }
-            DesktopPillButton(label, onSubmit,
-                Modifier.testTag("plan-save"), DesktopPillTone.PRIMARY,
-                enabled = !saving && (planner.original == null || planner.dirty),
-                padding = PaddingValues(horizontal = 20.dp, vertical = 10.dp))
         }
     }
 }

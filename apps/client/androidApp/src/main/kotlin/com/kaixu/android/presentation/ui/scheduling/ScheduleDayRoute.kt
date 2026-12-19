@@ -1,15 +1,21 @@
 package com.kaixu.android.presentation.ui.scheduling
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.*
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kaixu.android.presentation.components.*
+import com.kaixu.android.presentation.theme.AndroidKaiXuColors
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
@@ -80,59 +86,108 @@ fun ScheduleDayRoute(
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("日程", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = onBack) { Text("返回任务") }
-        }
-        Text("只读查看，事件在桌面端维护", style = MaterialTheme.typography.bodySmall)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { selectedDate = selectedDate.minusDays(1) }) { Text("前一天") }
-            TextButton(onClick = { selectedDate = LocalDate.now(ScheduleZone) }) { Text("今天") }
-            TextButton(onClick = { selectedDate = selectedDate.plusDays(1) }) { Text("后一天") }
-        }
-        Text(DayLabel.format(selectedDate), style = MaterialTheme.typography.titleMedium)
-
-        val snapshot = result
-        when {
-            snapshot == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            snapshot.isFailure -> {
-                Text("读取日程失败。", color = MaterialTheme.colorScheme.error)
-                Button(onClick = { retry++ }) { Text("重试") }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AndroidKaiXuColors.CanvasBg)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        AndroidPanelCard {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("日程", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = AndroidKaiXuColors.Ink)
+                    Text("只读查看，事件在桌面端维护", fontSize = 12.sp, color = AndroidKaiXuColors.Muted)
+                }
+                AndroidPillButton("返回任务", onBack, tone = AndroidPillTone.SECONDARY, minHeight = 36.dp)
             }
-            else -> {
-                val day = snapshot.getOrThrow()
-                if (day.slices.isEmpty() && day.deadlines.isEmpty()) {
-                    Text("这一天没有安排。", modifier = Modifier.testTag("android-schedule-empty"))
-                } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (day.slices.isNotEmpty()) {
-                            item(key = "entries-label") { Text("执行时间", style = MaterialTheme.typography.labelLarge) }
-                            items(day.slices, key = { "entry-${it.sliceKey}" }) { slice ->
-                                ListItem(
-                                    headlineContent = { Text(slice.block.title) },
-                                    supportingContent = {
-                                        Column {
-                                            Text("${clockOf(slice.sliceStartMillis)} — ${clockOf(slice.sliceEndMillis)}")
-                                            Text(sliceMarkers(slice))
+            AndroidHairlineDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(DayLabel.format(selectedDate), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AndroidKaiXuColors.Ink)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AndroidPillButton("前一天", { selectedDate = selectedDate.minusDays(1) }, tone = AndroidPillTone.SECONDARY, minHeight = 34.dp)
+                    AndroidPillButton("今天", { selectedDate = LocalDate.now(ScheduleZone) }, tone = AndroidPillTone.SOFT, minHeight = 34.dp)
+                    AndroidPillButton("后一天", { selectedDate = selectedDate.plusDays(1) }, tone = AndroidPillTone.SECONDARY, minHeight = 34.dp)
+                }
+            }
+        }
+
+        AndroidPanelCard(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val snapshot = result
+            when {
+                snapshot == null -> LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = AndroidKaiXuColors.Primary,
+                    trackColor = AndroidKaiXuColors.PrimarySoft,
+                )
+                snapshot.isFailure -> {
+                    Text("读取日程失败。", color = AndroidKaiXuColors.LiveAccent, fontSize = 13.5.sp)
+                    AndroidPillButton("重试", { retry++ }, tone = AndroidPillTone.PRIMARY)
+                }
+                else -> {
+                    val day = snapshot.getOrThrow()
+                    if (day.slices.isEmpty() && day.deadlines.isEmpty()) {
+                        Text(
+                            "这一天没有安排。",
+                            color = AndroidKaiXuColors.Muted,
+                            fontSize = 13.5.sp,
+                            modifier = Modifier.testTag("android-schedule-empty"),
+                        )
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (day.slices.isNotEmpty()) {
+                                item(key = "entries-label") {
+                                    Text("执行时间", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AndroidKaiXuColors.Muted)
+                                }
+                                items(day.slices, key = { "entry-${it.sliceKey}" }) { slice ->
+                                    val (tint, accent) = when (slice.block.kind) {
+                                        CalendarBlockKind.FIXED_EVENT -> AndroidKaiXuColors.FixedTint to AndroidKaiXuColors.FixedAccent
+                                        CalendarBlockKind.SHARED_EVENT -> AndroidKaiXuColors.SharedTint to AndroidKaiXuColors.SharedAccent
+                                        CalendarBlockKind.WORK_SESSION -> AndroidKaiXuColors.SessionTint to AndroidKaiXuColors.SessionAccent
+                                    }
+                                    AndroidSubSurface(
+                                        backgroundColor = tint,
+                                        borderColor = accent.copy(alpha = .28f),
+                                        modifier = Modifier
+                                            .clickable { detail = ScheduleDetail.SliceDetail(slice) }
+                                            .testTag("android-schedule-entry-${slice.block.key}"),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                slice.block.title,
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = AndroidKaiXuColors.Ink,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            AndroidStatusBadge(
+                                                "${clockOf(slice.sliceStartMillis)}–${clockOf(slice.sliceEndMillis)}",
+                                                AndroidKaiXuColors.PanelBg,
+                                                accent,
+                                            )
                                         }
-                                    },
-                                    modifier = Modifier
-                                        .clickable { detail = ScheduleDetail.SliceDetail(slice) }
-                                        .testTag("android-schedule-entry-${slice.block.key}"),
-                                )
+                                        Text(sliceMarkers(slice), fontSize = 12.sp, color = AndroidKaiXuColors.Muted)
+                                    }
+                                }
                             }
-                        }
-                        if (day.deadlines.isNotEmpty()) {
-                            item(key = "deadlines-label") { Text("截止要求", style = MaterialTheme.typography.labelLarge) }
-                            items(day.deadlines, key = { "deadline-${it.key}" }) { deadline ->
-                                ListItem(
-                                    headlineContent = { Text(deadline.title) },
-                                    supportingContent = { Text(deadlineLabel(deadline)) },
-                                    modifier = Modifier
-                                        .clickable { detail = ScheduleDetail.DeadlineDetail(deadline) }
-                                        .testTag("android-schedule-deadline-${deadline.taskId}"),
-                                )
+                            if (day.deadlines.isNotEmpty()) {
+                                item(key = "deadlines-label") {
+                                    Text("截止要求", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AndroidKaiXuColors.Muted)
+                                }
+                                items(day.deadlines, key = { "deadline-${it.key}" }) { deadline ->
+                                    AndroidSubSurface(
+                                        modifier = Modifier
+                                            .clickable { detail = ScheduleDetail.DeadlineDetail(deadline) }
+                                            .testTag("android-schedule-deadline-${deadline.taskId}"),
+                                    ) {
+                                        Text(deadline.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AndroidKaiXuColors.Ink)
+                                        Text(deadlineLabel(deadline), fontSize = 12.sp, color = AndroidKaiXuColors.Primary)
+                                    }
+                                }
                             }
                         }
                     }
@@ -142,38 +197,31 @@ fun ScheduleDayRoute(
     }
 
     detail?.let { current ->
-        AlertDialog(
+        AndroidModalDialog(
+            title = when (current) {
+                is ScheduleDetail.SliceDetail -> current.slice.block.title
+                is ScheduleDetail.DeadlineDetail -> "截止要求 · ${current.deadline.title}"
+            },
             onDismissRequest = { detail = null },
-            title = {
-                Text(
-                    when (current) {
-                        is ScheduleDetail.SliceDetail -> current.slice.block.title
-                        is ScheduleDetail.DeadlineDetail -> "截止要求 · ${current.deadline.title}"
-                    },
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    when (current) {
-                        is ScheduleDetail.SliceDetail -> {
-                            val block = current.slice.block
-                            Text("类型：${blockKindLabel(block.kind)}")
-                            Text("执行时间：${clockOf(current.slice.sliceStartMillis)} — ${clockOf(current.slice.sliceEndMillis)}")
-                            block.workspaceName?.let { Text("所属工作区：$it") }
-                            if (block.workspaceArchived) Text("工作区已归档，安排只读")
-                            if (block.isRecurring) Text("重复课次")
-                        }
-                        is ScheduleDetail.DeadlineDetail -> {
-                            Text("截止要求：${deadlineLabel(current.deadline)}")
-                            current.deadline.workspaceName?.let { Text("所属工作区：$it") }
-                            if (current.deadline.workspaceArchived) Text("工作区已归档")
-                            Text("截止要求不占用执行时间。")
-                        }
-                    }
+            actions = { AndroidPillButton("关闭", { detail = null }, tone = AndroidPillTone.PRIMARY) },
+        ) {
+            when (current) {
+                is ScheduleDetail.SliceDetail -> {
+                    val block = current.slice.block
+                    Text("类型：${blockKindLabel(block.kind)}", fontSize = 13.sp, color = AndroidKaiXuColors.Ink)
+                    Text("执行时间：${clockOf(current.slice.sliceStartMillis)} — ${clockOf(current.slice.sliceEndMillis)}", fontSize = 13.sp, color = AndroidKaiXuColors.Ink)
+                    block.workspaceName?.let { Text("所属工作区：$it", fontSize = 13.sp, color = AndroidKaiXuColors.Muted) }
+                    if (block.workspaceArchived) Text("工作区已归档，安排只读", fontSize = 12.5.sp, color = AndroidKaiXuColors.Muted)
+                    if (block.isRecurring) Text("重复课次", fontSize = 12.5.sp, color = AndroidKaiXuColors.Primary)
                 }
-            },
-            confirmButton = { TextButton(onClick = { detail = null }) { Text("关闭") } },
-        )
+                is ScheduleDetail.DeadlineDetail -> {
+                    Text("截止要求：${deadlineLabel(current.deadline)}", fontSize = 13.sp, color = AndroidKaiXuColors.Ink)
+                    current.deadline.workspaceName?.let { Text("所属工作区：$it", fontSize = 13.sp, color = AndroidKaiXuColors.Muted) }
+                    if (current.deadline.workspaceArchived) Text("工作区已归档", fontSize = 12.5.sp, color = AndroidKaiXuColors.Muted)
+                    Text("截止要求不占用执行时间。", fontSize = 12.5.sp, color = AndroidKaiXuColors.Muted)
+                }
+            }
+        }
     }
 }
 
