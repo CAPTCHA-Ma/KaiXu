@@ -3,9 +3,8 @@ package com.kaixu.desktop.presentation.ui.sources
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -174,19 +173,36 @@ private fun MessageList(view: LocalState, chat: LocalSourceModel, secure: Boolea
 
 @Composable
 private fun DraftEditor(row: LocalMessage, draft: MessageDraft, enabled: Boolean, edit: (MessageDraft) -> Unit) {
-    OutlinedTextField(draft.title, { edit(draft.copy(title = it)) },
-        Modifier.fillMaxWidth().testTag("message-title-${row.id}"), enabled = enabled, singleLine = true,
-        label = { Text("候选标题 · ${draft.title.length} / 120") }, isError = !validTitle(draft.title))
+    DesktopSoftInput(
+        label = "候选标题 · ${draft.title.length} / 120",
+        value = draft.title,
+        onValueChange = { edit(draft.copy(title = it)) },
+        enabled = enabled,
+        isError = !validTitle(draft.title),
+        inputTag = "message-title-${row.id}",
+    )
     if (!validTitle(draft.title)) Note("请输入 1–120 字的标题，勿含链接、路径、标记、凭据或控制字符。", true)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(draft.sendBody, { edit(draft.copy(sendBody = it)) },
-            Modifier.testTag("message-send-${row.id}"), enabled = enabled)
-        Text("同时发送正文", color = currentKaiXuPalette.ink)
+        Checkbox(
+            draft.sendBody,
+            { edit(draft.copy(sendBody = it)) },
+            Modifier.testTag("message-send-${row.id}"),
+            enabled = enabled,
+            colors = CheckboxDefaults.colors(checkedColor = currentKaiXuPalette.primary),
+        )
+        Text("同时发送正文", color = currentKaiXuPalette.ink, fontSize = 13.sp)
     }
     if (draft.sendBody) {
-        OutlinedTextField(draft.body, { edit(draft.copy(body = it)) },
-            Modifier.fillMaxWidth().testTag("message-body-${row.id}"), enabled = enabled, minLines = 2, maxLines = 5,
-            label = { Text("正文 · ${draft.count} / 4,000") }, isError = draft.error != null)
+        DesktopSoftInput(
+            label = "正文 · ${draft.count} / 4,000",
+            value = draft.body,
+            onValueChange = { edit(draft.copy(body = it)) },
+            enabled = enabled,
+            singleLine = false,
+            minHeight = 76.dp,
+            isError = draft.error != null,
+            inputTag = "message-body-${row.id}",
+        )
     }
     if (draft.error != null) Note(draft.error, true)
     else if (draft.content == null) Note("只发送上方标题和来源信息，请检查标题是否包含原文。")
@@ -197,33 +213,35 @@ private fun ConfirmImport(view: LocalState, chat: LocalSourceModel) {
     val filter = view.filter ?: return
     val config = filter.source.config
     val rows = view.messages?.items.orEmpty().filter { it.id in view.checked }
-    AlertDialog(
+    DesktopModalDialog(
+        title = "确认导入以下 ${rows.size} 条记录？",
+        subtitle = "${config.type.label} · ${config.account} · 群 ${filter.groupId} · 近 ${filter.days} 天",
         onDismissRequest = { chat.confirm(false) },
-        title = { Heading("确认导入以下 ${rows.size} 条记录？") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Note("${config.type.label} · ${config.account} · 群 ${filter.groupId} · 近 ${filter.days} 天")
-                Note("请核对将发送给 KaiXu 的标题和正文。换行统一为 U+2028，网页链接已去除参数。")
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp).weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(rows, key = { it.id }) { row ->
-                        val draft = view.checked.getValue(row.id)
-                        DesktopSubSurface(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(12.dp), Arrangement.spacedBy(6.dp)) {
-                                Note("${row.senderName}（${row.senderId}） · 附件 ${row.files.size} 个")
-                                Text(draft.title.trim(), color = currentKaiXuPalette.ink, fontSize = 16.sp)
-                                DesktopHairlineDivider()
-                                if (draft.content == null) Note("不发送正文，候选原文将使用标题。")
-                                else Text(draft.content.displayLines(), Modifier.testTag("confirm-body-${row.id}"),
-                                    color = currentKaiXuPalette.ink, fontSize = 14.sp, lineHeight = 21.sp)
-                            }
-                        }
+        maxWidth = 520.dp,
+        actions = {
+            DesktopPillButton("继续核对", { chat.confirm(false) }, tone = DesktopPillTone.SECONDARY)
+            DesktopPillButton("确认导入", chat::sync, tone = DesktopPillTone.PRIMARY)
+        },
+    ) {
+        Note("请核对将发送给 KaiXu 的标题和正文。换行统一为 U+2028，网页链接已去除参数。")
+        LazyColumn(
+            Modifier.fillMaxWidth().heightIn(max = 300.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(rows, key = { it.id }) { row ->
+                val draft = view.checked.getValue(row.id)
+                DesktopSubSurface(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), Arrangement.spacedBy(6.dp)) {
+                        Note("${row.senderName}（${row.senderId}） · 附件 ${row.files.size} 个")
+                        Text(draft.title.trim(), color = currentKaiXuPalette.ink, fontSize = 15.sp)
+                        DesktopHairlineDivider()
+                        if (draft.content == null) Note("不发送正文，候选原文将使用标题。")
+                        else Text(draft.content.displayLines(), Modifier.testTag("confirm-body-${row.id}"),
+                            color = currentKaiXuPalette.ink, fontSize = 13.5.sp, lineHeight = 20.sp)
                     }
                 }
-                Note("同时提交来源、账号、群与消息 ID、天数、发送者及时间。附件仅含标识、名称、类型和大小。")
             }
-        },
-        confirmButton = { DesktopPillButton("确认导入", chat::sync, tone = DesktopPillTone.PRIMARY) },
-        dismissButton = { DesktopPillButton("继续核对", { chat.confirm(false) }) },
-    )
+        }
+        Note("同时提交来源、账号、群与消息 ID、天数、发送者及时间。附件仅含标识、名称、类型和大小。")
+    }
 }

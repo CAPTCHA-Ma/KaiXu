@@ -17,29 +17,38 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -47,12 +56,19 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.kaixu.desktop.presentation.theme.DesktopChromeColors
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 
@@ -315,5 +331,259 @@ fun DesktopPillButton(
             color = fg,
             maxLines = 1,
         )
+    }
+}
+
+/**
+ * 与日程页右侧抽屉一致的轻量化雾面输入框：
+ * 替代原生 Material3 粗边框 OutlinedTextField，提供统一圆角、浅灰雾面底、聚焦蓝边与错误高亮。
+ */
+@Composable
+fun DesktopSoftInput(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "",
+    enabled: Boolean = true,
+    readOnly: Boolean = false,
+    singleLine: Boolean = true,
+    minHeight: Dp = 36.dp,
+    isError: Boolean = false,
+    inputTag: String? = null,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+) {
+    val palette = currentKaiXuPalette
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isError -> palette.liveAccent
+            focused && enabled && !readOnly -> palette.primary
+            else -> DesktopSurfaceTokens.SubCardBorder
+        },
+        animationSpec = DesktopSurfaceTokens.colorTween(150),
+        label = "soft-input-border",
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (focused && enabled && !readOnly) Color.White else DesktopSurfaceTokens.SubCardBg,
+        animationSpec = DesktopSurfaceTokens.colorTween(150),
+        label = "soft-input-bg",
+    )
+    val shape = RoundedCornerShape(10.dp)
+    val textStyle = TextStyle(
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        color = if (enabled) palette.ink else palette.muted,
+        lineHeight = 19.sp,
+        fontFeatureSettings = "tnum",
+    )
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (label.isNotEmpty()) {
+            Text(
+                text = label,
+                style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                color = if (isError) palette.liveAccent else palette.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = minHeight)
+                .clip(shape)
+                .background(bgColor)
+                .border(if (focused || isError) 1.2.dp else 1.dp, borderColor, shape)
+                .padding(horizontal = 12.dp, vertical = if (singleLine) 8.dp else 9.dp),
+            contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
+        ) {
+            if (value.isEmpty() && placeholder.isNotEmpty()) {
+                Text(
+                    text = placeholder,
+                    style = textStyle,
+                    color = palette.subtle,
+                    maxLines = if (singleLine) 1 else 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                enabled = enabled,
+                readOnly = readOnly,
+                singleLine = singleLine,
+                textStyle = textStyle,
+                cursorBrush = SolidColor(palette.primary),
+                visualTransformation = visualTransformation,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focused = it.isFocused }
+                    .then(if (inputTag != null) Modifier.testTag(inputTag) else Modifier),
+            )
+        }
+    }
+}
+
+/** 与日程页筛选和编辑器一致的选中态胶囊选项，供所有页面复选/单选条件复用。 */
+@Composable
+fun DesktopChoicePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    accent: Color? = null,
+    padding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+) {
+    val palette = currentKaiXuPalette
+    val activeAccent = accent ?: palette.primary
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val bg by animateColorAsState(
+        targetValue = when {
+            selected -> activeAccent
+            hovered && enabled -> palette.primarySoft
+            else -> DesktopSurfaceTokens.SubCardBg
+        },
+        animationSpec = DesktopSurfaceTokens.colorTween(150),
+        label = "choice-pill-bg",
+    )
+    val border by animateColorAsState(
+        targetValue = when {
+            selected -> activeAccent
+            hovered && enabled -> palette.primaryBorder
+            else -> DesktopSurfaceTokens.SubCardBorder
+        },
+        animationSpec = DesktopSurfaceTokens.colorTween(150),
+        label = "choice-pill-bd",
+    )
+    val fg by animateColorAsState(
+        targetValue = when {
+            selected -> Color.White
+            !enabled -> palette.subtle
+            hovered -> activeAccent
+            else -> palette.ink
+        },
+        animationSpec = DesktopSurfaceTokens.colorTween(150),
+        label = "choice-pill-fg",
+    )
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, border, shape)
+            .semantics { this.selected = selected }
+            .desktopInteractive(interaction, enabled = enabled, role = Role.RadioButton, pressScale = .96f, onClick = onClick)
+            .padding(padding),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = TextStyle(
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                fontFeatureSettings = "tnum",
+            ),
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 轻量语义胶囊徽标，统一状态、类型、未读与只读提示视觉。 */
+@Composable
+fun DesktopStatusBadge(
+    text: String,
+    backgroundColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    borderColor: Color = Color.Transparent,
+) {
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(backgroundColor)
+            .then(if (borderColor != Color.Transparent) Modifier.border(.8.dp, borderColor, shape) else Modifier)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * 统一的轻量确认/登录弹窗容器：
+ * 沿用日程页纯白圆角浮动面板、柔和阴影与胶囊按钮，替代原生 Material3 AlertDialog。
+ */
+@Composable
+fun DesktopModalDialog(
+    title: String,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    maxWidth: Dp = 440.dp,
+    headerAction: (@Composable RowScope.() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        DesktopPanelSurface(
+            modifier = modifier.widthIn(min = 320.dp, max = maxWidth).fillMaxWidth(.92f),
+            elevation = 16.dp,
+            fillMaxSize = false,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = title,
+                            style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Bold),
+                            color = palette.ink,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (headerAction != null) headerAction()
+                    }
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = TextStyle(fontSize = 12.5.sp, lineHeight = 18.sp),
+                            color = palette.muted,
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    content = content,
+                )
+                DesktopHairlineDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = actions,
+                )
+            }
+        }
     }
 }

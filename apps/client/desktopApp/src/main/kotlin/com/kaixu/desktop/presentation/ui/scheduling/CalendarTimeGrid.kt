@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
@@ -84,6 +85,7 @@ internal fun CalendarTimeGrid(
     onClickDeadline: (CalendarDeadlineChipModel) -> Unit,
     onClickSlot: (String, Int) -> Unit,
     modifier: Modifier = Modifier,
+    previewModeActive: Boolean = false,
 ) {
     val hasAnyDeadlines = remember(snapshot) { snapshot.columns.any { it.deadlines.isNotEmpty() } }
     val scrollState = rememberScrollState()
@@ -127,7 +129,11 @@ internal fun CalendarTimeGrid(
         (h * 60 + m).coerceIn(0, 24 * 60 - 1)
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .then(if (previewModeActive) Modifier.testTag("week-timeline") else Modifier),
+    ) {
         if (scopeMode == CalendarScopeMode.DAY) {
             DayQuickStrip(
                 anchorDate = anchorDate,
@@ -897,12 +903,16 @@ private fun CalendarBlockCard(
     val isUltraNarrow = cardWidth < 68.dp
 
     val accent = when {
+        slice.isPreview && slice.previewWarning != null -> CalendarWorkspaceStyle.HighlightOngoing
+        slice.isPreview && slice.previewAccent != null -> slice.previewAccent
         slice.isOngoing -> CalendarWorkspaceStyle.HighlightOngoing
         slice.kind == CalendarBlockKindUi.FIXED_EVENT -> CalendarWorkspaceStyle.FixedEventAccent
         slice.kind == CalendarBlockKindUi.SHARED_EVENT -> CalendarWorkspaceStyle.SharedEventAccent
         else -> CalendarWorkspaceStyle.WorkSessionAccent
     }
     val tint = when {
+        slice.isPreview && slice.previewWarning != null -> CalendarWorkspaceStyle.HighlightOngoingTint
+        slice.isPreview && slice.previewAccent != null -> lerp(Color.White, slice.previewAccent, .11f)
         slice.isOngoing -> CalendarWorkspaceStyle.HighlightOngoingTint
         slice.kind == CalendarBlockKindUi.FIXED_EVENT -> CalendarWorkspaceStyle.FixedEventTint
         slice.kind == CalendarBlockKindUi.SHARED_EVENT -> CalendarWorkspaceStyle.SharedEventTint
@@ -910,6 +920,18 @@ private fun CalendarBlockCard(
     }
     val cornerRadius = if (cardHeight < 44.dp || isUltraNarrow) 9.dp else 12.dp
     val shape = RoundedCornerShape(cornerRadius)
+    val previewBadgeText = when {
+        !slice.isPreview -> "仅我"
+        slice.previewWarning != null -> "冲突"
+        slice.isLocked -> "已锁"
+        slice.previewIsDraft -> "草案"
+        else -> "已有"
+    }
+    val blockTag = if (slice.isPreview && slice.previewSessionId != null) {
+        "bar-${slice.previewSessionId}"
+    } else {
+        "schedule-entry-${slice.recordId}"
+    }
 
     val glyphType = when (slice.kind) {
         CalendarBlockKindUi.FIXED_EVENT, CalendarBlockKindUi.SHARED_EVENT -> CalendarGlyphType.EVENT_DOT
@@ -927,7 +949,10 @@ private fun CalendarBlockCard(
 
     Box(
         modifier = modifier
-            .zIndex(if (fx.isHovered || selected) 4f else 1f)
+            .zIndex(if (fx.isHovered || selected) 4f else if (slice.isPreview) 2f else 1f)
+            .graphicsLayer {
+                if (slice.isDimmed) alpha = .38f
+            }
             .calendarLift(
                 fx = fx,
                 shape = shape,
@@ -940,6 +965,24 @@ private fun CalendarBlockCard(
             )
             .clip(shape)
             .calendarCardSurface(fx, tint, accent, cornerRadius, selected = selected)
+            .then(
+                if (slice.isPreview && slice.previewIsDraft) {
+                    Modifier.drawBehind {
+                        val strokePx = if (selected) 1.5.dp.toPx() else 1.2.dp.toPx()
+                        val inset = strokePx / 2f
+                        drawRoundRect(
+                            color = accent.copy(alpha = if (selected) .90f else .58f),
+                            topLeft = Offset(inset, inset),
+                            size = androidx.compose.ui.geometry.Size(size.width - strokePx, size.height - strokePx),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius((cornerRadius.toPx() - inset).coerceAtLeast(0f)),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                width = strokePx,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 3.dp.toPx())),
+                            ),
+                        )
+                    }
+                } else Modifier,
+            )
             .pointerSpotlight(fx, glow = Color.White, cornerRadius = cornerRadius, radius = 110.dp, glowAlpha = .55f, rimAlpha = 0f)
             .pointerSpotlight(fx, glow = accent, cornerRadius = cornerRadius, radius = 140.dp, glowAlpha = .07f, rimAlpha = .60f)
             .trackPointer(fx)
@@ -950,7 +993,7 @@ private fun CalendarBlockCard(
                 role = Role.Button,
                 onClick = onClick,
             )
-            .testTag("schedule-entry-${slice.recordId}"),
+            .testTag(blockTag),
     ) {
         Box(
             modifier = Modifier
@@ -1016,7 +1059,7 @@ private fun CalendarBlockCard(
                                     .border(.7.dp, accent.copy(alpha = .28f), RoundedCornerShape(999.dp))
                                     .padding(horizontal = 5.dp, vertical = 1.dp),
                             ) {
-                                Text("仅我", style = TextStyleNow, color = accent, maxLines = 1)
+                                Text(previewBadgeText, style = TextStyleNow, color = accent, maxLines = 1)
                             }
                         }
                     }
@@ -1024,10 +1067,10 @@ private fun CalendarBlockCard(
                     if (cardHeight >= 46.dp) {
                         val narrowSession = isUltraNarrow && slice.kind == CalendarBlockKindUi.WORK_SESSION
                         val meta = if (narrowSession) {
-                            if (cardHeight >= 60.dp) "仅我\n$timeText" else "仅我"
+                            if (cardHeight >= 60.dp) "$previewBadgeText\n$timeText" else previewBadgeText
                         } else buildString {
                             append(timeText)
-                            if (isCompact && slice.kind == CalendarBlockKindUi.WORK_SESSION) append(" · 仅我")
+                            if (isCompact && slice.kind == CalendarBlockKindUi.WORK_SESSION) append(" · $previewBadgeText")
                             if (slice.kind == CalendarBlockKindUi.SHARED_EVENT) append(" · 共享")
                             if (!isUltraNarrow) {
                                 slice.workspaceName?.let { append(" · $it") }
@@ -1047,7 +1090,7 @@ private fun CalendarBlockCard(
                         )
                     } else if (slice.kind == CalendarBlockKindUi.WORK_SESSION && isCompact) {
                         Text(
-                            text = "仅我",
+                            text = previewBadgeText,
                             style = TextStyleNow,
                             color = accent,
                             maxLines = 1,
@@ -1073,6 +1116,7 @@ internal fun CalendarStreamPreview(
     modifier: Modifier = Modifier,
     focusRequestSeq: Int = 0,
     onScrollFocusDate: (String) -> Unit = {},
+    previewModeActive: Boolean = false,
 ) {
     val initialIndex = remember {
         columns.indexOfFirst { it.date == anchorDate }.coerceAtLeast(0)
@@ -1175,7 +1219,11 @@ internal fun CalendarStreamPreview(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize().testTag("schedule-stream-view")) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag(if (previewModeActive) "week-timeline" else "schedule-stream-view"),
+    ) {
         DayQuickStrip(
             anchorDate = anchorDate,
             today = today,

@@ -56,6 +56,8 @@ internal fun SessionManagementDialog(
     cases: WorkSessionUseCases,
     onDismiss: () -> Unit,
     fullScreen: Boolean = false,
+    embedInDrawer: Boolean = false,
+    onPreviewChanged: ((List<CalendarPreviewSessionItem>, Set<String>) -> Unit)? = null,
     onApplied: (SessionOperation, WorkSession) -> Unit,
 ) {
     val palette = currentKaiXuPalette
@@ -78,6 +80,7 @@ internal fun SessionManagementDialog(
             Result.failure(failure)
         }
     }
+    val inlineSurface = fullScreen || embedInDrawer
     val detail = lookup?.getOrNull()
     if (detail == null || detail.session != request.original || !detail.allows(operation)) {
         val message = when {
@@ -85,7 +88,7 @@ internal fun SessionManagementDialog(
             lookup?.isFailure == true -> "读取失败，请重试。"
             else -> "时段或权限已变化，请返回重新打开。"
         }
-        RecordModalShell("个人工作时段", message, onDismiss, fullScreen = fullScreen) {
+        RecordModalShell("个人工作时段", message, onDismiss, fullScreen = inlineSurface) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DesktopPillButton("返回", onDismiss)
                 if (lookup?.isFailure == true) DesktopPillButton("重试", { retry++ })
@@ -104,14 +107,14 @@ internal fun SessionManagementDialog(
         WorkSessionPlannerDialog(
             taskId = requireNotNull(original.taskId), useCases = cases, original = original,
             onDismiss = ::back, onSaved = { onApplied(SessionOperation.EDIT, it.single()) },
-            fullScreen = fullScreen,
+            fullScreen = inlineSurface, embedInDrawer = embedInDrawer, onPreviewChanged = onPreviewChanged,
         )
         return
     }
 
     if (!busy && (state?.removed == true || state?.stored?.let { it != original } == true)) {
         RecordModalShell("时段已更新", "这段安排已在其他位置更改，请返回查看最新内容。", onDismiss,
-            fullScreen = fullScreen) {
+            fullScreen = inlineSurface) {
             DesktopPillButton("返回", onDismiss)
         }
         return
@@ -151,7 +154,7 @@ internal fun SessionManagementDialog(
     val peer = state?.remote
     if (blocked && sync != null && peer != null && detail.canEdit &&
         peer.canCombine(original) && peer.differences(original).isNotEmpty()) {
-        SessionConflictDialog(original, peer, detail.task?.title, busy, error, fullScreen, ::back) { fields, confirmed, review ->
+        SessionConflictDialog(original, peer, detail.task?.title, busy, error, inlineSurface, ::back) { fields, confirmed, review ->
             save {
                 if (fields.isEmpty()) {
                     sync.acceptServer(original, peer)
@@ -169,7 +172,7 @@ internal fun SessionManagementDialog(
 
     if (sync != null && state?.blocked == true) {
         RecordModalShell(detail.task?.title ?: "已解除任务关联", onDismiss = ::back, dismissEnabled = !busy,
-            modifier = Modifier.testTag("session-manager"), fullScreen = fullScreen, headerAction = {
+            modifier = Modifier.testTag("session-manager"), fullScreen = inlineSurface, headerAction = {
                 Text("本机草稿", Modifier.padding(start = 10.dp), color = palette.muted, fontSize = 12.sp)
             }) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -195,7 +198,7 @@ internal fun SessionManagementDialog(
     }
 
     RecordModalShell(operation.title, detail.task?.title ?: "已解除任务关联",
-        ::back, dismissEnabled = !busy, modifier = Modifier.testTag("session-manager"), fullScreen = fullScreen) {
+        ::back, dismissEnabled = !busy, modifier = Modifier.testTag("session-manager"), fullScreen = inlineSurface) {
         Column(Modifier.fillMaxWidth().testTag("session-action-card")
             .background(DesktopSurfaceTokens.SubCardBg, RoundedCornerShape(12.dp))
             .padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -71,6 +71,8 @@ fun DesktopNavigation(
     var scheduleFocusDate by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var scheduleWorkspaceSeq by remember { mutableLongStateOf(0L) }
     var scheduleFocusWorkspace by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var scheduleWeeklySeq by remember { mutableLongStateOf(0L) }
+    var scheduleOpenWeekly by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
     val onPreview: (String, DesktopDestination?) -> Unit = { source, destination ->
         if (destination != null) preview = source to destination
         else if (preview?.first == source) preview = null
@@ -101,6 +103,15 @@ fun DesktopNavigation(
             scheduleWorkspaceSeq += 1L
             scheduleFocusWorkspace = scheduleWorkspaceSeq to workspaceId
             navigator.open(DesktopDestination.Schedule)
+        }
+    }
+    val openWeeklyInSchedule: () -> Unit = {
+        if (sources != null) {
+            navigationScope.launch(Dispatchers.Main.immediate) {
+                scheduleWeeklySeq += 1L
+                scheduleOpenWeekly = scheduleWeeklySeq to true
+                navigator.open(DesktopDestination.Schedule)
+            }
         }
     }
     DesktopShell(
@@ -194,6 +205,7 @@ fun DesktopNavigation(
                         accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,
                         onOpenRecord = if (sources != null) openRecord else null,
                         onOpenScheduleForWorkspace = if (sources != null) locateWorkspaceInSchedule else null,
+                        onOpenWeeklySchedule = if (sources != null) openWeeklyInSchedule else null,
                         onImportedCalendar = { workspaceId, date ->
                             scheduleFocusSeq += 1L
                             scheduleFocusDate = scheduleFocusSeq to date
@@ -229,6 +241,10 @@ fun DesktopNavigation(
                         workSessionUseCases = graph.workSessionUseCases,
                         focusDateRequest = scheduleFocusDate,
                         focusWorkspaceRequest = scheduleFocusWorkspace,
+                        openWeeklyRequest = scheduleOpenWeekly,
+                        onExitWeeklyToCaller = {
+                            navigationScope.launch(Dispatchers.Main.immediate) { navigator.back() }
+                        },
                     )
                 }
                 composable(DesktopDestination.RESOURCE) { entry ->

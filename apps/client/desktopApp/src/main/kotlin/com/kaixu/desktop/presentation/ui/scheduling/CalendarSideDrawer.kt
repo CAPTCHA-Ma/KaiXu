@@ -94,6 +94,8 @@ internal fun CalendarSideDrawer(
     onEditorBackToList: () -> Unit,
     onEditorSave: () -> Unit,
     onOpenFullRecord: () -> Unit,
+    weeklyContent: (@Composable () -> Unit)? = null,
+    taskPlannerContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     CalendarPanelSurface(
@@ -102,10 +104,10 @@ internal fun CalendarSideDrawer(
         AnimatedContent(
             targetState = drawerMode,
             transitionSpec = {
-                val toEditor = targetState == CalendarDrawerMode.EDITOR
-                (fadeIn(tween(180)) + slideInHorizontally(tween(210)) { if (toEditor) it / 5 else -it / 5 })
+                val forward = targetState != CalendarDrawerMode.TASK_LIST
+                (fadeIn(tween(180)) + slideInHorizontally(tween(210)) { if (forward) it / 5 else -it / 5 })
                     .togetherWith(
-                        fadeOut(tween(140)) + slideOutHorizontally(tween(170)) { if (toEditor) -it / 5 else it / 5 },
+                        fadeOut(tween(140)) + slideOutHorizontally(tween(170)) { if (forward) -it / 5 else it / 5 },
                     )
             },
             label = "drawer-mode-transition",
@@ -143,6 +145,8 @@ internal fun CalendarSideDrawer(
                         onOpenFullRecord = onOpenFullRecord,
                     )
                 }
+                CalendarDrawerMode.WEEKLY_PLANNER -> weeklyContent?.invoke()
+                CalendarDrawerMode.TASK_PLANNER -> taskPlannerContent?.invoke()
             }
         }
     }

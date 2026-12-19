@@ -59,6 +59,7 @@ fun WorkspaceRoute(
     accountHost: DesktopAppContainer? = null,
     onOpenRecord: ((LocalRecordTarget) -> Unit)? = null,
     onOpenScheduleForWorkspace: ((String) -> Unit)? = null,
+    onOpenWeeklySchedule: (() -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
     openFeedId: String? = null,
     onFeedOpened: () -> Unit = {},
@@ -168,7 +169,11 @@ fun WorkspaceRoute(
                 }
                 WorkspaceRootPage.Directory -> {
                     WorkspaceDirectoryPanel(
-                        onWeekly = if (workSessionUseCases == null || sources == null) null else ({ weekOpen = true }),
+                        onWeekly = when {
+                            onOpenWeeklySchedule != null -> onOpenWeeklySchedule
+                            workSessionUseCases == null || sources == null -> null
+                            else -> ({ weekOpen = true })
+                        },
                         sources = sources,
                         onCalendar = onImportedCalendar,
                         state = state,

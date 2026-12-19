@@ -1,20 +1,39 @@
 package com.kaixu.android.presentation.ui.workspaces
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kaixu.android.data.Action
+import com.kaixu.android.presentation.components.AndroidHairlineDivider
+import com.kaixu.android.presentation.components.AndroidPanelCard
+import com.kaixu.android.presentation.components.AndroidPillButton
+import com.kaixu.android.presentation.components.AndroidPillTone
+import com.kaixu.android.presentation.components.AndroidSoftInput
+import com.kaixu.android.presentation.components.AndroidStatusBadge
+import com.kaixu.android.presentation.components.AndroidSubSurface
+import com.kaixu.android.presentation.theme.AndroidKaiXuColors
 import com.kaixu.android.presentation.viewmodel.Content
 import com.kaixu.android.presentation.viewmodel.WorkspaceState
 import com.kaixu.data.datasource.remote.*
@@ -40,68 +59,198 @@ internal fun WorkspaceScreen(
     send: (Action) -> Unit,
 ) {
     val content = state.content
-    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = back) { Text(if (state.nested) "返回" else "本机") }
-            Text("在线工作区", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            if (state.signedIn) {
-                if (content != Content.Offline) TextButton(onClick = refresh) { Text("刷新") }
-                TextButton(onClick = logout) { Text("退出") }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AndroidKaiXuColors.CanvasBg)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        AndroidPanelCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AndroidPillButton(
+                    text = if (state.nested) "返回" else "本机",
+                    onClick = back,
+                    tone = AndroidPillTone.SECONDARY,
+                    minHeight = 36.dp,
+                )
+                Text(
+                    text = "在线工作区",
+                    modifier = Modifier.weight(1f),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AndroidKaiXuColors.Ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (state.signedIn) {
+                    if (content != Content.Offline) {
+                        AndroidPillButton(
+                            text = "刷新",
+                            onClick = refresh,
+                            tone = AndroidPillTone.SOFT,
+                            minHeight = 36.dp,
+                        )
+                    }
+                    AndroidPillButton(
+                        text = "退出",
+                        onClick = logout,
+                        tone = AndroidPillTone.GHOST,
+                        minHeight = 36.dp,
+                    )
+                }
+            }
+            state.message?.let { message ->
+                AndroidSubSurface(
+                    backgroundColor = AndroidKaiXuColors.PrimarySoft,
+                    borderColor = AndroidKaiXuColors.PrimaryBorder,
+                ) {
+                    Text(message, fontSize = 13.sp, color = AndroidKaiXuColors.Primary)
+                }
             }
         }
-        HorizontalDivider()
-        state.message?.let { Text(it, Modifier.padding(vertical = 6.dp)) }
+
         if (content != Content.Loading) state.focus?.let { FocusControls(it, send) }
+
         when (content) {
             is Content.Login -> SignInForm(content.message, login, register)
             Content.Loading -> {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text("正在核实访问权限…", Modifier.padding(vertical = 24.dp))
+                AndroidPanelCard {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp)),
+                        color = AndroidKaiXuColors.Primary,
+                        trackColor = AndroidKaiXuColors.PrimarySoft,
+                    )
+                    Text("正在核实访问权限…", fontSize = 14.sp, color = AndroidKaiXuColors.Muted)
+                }
             }
-            Content.Offline -> Text("网络已断开，恢复连接后将重新读取。", Modifier.padding(vertical = 24.dp))
+            Content.Offline -> {
+                AndroidPanelCard {
+                    AndroidStatusBadge(
+                        text = "离线状态",
+                        backgroundColor = AndroidKaiXuColors.SharedTint,
+                        contentColor = AndroidKaiXuColors.SharedAccent,
+                    )
+                    Text("网络已断开，恢复连接后将重新读取。", fontSize = 14.sp, color = AndroidKaiXuColors.Muted)
+                }
+            }
             Content.Failed -> {
-                Text("暂时无法读取，请检查网络或稍后重试。", Modifier.padding(vertical = 24.dp))
-                Button(onClick = refresh) { Text("重试") }
+                AndroidPanelCard {
+                    Text("暂时无法读取，请检查网络或稍后重试。", fontSize = 14.sp, color = AndroidKaiXuColors.Muted)
+                    AndroidPillButton(text = "重试", onClick = refresh, tone = AndroidPillTone.PRIMARY)
+                }
             }
             else -> LazyColumn(
-                contentPadding = PaddingValues(vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 when (content) {
                     is Content.Devices -> {
-                        item { Text("登录设备", style = MaterialTheme.typography.titleLarge) }
+                        item {
+                            Text(
+                                text = "登录设备",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AndroidKaiXuColors.Ink,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                        }
                         items(content.items, key = { it.id }) { device ->
-                            Text(if (device.current) "当前设备" else "设备 …" + device.id.takeLast(6))
-                            Text("最近登录 " + device.lastUsed)
-                            ConfirmAction("撤销设备", "该设备的所有会话将退出。") { send(Action.Revoke(device)) }
+                            AndroidPanelCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = if (device.current) "当前设备" else "设备 …" + device.id.takeLast(6),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AndroidKaiXuColors.Ink,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (device.current) {
+                                        AndroidStatusBadge(
+                                            text = "当前",
+                                            backgroundColor = AndroidKaiXuColors.SessionTint,
+                                            contentColor = AndroidKaiXuColors.SessionAccent,
+                                        )
+                                    }
+                                }
+                                Text("最近登录 " + device.lastUsed, fontSize = 12.5.sp, color = AndroidKaiXuColors.Muted)
+                                ConfirmAction("撤销设备", "该设备的所有会话将退出。") { send(Action.Revoke(device)) }
+                            }
                         }
                     }
                     is Content.Schedule -> {
-                        item { Text("我的在线工作时段", style = MaterialTheme.typography.titleLarge) }
-                        if (content.items.isEmpty()) item { Text("暂无工作时段") }
+                        item {
+                            Text(
+                                text = "我的在线工作时段",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AndroidKaiXuColors.Ink,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                        }
+                        if (content.items.isEmpty()) {
+                            item {
+                                AndroidPanelCard {
+                                    Text("暂无工作时段", fontSize = 14.sp, color = AndroidKaiXuColors.Muted)
+                                }
+                            }
+                        }
                         items(content.items, key = { it.id }) { SlotControls(it, send) }
                     }
                     is Content.Directory -> {
                         item {
-                            Row {
-                                TextButton(onClick = { send(Action.Schedule) }) { Text("在线日程") }
-                                TextButton(onClick = { send(Action.Devices) }) { Text("设备") }
-                                QuickInput("邀请令牌", "加入项目") { send(Action.Join(it)) }
-                            }
-                            Row {
-                                QuickInput("项目名称", "新建项目") { send(Action.NewProject(it)) }
-                                QuickInput("粘贴文字，保存为待确认候选", "快速录入") { send(Action.Paste(it)) }
+                            AndroidPanelCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    AndroidPillButton(
+                                        text = "在线日程",
+                                        onClick = { send(Action.Schedule) },
+                                        tone = AndroidPillTone.SOFT,
+                                        minHeight = 36.dp,
+                                    )
+                                    AndroidPillButton(
+                                        text = "设备",
+                                        onClick = { send(Action.Devices) },
+                                        tone = AndroidPillTone.SECONDARY,
+                                        minHeight = 36.dp,
+                                    )
+                                    QuickInput("邀请令牌", "加入项目") { send(Action.Join(it)) }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    QuickInput("项目名称", "新建项目") { send(Action.NewProject(it)) }
+                                    QuickInput("粘贴文字，保存为待确认候选", "快速录入") { send(Action.Paste(it)) }
+                                }
                             }
                         }
                         item { Filters(state.filter, state.search, search, filter) }
                         items(content.page.items, key = { it.space.id }) { row ->
                             val space = row.space
-                            OutlinedCard(onClick = { open(space.id) }, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Caption(space.label())
-                                    Text(space.name, style = MaterialTheme.typography.titleLarge,
-                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                }
+                            AndroidPanelCard(onClick = { open(space.id) }) {
+                                Caption(space.label())
+                                Text(
+                                    text = space.name,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AndroidKaiXuColors.Ink,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                         item { PageActions(content.page, state.laterPage, "工作区", next, refresh) }
@@ -109,36 +258,65 @@ internal fun WorkspaceScreen(
                     is Content.Details -> {
                         item { WorkspaceHeader(content.workspace, course) }
                         val space = content.workspace.space
-                        if (space.status != WorkspaceStatus.ARCHIVED) item {
-                            Row {
-                                QuickInput("任务名称", "新增任务") { send(Action.Create(space.id, it)) }
-                                if (space.visibility == "SHARED" && space.ownerUserId != state.user) {
-                                    ConfirmAction("退出项目", "退出后将无法访问此项目。") { send(Action.Leave(space.id)) }
+                        if (space.status != WorkspaceStatus.ARCHIVED) {
+                            item {
+                                AndroidPanelCard {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        QuickInput("任务名称", "新增任务") { send(Action.Create(space.id, it)) }
+                                        if (space.visibility == "SHARED" && space.ownerUserId != state.user) {
+                                            ConfirmAction("退出项目", "退出后将无法访问此项目。") { send(Action.Leave(space.id)) }
+                                        }
+                                    }
                                 }
                             }
                         }
-                        item { Text("任务", style = MaterialTheme.typography.titleMedium) }
+                        item {
+                            Text(
+                                text = "任务",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AndroidKaiXuColors.Ink,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                        }
                         items(content.page.items, key = { it.id }) { row ->
-                            OutlinedCard(onClick = { task(row.id) }, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(row.title, style = MaterialTheme.typography.titleMedium)
-                                    Caption(row.label())
-                                    Text(row.deadline(), style = MaterialTheme.typography.bodyMedium)
-                                }
+                            AndroidPanelCard(onClick = { task(row.id) }) {
+                                Text(
+                                    text = row.title,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AndroidKaiXuColors.Ink,
+                                )
+                                Caption(row.label())
+                                Text(row.deadline(), fontSize = 12.5.sp, color = AndroidKaiXuColors.Muted)
                             }
                         }
                         item { PageActions(content.page, state.laterPage, "任务", next, refresh) }
                     }
                     is Content.Task -> item {
                         val row = content.task
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        AndroidPanelCard {
                             Caption(content.workspace.space.label() + "  /  " + content.workspace.space.name)
-                            Text(row.title, style = MaterialTheme.typography.headlineSmall)
-                            Text(row.label())
-                            Text(row.deadline())
-                            row.description?.let { Text(it) }
+                            Text(
+                                text = row.title,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = AndroidKaiXuColors.Ink,
+                            )
+                            Text(row.label(), fontSize = 13.5.sp, color = AndroidKaiXuColors.Ink)
+                            Text(row.deadline(), fontSize = 13.sp, color = AndroidKaiXuColors.Muted)
+                            row.description?.let {
+                                AndroidSubSurface {
+                                    Text(it, fontSize = 13.5.sp, color = AndroidKaiXuColors.Ink)
+                                }
+                            }
                             Caption("服务器已确认 · v" + row.version)
                             if (content.workspace.space.status != WorkspaceStatus.ARCHIVED) {
+                                AndroidHairlineDivider()
                                 TaskControls(row, state.focus, state.draft, send)
                             }
                         }
@@ -160,79 +338,199 @@ private fun SignInForm(
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(if (registering) "注册账号" else "登录账号", style = MaterialTheme.typography.headlineSmall)
-        Text("在线修改会同步至账号。本机任务和草稿不会上传。")
-        if (registering) OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(),
-            label = { Text("显示名称") }, singleLine = true)
-        OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("邮箱") },
-            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-        OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("密码") },
-            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            visualTransformation = PasswordVisualTransformation())
-        if (message != null) Text(message, color = MaterialTheme.colorScheme.error)
-        Button(onClick = { if (registering) register(email, password, name) else login(email, password) }, modifier = Modifier.fillMaxWidth(),
-            enabled = email.isNotBlank() && password.isNotEmpty() && (!registering || name.isNotBlank())) {
-            Text(if (registering) "注册并登录" else "登录并查看")
-        }
-        TextButton(onClick = { registering = !registering }) {
-            Text(if (registering) "已有账号，返回登录" else "创建新账号")
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AndroidPanelCard {
+            Text(
+                text = if (registering) "注册账号" else "登录账号",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = AndroidKaiXuColors.Ink,
+            )
+            Text(
+                text = "在线修改会同步至账号。本机任务和草稿不会上传。",
+                fontSize = 13.sp,
+                color = AndroidKaiXuColors.Muted,
+            )
+            if (registering) {
+                AndroidSoftInput(
+                    label = "显示名称",
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = "输入显示名称",
+                    singleLine = true,
+                )
+            }
+            AndroidSoftInput(
+                label = "邮箱",
+                value = email,
+                onValueChange = { email = it },
+                placeholder = "name@example.com",
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            )
+            AndroidSoftInput(
+                label = "密码",
+                value = password,
+                onValueChange = { password = it },
+                placeholder = "输入账号密码",
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                visualTransformation = PasswordVisualTransformation(),
+            )
+            if (message != null) {
+                AndroidSubSurface(
+                    backgroundColor = AndroidKaiXuColors.LiveTint,
+                    borderColor = AndroidKaiXuColors.LiveAccent.copy(alpha = .28f),
+                ) {
+                    Text(message, fontSize = 13.sp, color = AndroidKaiXuColors.LiveAccent)
+                }
+            }
+            AndroidPillButton(
+                text = if (registering) "注册并登录" else "登录并查看",
+                onClick = { if (registering) register(email, password, name) else login(email, password) },
+                modifier = Modifier.fillMaxWidth(),
+                tone = AndroidPillTone.PRIMARY,
+                enabled = email.isNotBlank() && password.isNotEmpty() && (!registering || name.isNotBlank()),
+                minHeight = 44.dp,
+            )
+            AndroidPillButton(
+                text = if (registering) "已有账号，返回登录" else "创建新账号",
+                onClick = { registering = !registering },
+                modifier = Modifier.fillMaxWidth(),
+                tone = AndroidPillTone.GHOST,
+            )
         }
     }
 }
 
 @Composable
 private fun Filters(filter: DirectoryFilter, search: String, edit: (String) -> Unit, change: (DirectoryFilter) -> Unit) {
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(search, edit, Modifier.weight(1f),
-                label = { Text("搜索工作区") }, singleLine = true)
-            TextButton(onClick = { change(filter.copy(query = search)) }) { Text("搜索") }
+    AndroidPanelCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AndroidSoftInput(
+                label = "搜索工作区",
+                value = search,
+                onValueChange = edit,
+                modifier = Modifier.weight(1f),
+                placeholder = "输入课程或项目名称",
+                singleLine = true,
+            )
+            AndroidPillButton(
+                text = "搜索",
+                onClick = { change(filter.copy(query = search)) },
+                tone = AndroidPillTone.SOFT,
+                minHeight = 46.dp,
+            )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             for (kind in listOf(null, WorkspaceKind.PROJECT, WorkspaceKind.COURSE)) {
-                FilterChip(selected = filter.kind == kind, onClick = { change(filter.copy(kind = kind)) },
-                    label = { Text(kind?.label() ?: "全部") })
+                FilterPill(
+                    label = kind?.label() ?: "全部",
+                    selected = filter.kind == kind,
+                    onClick = { change(filter.copy(kind = kind)) },
+                )
             }
-            FilterChip(selected = filter.archived,
-                onClick = { change(filter.copy(archived = !filter.archived)) }, label = { Text("归档") })
+            FilterPill(
+                label = "归档",
+                selected = filter.archived,
+                onClick = { change(filter.copy(archived = !filter.archived)) },
+            )
         }
         Caption(if (filter.archived) "已归档 · 只读" else "进行中 · 在线")
     }
 }
 
 @Composable
+private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(if (selected) AndroidKaiXuColors.Primary else AndroidKaiXuColors.SubCardBg)
+            .border(1.dp, if (selected) AndroidKaiXuColors.Primary else AndroidKaiXuColors.SubCardBorder, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) Color.White else AndroidKaiXuColors.Ink,
+        )
+    }
+}
+
+@Composable
 private fun PageActions(page: ReadPage<*>, later: Boolean, name: String, next: () -> Unit, refresh: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (page.items.isEmpty() && page.next == null && !later) Text("暂无可见的$name")
-        if (later) TextButton(onClick = refresh) { Text("返回首页") }
-        if (page.next != null) OutlinedButton(onClick = next) { Text("下一页") }
+    if (page.items.isEmpty() && page.next == null && !later) {
+        AndroidPanelCard {
+            Text("暂无可见的$name", fontSize = 13.5.sp, color = AndroidKaiXuColors.Muted)
+        }
+        return
+    }
+    if (!later && page.next == null) return
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (later) {
+            AndroidPillButton(text = "返回首页", onClick = refresh, tone = AndroidPillTone.SECONDARY)
+        }
+        if (page.next != null) {
+            AndroidPillButton(text = "下一页", onClick = next, tone = AndroidPillTone.SOFT)
+        }
     }
 }
 
 @Composable
 private fun WorkspaceHeader(row: ReadWorkspace, course: () -> Unit) {
     val space = row.space
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    AndroidPanelCard {
         Caption(space.label())
-        Text(space.name, style = MaterialTheme.typography.headlineSmall)
-        space.description?.let { Text(it) }
+        Text(
+            text = space.name,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = AndroidKaiXuColors.Ink,
+        )
+        space.description?.let {
+            Text(it, fontSize = 13.5.sp, color = AndroidKaiXuColors.Muted)
+        }
         when (space.courseRelationState) {
             CourseRelationState.NONE -> Unit
-            CourseRelationState.PRIVATE -> Text("私人课程")
-            CourseRelationState.ACCESSIBLE -> OutlinedButton(onClick = course) {
-                Text("查看课程 · " + row.courseName)
-            }
+            CourseRelationState.PRIVATE -> Text("私人课程", fontSize = 13.sp, color = AndroidKaiXuColors.Muted)
+            CourseRelationState.ACCESSIBLE -> AndroidPillButton(
+                text = "查看课程 · " + row.courseName,
+                onClick = course,
+                tone = AndroidPillTone.SOFT,
+            )
         }
         Caption("服务器已确认 · v" + space.serverVersion)
-        HorizontalDivider()
     }
 }
 
 @Composable
 private fun Caption(text: String) {
-    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    AndroidStatusBadge(
+        text = text,
+        backgroundColor = AndroidKaiXuColors.PrimarySoft,
+        contentColor = AndroidKaiXuColors.Primary,
+    )
 }
 
 private fun WorkspaceKind.label() = if (this == WorkspaceKind.PROJECT) "项目" else "课程"

@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
+import androidx.compose.ui.graphics.Color
 import com.kaixu.core.platform.CalendarDate
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
@@ -43,10 +44,12 @@ internal enum class CalendarPresentationMode {
     STREAM,
 }
 
-/** 右侧工作抽屉状态：常态展示任务清单，交互态原地切换为新建/编辑面板。 */
+/** 右侧工作抽屉状态：常态展示任务清单，交互态原地切换为新建/编辑、周智能排程或单任务排期面板。 */
 internal enum class CalendarDrawerMode {
     TASK_LIST,
     EDITOR,
+    WEEKLY_PLANNER,
+    TASK_PLANNER,
 }
 
 internal enum class CalendarEditorKind {
@@ -137,7 +140,97 @@ internal data class CalendarBlockCardModel(
     val isRecurring: Boolean = false,
     val isOngoing: Boolean = false,
     val isCompleted: Boolean = false,
+    val isPreview: Boolean = false,
+    val isLocked: Boolean = false,
+    val isDimmed: Boolean = false,
+    val previewAccent: Color? = null,
+    val previewWarning: String? = null,
+    val previewSessionId: String? = null,
+    val previewIsDraft: Boolean = false,
 )
+
+/** 叠加在现有日历画布上的智能排程预览时段条目。 */
+internal data class CalendarPreviewSessionItem(
+    val sessionId: String,
+    val taskId: String?,
+    val title: String,
+    val startsAt: Long,
+    val endsAt: Long,
+    val accent: Color? = null,
+    val isDraft: Boolean = true,
+    val isLocked: Boolean = false,
+    val isDimmed: Boolean = false,
+    val warning: String? = null,
+)
+
+/** 将智能排程预览时段无损叠加至当前日历窗口快照，并按列重新分配不重叠泳道。 */
+internal fun CalendarSnapshotUiModel.withPreviewOverlay(
+    previews: List<CalendarPreviewSessionItem>,
+    supersededSessionIds: Set<String>,
+): CalendarSnapshotUiModel {
+    if (previews.isEmpty() && supersededSessionIds.isEmpty()) return this
+    val updatedColumns = columns.map { day ->
+        val kept = day.slices.filterNot {
+            it.kind == CalendarBlockKindUi.WORK_SESSION && it.recordId in supersededSessionIds
+        }
+        val overlaid = previews.mapNotNull { item ->
+            val sliceStart = maxOf(item.startsAt, day.dayStartMillis)
+            val sliceEnd = minOf(item.endsAt, day.dayEndMillis)
+            if (sliceStart >= sliceEnd) return@mapNotNull null
+            val startMinute = ((sliceStart - day.dayStartMillis) / 60_000L).toInt().coerceIn(0, 24 * 60 - 1)
+            val endMinute = ((sliceEnd - day.dayStartMillis + 59_999L) / 60_000L).toInt().coerceIn(startMinute + 1, 24 * 60)
+            CalendarBlockCardModel(
+                key = "preview-${item.sessionId}-${day.date}",
+                recordId = item.sessionId,
+                target = LocalRecordTarget(RecordKind.SESSION, item.sessionId),
+                kind = CalendarBlockKindUi.WORK_SESSION,
+                title = item.title,
+                sliceStartMillis = sliceStart,
+                sliceEndMillis = sliceEnd,
+                startMinuteOfDay = startMinute,
+                endMinuteOfDay = endMinute,
+                continuesFromPreviousDay = item.startsAt < day.dayStartMillis,
+                continuesToNextDay = item.endsAt > day.dayEndMillis,
+                isPreview = true,
+                isLocked = item.isLocked,
+                isDimmed = item.isDimmed,
+                previewAccent = item.accent,
+                previewWarning = item.warning,
+                previewSessionId = item.sessionId,
+                previewIsDraft = item.isDraft,
+            )
+        }
+        val combined = (kept + overlaid).sortedWith(
+            compareBy<CalendarBlockCardModel>({ it.startMinuteOfDay }, { it.endMinuteOfDay }, { !it.isPreview }, { it.key }),
+        )
+        day.copy(slices = combined.assignOverlayLanes())
+    }
+    return copy(columns = updatedColumns)
+}
+
+private fun List<CalendarBlockCardModel>.assignOverlayLanes(): List<CalendarBlockCardModel> {
+    if (isEmpty()) return this
+    val result = ArrayList<CalendarBlockCardModel>(size)
+    val laneEnds = mutableListOf<Int>()
+    val cluster = mutableListOf<Pair<CalendarBlockCardModel, Int>>()
+    fun flush() {
+        val total = laneEnds.size.coerceAtLeast(1)
+        cluster.forEach { (block, lane) ->
+            result.add(block.copy(columnIndex = lane, columnCount = total))
+        }
+        cluster.clear()
+        laneEnds.clear()
+    }
+    for (block in this) {
+        val visualEnd = maxOf(block.endMinuteOfDay, block.startMinuteOfDay + 26)
+        if (laneEnds.all { it <= block.startMinuteOfDay }) flush()
+        val lane = laneEnds.indexOfFirst { it <= block.startMinuteOfDay }.let { if (it < 0) laneEnds.size else it }
+        if (lane == laneEnds.size) laneEnds.add(visualEnd) else laneEnds[lane] = visualEnd
+        cluster.add(block to lane)
+    }
+    flush()
+    return result
+}
 
 internal data class CalendarDeadlineChipModel(
     val key: String,

@@ -34,30 +34,84 @@ fun SettingsScreen(
 ) {
     val space = accountHost?.state?.collectAsState()?.value as? DesktopSpace
     val p = currentKaiXuPalette
-    DesktopPanelSurface(Modifier.testTag("settings-screen")) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(Modifier.widthIn(max = 800.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("设置与说明", Modifier.weight(1f), fontSize = 23.sp, fontWeight = FontWeight.Bold, color = p.ink)
-                DesktopPillButton(backLabel, onBack, Modifier.testTag("settings-back-btn"))
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DesktopChromeColors.Color0)
+            .testTag("settings-screen"),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 860.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(DesktopSurfaceTokens.PanelGap),
+        ) {
+            // 顶部通栏白板：与日程、工作区和事项详情页共享完全一致的浮动圆角面板结构
+            DesktopPanelSurface(Modifier.fillMaxWidth(), fillMaxSize = false) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("设置与说明", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = p.ink)
+                        Text(
+                            if (accountSpace) "当前已登录账号空间 · 偏好与主题实时生效" else "独立本地空间 · 可随时登录账号开启同步",
+                            fontSize = 12.5.sp,
+                            color = p.muted,
+                        )
+                    }
+                    DesktopPillButton(backLabel, onBack, Modifier.testTag("settings-back-btn"))
+                }
             }
-            SettingsBlock("账号信息") {
+            SettingsBlock("账号信息", subtitle = "管理登录会话、云端同步状态与本机冲突核对") {
                 if (accountHost != null) AccountPanel(accountHost, accountSpace)
-                else Text("独立本地", color = p.muted)
+                else Text("独立本地", color = p.muted, fontSize = 13.sp)
             }
             key(space) { AiSettings(space?.chatPreferences, space?.invalidChatSettings == true) }
-            SettingsBlock("配色方案", trailing = { PaletteMenu() }) {}
+            SettingsBlock(
+                title = "配色方案",
+                subtitle = "与日程页面联动的全局高对比四向色相主题",
+                trailing = { PaletteMenu() },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DesktopStatusBadge("主色调", p.primarySoft, p.primary, borderColor = p.primaryBorder)
+                    DesktopStatusBadge("固定事件", p.fixedTint, p.fixedAccent)
+                    DesktopStatusBadge("共享协作", p.sharedTint, p.sharedAccent)
+                    DesktopStatusBadge("个人时段", p.sessionTint, p.sessionAccent)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun SettingsBlock(title: String, trailing: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    DesktopSubSurface(Modifier.widthIn(max = 800.dp).fillMaxWidth(), cornerRadius = 18.dp) {
-        Column(Modifier.fillMaxWidth().animateContentSize().padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun SettingsBlock(
+    title: String,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val p = currentKaiXuPalette
+    DesktopPanelSurface(Modifier.fillMaxWidth(), fillMaxSize = false) {
+        Column(
+            modifier = Modifier.fillMaxWidth().animateContentSize().padding(horizontal = 24.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f), color = currentKaiXuPalette.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, color = p.ink, fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(subtitle, color = p.muted, fontSize = 12.sp)
+                    }
+                }
                 trailing?.invoke()
             }
             content()
@@ -162,8 +216,21 @@ private fun PaletteMenu() {
         DropdownMenu(expanded, { expanded = false }, shape = RoundedCornerShape(14.dp), containerColor = DesktopChromeColors.ContentBackground) {
             KaiXuPalettes.all.forEach { option ->
                 DropdownMenuItem(
-                    text = { Text(option.id.displayName, color = if (KaiXuThemeStore.selectedId == option.id) p.primary else p.ink) },
-                    trailingIcon = { Box(Modifier.size(16.dp).background(option.primary, CircleShape)) },
+                    text = {
+                        Text(
+                            option.id.displayName,
+                            color = if (KaiXuThemeStore.selectedId == option.id) p.primary else p.ink,
+                            fontWeight = if (KaiXuThemeStore.selectedId == option.id) FontWeight.SemiBold else FontWeight.Normal,
+                            fontSize = 13.sp,
+                        )
+                    },
+                    trailingIcon = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(12.dp).background(option.primary, CircleShape))
+                            Box(Modifier.size(9.dp).background(option.sharedAccent, CircleShape))
+                            Box(Modifier.size(9.dp).background(option.sessionAccent, CircleShape))
+                        }
+                    },
                     modifier = Modifier.testTag("settings-palette-${option.id.name}"),
                     onClick = { KaiXuThemeStore.select(option.id); expanded = false },
                 )

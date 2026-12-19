@@ -35,6 +35,10 @@ import com.kaixu.domain.model.scheduling.CalendarWorkspaceFilter
 @Composable
 internal fun CalendarWorkspaceScreen(
     onWeekly: (() -> Unit)? = null,
+    weeklyActive: Boolean = false,
+    previewModeActive: Boolean = false,
+    weeklyDrawerContent: (@Composable () -> Unit)? = null,
+    taskPlannerDrawerContent: (@Composable () -> Unit)? = null,
     scopeMode: CalendarScopeMode,
     presentationMode: CalendarPresentationMode,
     anchorDate: String,
@@ -83,7 +87,7 @@ internal fun CalendarWorkspaceScreen(
     modifier: Modifier = Modifier,
 ) {
     val effectiveDrawerOpen = drawerOpen &&
-        (presentationMode == CalendarPresentationMode.CALENDAR || drawerMode == CalendarDrawerMode.EDITOR)
+        (presentationMode == CalendarPresentationMode.CALENDAR || drawerMode != CalendarDrawerMode.TASK_LIST)
 
     BoxWithConstraints(
         modifier = modifier
@@ -103,7 +107,12 @@ internal fun CalendarWorkspaceScreen(
             label = "calendar-overlay-drawer-progress",
         )
 
-        val targetDrawerWidth = CalendarWorkspaceStyle.DrawerWidth.coerceAtMost(maxWidth * .42f)
+        val preferredDrawerWidth = if (drawerMode == CalendarDrawerMode.WEEKLY_PLANNER || drawerMode == CalendarDrawerMode.TASK_PLANNER) {
+            376.dp
+        } else {
+            CalendarWorkspaceStyle.DrawerWidth
+        }
+        val targetDrawerWidth = preferredDrawerWidth.coerceAtMost(maxWidth * .44f)
         val occupiedDrawerWidth = (targetDrawerWidth + CalendarWorkspaceStyle.PanelGap) * inlineDrawerProgress
         val mainPanelWidth = (maxWidth - occupiedDrawerWidth).coerceAtLeast(0.dp)
         val renderedDrawerWidth = (targetDrawerWidth * inlineDrawerProgress).coerceAtLeast(0.dp)
@@ -118,6 +127,7 @@ internal fun CalendarWorkspaceScreen(
             Column(Modifier.fillMaxSize()) {
                 CalendarHeaderBar(
                     onWeekly = onWeekly,
+                    weeklyActive = weeklyActive,
                     scopeMode = scopeMode,
                     presentationMode = presentationMode,
                     anchorDate = anchorDate,
@@ -183,6 +193,7 @@ internal fun CalendarWorkspaceScreen(
                                         onClickBlock = onClickBlock,
                                         onClickDeadline = onClickDeadline,
                                         onClickSlot = onClickSlot,
+                                        previewModeActive = previewModeActive,
                                     )
                                     CalendarPresentationMode.STREAM -> CalendarStreamPreview(
                                         columns = snapshot.columns,
@@ -196,6 +207,7 @@ internal fun CalendarWorkspaceScreen(
                                         onClickDeadline = onClickDeadline,
                                         focusRequestSeq = dateFocusSeq,
                                         onScrollFocusDate = onScrollFocusDate,
+                                        previewModeActive = previewModeActive,
                                     )
                                 }
                             }
@@ -228,6 +240,8 @@ internal fun CalendarWorkspaceScreen(
                 onEditorBackToList = onEditorBackToList,
                 onEditorSave = onEditorSave,
                 onOpenFullRecord = onOpenFullRecord,
+                weeklyContent = weeklyDrawerContent,
+                taskPlannerContent = taskPlannerDrawerContent,
                 modifier = Modifier
                     .width(renderedDrawerWidth)
                     .fillMaxHeight()
@@ -272,8 +286,10 @@ internal fun CalendarWorkspaceScreen(
                 onEditorBackToList = onEditorBackToList,
                 onEditorSave = onEditorSave,
                 onOpenFullRecord = onOpenFullRecord,
+                weeklyContent = weeklyDrawerContent,
+                taskPlannerContent = taskPlannerDrawerContent,
                 modifier = Modifier
-                    .width(CalendarWorkspaceStyle.DrawerWidth.coerceAtMost(maxWidth - 28.dp))
+                    .width(preferredDrawerWidth.coerceAtMost(maxWidth - 28.dp))
                     .fillMaxHeight()
                     .align(Alignment.CenterEnd)
                     .graphicsLayer {
