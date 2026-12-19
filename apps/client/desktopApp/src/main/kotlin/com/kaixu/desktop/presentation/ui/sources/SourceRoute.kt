@@ -36,7 +36,7 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun SourceRoute(repository: SourceRepository?, active: Boolean = true, onLogin: () -> Unit) {
+internal fun SourceRoute(repository: SourceRepository?, active: Boolean = true, onBack: () -> Unit = {}, onLogin: () -> Unit) {
     if (repository == null) {
         Box(Modifier.fillMaxSize().background(DesktopChromeColors.Color0), contentAlignment = Alignment.Center) {
             DesktopPanelSurface(Modifier.widthIn(max = 460.dp).fillMaxWidth(.9f), fillMaxSize = false) {
@@ -65,7 +65,7 @@ internal fun SourceRoute(repository: SourceRepository?, active: Boolean = true, 
         horizontalArrangement = Arrangement.spacedBy(DesktopSurfaceTokens.PanelGap),
     ) {
         DesktopPanelSurface(Modifier.width(264.dp).fillMaxHeight()) {
-            Directory(ui, model)
+            Directory(ui, model, onBack)
         }
         DesktopPanelSurface(Modifier.weight(1f).fillMaxHeight()) {
             Box(Modifier.fillMaxSize().padding(22.dp)) {
@@ -75,16 +75,13 @@ internal fun SourceRoute(repository: SourceRepository?, active: Boolean = true, 
                     selected != null -> key(selected.id) {
                         SourcePanel(ui, model, selected, repository.enabled(selected))
                     }
-                    ui.allCandidates -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        candidatePreview(ui, model)
-                    }
                     else -> Column(Modifier.align(Alignment.Center), Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Heading(when {
                             ui.listing -> "正在读取来源…"
                             ui.sources.items.isNotEmpty() -> "选择一个来源"
                             else -> "连接新的来源"
                         })
-                        Note(ui.notice ?: "选择已授权的账号与范围，获取后可在此预览候选。")
+                        Note(ui.notice ?: "连接 Canvas 或微信后，可在工作区中绑定来源。")
                     }
                 }
             }
@@ -121,20 +118,19 @@ private val Source.label: String get() = when {
 }
 
 @Composable
-private fun Directory(ui: SourceState, model: SourceViewModel) {
+private fun Directory(ui: SourceState, model: SourceViewModel, onBack: () -> Unit) {
     val colors = currentKaiXuPalette
     val enabled = !ui.busy && !ui.editing && !ui.listing
     val switchable = !ui.busy && !ui.listing && (!ui.editing || ui.selected?.config?.local == true && !ui.creating)
     Column(Modifier.fillMaxSize().padding(16.dp, 18.dp), Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Heading("来源管理", Modifier.weight(1f))
+            DesktopPillButton("← 返回", onBack, tone = DesktopPillTone.GHOST)
+            Spacer(Modifier.weight(1f))
             DesktopPillButton("刷新", { model.list() }, tone = DesktopPillTone.GHOST, enabled = enabled)
         }
+        Heading("来源管理")
         DesktopPillButton("＋  连接来源", { model.edit(true) }, Modifier.fillMaxWidth(), DesktopPillTone.PRIMARY,
             enabled = enabled, padding = PaddingValues(vertical = 8.dp))
-        DesktopPillButton("全部候选", model::showAllCandidates, Modifier.fillMaxWidth(),
-            if (ui.allCandidates) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY, enabled = enabled,
-            padding = PaddingValues(vertical = 7.dp))
         DesktopHairlineDivider()
         ui.listError?.let { Note(it, warning = true) }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -235,11 +231,11 @@ private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source,
                 Column(Modifier.padding(16.dp), Arrangement.spacedBy(7.dp)) {
                     Text("${config.type.label}   /   ${source.label}", color = currentKaiXuPalette.primaryDeep,
                         fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                    Note("账号  ${config.account}")
+                    Note(config.canvasUrl?.let { "网址  $it" } ?: "账号  ${config.account}")
                     Note("$rangeLabel  ${config.range.joinToString("、").ifEmpty { "未指定" }}")
                     Note("上次成功  ${source.lastSuccessAt?.display() ?: "暂无记录"}")
                     if (config.type.retired) {
-                        Note("QQ 来源已下线，仅可查看历史记录。删除来源后，仍可在「全部候选」查看原文和附件信息。")
+                        Note("QQ 来源已下线，仅可查看历史记录。")
                         ui.notice?.let { Note(it, true) }
                         DeleteSourceButton(source, model, canAct)
                         return@Column
@@ -249,7 +245,7 @@ private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source,
                     if (config.local) Note("已选 ${config.memberIds.size} 位成员 · 近 ${config.days} 天 · 本机预览，确认后导入")
                     if (!source.isTest && config.type == SourceType.CANVAS) {
                         if (source.hasCredential == false) Note("请在修改配置中保存个人访问令牌。")
-                        if (config.range.isEmpty()) Note("请获取课程列表或手填课程 ID，保存后即可获取。")
+                        if (config.range.isEmpty()) Note("请在修改配置中获取课程列表并选择关注的课程。")
                     }
                     when {
                         source.revoked -> Note("来源授权已撤销，历史候选仍可查看。")
@@ -292,7 +288,7 @@ private fun LazyListScope.candidatePreview(ui: SourceState, model: SourceViewMod
     val enabled = !ui.previewLoading && !ui.busy
     item {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Heading(if (ui.allCandidates) "全部候选预览" else "候选预览", Modifier.weight(1f))
+            Heading("候选预览", Modifier.weight(1f))
             DesktopPillButton("刷新候选", { model.preview() }, tone = DesktopPillTone.GHOST, enabled = enabled)
         }
         if (ui.selected?.config?.type?.retired != true && ui.candidates.items.none { it.retired }) {
@@ -300,7 +296,7 @@ private fun LazyListScope.candidatePreview(ui: SourceState, model: SourceViewMod
         }
         if (ui.previewLoading) Note("正在读取…")
         else if (ui.previewError != null) Note(ui.previewError, true)
-        else if (ui.candidates.items.isEmpty()) Note(if (ui.allCandidates) "暂无候选。" else "此来源暂无候选。")
+        else if (ui.candidates.items.isEmpty()) Note("此来源暂无候选。")
     }
     items(ui.candidates.items, key = { it.id }) { candidate ->
         CandidateRow(candidate, ui, model.files) { model.detail(candidate) }

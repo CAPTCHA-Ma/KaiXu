@@ -14,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,8 +28,6 @@ import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
 import com.kaixu.desktop.presentation.components.DesktopSubSurface
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
-import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
-import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
 import com.kaixu.desktop.presentation.ui.records.RecordZone
 import com.kaixu.domain.model.scheduling.ScheduleOccurrence
@@ -45,7 +42,6 @@ import kotlinx.coroutines.withContext
 class WorkspaceTools(
     val actorId: String,
     val events: FixedEventUseCases,
-    val openRecord: (LocalRecordTarget) -> Unit,
     val allowImport: Boolean = true,
     val onSaved: (String) -> Unit,
 )
@@ -178,14 +174,13 @@ private fun CourseCalendarSection(
     val palette = currentKaiXuPalette
     val revision by tools.events.revision.collectAsState()
     var retry by remember { mutableIntStateOf(0) }
-    val upcoming by produceState<Result<List<ScheduleOccurrence>>?>(null, tools.events, revision, retry) {
+    val upcoming by produceState<Result<ScheduleOccurrence?>?>(null, space.id, tools.events, revision, retry) {
         value = try {
             val now = System.currentTimeMillis()
             Result.success(
                 withContext(Dispatchers.Default) {
                     tools.events.workspaceOccurrences(space.id, now, now + 366L * 86_400_000, RecordZone)
-                        .sortedBy { it.startsAt }
-                        .take(3)
+                        .minByOrNull { it.startsAt }
                 },
             )
         } catch (cancelled: CancellationException) {
@@ -195,8 +190,7 @@ private fun CourseCalendarSection(
         }
     }
 
-    val items = upcoming?.getOrNull().orEmpty()
-    val next = items.firstOrNull()
+    val next = upcoming?.getOrNull()
     val days = next?.repeatWeekdays?.sorted()?.joinToString("、") { RecordTimeFormatter.weekdayShortChar(it) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -204,54 +198,13 @@ private fun CourseCalendarSection(
             FormCaption("每周$days · 至 ${next.repeatUntil}")
         }
 
-        when {
-            upcoming?.isFailure == true -> {
-                DesktopPillButton(
-                    text = "课表读取失败 · 重试",
-                    tone = DesktopPillTone.GHOST,
-                    padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    onClick = { retry++ },
-                )
-            }
-            items.isNotEmpty() -> {
-                var expanded by remember { mutableStateOf(false) }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    for (event in items.take(if (expanded) 3 else 1)) {
-                        val start = localMoment(event.startsAt)
-                        val date = start.take(10)
-                        val end = localMoment(event.endsAt)
-                        val range = "${start.drop(11)}–${if (end.startsWith(date)) end.drop(11) else end}"
-                        val suffix = if (event.title == space.name) "" else " · ${event.title}"
-                        val label = "$date ${RecordTimeFormatter.weekdayLabel(date)} $range$suffix"
-                        DesktopPillButton(
-                            text = label,
-                            onClick = {
-                                tools.openRecord(
-                                    LocalRecordTarget(
-                                        RecordKind.EVENT,
-                                        event.seriesId ?: event.eventId,
-                                        event.originalDate,
-                                    ),
-                                )
-                            },
-                            modifier = Modifier.testTag("course-event-${event.key}"),
-                            tone = DesktopPillTone.SOFT,
-                            padding = PaddingValues(horizontal = 10.dp, vertical = 4.5.dp),
-                        )
-                    }
-                    if (items.size > 1) {
-                        DesktopPillButton(
-                            text = if (expanded) "收起" else "近 ${items.size} 次",
-                            onClick = { expanded = !expanded },
-                            tone = DesktopPillTone.GHOST,
-                            padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-            }
+        if (upcoming?.isFailure == true) {
+            DesktopPillButton(
+                text = "课表读取失败 · 重试",
+                tone = DesktopPillTone.GHOST,
+                padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                onClick = { retry++ },
+            )
         }
 
         if (editable) {

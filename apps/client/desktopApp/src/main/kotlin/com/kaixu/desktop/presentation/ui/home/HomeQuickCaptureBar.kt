@@ -1196,7 +1196,7 @@ private fun TimePickerPopover(
 }
 
 @Composable
-private fun DateTripletInputBar(
+internal fun DateTripletInputBar(
     year: String,
     month: String,
     day: String,
@@ -1206,18 +1206,26 @@ private fun DateTripletInputBar(
     onDayChange: (String) -> Unit,
     onToggleCalendar: () -> Unit,
     tagPrefix: String = "home-capture",
+    compact: Boolean = false,
+    firstSegment: FocusRequester? = null,
+    onPasteDate: ((String) -> Unit)? = null,
+    focused: Boolean = false,
     enabled: Boolean = true,
 ) {
     val monthFocus = remember { FocusRequester() }
     val dayFocus = remember { FocusRequester() }
 
+    val border by animateColorAsState(
+        if (calendarOpen || focused) HomeAgendaStyle.Upcoming else HomeAgendaStyle.CardBorderTop,
+        animationSpec = tween(150), label = "date-border",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(32.dp)
+            .height(if (compact) 32.dp else if (firstSegment == null) 34.dp else 36.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(Color.White)
-            .border(1.dp, HomeAgendaStyle.CardBorderTop, RoundedCornerShape(10.dp))
+            .border(1.dp, border, RoundedCornerShape(10.dp))
             .padding(start = 8.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1227,6 +1235,7 @@ private fun DateTripletInputBar(
             maxLength = 4,
             placeholder = "YYYY",
             tag = "$tagPrefix-date-year",
+            onPasteDate = onPasteDate,
             enabled = enabled,
             onValueChange = { next ->
                 onYearChange(next)
@@ -1234,6 +1243,7 @@ private fun DateTripletInputBar(
             },
             modifier = Modifier
                 .width(44.dp)
+                .then(if (firstSegment != null) Modifier.focusRequester(firstSegment) else Modifier)
                 .clip(RoundedCornerShape(6.dp))
                 .background(Color(0xFFF5F6F8))
                 .padding(vertical = 3.dp),
@@ -1244,6 +1254,7 @@ private fun DateTripletInputBar(
             maxLength = 2,
             placeholder = "MM",
             tag = "$tagPrefix-date-month",
+            onPasteDate = onPasteDate,
             enabled = enabled,
             onValueChange = { next ->
                 onMonthChange(next)
@@ -1262,6 +1273,7 @@ private fun DateTripletInputBar(
             maxLength = 2,
             placeholder = "DD",
             tag = "$tagPrefix-date-day",
+            onPasteDate = onPasteDate,
             enabled = enabled,
             onValueChange = onDayChange,
             modifier = Modifier
@@ -1341,6 +1353,7 @@ internal fun SharedDateTripletPicker(
             month = monthText,
             day = dayText,
             calendarOpen = calendarOpen,
+            compact = true,
             tagPrefix = tagPrefix,
             enabled = enabled,
             onYearChange = {
@@ -1473,6 +1486,8 @@ private fun SplitHourMinuteField(
     }
 }
 
+private val pastedDate = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
 @Composable
 private fun NumericSegmentInput(
     value: String,
@@ -1482,6 +1497,7 @@ private fun NumericSegmentInput(
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    onPasteDate: ((String) -> Unit)? = null,
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         if (value.isEmpty()) {
@@ -1495,8 +1511,9 @@ private fun NumericSegmentInput(
         BasicTextField(
             value = value,
             onValueChange = { next ->
-                val digits = next.filter(Char::isDigit).take(maxLength)
-                onValueChange(digits)
+                val pasted = if (onPasteDate != null && '-' in next) pastedDate.find(next)?.value else null
+                if (pasted != null) onPasteDate?.invoke(pasted)
+                else onValueChange(next.filter(Char::isDigit).take(maxLength))
             },
             enabled = enabled,
             singleLine = true,
@@ -1520,6 +1537,7 @@ internal fun MiniMonthCalendar(
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     tagPrefix: String = "home-capture",
+    minDate: String? = null,
     onSelectDate: (String) -> Unit,
 ) {
     val cells = remember(year, month) { buildMonthGrid(year, month) }
@@ -1568,6 +1586,7 @@ internal fun MiniMonthCalendar(
                         Spacer(Modifier.weight(1f).height(26.dp))
                     } else {
                         val iso = "${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}"
+                        val available = minDate == null || iso >= minDate
                         val isSelected = iso == selectedDate
                         val isToday = iso == today
                         Box(
@@ -1582,6 +1601,7 @@ internal fun MiniMonthCalendar(
                                     else Modifier,
                                 )
                                 .clickable(
+                                    enabled = available,
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                     role = Role.Button,
@@ -1598,6 +1618,7 @@ internal fun MiniMonthCalendar(
                                     fontFeatureSettings = "tnum",
                                 ),
                                 color = when {
+                                    !available -> HomeAgendaStyle.Past.copy(alpha = .48f)
                                     isSelected -> Color.White
                                     isToday -> HomeAgendaStyle.Upcoming
                                     else -> HomeAgendaStyle.Text

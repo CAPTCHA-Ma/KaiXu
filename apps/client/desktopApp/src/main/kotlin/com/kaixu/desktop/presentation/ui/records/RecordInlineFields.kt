@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.records
 
+import com.kaixu.desktop.presentation.ui.home.SharedDateField
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -560,14 +561,9 @@ internal fun RecordTimeRangeEditor(
     val duration = remember(value) { value.parse()?.let { (start, end) -> end - start } }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        RecordCompactInput(
-            label = "日期（YYYY-MM-DD）",
-            value = value.date,
-            onValueChange = { onChange(value.copy(date = it)) },
-            placeholder = "2026-11-12",
-            enabled = enabled,
-            inputTag = "$tagPrefix-date",
-        )
+        SharedDateField(value.date, "$tagPrefix-date", enabled, label = "日期") {
+            onChange(value.copy(date = it))
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),

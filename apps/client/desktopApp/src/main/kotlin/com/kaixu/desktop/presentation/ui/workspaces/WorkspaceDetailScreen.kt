@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -141,7 +142,6 @@ private enum class WorkspaceFullScreenLayer {
     EXECUTION,
     TIMETABLE_IMPORT,
     PLANNER,
-    WEEKLY_PLANNER,
     SESSION_MANAGE,
     FUTURE_SESSIONS,
 }
@@ -190,7 +190,6 @@ internal fun WorkspaceDetailScaffold(
     var executionPage by rememberSaveable(space.id, state.detailNavigationRevision) {
         mutableStateOf<ExecutionPage?>(null)
     }
-    var weekly by remember(space.id, sources) { mutableStateOf(false) }
     var importingTimetable by rememberSaveable(space.id) { mutableStateOf(false) }
     var courseSavedNotice by remember(space.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(courseSavedNotice) {
@@ -225,9 +224,9 @@ internal fun WorkspaceDetailScaffold(
     val actions = if (overviewViewModel != null && sources != null && workSessionUseCases != null && taskUseCases != null) {
         rememberWorkspaceActions(space, overviewViewModel, sources.actorId, workSessionUseCases, taskUseCases)
     } else null
-    val tools = if (sources != null && fixedEventUseCases != null && onOpenRecord != null) {
-        remember(sources, fixedEventUseCases, onOpenRecord, overviewViewModel) {
-            WorkspaceTools(sources.actorId, fixedEventUseCases, onOpenRecord, allowImport = true) {
+    val tools = if (sources != null && fixedEventUseCases != null) {
+        remember(sources, fixedEventUseCases, overviewViewModel) {
+            WorkspaceTools(sources.actorId, fixedEventUseCases, allowImport = true) {
                 overviewViewModel?.refresh(it)
             }
         }
@@ -310,7 +309,6 @@ internal fun WorkspaceDetailScaffold(
         actions?.decision != null -> WorkspaceFullScreenLayer.FUTURE_SESSIONS
         actions?.sessionRequest != null && workSessionUseCases != null -> WorkspaceFullScreenLayer.SESSION_MANAGE
         actions?.planningTaskId != null && workSessionUseCases != null -> WorkspaceFullScreenLayer.PLANNER
-        weekly && sources != null && workSessionUseCases != null && actions?.canPlan == true -> WorkspaceFullScreenLayer.WEEKLY_PLANNER
         importingTimetable && tools != null -> WorkspaceFullScreenLayer.TIMETABLE_IMPORT
         executionPage != null && activeOverview != null -> WorkspaceFullScreenLayer.EXECUTION
         else -> WorkspaceFullScreenLayer.DETAIL
@@ -356,17 +354,6 @@ internal fun WorkspaceDetailScaffold(
                         onApplied = actions.onManageApplied,
                         fullScreen = true,
                     )
-                }
-            }
-            WorkspaceFullScreenLayer.WEEKLY_PLANNER -> {
-                if (sources != null && workSessionUseCases != null) {
-                    com.kaixu.desktop.presentation.ui.scheduling.WeeklyPanel(
-                        sources, workSessionUseCases, initialWorkspace = space.id,
-                    ) {
-                        weekly = false
-                        overviewViewModel?.refresh(space.id)
-                        refreshSeq++
-                    }
                 }
             }
             WorkspaceFullScreenLayer.PLANNER -> {
@@ -560,7 +547,6 @@ internal fun WorkspaceDetailScaffold(
                                     },
                                     savedTaskId = savedTaskId,
                                     onDismissSavedTask = { savedTaskId = null },
-                                    onOpenWeekly = { weekly = true },
                                     onOpenExecutionPage = { targetPage -> executionPage = targetPage },
                                     onOpenRecord = onOpenRecord,
                                     scrollState = if (scrollable) leftScroll else null,
@@ -1440,7 +1426,6 @@ private fun WorkspaceTasksPanelBody(
     onTaskCreated: (Task) -> Unit,
     savedTaskId: String?,
     onDismissSavedTask: () -> Unit,
-    onOpenWeekly: () -> Unit,
     onOpenExecutionPage: (ExecutionPage) -> Unit,
     onOpenRecord: ((LocalRecordTarget) -> Unit)?,
     scrollState: ScrollState?,
@@ -1533,10 +1518,6 @@ private fun WorkspaceTasksPanelBody(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (actions?.canPlan == true && !showInlineComposer && (data?.incompleteTaskCount ?: 0) > 0) {
-                        DesktopPillButton("整周排期", onOpenWeekly, Modifier.testTag("overview-week"),
-                            DesktopPillTone.SOFT, padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp))
-                    }
                     if (viewMode == WorkspaceTaskViewMode.LIST && (data?.tasks?.size ?: 0) > 4) {
                         DesktopPillButton(
                             text = if (showAllTasks) "收起任务" else "全部任务 (${data?.tasks?.size ?: 0})",
@@ -1782,48 +1763,7 @@ private fun WorkspaceTaskRowCard(
             modifier = if (actions?.editable == true) Modifier.testTag("overview-toggle-task-${task.id}") else Modifier,
         )
 
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.5.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Text(
-                    text = task.title,
-                    style = TextStyle(
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textDecoration = if (completed) TextDecoration.LineThrough else TextDecoration.None,
-                    ),
-                    color = if (completed) palette.muted else palette.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (task.status == TaskStatus.IN_PROGRESS) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette.primarySoft)
-                            .padding(horizontal = 7.dp, vertical = 1.5.dp),
-                    ) {
-                        Text(
-                            text = "进行中",
-                            style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
-                            color = palette.primary,
-                        )
-                    }
-                }
-            }
-
-            LocalEditLabels.current[task.id]?.let { Text(it, fontSize = 11.sp, color = palette.muted) }
-            TaskMetaSignalsRow(
-                signals = scheduleSignals,
-                accentSignals = accentSignals,
-            )
-        }
+        WorkspaceTaskSummary(task, accentSignals, scheduleSignals)
 
         if (actions?.canPlan == true && !completed) {
             DesktopPillButton(
@@ -1835,6 +1775,59 @@ private fun WorkspaceTaskRowCard(
                 padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
             )
         }
+    }
+}
+
+@Composable
+internal fun RowScope.WorkspaceTaskSummary(
+    task: Task,
+    accentSignals: List<Pair<String, Color>>,
+    scheduleSignals: List<Pair<String, Boolean>> = emptyList(),
+    editLabel: String? = LocalEditLabels.current[task.id],
+) {
+    val palette = currentKaiXuPalette
+    val completed = task.status == TaskStatus.COMPLETED
+    Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(3.5.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Text(
+                text = task.title,
+                style = TextStyle(
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textDecoration = if (completed) TextDecoration.LineThrough else TextDecoration.None,
+                ),
+                color = if (completed) palette.muted else palette.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (task.status == TaskStatus.IN_PROGRESS) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(palette.primarySoft)
+                        .padding(horizontal = 7.dp, vertical = 1.5.dp),
+                ) {
+                    Text(
+                        text = "进行中",
+                        style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = palette.primary,
+                    )
+                }
+            }
+        }
+
+        editLabel?.let { Text(it, fontSize = 11.sp, color = palette.muted) }
+        TaskMetaSignalsRow(
+            signals = scheduleSignals,
+            accentSignals = accentSignals,
+        )
     }
 }
 
@@ -2027,6 +2020,8 @@ private fun WorkspaceKanbanCard(
 
 // ==================== 面板 3 默认态：档案 + 关联项目 + 近期日程与时段 + 资料摘要 ====================
 
+private const val TIMELINE_PREVIEW_LIMIT = 4
+
 private sealed interface WorkspaceTimelineItem {
     val startsAt: Long
     val sortKey: String
@@ -2072,16 +2067,20 @@ private fun WorkspaceRightOverviewColumn(
     val palette = currentKaiXuPalette
 
     var includeCancelled by rememberSaveable(space.id) { mutableStateOf(false) }
-    val cancelled = overview?.workSessions.orEmpty().count { it.status == WorkSessionStatus.CANCELLED }
+    var showAllSchedule by rememberSaveable(space.id, includeCancelled) { mutableStateOf(false) }
+    val upcomingSessions = remember(overview) {
+        overview?.workSessions?.filter { it.startsAt > overview.execution.nowMillis }.orEmpty()
+    }
+    val cancelled = upcomingSessions.count { it.status == WorkSessionStatus.CANCELLED }
     val timelineItems = remember(overview, includeCancelled) {
         if (overview == null) {
             emptyList()
         } else {
             val occMap = overview.recurringOccurrences.associateBy { it.eventId to it.startsAt }
-            val events = overview.fixedEvents.map { ev ->
-                WorkspaceTimelineItem.EventItem(ev, occMap[ev.id to ev.startsAt])
-            }
-            val sessions = overview.workSessions
+            val events = overview.fixedEvents
+                .filter { it.startsAt > overview.execution.nowMillis }
+                .map { ev -> WorkspaceTimelineItem.EventItem(ev, occMap[ev.id to ev.startsAt]) }
+            val sessions = upcomingSessions
                 .filter { includeCancelled || it.status != WorkSessionStatus.CANCELLED }
                 .map { ws ->
                     val title = ws.taskId?.let { overview.sessionTaskTitles[it] }
@@ -2248,8 +2247,12 @@ private fun WorkspaceRightOverviewColumn(
                 if (overview != null && timelineItems.isEmpty()) {
                     WorkspaceSectionEmptyHint("暂无相关日程")
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        timelineItems.forEach { item ->
+                    val visible = if (showAllSchedule) timelineItems else timelineItems.take(TIMELINE_PREVIEW_LIMIT)
+                    Column(
+                        modifier = Modifier.animateContentSize(spring(dampingRatio = .86f, stiffness = 500f)),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        visible.forEach { item ->
                             when (item) {
                                 is WorkspaceTimelineItem.EventItem -> {
                                     val ev = item.event
@@ -2412,6 +2415,15 @@ private fun WorkspaceRightOverviewColumn(
                                 }
                             }
                         }
+                    }
+                    if (timelineItems.size > TIMELINE_PREVIEW_LIMIT) {
+                        DesktopPillButton(
+                            text = if (showAllSchedule) "收起日程" else "展开剩余 ${timelineItems.size - visible.size} 条日程",
+                            onClick = { showAllSchedule = !showAllSchedule },
+                            modifier = Modifier.align(Alignment.CenterHorizontally).testTag("overview-toggle-schedule"),
+                            tone = DesktopPillTone.GHOST,
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        )
                     }
                 }
             }

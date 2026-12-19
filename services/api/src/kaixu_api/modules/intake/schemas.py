@@ -43,6 +43,7 @@ def require_active_source(kind: str) -> None:
 
 class SourceCreate(Input):
     source_type: CreatableSourceType
+    canvas_url: str | None = Field(default=None, min_length=1, max_length=256)
     external_account_id: str = Field(min_length=1, max_length=256)
     display_name: str = Field(min_length=1, max_length=120)
     scope: dict[str, list[str]] = Field(default_factory=dict)

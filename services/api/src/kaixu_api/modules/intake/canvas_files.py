@@ -290,9 +290,9 @@ async def download(request, db, user, source_id, file_id):
         raise conflict("SOURCE_PAUSED", "请先恢复来源。")
     course = await file_course(db, source, file_id)
     settings = request.app.state.settings
-    if not settings.canvas_base_url:
+    if not (source.canvas_url or settings.canvas_base_url):
         raise unavailable("SOURCE_NOT_CONFIGURED")
-    origin = endpoint(settings, "CANVAS", source.external_account_id)
+    origin = endpoint(settings, "CANVAS", source.external_account_id, source.canvas_url)
     credential = await db.get(Credential, source_id)
     if not credential:
         raise unavailable("SOURCE_AUTH_FAILED")

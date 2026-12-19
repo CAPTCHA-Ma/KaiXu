@@ -27,7 +27,10 @@ private fun List<WorkSession>.totals() = groupBy { dayOf(it.startsAt) }.mapValue
 }
 
 @Composable
-internal fun WeekDiff(changes: List<WeekChange>, tasks: List<Task>, modifier: Modifier, compare: Boolean = false) {
+internal fun WeekDiff(
+    changes: List<WeekChange>, tasks: List<Task>, modifier: Modifier, compare: Boolean = false,
+    warnings: Map<String, String> = emptyMap(),
+) {
     val p = currentKaiXuPalette
     val groups = remember(changes) { changes.groupBy { it.session.taskId } }
     var filter by remember(changes) { mutableStateOf<String?>(null) }
@@ -72,7 +75,7 @@ internal fun WeekDiff(changes: List<WeekChange>, tasks: List<Task>, modifier: Mo
                     val task = tasks.find { it.id == id }
                     val tint = weekColor(tasks.indexOf(task))
                     if (additionsOnly) {
-                        NewTaskSlots(task, items.map { it.session }, tint)
+                        NewTaskSlots(task, items.map { it.session }, tint, warnings)
                         return@items
                     }
                     Column(Modifier.fillMaxWidth().border(1.dp, p.muted.copy(alpha = .14f), RoundedCornerShape(13.dp))) {
@@ -117,8 +120,13 @@ internal fun WeekDiff(changes: List<WeekChange>, tasks: List<Task>, modifier: Mo
                                     Text(format(old), Modifier.weight(1f), color = p.muted, fontSize = 13.sp)
                                     Text("→", color = p.muted)
                                 }
-                                Text(format(item.session), Modifier.weight(1f), color = if (new == null) p.muted else p.ink,
-                                    fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                val warning = warnings[item.session.id]
+                                Column(Modifier.weight(1f)) {
+                                    Text(format(item.session),
+                                        color = if (warning != null) p.liveAccent else if (new == null) p.muted else p.ink,
+                                        fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                    if (warning != null) Text(warning, color = p.liveAccent, fontSize = 12.sp)
+                                }
                                 val stage = task?.stages?.find { it.id == item.session.stageId }
                                 if (stage != null) Text(stage.name, Modifier.widthIn(max = 110.dp), color = p.muted, fontSize = 12.sp)
                                 if (new?.isLocked == true && item.label != "锁定") Text("已锁定", color = p.muted, fontSize = 12.sp)
@@ -133,7 +141,7 @@ internal fun WeekDiff(changes: List<WeekChange>, tasks: List<Task>, modifier: Mo
 }
 
 @Composable
-private fun NewTaskSlots(task: Task?, slots: List<WorkSession>, tint: Color) {
+private fun NewTaskSlots(task: Task?, slots: List<WorkSession>, tint: Color, warnings: Map<String, String>) {
     val p = currentKaiXuPalette
     val byDay = slots.sortedBy { it.startsAt }.groupBy { dayOf(it.startsAt) }
     val minutes = slots.sumOf { (it.endsAt - it.startsAt) / MINUTE_MS }
@@ -154,8 +162,10 @@ private fun NewTaskSlots(task: Task?, slots: List<WorkSession>, tint: Color) {
                                 val stage = task?.stages?.find { it.id == slot.stageId }?.name
                                 val detail = listOfNotNull(stage, "已锁定".takeIf { slot.isLocked }).joinToString(" · ")
                                 Column(Modifier.testTag("change-${slot.id}")) {
-                                    Text("${millisToClock(slot.startsAt)} – $end", fontSize = 14.sp, color = p.ink,
-                                        fontWeight = FontWeight.Medium)
+                                    val warning = warnings[slot.id]
+                                    Text("${millisToClock(slot.startsAt)} – $end", fontSize = 14.sp,
+                                        color = if (warning == null) p.ink else p.liveAccent, fontWeight = FontWeight.Medium)
+                                    if (warning != null) Text(warning, color = p.liveAccent, fontSize = 12.sp)
                                     if (detail.isNotEmpty()) Text(detail, color = p.muted, fontSize = 12.sp)
                                 }
                             }

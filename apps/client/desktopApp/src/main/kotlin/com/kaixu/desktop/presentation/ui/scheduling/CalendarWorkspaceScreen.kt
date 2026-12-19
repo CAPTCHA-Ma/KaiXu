@@ -22,7 +22,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +50,6 @@ import java.awt.Cursor
 @Composable
 internal fun CalendarWorkspaceScreen(
     onWeekly: (() -> Unit)? = null,
-    weeklyActive: Boolean = false,
     weeklyPlanner: CalendarWeeklyPlannerController? = null,
     previewModeActive: Boolean = false,
     weeklyDrawerContent: (@Composable () -> Unit)? = null,
@@ -123,15 +121,12 @@ internal fun CalendarWorkspaceScreen(
             label = "calendar-overlay-drawer-progress",
         )
 
-        val preferredDrawerWidth = if (drawerMode == CalendarDrawerMode.WEEKLY_PLANNER || drawerMode == CalendarDrawerMode.TASK_PLANNER) {
-            376.dp
-        } else {
-            CalendarWorkspaceStyle.DrawerWidth
+        val preferences = LocalCalendarPreferences.current
+        var requestedDrawerWidth by remember(preferences) {
+            mutableStateOf(preferences.drawerWidth ?: CalendarWorkspaceStyle.DrawerWidth)
         }
-        var customDrawerWidthDp by rememberSaveable { mutableFloatStateOf(-1f) }
         val maxDrawerWidth = (maxWidth - CalendarWorkspaceStyle.MinCalendarPanelWidth - CalendarWorkspaceStyle.PanelGap)
             .coerceAtLeast(CalendarWorkspaceStyle.MinDrawerWidth)
-        val requestedDrawerWidth = if (customDrawerWidthDp > 0f) customDrawerWidthDp.dp else preferredDrawerWidth
         val targetDrawerWidth = requestedDrawerWidth.coerceIn(CalendarWorkspaceStyle.MinDrawerWidth, maxDrawerWidth)
         val occupiedDrawerWidth = (targetDrawerWidth + CalendarWorkspaceStyle.PanelGap) * inlineDrawerProgress
         val mainPanelWidth = (maxWidth - occupiedDrawerWidth).coerceAtLeast(0.dp)
@@ -146,8 +141,6 @@ internal fun CalendarWorkspaceScreen(
         ) {
             Column(Modifier.fillMaxSize()) {
                 CalendarHeaderBar(
-                    onWeekly = onWeekly,
-                    weeklyActive = weeklyActive,
                     scopeMode = scopeMode,
                     presentationMode = presentationMode,
                     anchorDate = anchorDate,
@@ -247,8 +240,12 @@ internal fun CalendarWorkspaceScreen(
                     currentDrawerWidth = targetDrawerWidth,
                     minDrawerWidth = CalendarWorkspaceStyle.MinDrawerWidth,
                     maxDrawerWidth = maxDrawerWidth,
-                    onResizeDrawerWidth = { next -> customDrawerWidthDp = next.value },
-                    onResetDrawerWidth = { customDrawerWidthDp = -1f },
+                    onResizeDrawerWidth = { requestedDrawerWidth = it },
+                    onResizeFinished = { preferences.drawerWidth = it },
+                    onResetDrawerWidth = {
+                        requestedDrawerWidth = CalendarWorkspaceStyle.DrawerWidth
+                        preferences.drawerWidth = null
+                    },
                     modifier = Modifier
                         .offset(x = (mainPanelWidth - 1.dp).coerceAtLeast(0.dp))
                         .width(CalendarWorkspaceStyle.PanelGap + 2.dp)
@@ -274,6 +271,7 @@ internal fun CalendarWorkspaceScreen(
                 onEditorBackToList = onEditorBackToList,
                 onEditorSave = onEditorSave,
                 onOpenFullRecord = onOpenFullRecord,
+                onWeekly = onWeekly,
                 weeklyContent = weeklyDrawerContent,
                 taskPlannerContent = taskPlannerDrawerContent,
                 modifier = Modifier
@@ -319,10 +317,11 @@ internal fun CalendarWorkspaceScreen(
                 onEditorBackToList = onEditorBackToList,
                 onEditorSave = onEditorSave,
                 onOpenFullRecord = onOpenFullRecord,
+                onWeekly = onWeekly,
                 weeklyContent = weeklyDrawerContent,
                 taskPlannerContent = taskPlannerDrawerContent,
                 modifier = Modifier
-                    .width(preferredDrawerWidth.coerceAtMost(maxWidth - 28.dp))
+                    .width(requestedDrawerWidth.coerceAtMost((maxWidth - 28.dp).coerceAtLeast(0.dp)))
                     .fillMaxHeight()
                     .align(Alignment.CenterEnd)
                     .graphicsLayer {
@@ -345,6 +344,7 @@ private fun CalendarPaneResizeHandle(
     minDrawerWidth: Dp,
     maxDrawerWidth: Dp,
     onResizeDrawerWidth: (Dp) -> Unit,
+    onResizeFinished: (Dp) -> Unit,
     onResetDrawerWidth: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -357,6 +357,7 @@ private fun CalendarPaneResizeHandle(
     val latestMin by rememberUpdatedState(minDrawerWidth)
     val latestMax by rememberUpdatedState(maxDrawerWidth)
     val latestOnResize by rememberUpdatedState(onResizeDrawerWidth)
+    val latestOnFinished by rememberUpdatedState(onResizeFinished)
     val latestOnReset by rememberUpdatedState(onResetDrawerWidth)
 
     val handleAlpha by animateFloatAsState(
@@ -400,7 +401,10 @@ private fun CalendarPaneResizeHandle(
                         dragging = true
                         dragWidth = latestCurrent
                     },
-                    onDragEnd = { dragging = false },
+                    onDragEnd = {
+                        dragging = false
+                        latestOnFinished(dragWidth)
+                    },
                     onDragCancel = { dragging = false },
                     onHorizontalDrag = { change, dragAmountPx ->
                         change.consume()

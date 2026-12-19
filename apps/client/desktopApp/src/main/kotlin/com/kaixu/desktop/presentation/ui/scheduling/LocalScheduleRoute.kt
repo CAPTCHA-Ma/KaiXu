@@ -107,8 +107,9 @@ internal fun LocalScheduleRoute(
     val editor = remember(activeFixedEventUseCases, activeTaskUseCases, activeSessions) {
         CalendarDrawerEditor(scope, activeFixedEventUseCases, activeTaskUseCases, activeSessions)
     }
-    val weeklyController = remember(sources, activeSessions) {
-        CalendarWeeklyPlannerController(scope, sources, activeSessions)
+    val preferences = LocalCalendarPreferences.current
+    val weeklyController = remember(sources, activeSessions, preferences) {
+        CalendarWeeklyPlannerController(scope, sources, activeSessions, preferences)
     }
     var taskPlannerPreview by remember { mutableStateOf<Pair<List<CalendarPreviewSessionItem>, Set<String>>>(emptyList<CalendarPreviewSessionItem>() to emptySet()) }
     val sessionRevision by activeSessions.revision.collectAsState()
@@ -292,7 +293,7 @@ internal fun LocalScheduleRoute(
                 drawerOpen = true
             }
             exitWeeklyReturnsToCaller = returnToCaller
-            weeklyController.open(anchorDate)
+            weeklyController.open()
             drawerMode = CalendarDrawerMode.WEEKLY_PLANNER
         }
     }
@@ -336,18 +337,15 @@ internal fun LocalScheduleRoute(
         }
     }
 
-    fun navigateCalendar(date: LocalDate) {
-        if (inWeek && !weeklyController.followCalendar(date)) return
-        anchorDate = date.toString()
-    }
     val palette = com.kaixu.desktop.presentation.theme.currentKaiXuPalette
     val activePreviewOverlay = when (effectiveDrawerMode) {
-        CalendarDrawerMode.WEEKLY_PLANNER -> weeklyController.buildPreviewOverlay(palette.liveAccent, palette.subtle)
+        CalendarDrawerMode.WEEKLY_PLANNER -> weeklyController.buildPreviewOverlay(palette.liveAccent, palette.subtle, workspaceFilter)
         CalendarDrawerMode.TASK_PLANNER -> taskPlannerPreview
         else -> emptyList<CalendarPreviewSessionItem>() to emptySet()
     }
-    val renderedSnapshot = remember(displayedSnapshot, activePreviewOverlay) {
-        displayedSnapshot?.withPreviewOverlay(activePreviewOverlay.first, activePreviewOverlay.second)
+    val focusedTask = weeklyController.focused.takeIf { inWeek && weeklyController.savedCount == 0 }
+    val renderedSnapshot = remember(displayedSnapshot, activePreviewOverlay, focusedTask) {
+        displayedSnapshot?.withPreviewOverlay(activePreviewOverlay.first, activePreviewOverlay.second, focusedTask)
     }
     val effectiveSelectedBlockKey = if (effectiveDrawerMode == CalendarDrawerMode.WEEKLY_PLANNER) {
         weeklyController.active?.let { activeId ->
@@ -387,15 +385,8 @@ internal fun LocalScheduleRoute(
     val errorMessage = calendarResult?.exceptionOrNull()?.let { "读取日程失败，请重试。" }
 
     CalendarWorkspaceScreen(
-        onWeekly = {
-            if (drawerMode == CalendarDrawerMode.WEEKLY_PLANNER && !hasInlineTaskPlanner) {
-                closeWeeklyPlanner()
-            } else {
-                openWeeklyPlanner(returnToCaller = false)
-            }
-        },
+        onWeekly = { openWeeklyPlanner() },
         weeklyPlanner = weeklyController.takeIf { inWeek },
-        weeklyActive = effectiveDrawerMode == CalendarDrawerMode.WEEKLY_PLANNER,
         previewModeActive = effectiveDrawerMode == CalendarDrawerMode.WEEKLY_PLANNER || effectiveDrawerMode == CalendarDrawerMode.TASK_PLANNER,
         weeklyDrawerContent = {
             CalendarWeeklyPlannerDrawer(
@@ -476,10 +467,10 @@ internal fun LocalScheduleRoute(
             }
         },
         onStepWeek = { dir ->
-            navigateCalendar(LocalDate.parse(anchorDate).plusWeeks(dir.toLong()))
+            anchorDate = LocalDate.parse(anchorDate).plusWeeks(dir.toLong()).toString()
         },
         onJumpToToday = {
-            navigateCalendar(LocalDate.parse(today))
+            anchorDate = today
             dateFocusSeq++
         },
         onSelectDate = { clickedDate ->

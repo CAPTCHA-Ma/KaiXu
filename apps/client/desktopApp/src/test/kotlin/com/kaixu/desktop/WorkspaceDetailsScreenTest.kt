@@ -151,7 +151,7 @@ class WorkspaceDetailsScreenTest {
         compose.onNodeWithText(courseName).assertIsDisplayed()
     }
 
-    @Test fun workspaceTaskListStartsWithOnlyItsOwnTasksSelected() {
+    @Test fun workspaceTaskListShowsOnlyItsOwnTasksWithoutWeeklyPlanner() {
         val course = runBlocking {
             val space = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, courseName)
             val tasks = AppGraph(sources).taskUseCases
@@ -164,13 +164,11 @@ class WorkspaceDetailsScreenTest {
         start()
         waitFor("workspace-card-${course.id}")
         tag("workspace-card-${course.id}").performClick()
-        waitFor("overview-week")
-        screenshot("weekly-workspace-entry")
-        tag("overview-week").assertIsDisplayed().performClick()
-        waitFor("week-timeline")
-        compose.onNodeWithText("已选 1 项").assertIsDisplayed()
-        click("退出")
-        waitFor("overview-week")
+        val task = runBlocking { sources.tasks.listTasksByWorkspace(course.id).single() }
+        waitFor("overview-task-${task.id}")
+        tag("overview-week").assertDoesNotExist()
+        compose.onNodeWithText("整周排期").assertDoesNotExist()
+        compose.onNodeWithText("准备其他课程的展示").assertDoesNotExist()
         assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
     }
 
@@ -184,9 +182,9 @@ class WorkspaceDetailsScreenTest {
         click("退出")
         waitFor("workspace-week")
         tag("nav-schedule").performSemanticsAction(SemanticsActions.OnClick) { it() }
-        compose.waitUntil(8000) { compose.onAllNodesWithText("多任务周计划").fetchSemanticsNodes().size == 1 }
+        compose.waitUntil(8000) { compose.onAllNodesWithText("整周安排").fetchSemanticsNodes().size == 1 }
         screenshot("weekly-calendar-entry")
-        click("多任务周计划")
+        click("整周安排")
         waitFor("week-timeline")
         click("退出")
         assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })
@@ -312,7 +310,12 @@ class WorkspaceDetailsScreenTest {
         input("workspace-quick-task-title", "整理用例图与验收清单")
         tag("task-priority-HIGH").performClick()
         click("具体时刻")
-        click("明天")
+        val due = "workspace-quick-task-date"
+        tag("$due-calendar-toggle").performScrollTo().performClick()
+        waitFor("$due-calendar-grid")
+        tag("$due-cal-day-${workspaceToday().plusDays(1)}").performClick()
+        compose.waitForIdle()
+        tag("$due-calendar-grid").assertDoesNotExist()
         input("task-minutes", "45")
         input("workspace-quick-task-time", "17:30")
         screenshot("workspace-task", "workspace-quick-task-modal")
@@ -331,7 +334,9 @@ class WorkspaceDetailsScreenTest {
         waitFor("course-saved")
         val event = runBlocking { sources.fixedEvents.listEventsByWorkspace(course.id).single() }
         assertEquals(setOf(firstLesson.dayOfWeek.value, extraDay), event.repeatWeekdays)
-        waitFor("course-event-${event.id}@$firstLesson")
+        waitFor("overview-event-${event.id}@$firstLesson")
+        tag("course-event-${event.id}@$firstLesson").assertDoesNotExist()
+        compose.onNodeWithText("近 3 次").assertDoesNotExist()
         screenshot("course-profile")
         stop()
         val reopened = openDesktopDatabase(file)

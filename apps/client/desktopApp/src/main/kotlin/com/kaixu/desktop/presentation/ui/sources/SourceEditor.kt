@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.sources
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -20,9 +21,15 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
     var type by remember { mutableStateOf(previous?.type ?: SourceType.CANVAS) }
     var name by remember { mutableStateOf(previous?.name.orEmpty()) }
     var account by remember { mutableStateOf(previous?.account.orEmpty()) }
-    var range by remember { mutableStateOf(previous?.range?.joinToString(", ").orEmpty()) }
-    val values = range.split(',', '，').map(String::trim).filter(String::isNotEmpty).distinct()
-    val draft = SourceConfig(type, account.trim(), name.trim(), values)
+    val connectionId = remember { java.util.UUID.randomUUID().toString() }
+    var site by remember { mutableStateOf(previous?.canvasUrl.orEmpty()) }
+    val newCanvas = previous == null && type == SourceType.CANVAS && account.isEmpty()
+    val origin = site.trim().removeSuffix("/").lowercase()
+    var values by remember { mutableStateOf(previous?.range.orEmpty()) }
+    val draft = SourceConfig(
+        type, if (newCanvas) connectionId else account.trim(), name.trim(), values,
+        canvasUrl = if (newCanvas) origin else previous?.canvasUrl,
+    )
     Column(
         Modifier
             .fillMaxSize()
@@ -30,7 +37,7 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
         Arrangement.spacedBy(14.dp),
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth(),
+            modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth().animateContentSize(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -50,8 +57,9 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
                             if (type != choice || draft.demo) {
                                 model.chat.close()
                                 type = choice
+                                site = ""
                                 account = ""
-                                range = ""
+                                values = emptyList()
                                 name = ""
                             }
                         }, tone = if (type == choice && !draft.demo) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY,
@@ -62,13 +70,12 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
                         type = SourceType.CANVAS
                         account = DEMO_ACCOUNT
                         name = "课程联调"
-                        range = "ok"
+                        values = listOf("ok")
                     }, tone = if (draft.demo) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY, enabled = !ui.busy)
                 }
             } else Note("${type.label}  ·  更换账号请新建连接。")
-            if (!draft.local) Note("名称与账号只填写标识，请勿填入密码或令牌。")
             DesktopSoftInput(
-                label = "显示名称",
+                label = if (draft.local) "显示名称" else "名称",
                 value = name,
                 onValueChange = { name = it.take(120) },
                 placeholder = "例如：秋季学期课程平台",
@@ -79,42 +86,37 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
                 LocalSourceEditor(name, ui, model)
                 return@Column
             }
-            DesktopSoftInput(
-                label = "外部账号标识",
-                value = account,
-                onValueChange = { account = it.take(256) },
-                placeholder = "输入用于区分来源的账号标识",
-                enabled = !ui.busy,
-                readOnly = previous != null,
-                inputTag = "source-account",
-            )
+            if (draft.canvasUrl != null) {
+                DesktopSoftInput(
+                    label = "Canvas 网址",
+                    value = site,
+                    onValueChange = { site = it.take(256) },
+                    placeholder = "https://canvas.tongji.edu.cn",
+                    enabled = !ui.busy,
+                    readOnly = !newCanvas,
+                    isError = site.isNotBlank() && !validCanvasOrigin(origin),
+                    inputTag = "source-url",
+                )
+                if (site.isNotBlank() && !validCanvasOrigin(origin)) {
+                    Note("请输入 HTTPS 站点网址，不含课程路径或查询参数。", true)
+                }
+            } else Note("账号  $account")
             if (draft.demo) {
                 if (allowTest && account.trim() == DEMO_ACCOUNT && type == SourceType.CANVAS) {
                     Note("模拟数据，仅限本机隔离联调。请选择测试场景。")
                     FlowRow(Modifier.testTag("source-types"), horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (scenario in demoScenarios) DesktopPillButton(scenario, { range = scenario },
-                            tone = if (scenario == range) DesktopPillTone.PRIMARY else DesktopPillTone.SECONDARY,
+                        for (scenario in demoScenarios) DesktopPillButton(scenario, { values = listOf(scenario) },
+                            tone = if (scenario == values.singleOrNull()) DesktopPillTone.PRIMARY else DesktopPillTone.SECONDARY,
                             enabled = !ui.busy)
                     }
                 } else Note("此测试账号不可用。", true)
             } else {
-                key(account) {
-                    CanvasDiscovery(ui, model, draft) { range = it.joinToString(", ") }
-                }
-                DesktopSoftInput(
-                    label = "课程 ID，多个用逗号分隔",
-                    value = range,
-                    onValueChange = { range = it },
-                    placeholder = "例如：101, 204",
-                    enabled = !ui.busy,
-                    isError = values.size > 20 || values.any { !courseId.matches(it) },
-                    inputTag = "source-range",
-                )
-                Note("已选 ${values.size} / 20 门 · 可手填 1–20 个正整数 ID。", values.size > 20 || values.any { !courseId.matches(it) })
+                key(draft.canvasUrl) { CanvasDiscovery(ui, model, draft) { values = it } }
             }
             if (!ui.creating && ui.selected?.running == true) Note("保存将停止当前获取。", true)
             ui.notice?.let { Note(it, true) }
+            if (newCanvas || (!draft.demo && values.isEmpty())) return@Column
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DesktopPillButton(if (ui.creating) "连接" else "保存配置", { model.save(draft) },
                     tone = DesktopPillTone.PRIMARY, enabled = !ui.busy && draft.valid(allowTest),

@@ -130,7 +130,6 @@ fun DesktopNavigation(
                 activeSection = activeSection,
                 showSchedule = sources != null,
                 showWorkspaces = workspaces != null,
-                showSources = sources != null,
                 onNavigate = navigator::open,
                 onPreview = onPreview,
             )
@@ -158,13 +157,16 @@ fun DesktopNavigation(
             }
             composable(DesktopDestination.SOURCES) {
                 val repository = remember(accountHost, sources) { accountHost?.sourceRepository(sources) }
-                SourceRoute(repository, active = history.current.destination == DesktopDestination.Sources) {
+                SourceRoute(
+                    repository, active = history.current.destination == DesktopDestination.Sources,
+                    onBack = navigator::back,
+                ) {
                     navigator.open(DesktopDestination.Settings)
                 }
             }
             composable(DesktopDestination.SETTINGS) {
-                // 纯说明页没有业务状态，不需要空壳 ViewModel。
                 SettingsScreen(
+                    onOpenSources = { navigator.open(DesktopDestination.Sources) },
                     accountHost = accountHost, accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,
                     onBack = navigator::back,
                     backLabel = history.previous?.destination?.let { "返回${it.title}" } ?: "返回上一页",

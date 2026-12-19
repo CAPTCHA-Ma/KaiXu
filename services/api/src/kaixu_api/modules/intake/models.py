@@ -33,6 +33,7 @@ class Source(Base):
     source_type: Mapped[str]
     display_name: Mapped[str]
     external_account_id: Mapped[str]
+    canvas_url: Mapped[str | None]
     scope: Mapped[dict] = mapped_column(JsonType)
     status: Mapped[str] = mapped_column(default="CONNECTED")
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

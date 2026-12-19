@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.workspaces
 
+import com.kaixu.desktop.presentation.ui.home.SharedDateField
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -479,10 +480,10 @@ private fun LessonFields(
         enabled = enabled,
         inputTag = "lesson-title",
     )
-    DateField(
+    SharedDateField(
         label = "首次上课",
         value = data.date,
-        tag = "lesson-date",
+        inputTag = "lesson-date",
         enabled = enabled,
         modifier = Modifier.fillMaxWidth(),
     ) { date ->
@@ -528,10 +529,10 @@ private fun LessonFields(
             },
             tagPrefix = "lesson-day",
         )
-        DateField(
+        SharedDateField(
             label = "重复至（含当天）",
             value = data.until.text,
-            tag = "lesson-until",
+            inputTag = "lesson-until",
             enabled = enabled,
         ) {
             change(data.copy(until = RepeatUntilInput(it)))

@@ -21,6 +21,14 @@ internal enum class SourceType(val label: String, val scopeKey: String) {
     val retired get() = this == QQ
 }
 
+internal fun validCanvasOrigin(value: String): Boolean {
+    if (!value.startsWith("https://") || value.length > 256) return false
+    val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
+    return uri.host != null && uri.rawAuthority == uri.host + (if (uri.port == -1) "" else ":${uri.port}") &&
+        (uri.port == -1 || uri.port in 1..65535) && uri.rawPath.isEmpty() &&
+        uri.rawQuery == null && uri.rawFragment == null
+}
+
 internal data class SourceConfig(
     val type: SourceType,
     val account: String,
@@ -28,6 +36,7 @@ internal data class SourceConfig(
     val range: List<String>,
     val memberIds: List<String> = emptyList(),
     val days: Int = 7,
+    val canvasUrl: String? = null,
 ) {
     val local get() = type == SourceType.WECHAT
     val demo get() = account.startsWith("kaixu-test:")
@@ -35,6 +44,7 @@ internal data class SourceConfig(
 
     fun valid(allowTest: Boolean, discovering: Boolean = false): Boolean {
         if (name.isBlank() || name.length > 120 || account.isBlank() || account.length > 256) return false
+        if (canvasUrl != null && (type != SourceType.CANVAS || !validCanvasOrigin(canvasUrl))) return false
         if (demo) return allowTest && account == DEMO_ACCOUNT && type == SourceType.CANVAS &&
             range.singleOrNull() in demoScenarios
         if (type == SourceType.CANVAS) return (discovering && range.isEmpty()) ||
@@ -129,7 +139,7 @@ internal fun JsonObject.source(): Source {
     val jobId = value("jobId")?.let { uuid("jobId") }
     val error = value("lastErrorCode")
     return Source(
-        id = uuid("sourceId", "id"), config = config.copy(range = range,
+        id = uuid("sourceId", "id"), config = config.copy(range = range, canvasUrl = value("canvasUrl"),
             memberIds = values("memberIds"), days = values("days").singleOrNull()?.toIntOrNull() ?: 7),
         isTest = value("isTest") == "true" || config.demo, status = requireNotNull(value("status")),
         jobStatus = value("jobStatus") ?: when {
@@ -295,6 +305,7 @@ internal class SourceRepository(
             if (previous == null) {
                 put("sourceType", config.type.name)
                 put("externalAccountId", config.account)
+                config.canvasUrl?.let { put("canvasUrl", it) }
             }
             if (credential != null) put("credential", credential)
             if (credential == null || previous == null) {
@@ -313,7 +324,8 @@ internal class SourceRepository(
         return result.source().also {
             require(previous == null || it.id == previous.id)
             if (credential != null || config.memberIds.isNotEmpty()) {
-                require(it.config.type == config.type && it.config.account == config.account)
+                require(it.config.type == config.type && it.config.account == config.account &&
+                    it.config.canvasUrl == config.canvasUrl)
             }
             sourceEdited(it.id, it, credential != null)
         }

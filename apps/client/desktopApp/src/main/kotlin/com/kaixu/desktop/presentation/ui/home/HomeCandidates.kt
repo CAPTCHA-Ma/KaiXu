@@ -179,8 +179,8 @@ internal fun CandidateDetail(
             AnimatedContent(kind, label = "suggestion-time") { selected ->
                 if (selected == AgendaKind.EVENT) RecordTimeRangeEditor(event, "suggestion-event", !busy, overnight = true) { event = it }
                 else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    RecordCompactInput("截止日期（可选）", deadline, { deadline = it }, "YYYY-MM-DD", !busy,
-                        inputTag = "suggestion-date")
+                    SharedDateField(deadline, "suggestion-date", !busy, label = "截止日期（可选）",
+                        optional = true) { deadline = it }
                     RecordCompactInput("截止时间（可选）", time, { time = it }, "HH:mm", !busy,
                         inputTag = "suggestion-time")
                 }

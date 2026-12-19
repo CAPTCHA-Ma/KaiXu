@@ -174,6 +174,13 @@ class WorkspaceFeedUiTest {
         assertNull(saved.description)
         tap("feed-event-chat")
         tag("workspace-quick-event-title").performTextReplacement("设计讨论")
+        val eventDate = "workspace-quick-event-date"
+        tap("$eventDate-calendar-toggle")
+        waitFor("$eventDate-calendar-grid")
+        tap("$eventDate-cal-next-month")
+        tap("$eventDate-cal-prev-month")
+        tap("$eventDate-calendar-dismiss")
+        tag("$eventDate-calendar-grid").assertDoesNotExist()
         assertTrue(runBlocking { sources.fixedEvents.listEvents().isEmpty() })
         tap("workspace-quick-event-save")
         waitFor("feed-list")

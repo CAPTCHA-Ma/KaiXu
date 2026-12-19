@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.records
 
+import com.kaixu.desktop.presentation.ui.home.SharedDateField
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -641,14 +642,13 @@ internal fun FixedEventRecordView(
                                         },
                                         tagPrefix = "event-edit-weekday",
                                     )
-                                    RecordCompactInput(
-                                        label = "重复截止日期（YYYY-MM-DD）",
+                                    SharedDateField(
+                                        label = "重复截止日期",
                                         value = form.repeatUntil.text,
                                         onValueChange = {
                                             form = form.copy(repeatUntil = RepeatUntilInput(it))
                                             editor.error = form.repeatUntil.rangeError(form.time.date, detail)
                                         },
-                                        placeholder = "2026-12-31",
                                         enabled = !busy,
                                         inputTag = "event-edit-repeat-until",
                                     )
