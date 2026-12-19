@@ -3,58 +3,17 @@ package com.kaixu.desktop.presentation.ui.scheduling
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaixu.desktop.presentation.components.*
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.usecase.scheduling.WeeklyPlan
-import java.time.LocalDate
-import java.time.format.DateTimeParseException
-
-private fun parseDay(text: String): LocalDate? = try {
-    LocalDate.parse(text.replace('/', '-')).takeIf { it.year in 1..9999 }
-} catch (_: DateTimeParseException) {
-    null
-}
-
-@Composable
-internal fun WeekRangeEditor(form: WeekForm, cancel: () -> Unit, apply: (LocalDate, Int) -> Unit) {
-    val p = currentKaiXuPalette
-    var first by remember { mutableStateOf(form.day.toString()) }
-    var last by remember { mutableStateOf(form.dates.last().toString()) }
-    val start = parseDay(first)
-    val end = parseDay(last)
-    val days = if (start != null && end != null) end.toEpochDay() - start.toEpochDay() + 1 else null
-    val message = when {
-        days == null -> "日期格式为 2026-12-21"
-        days < 1 -> "结束日期不能早于开始日期"
-        days > 14 -> "一次最多安排 14 天"
-        else -> null
-    }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        @Composable fun input(label: String, tag: String, value: String, set: (String) -> Unit) {
-            Text(label, color = p.muted, fontSize = 13.sp)
-            BasicTextField(value, set, Modifier.width(116.dp).testTag(tag)
-                .border(1.dp, p.muted.copy(alpha = .28f), RoundedCornerShape(8.dp)).padding(9.dp),
-                textStyle = TextStyle(color = p.ink, fontSize = 14.sp), singleLine = true)
-        }
-        input("开始", "range-first", first) { first = it }
-        input("结束", "range-last", last) { last = it }
-        Text(message ?: "共 $days 天", color = if (message != null) p.liveAccent else p.primary, fontSize = 13.sp)
-        DesktopPillButton("取消", cancel, tone = DesktopPillTone.GHOST)
-        DesktopPillButton("切换范围", { apply(requireNotNull(start), requireNotNull(days).toInt()) },
-            Modifier.testTag("range-apply"), DesktopPillTone.PRIMARY, enabled = message == null)
-    }
-}
 
 @Composable
 internal fun WeekTimeEditor(plan: WeeklyPlan, slot: WorkSession, cancel: () -> Unit, apply: (WorkSession) -> Unit) {

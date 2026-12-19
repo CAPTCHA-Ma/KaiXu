@@ -1196,7 +1196,7 @@ private fun TimePickerPopover(
 }
 
 @Composable
-private fun DateTripletInputBar(
+internal fun DateTripletInputBar(
     year: String,
     month: String,
     day: String,
@@ -1205,18 +1205,27 @@ private fun DateTripletInputBar(
     onMonthChange: (String) -> Unit,
     onDayChange: (String) -> Unit,
     onToggleCalendar: () -> Unit,
+    tagPrefix: String = "home-capture",
+    firstSegment: FocusRequester? = null,
+    onPasteDate: ((String) -> Unit)? = null,
+    focused: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val monthFocus = remember { FocusRequester() }
     val dayFocus = remember { FocusRequester() }
 
+    val border by animateColorAsState(
+        if (calendarOpen || focused) HomeAgendaStyle.Upcoming else HomeAgendaStyle.CardBorderTop,
+        animationSpec = tween(150), label = "date-border",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(34.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .height(if (firstSegment == null) 34.dp else 36.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(Color.White)
-            .border(1.dp, HomeAgendaStyle.CardBorderTop, RoundedCornerShape(11.dp))
-            .padding(start = 10.dp, end = 4.dp),
+            .border(1.dp, border, RoundedCornerShape(10.dp))
+            .padding(start = 8.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -1224,13 +1233,16 @@ private fun DateTripletInputBar(
             value = year,
             maxLength = 4,
             placeholder = "YYYY",
-            tag = "home-capture-date-year",
+            tag = "$tagPrefix-date-year",
+            onPasteDate = onPasteDate,
+            enabled = enabled,
             onValueChange = { next ->
                 onYearChange(next)
                 if (next.length == 4 && year.length < 4) runCatching { monthFocus.requestFocus() }
             },
             modifier = Modifier
-                .width(46.dp)
+                .width(44.dp)
+                .then(if (firstSegment != null) Modifier.focusRequester(firstSegment) else Modifier)
                 .clip(RoundedCornerShape(6.dp))
                 .background(Color(0xFFF5F6F8))
                 .padding(vertical = 3.dp),
@@ -1240,13 +1252,15 @@ private fun DateTripletInputBar(
             value = month,
             maxLength = 2,
             placeholder = "MM",
-            tag = "home-capture-date-month",
+            tag = "$tagPrefix-date-month",
+            onPasteDate = onPasteDate,
+            enabled = enabled,
             onValueChange = { next ->
                 onMonthChange(next)
                 if (next.length == 2 && month.length < 2) runCatching { dayFocus.requestFocus() }
             },
             modifier = Modifier
-                .width(30.dp)
+                .width(28.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .background(Color(0xFFF5F6F8))
                 .padding(vertical = 3.dp)
@@ -1257,10 +1271,12 @@ private fun DateTripletInputBar(
             value = day,
             maxLength = 2,
             placeholder = "DD",
-            tag = "home-capture-date-day",
+            tag = "$tagPrefix-date-day",
+            onPasteDate = onPasteDate,
+            enabled = enabled,
             onValueChange = onDayChange,
             modifier = Modifier
-                .width(30.dp)
+                .width(28.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .background(Color(0xFFF5F6F8))
                 .padding(vertical = 3.dp)
@@ -1272,17 +1288,18 @@ private fun DateTripletInputBar(
         Box(Modifier.width(1.dp).height(16.dp).background(HomeAgendaStyle.CardBorderTop))
         Box(
             modifier = Modifier
-                .size(26.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (calendarOpen) Color(0xFFEEF3F4) else Color.Transparent)
+                .size(25.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(if (calendarOpen) HomeAgendaStyle.Upcoming.copy(alpha = .11f) else Color.Transparent)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
+                    enabled = enabled,
                     role = Role.Button,
                     onClick = onToggleCalendar,
                 )
                 .semantics { contentDescription = "展开或收起日历" }
-                .testTag("home-capture-calendar-toggle"),
+                .testTag("$tagPrefix-calendar-toggle"),
             contentAlignment = Alignment.Center,
         ) {
             CalendarMiniGlyph(
@@ -1357,6 +1374,8 @@ private fun SplitHourMinuteField(
     }
 }
 
+private val pastedDate = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
 @Composable
 private fun NumericSegmentInput(
     value: String,
@@ -1365,6 +1384,8 @@ private fun NumericSegmentInput(
     tag: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onPasteDate: ((String) -> Unit)? = null,
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         if (value.isEmpty()) {
@@ -1378,9 +1399,11 @@ private fun NumericSegmentInput(
         BasicTextField(
             value = value,
             onValueChange = { next ->
-                val digits = next.filter(Char::isDigit).take(maxLength)
-                onValueChange(digits)
+                val pasted = if (onPasteDate != null && '-' in next) pastedDate.find(next)?.value else null
+                if (pasted != null) onPasteDate?.invoke(pasted)
+                else onValueChange(next.filter(Char::isDigit).take(maxLength))
             },
+            enabled = enabled,
             singleLine = true,
             textStyle = CapsuleChipStyle.copy(
                 color = HomeAgendaStyle.Text,

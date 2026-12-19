@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
+import com.kaixu.desktop.presentation.ui.home.SharedDateField
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -1334,13 +1335,10 @@ private fun EventScheduleFields(
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("重复至", style = CalendarWorkspaceStyle.SmallPillTextStyle, color = CalendarWorkspaceStyle.Muted)
-                EditorTextInput(
-                    draft.repeatUntil.text, "YYYY-MM-DD", "schedule-editor-repeat-until", enabled = editable,
-                    onValueChange = { onChange(draft.copy(repeatUntil = RepeatUntilInput(it))) },
-                )
-            }
+            SharedDateField(
+                value = draft.repeatUntil.text, inputTag = "schedule-editor-repeat-until",
+                label = "重复至", enabled = editable,
+            ) { onChange(draft.copy(repeatUntil = RepeatUntilInput(it))) }
         }
     }
     EditorFieldBlock("站内提醒") {
@@ -1605,25 +1603,18 @@ private fun TaskScheduleFields(
     onDraftChange: (CalendarEditorDraft) -> Unit,
 ) {
     EditorFieldBlock(label = "截止要求（可选）") {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.weight(1.3f)) {
-                EditorTextInput(
-                    value = draft.deadlineDateText,
-                    placeholder = "YYYY-MM-DD",
-                    enabled = editable,
-                    tag = "schedule-editor-deadline-date",
-                    onValueChange = { onDraftChange(draft.copy(deadlineDateText = it)) },
-                )
-            }
-            Box(Modifier.weight(1f)) {
-                EditorTextInput(
-                    value = draft.deadlineTimeText,
-                    placeholder = "HH:mm",
-                    enabled = editable,
-                    tag = "schedule-editor-deadline-time",
-                    onValueChange = { onDraftChange(draft.copy(deadlineTimeText = it)) },
-                )
-            }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SharedDateField(
+                value = draft.deadlineDateText, inputTag = "schedule-editor-deadline-date",
+                enabled = editable, optional = true,
+            ) { onDraftChange(draft.copy(deadlineDateText = it)) }
+            EditorTextInput(
+                value = draft.deadlineTimeText,
+                placeholder = "截止时间（可选） HH:mm",
+                enabled = editable,
+                tag = "schedule-editor-deadline-time",
+                onValueChange = { onDraftChange(draft.copy(deadlineTimeText = it)) },
+            )
         }
     }
 
@@ -1674,22 +1665,12 @@ private fun DrawerTimeFields(
 ) {
     EditorFieldBlock(label = "日期与起止时间") {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            EditorTextInput(
-                value = draft.date,
-                placeholder = "YYYY-MM-DD",
-                enabled = editable,
-                tag = "schedule-editor-date",
-                onValueChange = { onDraftChange(draft.copy(date = it)) },
-            )
+            SharedDateField(draft.date, "schedule-editor-date", editable) {
+                onDraftChange(draft.copy(date = it))
+            }
             if (draft.endDate != null) {
-                EditorFieldBlock("结束日期") {
-                    EditorTextInput(
-                        value = draft.endDate,
-                        placeholder = "YYYY-MM-DD",
-                        tag = "schedule-editor-end-date",
-                        enabled = editable,
-                        onValueChange = { onDraftChange(draft.copy(endDate = it)) },
-                    )
+                SharedDateField(draft.endDate, "schedule-editor-end-date", editable, label = "结束日期") {
+                    onDraftChange(draft.copy(endDate = it))
                 }
             }
             Row(

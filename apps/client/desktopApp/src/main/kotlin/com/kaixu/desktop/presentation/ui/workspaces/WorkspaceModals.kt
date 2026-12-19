@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.workspaces
 
+import com.kaixu.desktop.presentation.ui.home.SharedDateField
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -12,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -582,6 +585,26 @@ internal fun WorkspaceSharePreviewSubPanel(
 
 // ==================== 4. 左栏页内展开：白瓷快捷新建任务卡片（取代浮层弹窗） ====================
 
+@Composable
+private fun WorkspaceDateTimeRow(
+    date: String, tag: String, label: String, enabled: Boolean, onDate: (String) -> Unit,
+    showTime: Boolean = true, time: @Composable () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth().animateContentSize()) {
+        if (showTime && maxWidth >= 420.dp) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+                SharedDateField(date, tag, enabled, Modifier.weight(1.2f), label, onValueChange = onDate)
+                Box(Modifier.weight(1f)) { time() }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SharedDateField(date, tag, enabled, label = label, onValueChange = onDate)
+                if (showTime) time()
+            }
+        }
+    }
+}
+
 private enum class QuickDeadlineMode { NONE, DATE_ONLY, EXACT_TIME }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -682,55 +705,19 @@ internal fun WorkspaceInlineTaskComposer(
         }
 
         if (deadlineMode != QuickDeadlineMode.NONE) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        "今天" to today.toString(),
-                        "明天" to today.plusDays(1).toString(),
-                        "三天后" to today.plusDays(3).toString(),
-                        "下周" to today.plusDays(7).toString(),
-                    ).forEach { (presetLabel, presetDate) ->
-                        WorkspaceFilterChipPill(
-                            label = presetLabel,
-                            selected = dateText == presetDate,
-                            enabled = !saving,
-                            onClick = {
-                                dateText = presetDate
-                                error = null
-                            },
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.weight(1f)) {
-                        WorkspaceFormField(
-                            label = "日期 (YYYY-MM-DD)",
-                            value = dateText,
-                            onValueChange = {
-                                dateText = it
-                                error = null
-                            },
-                            singleLine = true,
-                            enabled = !saving,
-                            testTag = "workspace-quick-task-date",
-                        )
-                    }
-                    if (deadlineMode == QuickDeadlineMode.EXACT_TIME) {
-                        Box(Modifier.weight(.7f)) {
-                            WorkspaceFormField(
-                                label = "时刻 (HH:mm)",
-                                value = timeText,
-                                onValueChange = {
-                                    timeText = it
-                                    error = null
-                                },
-                                singleLine = true,
-                                enabled = !saving,
-                                testTag = "workspace-quick-task-time",
-                            )
-                        }
-                    }
-                }
+            WorkspaceDateTimeRow(
+                dateText, "workspace-quick-task-date", "截止日期", !saving,
+                onDate = { dateText = it; error = null },
+                showTime = deadlineMode == QuickDeadlineMode.EXACT_TIME,
+            ) {
+                WorkspaceFormField(
+                    label = "截止时刻",
+                    value = timeText,
+                    placeholder = "HH:mm",
+                    onValueChange = { timeText = it; error = null },
+                    enabled = !saving,
+                    testTag = "workspace-quick-task-time",
+                )
             }
         }
 
@@ -1037,23 +1024,9 @@ internal fun WorkspaceInlineEventPanel(
                         testTag = "workspace-quick-event-title",
                     )
 
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(
-                            "今天" to today.toString(),
-                            "明天" to today.plusDays(1).toString(),
-                            "后天" to today.plusDays(2).toString(),
-                        ).forEach { (label, preset) ->
-                            WorkspaceFilterChipPill(
-                                label = label,
-                                selected = dateText == preset,
-                                enabled = !saving,
-                                onClick = {
-                                    dateText = preset
-                                    error = null
-                                },
-                            )
-                        }
-                        Spacer(Modifier.size(4.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically) {
+                        FormCaption("时长")
                         listOf(45 to "45m", 60 to "1h", 90 to "1.5h", 120 to "2h").forEach { (mins, label) ->
                             WorkspaceFilterChipPill(
                                 label = "+$label",
@@ -1069,45 +1042,25 @@ internal fun WorkspaceInlineEventPanel(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.weight(1.15f)) {
-                            WorkspaceFormField(
-                                label = "日期",
-                                value = dateText,
-                                onValueChange = {
-                                    dateText = it
-                                    error = null
-                                },
-                                singleLine = true,
-                                enabled = !saving,
-                                testTag = "workspace-quick-event-date",
-                            )
-                        }
-                        Box(Modifier.weight(.75f)) {
-                            WorkspaceFormField(
-                                label = "开始",
-                                value = startText,
-                                onValueChange = {
-                                    startText = it
-                                    error = null
-                                },
-                                singleLine = true,
-                                enabled = !saving,
-                                testTag = "workspace-quick-event-start",
-                            )
-                        }
-                        Box(Modifier.weight(.75f)) {
-                            WorkspaceFormField(
-                                label = "结束",
-                                value = endText,
-                                onValueChange = {
-                                    endText = it
-                                    error = null
-                                },
-                                singleLine = true,
-                                enabled = !saving,
-                                testTag = "workspace-quick-event-end",
-                            )
+                    WorkspaceDateTimeRow(
+                        dateText, "workspace-quick-event-date", "日期", !saving,
+                        onDate = { dateText = it; error = null },
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.weight(1f)) {
+                                WorkspaceFormField(
+                                    label = "开始", value = startText,
+                                    onValueChange = { startText = it; error = null },
+                                    enabled = !saving, testTag = "workspace-quick-event-start",
+                                )
+                            }
+                            Box(Modifier.weight(1f)) {
+                                WorkspaceFormField(
+                                    label = "结束", value = endText,
+                                    onValueChange = { endText = it; error = null },
+                                    enabled = !saving, testTag = "workspace-quick-event-end",
+                                )
+                            }
                         }
                     }
 

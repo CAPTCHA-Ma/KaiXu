@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.records
 
+import com.kaixu.desktop.presentation.ui.home.SharedDateField
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
@@ -978,19 +979,10 @@ private fun TaskInlineAttributesEditor(
                 tagPrefix = "task-edit-deadline-mode",
             )
             if (form.deadlineMode != TaskDeadlineMode.NONE) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    RecordCompactInput(
-                        label = "日期（YYYY-MM-DD）",
-                        value = form.deadlineDate,
-                        onValueChange = { onFormChange(form.copy(deadlineDate = it)) },
-                        placeholder = "2026-11-12",
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f),
-                        inputTag = "task-edit-deadline-date",
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SharedDateField(form.deadlineDate, "task-edit-deadline-date", !busy, label = "截止日期") {
+                        onFormChange(form.copy(deadlineDate = it))
+                    }
                     if (form.deadlineMode == TaskDeadlineMode.EXACT) {
                         RecordCompactInput(
                             label = "时刻（HH:mm）",
@@ -998,7 +990,6 @@ private fun TaskInlineAttributesEditor(
                             onValueChange = { onFormChange(form.copy(deadlineClock = it)) },
                             placeholder = "23:00",
                             enabled = !busy,
-                            modifier = Modifier.weight(.8f),
                             inputTag = "task-edit-deadline-clock",
                         )
                     }

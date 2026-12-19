@@ -310,7 +310,12 @@ class WorkspaceDetailsScreenTest {
         input("workspace-quick-task-title", "整理用例图与验收清单")
         tag("task-priority-HIGH").performClick()
         click("具体时刻")
-        click("明天")
+        val due = "workspace-quick-task-date"
+        tag("$due-calendar-toggle").performScrollTo().performClick()
+        waitFor("$due-calendar-grid")
+        tag("$due-cal-day-${workspaceToday().plusDays(1)}").performClick()
+        compose.waitForIdle()
+        tag("$due-calendar-grid").assertDoesNotExist()
         input("task-minutes", "45")
         input("workspace-quick-task-time", "17:30")
         screenshot("workspace-task", "workspace-quick-task-modal")

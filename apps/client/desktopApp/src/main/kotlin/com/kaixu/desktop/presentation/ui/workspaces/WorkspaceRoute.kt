@@ -67,14 +67,6 @@ fun WorkspaceRoute(
     onImportedCalendar: ((String, String) -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var weekOpen by remember(sources) { mutableStateOf(false) }
-    if (weekOpen && sources != null && workSessionUseCases != null) {
-        com.kaixu.desktop.presentation.ui.scheduling.WeeklyPanel(sources, workSessionUseCases) {
-            weekOpen = false
-            viewModel.refresh()
-        }
-        return
-    }
     val feeds = LocalWorkspaceFeeds.current
     val visibleFeeds = key(feeds) { feeds?.state?.collectAsStateWithLifecycle()?.value?.workspaces.orEmpty() }
     LaunchedEffect(openFeedId, state.allWorkspaces, state.isLoading, openFeedId in visibleFeeds) {
@@ -169,11 +161,7 @@ fun WorkspaceRoute(
                 }
                 WorkspaceRootPage.Directory -> {
                     WorkspaceDirectoryPanel(
-                        onWeekly = when {
-                            onOpenWeeklySchedule != null -> onOpenWeeklySchedule
-                            workSessionUseCases == null || sources == null -> null
-                            else -> ({ weekOpen = true })
-                        },
+                        onWeekly = onOpenWeeklySchedule,
                         sources = sources,
                         onCalendar = onImportedCalendar,
                         state = state,

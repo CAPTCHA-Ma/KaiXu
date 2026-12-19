@@ -114,11 +114,11 @@ class LocalScheduleScreenTest {
         }
     }
 
-    private fun screenshot(name: String) {
+    private fun screenshot(name: String, target: SemanticsNodeInteraction? = null) {
         val dir = System.getProperty("kaixu.screenshotDir")
             ?: System.getenv("KAIXU_SCREENSHOT_DIR")
             ?: return
-        val bitmap = compose.onAllNodes(isRoot()).onFirst().captureToImage().asSkiaBitmap()
+        val bitmap = (target ?: compose.onAllNodes(isRoot()).onFirst()).captureToImage().asSkiaBitmap()
         val output = File(dir, "calendar-$name.png")
         output.parentFile.mkdirs()
         Image.makeFromBitmap(bitmap).use { output.writeBytes(requireNotNull(it.encodeToData()).bytes) }
@@ -767,6 +767,34 @@ class LocalScheduleScreenTest {
     }
 
     @Test
+    fun drawerDatesSupportTypingAndMonthNavigation() {
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-create")
+        clickTag("schedule-create")
+        val date = "schedule-editor-date"
+        awaitTag(date)
+        fun type(part: String, digits: String) {
+            compose.onNodeWithTag("$date-date-$part").performTextReplacement(digits)
+        }
+        type("year", "2027-10-03")
+        compose.onNodeWithTag(date).assertTextEquals("2027-10-03")
+        type("year", "2028")
+        type("month", "2")
+        type("day", "29")
+        compose.onNodeWithTag(date).assertTextEquals("2028-02-29")
+        screenshot("event-date")
+        clickTag("$date-calendar-toggle", scroll = true)
+        awaitTag("$date-calendar-grid")
+        compose.onNodeWithTag("$date-calendar-grid").assertIsDisplayed()
+        screenshot("date-popup", compose.onNodeWithTag("$date-calendar-grid"))
+        clickTag("$date-cal-next-month")
+        clickTag("$date-cal-day-2028-03-05")
+        awaitTagGone("$date-calendar-grid")
+        compose.onNodeWithTag(date).assertTextEquals("2028-03-05")
+    }
+
+    @Test
     fun drawerCreatesRecurringEventTaskAndSessionThroughUseCases() {
         val today = LocalDate.now(zone)
         val until = today.plusWeeks(3).toString()
@@ -786,6 +814,13 @@ class LocalScheduleScreenTest {
 
         clickTag("schedule-drawer-new-task")
         compose.onNodeWithTag("schedule-editor-title").performTextReplacement("整理提纲")
+        val due = "schedule-editor-deadline-date"
+        clickTag("$due-calendar-toggle", scroll = true)
+        clickTag("$due-cal-day-$today")
+        compose.onNodeWithTag(due).assertTextEquals(today.toString())
+        clickTag("$due-calendar-toggle")
+        compose.onNodeWithText("清除日期").performClick()
+        compose.onNodeWithTag(due).assertTextEquals("")
         clickTag("schedule-editor-save")
         awaitTag("schedule-drawer-task-list")
         val task = runBlocking { sources.tasks.listTasks().single() }
