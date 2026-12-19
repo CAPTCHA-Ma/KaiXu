@@ -1537,6 +1537,7 @@ internal fun MiniMonthCalendar(
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     tagPrefix: String = "home-capture",
+    minDate: String? = null,
     onSelectDate: (String) -> Unit,
 ) {
     val cells = remember(year, month) { buildMonthGrid(year, month) }
@@ -1585,6 +1586,7 @@ internal fun MiniMonthCalendar(
                         Spacer(Modifier.weight(1f).height(26.dp))
                     } else {
                         val iso = "${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}"
+                        val available = minDate == null || iso >= minDate
                         val isSelected = iso == selectedDate
                         val isToday = iso == today
                         Box(
@@ -1599,6 +1601,7 @@ internal fun MiniMonthCalendar(
                                     else Modifier,
                                 )
                                 .clickable(
+                                    enabled = available,
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                     role = Role.Button,
@@ -1615,6 +1618,7 @@ internal fun MiniMonthCalendar(
                                     fontFeatureSettings = "tnum",
                                 ),
                                 color = when {
+                                    !available -> HomeAgendaStyle.Past.copy(alpha = .48f)
                                     isSelected -> Color.White
                                     isToday -> HomeAgendaStyle.Upcoming
                                     else -> HomeAgendaStyle.Text

@@ -45,6 +45,50 @@ class WeeklyPlanTest {
         ).map { graph.taskUseCases.create(it) }
     }
 
+    @Test fun dailyExclusionsConstrainAutomaticSlotsButOnlyWarnOnManualEdits() = runBlocking {
+        val form = WeekForm(monday, days = 3, exclusions = listOf(
+            TimeWindow(480, 600), TimeWindow(645, 720), TimeWindow(765, 840), TimeWindow(945, 1200)))
+        val limits = form.rules(allowOutsideHours = true)
+        limits.dates.forEach {
+            assertEquals(listOf(TimeWindow(600, 645), TimeWindow(720, 765), TimeWindow(840, 945)), limits.windows(it))
+        }
+        val task = graph.taskUseCases.create(Task(title = "按天安排", estimatedMinutes = 180))
+        val plan = planner.preview(setOf(task.id), limits, now, RecordZone)
+        assertEquals(4, plan.proposed.size)
+        assertTrue(plan.proposed.all { plan.hoursWarning(it) == null })
+        val slot = plan.proposed.first()
+        val pause = slot.copy(startsAt = monday.atMinute(660), endsAt = monday.atMinute(705))
+        val early = slot.copy(startsAt = monday.atMinute(490), endsAt = monday.atMinute(535))
+        val late = slot.copy(startsAt = monday.atMinute(1090), endsAt = monday.atMinute(1135))
+        listOf(early, late, pause).forEach {
+            assertNotNull(plan.hoursWarning(it))
+            assertNull(plan.problem(it))
+        }
+        assertEquals("时间已过或无效", plan.problem(early.copy(startsAt = now - MINUTE_MS)))
+        assertEquals("超出排期日期", plan.problem(late.dragged(3, 0f)))
+        assertEquals("时段重叠", plan.problem(plan.proposed.last().copy(id = slot.id)))
+        val adjusted = plan.change(slot, pause)
+        assertEquals(4, planner.apply(adjusted, now))
+        assertTrue(local.workSessions.listWorkSessions().any { it.startsAt == pause.startsAt })
+    }
+
+    @Test fun focusIncludesSavedBlocksEventsAndDeadlinesEvenOutsidePreview() {
+        val target = com.kaixu.desktop.presentation.ui.records.LocalRecordTarget(
+            com.kaixu.desktop.presentation.ui.records.RecordKind.SESSION, "saved")
+        val saved = CalendarBlockCardModel("s", "saved", target, CalendarBlockKindUi.WORK_SESSION,
+            "原计划", now, now + 30 * MINUTE_MS, 480, 510, taskId = "a")
+        val event = saved.copy(key = "e", kind = CalendarBlockKindUi.FIXED_EVENT, taskId = null)
+        val date = monday.toString()
+        val column = CalendarDayUiColumn(date, monday.atMinute(0), monday.atMinute(1440),
+            listOf(saved, event), listOf(CalendarDeadlineChipModel("d", "b", "截止", "今天")))
+        val snapshot = CalendarSnapshotUiModel(listOf(date), listOf(column))
+        val focused = snapshot.withPreviewOverlay(emptyList(), emptySet(), "a").columns.single()
+        assertFalse(focused.slices.single { it.key == "s" }.isDimmed)
+        assertTrue(focused.slices.single { it.key == "e" }.isDimmed)
+        assertTrue(focused.deadlines.single().isDimmed)
+        assertFalse(snapshot.columns.single().deadlines.single().isDimmed)
+    }
+
     @Test fun distinctWindowsEnforceGapsRestDaysAndLockedDrafts() = runBlocking {
         val task = graph.taskUseCases.create(Task(title = "读论文", estimatedMinutes = 90))
         val ids = setOf(task.id)

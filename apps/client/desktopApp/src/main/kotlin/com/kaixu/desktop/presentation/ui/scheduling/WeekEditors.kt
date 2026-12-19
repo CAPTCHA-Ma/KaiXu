@@ -15,28 +15,6 @@ import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.usecase.scheduling.WeeklyPlan
 import java.time.LocalDate
-import java.time.format.DateTimeParseException
-
-private fun parseDay(text: String): LocalDate? = try {
-    LocalDate.parse(text.replace('/', '-')).takeIf { it.year in 1..9999 }
-} catch (_: DateTimeParseException) {
-    null
-}
-
-internal data class WeekDates(val start: LocalDate?, val days: Long?, val error: String?)
-
-internal fun validateWeekDates(first: String, last: String): WeekDates {
-    val start = parseDay(first)
-    val end = parseDay(last)
-    val days = if (start != null && end != null) end.toEpochDay() - start.toEpochDay() + 1 else null
-    val message = when {
-        days == null -> "日期格式为 2026-12-21"
-        days < 1 -> "结束日期不能早于开始日期"
-        days > 14 -> "一次最多安排 14 天"
-        else -> null
-    }
-    return WeekDates(start, days, message)
-}
 
 /** Keep elapsed minutes and the two clocks in sync in both weekly editors. */
 internal class WeekSlotTimes(slot: WorkSession) {

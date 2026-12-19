@@ -147,6 +147,7 @@ internal data class CalendarBlockCardModel(
     val previewWarning: String? = null,
     val previewSessionId: String? = null,
     val previewIsDraft: Boolean = false,
+    val taskId: String? = null,
 )
 
 /** 叠加在现有日历画布上的智能排程预览时段条目。 */
@@ -159,7 +160,6 @@ internal data class CalendarPreviewSessionItem(
     val accent: Color? = null,
     val isDraft: Boolean = true,
     val isLocked: Boolean = false,
-    val isDimmed: Boolean = false,
     val warning: String? = null,
 )
 
@@ -167,8 +167,9 @@ internal data class CalendarPreviewSessionItem(
 internal fun CalendarSnapshotUiModel.withPreviewOverlay(
     previews: List<CalendarPreviewSessionItem>,
     supersededSessionIds: Set<String>,
+    focusedTask: String? = null,
 ): CalendarSnapshotUiModel {
-    if (previews.isEmpty() && supersededSessionIds.isEmpty()) return this
+    if (focusedTask == null && previews.isEmpty() && supersededSessionIds.isEmpty()) return this
     val updatedColumns = columns.map { day ->
         val kept = day.slices.filterNot {
             it.kind == CalendarBlockKindUi.WORK_SESSION && it.recordId in supersededSessionIds
@@ -193,7 +194,7 @@ internal fun CalendarSnapshotUiModel.withPreviewOverlay(
                 continuesToNextDay = item.endsAt > day.dayEndMillis,
                 isPreview = true,
                 isLocked = item.isLocked,
-                isDimmed = item.isDimmed,
+                taskId = item.taskId,
                 previewAccent = item.accent,
                 previewWarning = item.warning,
                 previewSessionId = item.sessionId,
@@ -203,7 +204,11 @@ internal fun CalendarSnapshotUiModel.withPreviewOverlay(
         val combined = (kept + overlaid).sortedWith(
             compareBy<CalendarBlockCardModel>({ it.startMinuteOfDay }, { it.endMinuteOfDay }, { !it.isPreview }, { it.key }),
         )
-        day.copy(slices = combined.assignOverlayLanes())
+        val slices = combined.assignOverlayLanes()
+        if (focusedTask == null) day.copy(slices = slices) else day.copy(
+            slices = slices.map { it.copy(isDimmed = it.taskId != focusedTask) },
+            deadlines = day.deadlines.map { it.copy(isDimmed = it.taskId != focusedTask) },
+        )
     }
     return copy(columns = updatedColumns)
 }
@@ -238,6 +243,7 @@ internal data class CalendarDeadlineChipModel(
     val title: String,
     val timeLabel: String,
     val isOverdue: Boolean = false,
+    val isDimmed: Boolean = false,
 )
 
 internal data class CalendarDayUiColumn(
@@ -340,6 +346,7 @@ internal fun CalendarDaySlice.toUiModel(nowMillis: Long): CalendarBlockCardModel
     val ongoing = !completed && nowMillis in block.startsAt until block.endsAt
     return CalendarBlockCardModel(
         key = sliceKey,
+        taskId = block.taskId,
         recordId = block.recordId,
         target = LocalRecordTarget(
             kind = if (block.kind == CalendarBlockKind.WORK_SESSION) RecordKind.SESSION else RecordKind.EVENT,

@@ -54,11 +54,24 @@ internal fun dragWindows(windows: List<TimeWindow>, anchor: Int, cursor: Int): L
     return windows.toMutableList().also { it[hit] = adjusted }
 }
 
+// Half-open intervals let a session end exactly when a break begins (and vice versa).
+private fun TimeWindow.availableWithin(base: TimeWindow, exclusions: List<TimeWindow>): List<TimeWindow> = buildList {
+    var cursor = maxOf(from, base.from)
+    val end = minOf(until, base.until)
+    for (pause in exclusions) {
+        if (pause.from >= end) break
+        if (cursor < pause.from) add(TimeWindow(cursor, pause.from))
+        cursor = maxOf(cursor, pause.until)
+    }
+    if (cursor < end) add(TimeWindow(cursor, end))
+}
+
 internal data class WeekForm(
     val day: LocalDate, val days: Int = 7,
     val common: WindowInput = WindowInput("09:00", "18:00"),
     val length: String = "45", val rest: String = "10", val pace: WeekPace = WeekPace.EVEN,
     val custom: Map<LocalDate, List<WindowInput>> = emptyMap(),
+    val exclusions: List<TimeWindow> = emptyList(),
 ) {
     val dates get() = List(days) { day.plusDays(it.toLong()) }
     fun hours(date: LocalDate) = custom[date] ?: listOf(common)
@@ -78,18 +91,20 @@ internal data class WeekForm(
         })
     }
 
-    fun rules(): WeekRules {
+    fun rules(allowOutsideHours: Boolean = false): WeekRules {
         val base = common.value()
-        val overrides = dates.filter { it in custom }.associate { date ->
-            val inputs = custom.getValue(date)
+        val overrides = dates.filter { it in custom || exclusions.isNotEmpty() }.associate { date ->
             try {
-                date.toString() to inputs.ordered()
+                val windows = hours(date).ordered()
+                date.toString() to if (allowOutsideHours || exclusions.isNotEmpty()) {
+                    windows.flatMap { it.availableWithin(base, exclusions) }
+                } else windows
             } catch (error: IllegalArgumentException) {
                 throw IllegalArgumentException("${date.monthValue}/${date.dayOfMonth}  ${error.message}", error)
             }
         }
         return WeekRules(day.toString(), days, base.from, base.until,
-            length.toIntOrNull() ?: 0, rest.toIntOrNull() ?: -1, pace, overrides)
+            length.toIntOrNull() ?: 0, rest.toIntOrNull() ?: -1, pace, overrides, allowOutsideHours)
     }
 
     fun asRoutine(): WeeklyRoutine {
@@ -100,7 +115,6 @@ internal data class WeekForm(
 }
 
 internal fun LocalDate.monday(): LocalDate = with(DayOfWeek.MONDAY)
-internal val LocalDate.daysThroughSunday: Int get() = DayOfWeek.SUNDAY.value - dayOfWeek.value + 1
 
 internal fun WeeklyPlan.form() = WeekForm(
     LocalDate.parse(rules.date), rules.days, WindowInput(TimeWindow(rules.from, rules.until)),

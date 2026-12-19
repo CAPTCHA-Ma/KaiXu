@@ -4,6 +4,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.desktop.presentation.ui.records.RecordZone
+import com.kaixu.domain.model.scheduling.CalendarWorkspaceFilter
+import com.kaixu.domain.model.scheduling.matches
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.tasks.TaskStatus
@@ -16,6 +18,7 @@ internal class CalendarWeeklyPlannerController(
     private val scope: CoroutineScope,
     private val sources: LocalDataSources,
     private val sessions: WorkSessionUseCases,
+    private val preferences: CalendarPreferences,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     var tasks by mutableStateOf<List<Task>?>(null)
@@ -42,17 +45,23 @@ internal class CalendarWeeklyPlannerController(
     var snapshotTime by mutableStateOf(clock())
         private set
     val today get() = dayOf(clock())
-    var form by mutableStateOf(weekFor(today))
+    var form by mutableStateOf(WeekForm(today))
         private set
     private var routine: WeeklyRoutine? = null
     private var previewJob: Job? = null
     private var generation = 0L
     private var manual = emptySet<String>()
 
-    private val validation by derivedStateOf { runCatching { form.rules() } }
+    private val validation by derivedStateOf { runCatching { form.rules(allowOutsideHours = true) } }
     val rulesError get() = validation.exceptionOrNull()?.message
-    val problems get() = plan?.violations().orEmpty()
-    val warnings get() = plan?.lockWarnings().orEmpty()
+    val problems by derivedStateOf { plan?.violations().orEmpty() }
+    val warnings by derivedStateOf {
+        val draft = plan ?: return@derivedStateOf emptyMap<String, String>()
+        val hours = (draft.proposed + draft.timedEdits()).mapNotNull { slot ->
+            draft.hoursWarning(slot)?.let { slot.id to it }
+        }.toMap()
+        hours + draft.lockWarnings()
+    }
     val activeSlot get() = plan?.let { p -> (p.proposed + p.existing).find { it.id == active } }
     val current by derivedStateOf {
         val draft = plan
@@ -80,16 +89,9 @@ internal class CalendarWeeklyPlannerController(
         error = null
     }
 
-    // Only trim the current week. WeeklyPlan clips today's windows to the next available instant.
-    private fun weekFor(anchor: LocalDate): WeekForm {
-        val current = today
-        val first = if (anchor.monday() == current.monday()) current else anchor.monday()
-        return WeekForm(first, first.daysThroughSunday)
-    }
-
-    fun open(anchorDate: String) {
+    fun open() {
         reset()
-        form = weekFor(LocalDate.parse(anchorDate))
+        form = WeekForm(today, exclusions = preferences.exclusions)
         preview()
     }
 
@@ -104,17 +106,9 @@ internal class CalendarWeeklyPlannerController(
             )
     }
 
-    fun followCalendar(date: LocalDate): Boolean {
-        if (reviewing || savedCount > 0 || date.monday() == form.day.monday()) return true
-        // A custom range may span multiple pages. Paging must not replace it.
-        val week = weekFor(form.day)
-        if (form.day != week.day || form.days != week.days) return true
-        val target = weekFor(date)
-        return navigatePeriod(target.day, target.days)
-    }
-
     fun navigatePeriod(first: LocalDate, count: Int): Boolean {
         if (busy || reviewing || savedCount > 0 || tasks == null) return false
+        if (first < today || count !in 1..14) return false
         val next = form.period(first, count, routine)
         val ids = next.suggest(tasks.orEmpty(), clock(), null, choices)
         if (!acceptSelection(ids, next)) return false
@@ -142,6 +136,7 @@ internal class CalendarWeeklyPlannerController(
     }
 
     fun updateForm(next: WeekForm) {
+        if (next.exclusions != form.exclusions) preferences.exclusions = next.exclusions
         if (next.common != form.common) routine = null
         form = if (next.common != form.common) next.copy(custom = emptyMap()) else next
         preview()
@@ -284,23 +279,22 @@ internal class CalendarWeeklyPlannerController(
         }
     }
 
-    fun buildPreviewOverlay(liveAccent: Color, subtleColor: Color): Pair<List<CalendarPreviewSessionItem>, Set<String>> {
+    fun buildPreviewOverlay(
+        liveAccent: Color, subtleColor: Color, filter: CalendarWorkspaceFilter,
+    ): Pair<List<CalendarPreviewSessionItem>, Set<String>> {
         // Do not project a stale draft onto a different calendar period.
         if (savedCount > 0 || selected.isEmpty() || error != null || plan?.rules?.date != form.day.toString()) {
             return emptyList<CalendarPreviewSessionItem>() to emptySet()
         }
         val activePlan = plan ?: return emptyList<CalendarPreviewSessionItem>() to emptySet()
-        val rows = tasks.orEmpty()
+        val indexedTasks = tasks.orEmpty().withIndex().associateBy { it.value.id }
         val draftIds = activePlan.proposed.mapTo(hashSetOf()) { it.id }
-        val issues = activePlan.lockWarnings() + activePlan.violations()
-        val superseded = buildSet {
-            addAll(activePlan.edits.keys)
-            activePlan.visible.forEach { add(it.id) }
-        }
-        val highlight = focused?.takeIf { it in selected }
-        val items = activePlan.visible.map { slot ->
-            val taskIndex = rows.indexOfFirst { it.id == slot.taskId }
-            val taskTitle = rows.getOrNull(taskIndex)?.title ?: "已有安排"
+        val issues = warnings + problems
+        val superseded = activePlan.edits.keys.toMutableSet()
+        val items = activePlan.visible.mapNotNull { slot ->
+            val (taskIndex, task) = indexedTasks[slot.taskId] ?: return@mapNotNull null
+            if (!filter.matches(task.workspaceId)) return@mapNotNull null
+            superseded.add(slot.id)
             val isDraft = slot.id in draftIds
             val warning = issues[slot.id]
             val accent = when {
@@ -311,13 +305,12 @@ internal class CalendarWeeklyPlannerController(
             CalendarPreviewSessionItem(
                 sessionId = slot.id,
                 taskId = slot.taskId,
-                title = if (slot.isLocked) "锁 · $taskTitle" else taskTitle,
+                title = if (slot.isLocked) "锁 · ${task.title}" else task.title,
                 startsAt = slot.startsAt,
                 endsAt = slot.endsAt,
                 accent = accent,
                 isDraft = isDraft,
                 isLocked = slot.isLocked,
-                isDimmed = highlight != null && slot.taskId != highlight,
                 warning = warning,
             )
         }

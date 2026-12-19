@@ -1,6 +1,7 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
@@ -18,9 +19,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
@@ -28,14 +28,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaixu.desktop.presentation.components.*
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.records.RecordZone
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspacePorcelainCard
+import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceTaskSummary
 import com.kaixu.domain.model.tasks.Task
-import com.kaixu.domain.usecase.scheduling.WeekGap
+import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.usecase.scheduling.WeekPace
 import java.time.LocalDate
 
@@ -57,8 +58,8 @@ internal fun CalendarWeeklyPlannerDrawer(
         listOf(DueGroup.CURRENT, DueGroup.LATER, DueGroup.NONE, DueGroup.EARLIER).flatMap { groups[it].orEmpty() }
     }
     val expired = groups[DueGroup.OVERDUE].orEmpty()
-    val gaps = remember(plan) {
-        plan?.input?.tasks.orEmpty().associate { it.id to requireNotNull(plan).workload(it) }
+    val missing = remember(plan) {
+        plan?.input?.tasks?.sumOf { plan.workload(it).missing ?: 0 } ?: 0
     }
     val changes = plan?.changes.orEmpty()
     val saved = controller.savedCount > 0
@@ -68,8 +69,8 @@ internal fun CalendarWeeklyPlannerDrawer(
             Text(when {
                 saved -> "已应用 ${controller.savedCount} 项安排"
                 controller.reviewing -> "确认日历变更"
-                else -> "智能周排程"
-            }, Modifier.weight(1f), color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                else -> "整周安排"
+            }, Modifier.weight(1f), style = CalendarWorkspaceStyle.HeaderTitleStyle.copy(fontSize = 16.sp), color = palette.ink)
             if (!saved) DesktopPillButton(if (controller.reviewing) "返回调整" else "退出", {
                 if (controller.reviewing) controller.reviewing = false else onExit()
             }, tone = DesktopPillTone.GHOST, enabled = !controller.busy)
@@ -81,7 +82,7 @@ internal fun CalendarWeeklyPlannerDrawer(
             return@Column
         }
         if (controller.reviewing && plan != null) {
-            WeekDiff(changes, rows ?: plan.input.tasks, Modifier.weight(1f))
+            WeekDiff(changes, rows ?: plan.input.tasks, Modifier.weight(1f), warnings = controller.warnings)
             DesktopPillButton(if (controller.busy) "正在保存…" else "确认应用 ${changes.size} 项",
                 controller::applyPlan, Modifier.fillMaxWidth().testTag("week-save"), DesktopPillTone.PRIMARY,
                 enabled = controller.canSave)
@@ -111,7 +112,7 @@ internal fun CalendarWeeklyPlannerDrawer(
                                     fontSize = 13.sp,
                                 )
                                 if (!controller.calculating) {
-                                    DesktopPillButton("重新读取", { controller.open(controller.form.day.toString()) }, tone = DesktopPillTone.SOFT)
+                                    DesktopPillButton("重新读取", controller::open, tone = DesktopPillTone.SOFT)
                                 }
                             }
                         }
@@ -133,12 +134,11 @@ internal fun CalendarWeeklyPlannerDrawer(
                                 padding = PaddingValues(horizontal = 7.dp, vertical = 5.dp))
                         }
                     }
-                    itemsIndexed(ordered, key = { _, entry -> entry.value.id }) { i, (index, task) ->
+                    itemsIndexed(ordered, key = { _, entry -> entry.value.id }) { _, (index, task) ->
                         val selected = task.id in controller.selected
                         val focused = controller.focused == task.id
                         WeekTaskRow(task, weekColor(index), selected, focused,
-                            first = i == 0, last = i == ordered.lastIndex,
-                            gap = gaps[task.id]?.takeIf { selected && controller.current },
+                            dimmed = controller.focused != null && !focused,
                             enabled = !controller.busy && (selected || controller.selected.size < 50),
                             toggle = { controller.choose(task.id, it) },
                             focus = {
@@ -152,15 +152,8 @@ internal fun CalendarWeeklyPlannerDrawer(
                                 color = palette.muted, fontSize = 12.sp)
                         }
                         itemsIndexed(expired, key = { _, entry -> entry.value.id }) { _, (_, task) ->
-                            val cutoff = task.deadlineAt
-                            val date = cutoff?.let(::dayOf) ?: LocalDate.parse(task.deadlineDate)
-                            val time = cutoff?.let { " " + millisToClock(it) }.orEmpty()
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(task.title, Modifier.weight(1f), color = palette.muted, fontSize = 12.sp,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("${date.monthValue}/${date.dayOfMonth}$time", color = palette.muted, fontSize = 11.sp)
-                            }
+                            WeekTaskRow(task, palette.liveAccent, selected = false, focused = false,
+                                dimmed = controller.focused != null, enabled = false)
                         }
                     }
                 }
@@ -206,7 +199,6 @@ internal fun CalendarWeeklyPlannerDrawer(
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val draft = plan?.proposed.orEmpty()
-            val missing = gaps.values.sumOf { it.missing ?: 0 }
             Column(Modifier.weight(1f)) {
                 Text(when {
                     controller.calculating -> "正在安排…"
@@ -228,77 +220,47 @@ internal fun CalendarWeeklyPlannerDrawer(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WeekTaskRow(
-    task: Task, color: Color, selected: Boolean, focused: Boolean, first: Boolean, last: Boolean,
-    gap: WeekGap?, enabled: Boolean, toggle: (Boolean) -> Unit, focus: () -> Unit,
+    task: Task, color: Color, selected: Boolean, focused: Boolean, dimmed: Boolean, enabled: Boolean,
+    toggle: ((Boolean) -> Unit)? = null, focus: (() -> Unit)? = null,
 ) {
     val palette = currentKaiXuPalette
-    val fx = rememberCalendarPointerFx()
-    val keyboardFocus by fx.interaction.collectIsFocusedAsState()
-    val showArrow = focused || fx.isHovered || keyboardFocus
-    val tint by animateColorAsState(when {
-        focused -> palette.primarySoft
-        keyboardFocus || fx.isHovered -> CalendarWorkspaceStyle.PillTrackBg
-        else -> CalendarWorkspaceStyle.CardGlassTop
-    }, CalendarMotion.colorTween(140), label = "week-row")
-    val due = task.deadlineDate ?: task.deadlineAt?.let(RecordZone::localDateOf)
-    val deadline = due?.let(LocalDate::parse)?.let {
-        val time = task.deadlineAt?.let { millis -> " " + millisToClock(millis) }.orEmpty()
-        val year = if (focused) "${it.year}/" else ""
-        "$year${it.monthValue}/${it.dayOfMonth} ${it.weekday()}$time 截止"
-    } ?: "无截止日期"
-    val minutes = gap?.load?.requiredMinutes ?: task.personalEstimate.minutes ?: task.estimatedMinutes
-    val top = if (first) 14.dp else 0.dp
-    val bottom = if (last) 14.dp else 0.dp
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(tint)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).testTag("week-focus-${task.id}").pointerHoverIcon(PointerIcon.Hand)
-                .clickable(interactionSource = fx.interaction, indication = null, role = Role.Button,
-                    onClickLabel = if (focused) "收起任务" else "查看排期详情", onClick = focus)
-                .padding(start = 12.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                Box(Modifier.width(4.dp).height(32.dp).calendarAccentBar(fx,
-                    if (selected) color else CalendarWorkspaceStyle.CardBorderBottom))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(task.title, style = CalendarWorkspaceStyle.CardTitleStyle, fontSize = 13.5.sp, lineHeight = 19.sp,
-                        color = if (selected || focused) palette.ink else palette.muted,
-                        maxLines = if (focused) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Text(deadline, style = CalendarWorkspaceStyle.CardMetaStyle, fontSize = 11.5.sp, lineHeight = 16.sp)
-                        if (!focused || gap == null) {
-                            Text("·  " + (minutes?.let { durationLabel(it.toLong()) } ?: "未估时"),
-                                style = CalendarWorkspaceStyle.CardMetaStyle, fontSize = 11.5.sp, lineHeight = 16.sp)
-                            gap?.missing?.takeIf { it > 0 }?.let {
-                                Text("差 ${durationLabel(it.toLong())}", style = CalendarWorkspaceStyle.CardMetaStyle,
-                                    color = palette.sharedAccent, lineHeight = 16.sp)
-                            }
-                        }
-                    }
-                }
-                CalendarChevronGlyph(true, if (showArrow) palette.primary else Color.Transparent,
-                    Modifier.size(13.dp).rotate(if (focused) -90f else 90f))
-            }
-            WeekTaskSelection(task, selected, enabled, toggle)
+    val expired = toggle == null
+    val opacity by animateFloatAsState(when {
+        dimmed -> .48f
+        expired -> .74f
+        else -> 1f
+    }, label = "week-task-opacity")
+    val tint by animateColorAsState(if (focused) palette.primarySoft else Color.White,
+        CalendarMotion.colorTween(160), label = "week-task-tint")
+    val border by animateColorAsState(if (focused) palette.primaryBorder else DesktopSurfaceTokens.HairlineDivider,
+        CalendarMotion.colorTween(160), label = "week-task-border")
+    val signals = buildList {
+        when (task.priority) {
+            TaskPriority.HIGH, TaskPriority.URGENT -> add("高优" to palette.liveAccent)
+            TaskPriority.LOW -> add("低优" to palette.subtle)
+            TaskPriority.NORMAL -> Unit
         }
-        if (focused && gap != null) {
-            val load = gap.load
-            Column(Modifier.fillMaxWidth().padding(start = 25.dp, end = 12.dp, bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(load.requiredMinutes?.let { "需 ${it}分" } ?: "未估时", color = palette.ink, fontSize = 11.sp)
-                    Text("已排 ${load.scheduledMinutes}分", color = palette.muted, fontSize = 11.sp)
-                    Text("草案 ${load.draftMinutes}分", color = color, fontSize = 11.sp)
-                    gap.missing?.let { missing ->
-                        Text("缺口 ${missing}分", fontSize = 11.sp,
-                            color = if (missing > 0) palette.sharedAccent else palette.muted)
-                    }
-                }
-                gap.reason?.let { Text(it, color = palette.sharedAccent, fontSize = 12.sp) }
-            }
-        }
-        if (!last) DesktopHairlineDivider(Modifier.padding(start = 25.dp, end = 14.dp))
+        val minutes = task.personalEstimate.minutes ?: task.estimatedMinutes
+        add((minutes?.let { "预估 " + durationLabel(it.toLong()) } ?: "未估时") to palette.muted)
+        val due = task.deadlineDate ?: task.deadlineAt?.let(RecordZone::localDateOf)
+        val deadline = due?.let(LocalDate::parse)?.let {
+            val time = task.deadlineAt?.let { millis -> " " + millisToClock(millis) }.orEmpty()
+            "${it.monthValue}/${it.dayOfMonth}$time 截止"
+        } ?: "无截止日期"
+        add(deadline to if (expired) palette.liveAccent else palette.muted)
+    }
+    WorkspacePorcelainCard(
+        accent = color, onClick = focus, restTopTint = tint, restBorder = border,
+        contentPadding = PaddingValues(start = 11.dp, end = if (expired) 11.dp else 0.dp, top = 7.dp, bottom = 7.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).graphicsLayer { alpha = opacity }
+            .testTag("week-focus-${task.id}"),
+    ) {
+        Box(Modifier.width(4.dp).height(32.dp).calendarAccentBar(null,
+            if (selected || expired) color else CalendarWorkspaceStyle.CardBorderBottom))
+        WorkspaceTaskSummary(task, signals, editLabel = null)
+        if (toggle != null) WeekTaskSelection(task, selected, enabled, toggle)
     }
 }
 
@@ -312,7 +274,7 @@ private fun WeekTaskSelection(task: Task, selected: Boolean, enabled: Boolean, t
         selected || keyboardFocus || (enabled && fx.isHovered) -> palette.primary
         else -> CalendarWorkspaceStyle.CardBorderBottom
     }, CalendarMotion.colorTween(140), label = "week-check")
-    Box(Modifier.size(44.dp, 52.dp).testTag("week-task-${task.id}")
+    Box(Modifier.size(40.dp, 40.dp).testTag("week-task-${task.id}")
         .semantics { contentDescription = "排期 · ${task.title}" }
         .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
         .toggleable(value = selected, enabled = enabled, role = Role.Checkbox, onValueChange = toggle,
@@ -331,31 +293,9 @@ private fun WeekPreferences(
     form: WeekForm, today: LocalDate, enabled: Boolean, onChange: (WeekForm) -> Unit, navigate: (LocalDate, Int) -> Unit,
 ) {
     val palette = currentKaiXuPalette
-    val nextMonday = today.monday().plusWeeks(1)
-    var open by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().testTag("week-config-card").padding(bottom = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Box(Modifier.weight(1f)) {
-                val last = form.dates.last()
-                val label = if (form.days == 1) "${form.day.monthValue}月${form.day.dayOfMonth}日" else
-                    "${form.day.monthValue}/${form.day.dayOfMonth} – ${last.monthValue}/${last.dayOfMonth}"
-                Text("$label  ▾", Modifier.testTag("week-period").clickable(enabled = enabled) { open = true }
-                    .padding(vertical = 7.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.ink)
-                if (open) WeekPopover(false, { open = false }) {
-                    WeekDateMenu(form, today) { first, count ->
-                        open = false
-                        navigate(first, count)
-                    }
-                }
-            }
-            for ((day, label, tag) in listOf(Triple(today, "本周", "week-this"),
-                Triple(nextMonday, "下周", "week-next"))) {
-                DesktopChoicePill(label = label, selected = form.day == day && form.days == day.daysThroughSunday,
-                    onClick = { navigate(day, day.daysThroughSunday) }, enabled = enabled, modifier = Modifier.testTag(tag),
-                    padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp))
-            }
-        }
+    Column(Modifier.fillMaxWidth().testTag("week-config-card").padding(bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        WeekPeriodFields(form, today, enabled, navigate)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DesktopSoftInput("每日开始", form.common.start, { onChange(form.copy(common = form.common.copy(start = it))) },
                 Modifier.weight(1f), enabled = enabled, inputTag = "week-start")
@@ -384,5 +324,6 @@ private fun WeekPreferences(
                     padding = PaddingValues(horizontal = 4.dp, vertical = 6.dp))
             }
         }
+        if (enabled) DailyExclusions(form.exclusions) { onChange(form.copy(exclusions = it)) }
     }
 }

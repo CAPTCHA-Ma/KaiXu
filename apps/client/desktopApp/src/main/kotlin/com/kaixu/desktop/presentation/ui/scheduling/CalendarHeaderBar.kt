@@ -65,8 +65,6 @@ import kotlinx.coroutines.launch
  */
 @Composable
 internal fun CalendarHeaderBar(
-    onWeekly: (() -> Unit)? = null,
-    weeklyActive: Boolean = false,
     scopeMode: CalendarScopeMode,
     presentationMode: CalendarPresentationMode,
     anchorDate: String,
@@ -243,18 +241,6 @@ internal fun CalendarHeaderBar(
                 modifier = Modifier.weight(1f),
             )
 
-            if (onWeekly != null) {
-                com.kaixu.desktop.presentation.components.DesktopPillButton(
-                    text = "多任务周计划",
-                    onClick = onWeekly,
-                    modifier = Modifier.testTag("calendar-week-plan"),
-                    tone = if (weeklyActive) {
-                        com.kaixu.desktop.presentation.components.DesktopPillTone.PRIMARY
-                    } else {
-                        com.kaixu.desktop.presentation.components.DesktopPillTone.SOFT
-                    },
-                )
-            }
             CalendarLegendStrip()
         }
     }

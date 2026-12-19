@@ -94,6 +94,7 @@ internal fun CalendarSideDrawer(
     onEditorBackToList: () -> Unit,
     onEditorSave: () -> Unit,
     onOpenFullRecord: () -> Unit,
+    onWeekly: (() -> Unit)? = null,
     weeklyContent: (@Composable () -> Unit)? = null,
     taskPlannerContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -126,6 +127,7 @@ internal fun CalendarSideDrawer(
                     onClickTask = onOpenTaskEditor,
                     onPlanTask = editor::planTask,
                     onStartCreateTask = onStartCreateTask,
+                    onWeekly = onWeekly,
                 )
                 CalendarDrawerMode.EDITOR -> key(editor.draft.target, editor.draft.draftId) {
                     InlineEditorContent(
@@ -165,6 +167,7 @@ private fun TaskDrawerListContent(
     onToggleComplete: (CalendarTaskCardModel) -> Unit,
     onClickTask: (CalendarTaskCardModel) -> Unit,
     onPlanTask: (CalendarTaskCardModel) -> Unit,
+    onWeekly: (() -> Unit)?,
     onStartCreateTask: () -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -214,17 +217,12 @@ private fun TaskDrawerListContent(
                 }
             }
 
-            DrawerHeaderCircleButton(
-                tag = "schedule-drawer-new-task",
-                description = "新建任务",
-                onClick = onStartCreateTask,
-            ) { fx ->
-                CalendarPlusGlyph(
-                    color = CalendarWorkspaceStyle.PrimaryAccent,
-                    modifier = Modifier
-                        .size(11.dp)
-                        .graphicsLayer { rotationZ = 90f * fx.hover },
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onWeekly != null) DesktopPillButton(
+                    text = "整周安排", onClick = onWeekly, modifier = Modifier.testTag("calendar-week-plan"),
+                    tone = DesktopPillTone.SOFT, padding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
                 )
+                DrawerAddButton("schedule-drawer-new-task", "新建任务", onStartCreateTask)
             }
         }
 
@@ -1092,12 +1090,7 @@ private fun InlineEditorContent(
 }
 
 @Composable
-private fun DrawerHeaderCircleButton(
-    tag: String,
-    description: String,
-    onClick: () -> Unit,
-    content: @Composable (CalendarPointerFx) -> Unit,
-) {
+internal fun DrawerAddButton(tag: String, description: String, onClick: () -> Unit) {
     val fx = rememberCalendarPointerFx()
     val hovered = fx.isHovered
     val bg by animateColorAsState(
@@ -1136,7 +1129,10 @@ private fun DrawerHeaderCircleButton(
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        content(fx)
+        CalendarPlusGlyph(
+            color = CalendarWorkspaceStyle.PrimaryAccent,
+            modifier = Modifier.size(11.dp).graphicsLayer { rotationZ = 90f * fx.hover },
+        )
     }
 }
 

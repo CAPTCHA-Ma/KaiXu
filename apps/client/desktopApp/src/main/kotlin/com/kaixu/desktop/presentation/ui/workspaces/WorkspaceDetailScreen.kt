@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1762,48 +1763,7 @@ private fun WorkspaceTaskRowCard(
             modifier = if (actions?.editable == true) Modifier.testTag("overview-toggle-task-${task.id}") else Modifier,
         )
 
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.5.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Text(
-                    text = task.title,
-                    style = TextStyle(
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textDecoration = if (completed) TextDecoration.LineThrough else TextDecoration.None,
-                    ),
-                    color = if (completed) palette.muted else palette.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (task.status == TaskStatus.IN_PROGRESS) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette.primarySoft)
-                            .padding(horizontal = 7.dp, vertical = 1.5.dp),
-                    ) {
-                        Text(
-                            text = "进行中",
-                            style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
-                            color = palette.primary,
-                        )
-                    }
-                }
-            }
-
-            LocalEditLabels.current[task.id]?.let { Text(it, fontSize = 11.sp, color = palette.muted) }
-            TaskMetaSignalsRow(
-                signals = scheduleSignals,
-                accentSignals = accentSignals,
-            )
-        }
+        WorkspaceTaskSummary(task, accentSignals, scheduleSignals)
 
         if (actions?.canPlan == true && !completed) {
             DesktopPillButton(
@@ -1815,6 +1775,59 @@ private fun WorkspaceTaskRowCard(
                 padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
             )
         }
+    }
+}
+
+@Composable
+internal fun RowScope.WorkspaceTaskSummary(
+    task: Task,
+    accentSignals: List<Pair<String, Color>>,
+    scheduleSignals: List<Pair<String, Boolean>> = emptyList(),
+    editLabel: String? = LocalEditLabels.current[task.id],
+) {
+    val palette = currentKaiXuPalette
+    val completed = task.status == TaskStatus.COMPLETED
+    Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(3.5.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Text(
+                text = task.title,
+                style = TextStyle(
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textDecoration = if (completed) TextDecoration.LineThrough else TextDecoration.None,
+                ),
+                color = if (completed) palette.muted else palette.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (task.status == TaskStatus.IN_PROGRESS) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(palette.primarySoft)
+                        .padding(horizontal = 7.dp, vertical = 1.5.dp),
+                ) {
+                    Text(
+                        text = "进行中",
+                        style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = palette.primary,
+                    )
+                }
+            }
+        }
+
+        editLabel?.let { Text(it, fontSize = 11.sp, color = palette.muted) }
+        TaskMetaSignalsRow(
+            signals = scheduleSignals,
+            accentSignals = accentSignals,
+        )
     }
 }
 

@@ -182,9 +182,9 @@ class WorkspaceDetailsScreenTest {
         click("退出")
         waitFor("workspace-week")
         tag("nav-schedule").performSemanticsAction(SemanticsActions.OnClick) { it() }
-        compose.waitUntil(8000) { compose.onAllNodesWithText("多任务周计划").fetchSemanticsNodes().size == 1 }
+        compose.waitUntil(8000) { compose.onAllNodesWithText("整周安排").fetchSemanticsNodes().size == 1 }
         screenshot("weekly-calendar-entry")
-        click("多任务周计划")
+        click("整周安排")
         waitFor("week-timeline")
         click("退出")
         assertTrue(runBlocking { sources.workSessions.listWorkSessions().isEmpty() })

@@ -600,6 +600,12 @@ private fun CalendarDeadlinesBand(
 }
 
 @Composable
+private fun Modifier.taskFocus(dimmed: Boolean): Modifier {
+    val opacity by animateFloatAsState(if (dimmed) .38f else 1f, tween(180), label = "calendar-task-focus")
+    return graphicsLayer { alpha = opacity }
+}
+
+@Composable
 private fun DeadlineChipPill(
     deadline: CalendarDeadlineChipModel,
     onClick: () -> Unit,
@@ -630,6 +636,7 @@ private fun DeadlineChipPill(
 
     Row(
         modifier = Modifier
+            .taskFocus(deadline.isDimmed)
             .fillMaxWidth()
             .zIndex(if (hovered) 2f else 0f)
             .calendarLift(
@@ -951,7 +958,7 @@ private fun CalendarBlockCard(
     val cornerRadius = if (cardHeight < 44.dp || isUltraNarrow) 9.dp else 12.dp
     val shape = RoundedCornerShape(cornerRadius)
     val previewBadgeText = when {
-        slice.previewWarning != null -> "冲突"
+        slice.previewWarning != null -> "提醒"
         slice.isLocked -> "已锁"
         slice.isPreview && slice.previewIsDraft -> "草案"
         else -> null
@@ -975,9 +982,7 @@ private fun CalendarBlockCard(
     Box(
         modifier = modifier
             .zIndex(if (fx.isHovered || selected) 4f else if (slice.isPreview) 2f else 1f)
-            .graphicsLayer {
-                if (slice.isDimmed) alpha = .38f
-            }
+            .taskFocus(slice.isDimmed)
             .calendarLift(
                 fx = fx,
                 shape = shape,
@@ -1508,6 +1513,7 @@ private fun StreamDeadlinePill(
 
     Row(
         modifier = Modifier
+            .taskFocus(deadline.isDimmed)
             .calendarLift(
                 fx = fx,
                 shape = pillShape,
@@ -1564,13 +1570,13 @@ private fun StreamBlockRowCard(
 ) {
     val fx = rememberCalendarPointerFx()
     val accent = when {
-        slice.isOngoing -> CalendarWorkspaceStyle.HighlightOngoing
+        slice.previewWarning != null || slice.isOngoing -> CalendarWorkspaceStyle.HighlightOngoing
         slice.kind == CalendarBlockKindUi.FIXED_EVENT -> CalendarWorkspaceStyle.FixedEventAccent
         slice.kind == CalendarBlockKindUi.SHARED_EVENT -> CalendarWorkspaceStyle.SharedEventAccent
         else -> CalendarWorkspaceStyle.WorkSessionAccent
     }
     val tint = when {
-        slice.isOngoing -> CalendarWorkspaceStyle.HighlightOngoingTint
+        slice.previewWarning != null || slice.isOngoing -> CalendarWorkspaceStyle.HighlightOngoingTint
         slice.kind == CalendarBlockKindUi.FIXED_EVENT -> CalendarWorkspaceStyle.FixedEventTint
         slice.kind == CalendarBlockKindUi.SHARED_EVENT -> CalendarWorkspaceStyle.SharedEventTint
         else -> CalendarWorkspaceStyle.WorkSessionTint
@@ -1584,6 +1590,7 @@ private fun StreamBlockRowCard(
     val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = Modifier
+            .taskFocus(slice.isDimmed)
             .fillMaxWidth()
             .calendarLift(
                 fx = fx,

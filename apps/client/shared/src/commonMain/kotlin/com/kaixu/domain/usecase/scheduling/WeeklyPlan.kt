@@ -12,6 +12,8 @@ data class WeekRules(
     val block: Int = 45, val rest: Int = 10, val pace: WeekPace = WeekPace.EARLY,
     // Absence uses the common window. An explicitly empty day is a rest day.
     val availability: Map<String, List<TimeWindow>> = emptyMap(),
+    // Automatic placement always uses windows. Only explicit edits may opt out.
+    val allowOutsideHours: Boolean = false,
 ) {
     init {
         require(CalendarDate.isValidDate(date) && days in 1..14) { "请选择 1 至 14 天。" }
@@ -176,16 +178,24 @@ data class WeeklyPlan(
         }
     }
 
+    fun hoursWarning(slot: WorkSession): String? {
+        val date = zone.localDateOf(slot.startsAt)
+        val windows = rules.windows(date)
+        if (windows.isEmpty()) return "当天为休息日"
+        if (windows.none {
+                val range = it.range(date, zone)
+                slot.startsAt >= range.start && slot.endsAt <= range.end
+            }) return "超出可用时间"
+        return null
+    }
+
     fun problem(slot: WorkSession, compact: Boolean = false): String? {
         val task = input.tasks.find { it.id == slot.taskId } ?: return "任务已不可用"
         val date = zone.localDateOf(slot.startsAt)
         if (slot.endsAt <= slot.startsAt || slot.startsAt < input.now) return "时间已过或无效"
         if (date !in rules.dates) return "超出排期日期"
-        if (rules.windows(date).isEmpty()) return "当天为休息日"
-        if (rules.windows(date).none {
-                val range = it.range(date, zone)
-                slot.startsAt >= range.start && slot.endsAt <= range.end
-            }) return "超出可用时间"
+        if (slot.endsAt > zone.startOfNextDayMillis(date)) return "时段不能跨天"
+        if (!rules.allowOutsideHours) hoursWarning(slot)?.let { return it }
         if (slot.endsAt > (task.deadline.cutoff(zone) ?: Long.MAX_VALUE)) return "晚于截止时间"
         if (!task.blockedNote.isNullOrBlank()) return "任务受阻"
         input.events.firstOrNull { it.startsAt < slot.endsAt && it.endsAt > slot.startsAt }?.let {
