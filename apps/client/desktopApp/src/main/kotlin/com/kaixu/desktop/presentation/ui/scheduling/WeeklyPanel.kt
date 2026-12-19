@@ -33,6 +33,9 @@ internal fun WeeklyPanel(
     val scope = rememberCoroutineScope()
     var tasks by remember { mutableStateOf<List<Task>?>(null) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
+    var choices by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var editingRange by remember { mutableStateOf(false) }
+    var editingSlot by remember { mutableStateOf<WorkSession?>(null) }
     var focused by remember { mutableStateOf<String?>(null) }
     var active by remember { mutableStateOf<String?>(null) }
     var week by remember { mutableStateOf<WeeklyPlan?>(null) }
@@ -57,8 +60,11 @@ internal fun WeeklyPanel(
     val gaps = remember(plan) { plan?.input?.tasks.orEmpty().associate { it.id to requireNotNull(plan).workload(it) } }
     val shortDays = plan != null && plan.rules.displayEnd - plan.rules.displayStart <= 180
     val slot = plan?.let { (it.proposed + it.existing).find { s -> s.id == active } }
+    LaunchedEffect(slot, settings, editingRange) {
+        if (slot != editingSlot || settings || editingRange) editingSlot = null
+    }
     fun run(action: suspend () -> Unit) {
-        if (busy) return
+        if (busy || editingRange) return
         busy = true
         error = null
         scope.launch {
@@ -85,15 +91,15 @@ internal fun WeeklyPanel(
         routine = sources.weeklyRoutine()
         form = form.period(form.day, form.days, routine)
         tasks = rows
-        selected = rows.filter { initialWorkspace == null || it.workspaceId == initialWorkspace }
-            .take(12).mapTo(mutableSetOf()) { it.id }
-        if (selected.isNotEmpty()) week = sessions.weekly.preview(selected, form.rules(), clock(), RecordZone)
+        selected = form.suggest(rows, clock(), initialWorkspace, choices)
+        if (rows.isNotEmpty()) week = sessions.weekly.preview(selected, form.rules(), clock(), RecordZone)
     }
     LaunchedEffect(sources) { refresh() }
     fun restore(value: WeeklyPlan) {
         val next = value.form()
         form = next.copy(custom = form.custom.filterKeys { it !in next.dates } + next.custom)
         selected = value.input.tasks.mapTo(mutableSetOf()) { it.id }
+        choices = choices.filter { (id, checked) -> checked == (id in selected) }
         week = value
         focused = null
         error = null
@@ -127,7 +133,10 @@ internal fun WeeklyPanel(
     fun replan(target: WeekForm = form, jump: Boolean = false) {
         run {
             val fresh = load()
-            val next = sessions.weekly.preview(selected, target.rules(), clock(), RecordZone, plan)
+            val now = clock()
+            val changedDates = plan?.rules?.let { it.date != target.day.toString() || it.days != target.days } == true
+            val ids = if (changedDates) target.suggest(fresh, now, initialWorkspace, choices) else selected
+            val next = sessions.weekly.preview(ids, target.rules(), now, RecordZone, plan)
             tasks = fresh
             settings = false
             if (plan == null || jump && !dirty && history.isEmpty() && plan.edits.isEmpty()) {
@@ -140,12 +149,17 @@ internal fun WeeklyPanel(
     fun navigate(date: LocalDate, count: Int) {
         val target = form.period(date, count, routine)
         if (target == form) return
-        if (settings || selected.isEmpty()) form = target else replan(target, jump = true)
+        if (settings || tasks.isNullOrEmpty()) form = target else replan(target, jump = true)
     }
     DesktopPanelSurface(modifier = Modifier.fillMaxSize().testTag("weekly-panel")) {
         Column(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (editingRange) {
+                WeekRangeEditor(form, { editingRange = false }) { start, days ->
+                    editingRange = false
+                    navigate(start, days)
+                }
+            } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val atOverview = saved == 0 && !reviewing && preview == null && !settings
                 DesktopPillButton(if (atOverview) "退出" else "← 返回", {
                     when {
@@ -182,7 +196,8 @@ internal fun WeeklyPanel(
                             last.month != form.day.month -> " – ${last.monthValue} 月 ${last.dayOfMonth} 日"
                             else -> " – ${last.dayOfMonth} 日"
                         }
-                        Text(start + until, Modifier.testTag("week-period"), color = p.ink, fontSize = 14.sp)
+                        DesktopPillButton("$start$until  ▾", { editingRange = true }, Modifier.testTag("week-period"),
+                            tone = DesktopPillTone.GHOST, enabled = !busy && editingSlot == null)
                         DesktopPillButton("›", { navigate(form.day.plusDays(form.days.toLong()), form.days) }, enabled = !busy)
                         if (!settings) DesktopPillButton("可用时间", ::openSettings,
                             Modifier.testTag("week-settings"), DesktopPillTone.SOFT, enabled = !busy && tasks != null)
@@ -224,7 +239,7 @@ internal fun WeeklyPanel(
             }
             HorizontalDivider(color = p.muted.copy(alpha = .14f))
             if (settings) {
-                WeekPreferences(form, routine, !busy, Modifier.weight(1f), { value ->
+                WeekPreferences(form, routine, !busy && !editingRange, Modifier.weight(1f), { value ->
                     run {
                         sources.saveWeeklyRoutine(value)
                         routine = value
@@ -239,11 +254,11 @@ internal fun WeeklyPanel(
                     if (rules == null) Text(validation.exceptionOrNull()?.message.orEmpty(),
                         Modifier.weight(1f), color = p.liveAccent, fontSize = 13.sp)
                     else Spacer(Modifier.weight(1f))
-                    DesktopPillButton("取消", ::cancelSettings, enabled = !busy)
-                    if (selected.isEmpty()) DesktopPillButton("完成设置", { settings = false },
-                        tone = DesktopPillTone.PRIMARY, enabled = !busy && rules != null)
+                    DesktopPillButton("取消", ::cancelSettings, enabled = !busy && !editingRange)
+                    if (tasks.isNullOrEmpty()) DesktopPillButton("完成设置", { settings = false },
+                        tone = DesktopPillTone.PRIMARY, enabled = !busy && !editingRange && rules != null)
                     else DesktopPillButton(if (busy) "计算中…" else "重新计算", { replan() },
-                        Modifier.testTag("week-replan"), DesktopPillTone.PRIMARY, enabled = !busy && rules != null)
+                        Modifier.testTag("week-replan"), DesktopPillTone.PRIMARY, enabled = !busy && !editingRange && rules != null)
                 }
                 return@Column
             }
@@ -253,57 +268,81 @@ internal fun WeeklyPanel(
                 if (!busy) DesktopPillButton("重新读取", ::refresh)
                 return@Column
             }
+            val snapshotTime = plan?.input?.now ?: clock()
+            val grouped = remember(rows, form.day, form.days, snapshotTime) {
+                rows.groupBy { it.dueGroup(form, snapshotTime) }.toSortedMap()
+            }
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Column(Modifier.width(226.dp).fillMaxHeight().testTag("week-task-rail")
                     .background(p.muted.copy(alpha = .046f), RoundedCornerShape(14.dp)).padding(12.dp)) {
                     val total = plan?.proposed.orEmpty().sumOf { (it.endsAt - it.startsAt) / MINUTE_MS }
-                    Text("草案工时", color = p.muted, fontSize = 13.sp)
-                    Text(durationLabel(total), Modifier.testTag("week-total").padding(top = 4.dp, bottom = 16.dp), color = p.ink,
+                    val booked = remember(plan) {
+                        if (plan == null) 0L else {
+                            val from = plan.zone.startOfDayMillis(plan.rules.date)
+                            val until = plan.zone.startOfNextDayMillis(plan.rules.dates.last())
+                            val included = plan.input.tasks.mapTo(hashSetOf()) { it.id }
+                            plan.existing.filter { it.taskId in included && it.status != WorkSessionStatus.CANCELLED }
+                                .sumOf { (minOf(it.endsAt, until) - maxOf(it.startsAt, from)).coerceAtLeast(0) / MINUTE_MS }
+                        }
+                    }
+                    Text(if (booked > 0) "已排与草案合计" else "草案工时", color = p.muted, fontSize = 13.sp)
+                    Text(durationLabel(booked + total), Modifier.testTag("week-total").padding(top = 4.dp, bottom = 16.dp), color = p.ink,
                         fontSize = 22.sp, maxLines = 1, fontWeight = FontWeight.Bold)
+                    if (booked > 0) Text("已排 ${durationLabel(booked)} · 新增 ${durationLabel(total)}",
+                        color = p.muted, fontSize = 12.sp)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("已选 ${selected.size} 项", color = p.muted, fontSize = 13.sp)
                         Spacer(Modifier.weight(1f))
                         Text(if (selected.isNotEmpty()) "清空" else if (rows.size > 50) "选前 50 项" else "全选", Modifier.clickable(enabled = !busy) {
                             selected = if (selected.isEmpty()) rows.take(50).mapTo(mutableSetOf()) { it.id } else emptySet()
+                            choices = if (selected.isEmpty()) {
+                                choices.filterValues { !it } + rows.filter { it.dueGroup(form, snapshotTime) == DueGroup.CURRENT }
+                                    .associate { it.id to false }
+                            } else selected.associateWith { true }
                         }.padding(5.dp), color = p.primary, fontSize = 13.sp)
                     }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        items(rows, key = { it.id }) { task ->
-                            val gap = gaps[task.id]?.takeIf { task.id in selected }
-                            val due = task.deadlineDate ?: task.deadlineAt?.let(RecordZone::localDateOf)
-                            val color = weekColor(rows.indexOf(task))
-                            Row(Modifier.fillMaxWidth().testTag("week-focus-${task.id}").background(if (focused == task.id) color.copy(alpha = .09f) else Color.Transparent,
-                                RoundedCornerShape(12.dp)).clickable {
-                                focused = if (focused == task.id) null else task.id
-                                active = null
-                            }.padding(vertical = 9.dp)) {
-                                Checkbox(task.id in selected, { checked ->
-                                    selected = if (checked) selected + task.id else selected - task.id
-                                }, Modifier.size(34.dp).testTag("week-task-${task.id}"), enabled = !busy && (task.id in selected || selected.size < 50),
-                                    colors = CheckboxDefaults.colors(checkedColor = color))
-                                Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Text(task.title, color = p.ink, fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp, maxLines = if (focused == task.id) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
-                                    val need = gap?.load?.requiredMinutes ?: task.personalEstimate.minutes ?: task.estimatedMinutes
-                                    val dueText = due?.let { LocalDate.parse(it) }?.let { "${it.monthValue}/${it.dayOfMonth} 截止" }
-                                    Text(listOfNotNull(need?.let { durationLabel(it.toLong()) }, dueText).joinToString("   ·   "),
-                                        color = p.muted, fontSize = 12.sp)
-                                    if (gap != null && focused == task.id) {
-                                        val load = gap.load
-                                        val parts = listOf("需" to load.requiredMinutes, "已排" to load.scheduledMinutes,
-                                            "草案" to load.draftMinutes, "缺口" to gap.missing)
-                                        parts.chunked(2).forEach { line ->
-                                            Row(Modifier.fillMaxWidth()) {
-                                                line.forEach { (label, value) ->
-                                                    Text("$label ${value?.let { "${it}分" } ?: "—"}",
-                                                        Modifier.weight(1f), color = p.ink, fontSize = 12.sp)
+                        for ((group, members) in grouped) {
+                            item { Text("${group.label}  ·  ${members.size}", Modifier.padding(top = 8.dp),
+                                color = if (group == DueGroup.OVERDUE) p.liveAccent else p.muted, fontSize = 12.sp) }
+                            items(members, key = { it.id }) { task ->
+                                val gap = gaps[task.id]?.takeIf { task.id in selected }
+                                val due = task.deadlineDate ?: task.deadlineAt?.let(RecordZone::localDateOf)
+                                val color = weekColor(rows.indexOf(task))
+                                Row(Modifier.fillMaxWidth().testTag("week-focus-${task.id}").background(if (focused == task.id) color.copy(alpha = .09f) else Color.Transparent,
+                                    RoundedCornerShape(12.dp)).clickable {
+                                    focused = if (focused == task.id) null else task.id
+                                    active = null
+                                }.padding(vertical = 9.dp)) {
+                                    Checkbox(task.id in selected, { checked ->
+                                        choices = choices + (task.id to checked)
+                                        selected = if (checked) selected + task.id else selected - task.id
+                                    }, Modifier.size(34.dp).testTag("week-task-${task.id}"), enabled = !busy && (task.id in selected || selected.size < 50),
+                                        colors = CheckboxDefaults.colors(checkedColor = color))
+                                    Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text(task.title, color = p.ink, fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp, maxLines = if (focused == task.id) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                                        val need = gap?.load?.requiredMinutes ?: task.personalEstimate.minutes ?: task.estimatedMinutes
+                                        val dueText = due?.let { LocalDate.parse(it) }?.let { "${it.monthValue}/${it.dayOfMonth} 截止" }
+                                        Text(listOfNotNull(need?.let { durationLabel(it.toLong()) }, dueText).joinToString("   ·   "),
+                                            color = p.muted, fontSize = 12.sp)
+                                        if (gap != null && focused == task.id) {
+                                            val load = gap.load
+                                            val parts = listOf("需" to load.requiredMinutes, "已排" to load.scheduledMinutes,
+                                                "草案" to load.draftMinutes, "缺口" to gap.missing)
+                                            parts.chunked(2).forEach { line ->
+                                                Row(Modifier.fillMaxWidth()) {
+                                                    line.forEach { (label, value) ->
+                                                        Text("$label ${value?.let { "${it}分" } ?: "—"}",
+                                                            Modifier.weight(1f), color = p.ink, fontSize = 12.sp)
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
-                                    if (gap != null && gap.reason != null && (!shortDays || focused == task.id)) {
-                                        Text((gap.missing?.let { "缺 $it 分 · " } ?: "") + gap.reason,
-                                            color = Color(0xFFAF4A12), fontSize = 12.sp, lineHeight = 18.sp)
+                                        if (gap != null && gap.reason != null && (!shortDays || focused == task.id)) {
+                                            Text((gap.missing?.let { "缺 $it 分 · " } ?: "") + gap.reason,
+                                                color = Color(0xFFAF4A12), fontSize = 12.sp, lineHeight = 18.sp)
+                                        }
                                     }
                                 }
                             }
@@ -314,11 +353,13 @@ internal fun WeeklyPanel(
                     Text("勾选任务后点「重新计算」，查看整周安排。", color = p.muted, fontSize = 13.sp)
                 }
                 if (plan != null) Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (dirty) Text("条件已变更，重新计算后显示新方案", color = p.primary, fontSize = 13.sp)
+                    if (selected.isEmpty()) Text("未选任务，可从左侧勾选或切换日期范围。", color = p.muted, fontSize = 13.sp)
+                    else if (dirty) Text("条件已变更，重新计算后显示新方案", color = p.primary, fontSize = 13.sp)
                     val summary = shortDays && slot == null && !settings && !dirty
                     WeekTimeline(plan, rows, focused, active, warnings + problems,
                         if (summary) Modifier.weight(1.9f) else Modifier.weight(1f),
-                        { active = it?.id; focused = it?.taskId }, ::edit)
+                        { active = it?.id; focused = it?.taskId },
+                        { active = it.id; focused = it.taskId; editingSlot = it }, ::edit)
                     if (summary) {
                         val pending = rows.filter { gaps[it.id]?.reason != null }
                         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -343,8 +384,14 @@ internal fun WeeklyPanel(
                             }
                         }
                     }
-                    if (slot != null) {
-                        WeekInspector(plan, slot, rows, problems[slot.id] ?: warnings[slot.id], busy, ::edit) { active = null; focused = null }
+                    if (slot != null && !editingRange) {
+                        if (editingSlot == slot) {
+                            WeekTimeEditor(plan, slot, { editingSlot = null }) { next ->
+                                edit(slot, next)
+                                editingSlot = null
+                            }
+                        } else WeekInspector(plan, slot, rows, problems[slot.id] ?: warnings[slot.id], busy,
+                            ::edit, { editingSlot = slot }) { active = null; focused = null }
                     } else {
                         val issue = problems.entries.firstOrNull()
                         if (issue != null) DesktopPillButton("处理冲突 · ${issue.value}", { active = issue.key })
@@ -354,6 +401,7 @@ internal fun WeeklyPanel(
                     }
                 }
             }
+            if (editingRange || (editingSlot != null && editingSlot == slot)) return@Column
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (history.isEmpty() && plan != null) Text("${plan.rules.block} 分钟一段  ·  休息 ${plan.rules.rest} 分钟",
                     color = p.muted, fontSize = 12.sp)
@@ -361,13 +409,17 @@ internal fun WeeklyPanel(
                     restore(history.last())
                     history = history.dropLast(1)
                 }, Modifier.testTag("week-undo"), enabled = !busy)
+                if (choices.isNotEmpty()) DesktopPillButton("按截止日期选", {
+                    choices = emptyMap()
+                    selected = form.suggest(rows, clock(), initialWorkspace, choices)
+                }, Modifier.testTag("week-reset-selection"), DesktopPillTone.GHOST, enabled = !busy)
                 if (plan != null && dirty) DesktopPillButton("还原条件", { restore(plan) }, enabled = !busy)
                 Spacer(Modifier.weight(1f))
                 if (rules == null) Text(validation.exceptionOrNull()?.message.orEmpty(), color = p.liveAccent)
-                DesktopPillButton(if (busy) "计算中…" else "重新计算", { replan() }, Modifier.testTag("week-replan"), enabled = !busy && rules != null && selected.size in 1..50)
+                DesktopPillButton(if (busy) "计算中…" else "重新计算", { replan() }, Modifier.testTag("week-replan"), enabled = !busy && !editingRange && rules != null && selected.size in 1..50)
                 DesktopPillButton("核对安排", { reviewing = true },
                     Modifier.testTag("week-review"), DesktopPillTone.PRIMARY,
-                    enabled = !busy && !dirty && problems.isEmpty() && plan.changes.size in 1..100)
+                    enabled = !busy && !editingRange && !dirty && problems.isEmpty() && plan.changes.size in 1..100)
             }
         }
     }

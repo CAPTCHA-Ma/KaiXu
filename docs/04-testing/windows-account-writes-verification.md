@@ -58,6 +58,16 @@ Windows 端一次事务保存业务数据和同步队列。离线提交仍逐条
 
 从 `apps/client` 运行 `.\gradlew.bat -PdesktopOnly=true :shared:jvmTest :desktopApp:test`。周计划截图默认在 `desktopApp/build/reports/workspaces/`，包括 `weekly-hours.png`、`weekly-hours-compact.png`、`weekly-hours-plan.png`、`weekly-hours-agenda-compact.png`、`weekly-hours-drag.png`、`weekly-short-slot.png`、`weekly-hours-review-compact.png` 和 `weekly-hours-saved.png`。CI 通过 `KAIXU_SCREENSHOT_DIR` 收集周计划图。
 
+## 周计划范围与时间编辑
+
+在工作区或日历打开周计划。点顶部日期可输入起止日期（含首尾，1–14 天）。默认勾选范围内未逾期任务，项目入口仅预选本项目，最多 50 项。勾选其他任务可以提前规划，点「按截止日期选」恢复自动选择，已过期任务仍受截止约束。分天均衡会优先利用已有工作时长较少的日期，仍受截止、阶段和完整时段约束。
+
+在 `WeeklyPlanTest` 复验以下路径，截图沿用上方目录。
+
+- `rangeDefaultsManualOverridesAndExactTimeReview` 验证切换周次、自选任务、日期校验、直接改时间、冲突提示、预计工时缺口和最终落库。查看 `scope-this.png`、`scope-dates.png`、`scope-conflict.png`、`scope-clock.png`。
+- `scopeUsesLocalDeadlineAndPreservesManualOptOut` 覆盖精确截止时刻、日期型截止和手动取消。
+- `evenPaceCountsExistingWorkButRespectsEarlierCutoff` 核对有其他安排时优先选较空的一天，同时保证早截止任务不会被推迟。
+
 ## 数据边界
 
 - 账号库在同一事务中保存业务行和待提交命令。个人任务和私人时段进入本人范围，项目任务、项目事件、链接和文本资料进入所属工作区。时段备注不会出现在共享任务载荷里。

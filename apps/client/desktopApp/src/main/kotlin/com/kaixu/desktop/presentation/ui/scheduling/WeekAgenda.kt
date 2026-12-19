@@ -46,7 +46,7 @@ internal data class DisplayBlock(
 @Composable
 internal fun WeekTimeline(
     plan: WeeklyPlan, tasks: List<Task>, focused: String?, active: String?, problems: Map<String, String>,
-    modifier: Modifier, select: (WorkSession?) -> Unit, edit: (WorkSession, WorkSession?) -> Unit,
+    modifier: Modifier, select: (WorkSession?) -> Unit, editTime: (WorkSession) -> Unit, edit: (WorkSession, WorkSession?) -> Unit,
 ) {
     val p = currentKaiXuPalette
     val dates = remember(plan.rules) { plan.rules.dates.map(LocalDate::parse) }
@@ -102,22 +102,28 @@ internal fun WeekTimeline(
             }
             HorizontalDivider(color = p.muted.copy(alpha = .14f))
             key(day) {
-                DayAgenda(day, blocks.getValue(day), focused, active, plan.rules.windows(day.toString()).isEmpty(), select)
+                DayAgenda(day, blocks.getValue(day), focused, active, plan.rules.windows(day.toString()).isEmpty(), select, editTime)
             }
         }
     }
 }
 
-// Each bar uses the same scale. Existing calendar events do not count towards draft work.
+// Count time for selected tasks, keeping earlier bookings muted and excluding fixed events.
 @Composable
 private fun DayStrip(
     dates: List<LocalDate>, blocks: Map<LocalDate, List<DisplayBlock>>, day: LocalDate, plan: WeeklyPlan,
     focused: String?, choose: (LocalDate) -> Unit,
 ) {
     val p = currentKaiXuPalette
-    val daily = remember(blocks) {
-        blocks.mapValues { (_, items) -> items.filter { it.draft }.groupBy { it.slot?.taskId }
-            .mapValues { (_, parts) -> parts.first().color to parts.sumOf { it.minutes } } }
+    val daily = remember(blocks, plan.input.tasks) {
+        val included = plan.input.tasks.mapTo(hashSetOf()) { it.id }
+        blocks.mapValues { (date, items) -> items.filter { it.slot?.taskId in included }.groupBy { it.slot?.taskId to it.draft }
+            .mapValues { (_, parts) ->
+                parts.first().color to parts.sumOf {
+                    (minOf(it.end, date.atMinute(1440)) - maxOf(it.start, date.atMinute(0))) / MINUTE_MS
+                }
+            }
+        }
     }
     val max = daily.values.maxOf { parts -> parts.values.sumOf { it.second } }.coerceAtLeast(1)
     val scroll = rememberScrollState()
@@ -150,7 +156,7 @@ private fun DayStrip(
                         parts.forEach { (task, part) ->
                             val (color, length) = part
                             if (length > 0) Spacer(Modifier.weight(length.toFloat()).fillMaxHeight()
-                                .background(if (focused == null || focused == task) color else color.copy(alpha = .24f)))
+                                .background(if (focused == null || focused == task.first) color else color.copy(alpha = .24f)))
                         }
                         if (max > minutes) Spacer(Modifier.weight((max - minutes).toFloat()))
                     }
@@ -169,7 +175,8 @@ private fun DayStrip(
 
 @Composable
 private fun DayAgenda(
-    day: LocalDate, items: List<DisplayBlock>, focused: String?, active: String?, rest: Boolean, select: (WorkSession) -> Unit,
+    day: LocalDate, items: List<DisplayBlock>, focused: String?, active: String?, rest: Boolean,
+    select: (WorkSession) -> Unit, editTime: (WorkSession) -> Unit,
 ) {
     val p = currentKaiXuPalette
     val scroll = rememberScrollState()
@@ -191,13 +198,17 @@ private fun DayAgenda(
                     Spacer(Modifier.size(4.dp, 25.dp).background(color, RoundedCornerShape(3.dp)))
                     Text(block.title, Modifier.weight(1f).padding(horizontal = 13.dp), fontSize = 15.sp, lineHeight = 21.sp,
                         color = if (muted) p.muted else p.ink, fontWeight = FontWeight.SemiBold)
-                    val status = when {
-                        slot == null -> "固定日程"
-                        slot.isLocked -> "已锁定"
-                        !block.draft -> "已安排"
-                        else -> null
+                    if (slot != null && block.draft && !slot.isLocked) {
+                        DesktopPillButton("改时间", { editTime(slot) }, Modifier.testTag("time-${slot.id}"),
+                            tone = DesktopPillTone.GHOST, padding = PaddingValues(horizontal = 8.dp, vertical = 5.dp))
+                    } else {
+                        val status = when {
+                            slot == null -> "固定日程"
+                            slot.isLocked -> "已锁定"
+                            else -> "已安排"
+                        }
+                        Text(status, color = p.muted, fontSize = 12.sp)
                     }
-                    if (status != null) Text(status, color = p.muted, fontSize = 12.sp)
                     Box(Modifier.width(84.dp), contentAlignment = Alignment.CenterEnd) {
                         Text(durationLabel(block.minutes), color = p.muted, fontSize = 13.sp)
                     }

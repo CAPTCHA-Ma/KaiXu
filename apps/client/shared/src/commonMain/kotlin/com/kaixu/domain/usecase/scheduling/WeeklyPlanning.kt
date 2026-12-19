@@ -10,7 +10,8 @@ class WeeklyPlanning(private val repository: WorkSessionRepository) {
     suspend fun preview(
         ids: Set<String>, rules: WeekRules, now: Long, zone: LocalZone, previous: WeeklyPlan? = null,
     ): WeeklyPlan {
-        require(ids.size in 1..50) { "请选择 1 至 50 项任务。" }
+        // An empty period still previews existing commitments. Applying an empty change set is forbidden.
+        require(ids.size <= 50) { "最多选择 50 项任务。" }
         val input = repository.writeTransaction { snapshot(ids, rules, now, zone) }
         require(previous == null || previous.input.owner == input.owner)
         val protected = previous?.proposed.orEmpty().filter { it.isLocked }

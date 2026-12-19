@@ -1,6 +1,7 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
 import com.kaixu.domain.usecase.scheduling.*
+import com.kaixu.domain.model.tasks.Task
 import java.time.DayOfWeek
 import java.time.LocalDate
 
@@ -56,7 +57,7 @@ internal fun dragWindows(windows: List<TimeWindow>, anchor: Int, cursor: Int): L
 internal data class WeekForm(
     val day: LocalDate, val days: Int = 7,
     val common: WindowInput = WindowInput("09:00", "18:00"),
-    val length: String = "45", val rest: String = "10", val pace: WeekPace = WeekPace.EARLY,
+    val length: String = "45", val rest: String = "10", val pace: WeekPace = WeekPace.EVEN,
     val custom: Map<LocalDate, List<WindowInput>> = emptyMap(),
 ) {
     val dates get() = List(days) { day.plusDays(it.toLong()) }
@@ -105,3 +106,27 @@ internal fun WeeklyPlan.form() = WeekForm(
     rules.block.toString(), rules.rest.toString(), rules.pace,
     rules.availability.entries.associate { (date, ranges) -> LocalDate.parse(date) to ranges.map(::WindowInput) },
 )
+
+internal enum class DueGroup(val label: String) {
+    CURRENT("范围内截止"), OVERDUE("已逾期"), LATER("以后截止"), EARLIER("范围前截止"), NONE("无截止日期")
+}
+
+internal fun Task.dueGroup(form: WeekForm, now: Long): DueGroup {
+    val due = deadlineDate?.let(LocalDate::parse) ?: deadlineAt?.let(::dayOf) ?: return DueGroup.NONE
+    return when {
+        (deadlineAt ?: due.plusDays(1).atMinute(0)) <= now -> DueGroup.OVERDUE
+        due < form.day -> DueGroup.EARLIER
+        due >= form.day.plusDays(form.days.toLong()) -> DueGroup.LATER
+        else -> DueGroup.CURRENT
+    }
+}
+
+// Explicit choices survive changes to the suggested date range, including opt-outs.
+internal fun WeekForm.suggest(
+    rows: List<Task>, now: Long, workspace: String?, choices: Map<String, Boolean>,
+): Set<String> {
+    val included = rows.filter { choices[it.id] == true }.mapTo(linkedSetOf()) { it.id }
+    val automatic = rows.asSequence().filter { it.id !in choices && (workspace == null || it.workspaceId == workspace) }
+        .filter { it.dueGroup(this, now) == DueGroup.CURRENT }
+    return automatic.take(50 - included.size).mapTo(included) { it.id }
+}

@@ -155,8 +155,10 @@ class WorkspaceDetailsScreenTest {
         val course = runBlocking {
             val space = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, courseName)
             val tasks = AppGraph(sources).taskUseCases
-            tasks.create(com.kaixu.domain.model.tasks.Task(title = "整理用例", workspaceId = space.id, estimatedMinutes = 60))
-            tasks.create(com.kaixu.domain.model.tasks.Task(title = "准备其他课程的展示", estimatedMinutes = 30))
+            tasks.create(com.kaixu.domain.model.tasks.Task(title = "整理用例", workspaceId = space.id, estimatedMinutes = 60,
+                deadlineDate = com.kaixu.desktop.presentation.ui.scheduling.dayOf(System.currentTimeMillis()).toString()))
+            tasks.create(com.kaixu.domain.model.tasks.Task(title = "准备其他课程的展示", estimatedMinutes = 30,
+                deadlineDate = com.kaixu.desktop.presentation.ui.scheduling.dayOf(System.currentTimeMillis()).toString()))
             space
         }
         start()
