@@ -60,8 +60,14 @@ internal class WeeklyPlacement(
         busy: List<WeekRange>, earliest: Long, latest: Long, quota: Int,
         taskId: String, previousEnd: Long?, compact: Boolean,
     ): WeekRange? {
-        val full = minOf(quota, rules.block) * MINUTE
-        val minimum = if (rules.pace == WeekPace.FOCUS) full else minOf(full, 10 * MINUTE)
+        val rawFull = minOf(quota, rules.block)
+        val target = if (!compact && quota > rules.block && quota >= 2 * rules.minBlock && quota - rules.block < rules.minBlock) {
+            quota - rules.minBlock
+        } else {
+            rawFull
+        }
+        val full = target * MINUTE
+        val minimum = if (rules.pace == WeekPace.FOCUS) full else minOf(rawFull, rules.minBlock) * MINUTE
         val even = rules.pace == WeekPace.EVEN
         val morningTotal = days.sumOf { it.morningLoad }
         val afternoonTotal = days.sumOf { it.afternoonLoad }

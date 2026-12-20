@@ -378,6 +378,29 @@ internal fun LocalScheduleRoute(
             }
         }
     }
+    LaunchedEffect(weeklyController.focused, weeklyController.plan, inWeek) {
+        if (!inWeek || weeklyController.savedCount != 0) return@LaunchedEffect
+        val focusedId = weeklyController.focused ?: return@LaunchedEffect
+        val activePlan = weeklyController.plan ?: return@LaunchedEffect
+        val slots = activePlan.visible.filter { it.taskId == focusedId }.ifEmpty {
+            (activePlan.proposed + activePlan.existing)
+                .filter { it.taskId == focusedId && it.status != com.kaixu.domain.model.scheduling.WorkSessionStatus.CANCELLED }
+                .sortedBy { it.startsAt }
+        }
+        if (slots.isEmpty()) return@LaunchedEffect
+        val anchor = LocalDate.parse(anchorDate)
+        val hasVisibleInCurrentView = slots.any { slot ->
+            val slotDay = dayOf(slot.startsAt)
+            when (scopeMode) {
+                CalendarScopeMode.DAY -> slotDay == anchor
+                CalendarScopeMode.WEEK -> slotDay.monday() == anchor.monday()
+            }
+        }
+        if (!hasVisibleInCurrentView) {
+            anchorDate = dayOf(slots.first().startsAt).toString()
+            dateFocusSeq++
+        }
+    }
 
     val palette = com.kaixu.desktop.presentation.theme.currentKaiXuPalette
     val activePreviewOverlay = when (effectiveDrawerMode) {

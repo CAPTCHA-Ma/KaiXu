@@ -214,7 +214,7 @@ fun DesktopDurationUnitInput(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .padding(horizontal = if (compact) 7.dp else 11.dp)
+                    .padding(horizontal = if (compact) 5.dp else 11.dp)
                     .onFocusChanged { state ->
                         focused = state.isFocused
                         if (!state.isFocused && inputText.isNotBlank()) {
@@ -302,7 +302,7 @@ fun DesktopDurationUnitInput(
                             pressScale = .97f,
                             onClick = { menuOpen = !menuOpen },
                         )
-                        .padding(horizontal = if (compact) 7.dp else 9.dp)
+                        .padding(horizontal = if (compact) 5.dp else 9.dp)
                         .then(if (unitTriggerTag != null) Modifier.testTag(unitTriggerTag) else Modifier)
                         .semantics { contentDescription = "选择时间单位" },
                     verticalAlignment = Alignment.CenterVertically,
