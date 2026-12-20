@@ -6,6 +6,7 @@ import com.kaixu.domain.model.resources.Resource
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.resources.isResourceHttpUrl
 import com.kaixu.domain.model.scheduling.FixedEventNotes
+import com.kaixu.domain.model.scheduling.WorkSessionNotes
 import java.util.WeakHashMap
 
 internal typealias PreviewTaskStage = com.kaixu.domain.model.tasks.TaskStage
@@ -78,6 +79,19 @@ internal data class SessionExtensionState(
     val selectedStageId: String? = null,
     val steps: List<PreviewChecklistItem>,
     val links: RecordLinks = RecordLinks(),
+) {
+    fun toNotes() = WorkSessionNotes(
+        steps = steps.normalizedSteps(),
+        links = links.normalized().custom.map { WorkSessionNotes.Link(it.id, it.name, it.urlOrPreview, it.isLink) },
+        workspaceIds = links.workspaceIds,
+    )
+}
+
+internal fun WorkSessionNotes.toEditorState(stageId: String?) = SessionExtensionState(
+    stageId, steps, RecordLinks(
+        custom = links.map { PreviewLinkedResource(it.id, name = it.name, urlOrPreview = it.content, isLink = it.isLink) },
+        workspaceIds = workspaceIds,
+    ),
 )
 
 internal class RecordExtensionStore private constructor(private val revision: Long) {
@@ -93,21 +107,5 @@ internal class RecordExtensionStore private constructor(private val revision: Lo
         }
     }
 
-    private val sessionStates = mutableStateMapOf<String, SessionExtensionState>()
-
-    fun sessionStateFor(sessionId: String): SessionExtensionState {
-        return sessionStates.getOrPut(sessionId) {
-            SessionExtensionState(
-                steps = listOf(
-                    PreviewChecklistItem("$sessionId-mc-1", "准备资料", done = true),
-                    PreviewChecklistItem("$sessionId-mc-2", "推进当前目标", done = false),
-                    PreviewChecklistItem("$sessionId-mc-3", "记录进展", done = false),
-                ),
-            )
-        }
-    }
-
-    fun updateSessionState(sessionId: String, current: SessionExtensionState, transform: (SessionExtensionState) -> SessionExtensionState) {
-        sessionStates[sessionId] = transform(sessionStates[sessionId] ?: current)
-    }
+    val selectedStages = mutableStateMapOf<String, String?>()
 }

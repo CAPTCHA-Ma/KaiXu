@@ -35,6 +35,7 @@ data class WorkSessionEntity(
     @ColumnInfo(name = "server_version") val serverVersion: Long? = null,
     @ColumnInfo(name = "local_revision") val localRevision: Long = 0,
     @ColumnInfo(name = "sync_state") val syncState: SyncState = SyncState.LOCAL_ONLY,
+    @ColumnInfo(name = "local_notes") val localNotes: String? = null,
 ) {
     init {
         require(endsAt > startsAt)
