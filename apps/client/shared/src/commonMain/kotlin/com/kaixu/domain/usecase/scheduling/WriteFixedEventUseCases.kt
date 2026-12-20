@@ -5,6 +5,7 @@ import com.kaixu.core.platform.LocalZone
 import com.kaixu.domain.model.scheduling.EditScope
 import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.FixedEventDraft
+import com.kaixu.domain.model.scheduling.FixedEventNotes
 import com.kaixu.domain.model.scheduling.FixedEventTarget
 import com.kaixu.domain.model.scheduling.Recurrence
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
@@ -40,6 +41,7 @@ class CreateFixedEventCommandUseCase(
                     description = normalized.description,
                     workspaceId = normalized.workspaceId,
                     createdBy = ownerUserId,
+                    localNotes = normalized.localNotes ?: FixedEventNotes(),
                     reminderOffsetMinutes = normalized.reminderOffsetMinutes,
                     repeatWeekdays = normalized.repeatWeekdays,
                     repeatUntil = normalized.repeatUntil,
@@ -122,6 +124,10 @@ class UpdateFixedEventCommandUseCase(
             return FixedEventSaveResult.NeedsConfirmation(FixedEventConfirmation(key, conflicts))
         }
         val proposed = current.copy(
+            localNotes = (normalized.localNotes ?: current.localNotes).rescheduled(
+                if (current.isRecurring) zone.localDateOf(current.startsAt) else "",
+                if (normalized.repeatWeekdays != null) zone.localDateOf(normalized.startsAt) else "",
+            ),
             title = normalized.title,
             description = normalized.description,
             startsAt = normalized.startsAt,
@@ -194,6 +200,8 @@ class UpdateFixedEventCommandUseCase(
                     return FixedEventSaveResult.NeedsConfirmation(FixedEventConfirmation(key, conflicts))
                 }
                 val override = FixedEvent(
+                    localNotes = (effectiveDraft.localNotes ?: existingOverride?.localNotes ?: series.localNotes)
+                        .rescheduled(if (existingOverride == null) originalDate else "", ""),
                     id = existingOverride?.id ?: newSchedulingId(),
                     title = effectiveDraft.title,
                     startsAt = effectiveDraft.startsAt,
@@ -262,6 +270,7 @@ class UpdateFixedEventCommandUseCase(
                         description = normalized.description,
                         workspaceId = normalized.workspaceId,
                         createdBy = series.createdBy,
+                        localNotes = (normalized.localNotes ?: series.localNotes).rescheduled(originalDate, startDate),
                         reminderOffsetMinutes = normalized.reminderOffsetMinutes,
                         repeatWeekdays = normalized.repeatWeekdays,
                         repeatUntil = normalized.repeatUntil,

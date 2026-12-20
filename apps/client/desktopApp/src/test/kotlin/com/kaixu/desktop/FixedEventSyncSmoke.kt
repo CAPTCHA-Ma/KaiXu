@@ -59,7 +59,8 @@ fun main(args: Array<String>) = runBlocking {
     try {
         val initial = AppGraph(a)
         val course = initial.workspaceUseCases!!.create(WorkspaceKind.COURSE, "示例课程")
-        val one = initial.add(draft("独立", "2027-01-05T11:00", null))
+        val notes = FixedEventNotes("本机地点", listOf(FixedEventNotes.Step("step", "准备")))
+        val one = initial.add(draft("独立", "2027-01-05T11:00", null).copy(localNotes = notes))
         val meeting = initial.add(draft("课程会议", "2027-01-05T13:00", course.id))
         val weekly = draft("每周课程", "2027-01-04T09:00", course.id)
             .copy(repeatWeekdays = setOf(1, 3), repeatUntil = "2027-01-20")
@@ -91,6 +92,9 @@ fun main(args: Array<String>) = runBlocking {
         val right = AppGraph(b)
         val ae = left.fixedEventUseCases
         val be = right.fixedEventUseCases
+        check(be.findById(one.id)?.localNotes == FixedEventNotes())
+        check(ae.findById(one.id)?.localNotes == notes)
+        ae.setStepDone(requireNotNull(ae.findById(one.id)), "2027-01-05", "step", true)
         check(be.findById(personal.id)?.repeatWeekdays == setOf(1, 3))
         check(be.findById(one.id)?.reminderOffsetMinutes == 15 && be.findById(meeting.id)?.workspaceId == course.id)
         println("PASS offline reopen, legacy projection, same-revision upgrade, two directories and page size 1")
@@ -103,6 +107,8 @@ fun main(args: Array<String>) = runBlocking {
         sync(b, second)
         sync(a, first)
         check(ae.findById(one.id)!!.let { it.title == "改独立" && it.reminderOffsetMinutes == null })
+        check(ae.findById(one.id)!!.localNotes.steps.single().completedOn == setOf(""))
+        check(be.findById(one.id)?.localNotes == FixedEventNotes())
         check(ae.findById(meeting.id)!!.let { it.startsAt == eventTime("2027-01-05T16:00") && it.reminderOffsetMinutes == 0 })
         check(ae.delete(target(one), zone = zone) && ae.delete(target(meeting), zone = zone))
         sync(a, first)

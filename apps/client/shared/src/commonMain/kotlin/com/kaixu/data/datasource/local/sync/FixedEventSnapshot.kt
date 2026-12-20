@@ -101,6 +101,7 @@ internal suspend fun SyncDao.mergeEvents(
             require(requireNotNull(row.serverVersion) >= (old.serverVersion ?: 0L))
         }
         merge(row.copy(localRevision = old?.localRevision ?: 0,
+            localNotes = old?.localNotes,
             reminderOffsetMinutes = if (hasReminder) row.reminderOffsetMinutes else old?.reminderOffsetMinutes))
     }
     return rejected.isNotEmpty()

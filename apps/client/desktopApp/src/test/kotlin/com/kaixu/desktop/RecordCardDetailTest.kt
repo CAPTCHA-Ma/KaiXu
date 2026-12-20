@@ -57,6 +57,9 @@ import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailViewModel
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.scheduling.EditScope
 import com.kaixu.domain.model.scheduling.FixedEvent
+import com.kaixu.domain.model.scheduling.FixedEventNotes
+import com.kaixu.domain.model.scheduling.FixedEventTarget
+import com.kaixu.domain.model.scheduling.toDraft
 import com.kaixu.domain.model.scheduling.FocusSessionStatus
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionDraft
@@ -625,17 +628,61 @@ class RecordCardDetailTest {
     }
 
     @Test
-    fun recurringEventStepProgressIsLocalToEachDate() {
-        val id = newLocalId()
-        val extensions = RecordExtensionStore.forSources(sources)
-        fun steps(date: String) = extensions.eventStateFor(id, "每周例会", date).steps
+    fun recurringEventStepProgressIsLocalToEachDate() = runBlocking {
         val first = "2026-12-07"
         val second = "2026-12-14"
-        assertEquals("B305", extensions.eventStateFor(newLocalId(), "数据库系统原理 · B305", first).location)
-        val original = steps(second)
-        extensions.saveEventProgress(id, first, original.map { it.copy(done = true) })
-        assertTrue(steps(first).all { it.done })
-        assertEquals(original, steps(second))
+        val notes = FixedEventNotes("B305", listOf(
+            FixedEventNotes.Step("a", "查看资料"), FixedEventNotes.Step("b", "发言"),
+        ))
+        val series = sources.fixedEvents.createEvent(FixedEvent(
+            newLocalId(), "每周例会", at(first, 10), at(first, 11),
+            repeatWeekdays = setOf(1), repeatUntil = "2026-12-28", localNotes = notes,
+        ))
+        val useCases = AppGraph(sources).fixedEventUseCases
+        useCases.setStepDone(series, first, "a", true)
+        useCases.setStepDone(requireNotNull(useCases.findById(series.id)), second, "b", true)
+        database.close()
+        val reopened = LocalDataSources(openDesktopDatabase(directory.resolve("test.db")))
+        try {
+            val events = AppGraph(reopened).fixedEventUseCases
+            val restored = requireNotNull(events.findById(series.id))
+            assertEquals(listOf(setOf(first), setOf(second)), restored.localNotes.steps.map { it.completedOn })
+            val target = FixedEventTarget.Occurrence(series.id, second)
+            val draft = requireNotNull(events.getDetail(target, zone)).initialDraft
+            events.update(target, draft.copy(title = "单次例会"), zone = zone)
+            val single = requireNotNull(events.getDetail(target, zone)).record
+            assertEquals("B305", single.localNotes.location)
+            assertEquals(listOf(emptySet<String>(), setOf("")), single.localNotes.steps.map { it.completedOn })
+            assertEquals(restored, events.findById(series.id))
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
+    fun movingFutureSeriesKeepsSelectedProgressAndLeavesEarlierDatesAlone() = runBlocking {
+        val first = "2026-12-07"
+        val selected = "2026-12-14"
+        val moved = "2026-12-15"
+        val series = sources.fixedEvents.createEvent(FixedEvent(
+            newLocalId(), "例会", at(first, 10), at(first, 11), repeatWeekdays = setOf(1),
+            repeatUntil = "2026-12-28", localNotes = FixedEventNotes("B305", listOf(
+                FixedEventNotes.Step("a", "查看资料", setOf(first)),
+                FixedEventNotes.Step("b", "发言", setOf(selected)),
+            )),
+        ))
+        val events = AppGraph(sources).fixedEventUseCases
+        val target = FixedEventTarget.Occurrence(series.id, selected)
+        val draft = requireNotNull(events.getDetail(target, zone)).initialDraft.copy(
+            startsAt = at(moved, 10), endsAt = at(moved, 11), repeatWeekdays = setOf(2),
+            localNotes = series.localNotes.copy(location = "C301"),
+        )
+        events.update(target, draft, EditScope.THIS_AND_FUTURE, zone = zone)
+        val earlier = requireNotNull(events.findById(series.id))
+        assertEquals(series.localNotes, earlier.localNotes)
+        val next = sources.fixedEvents.listEvents().single { it.id != series.id }
+        assertEquals("C301", next.localNotes.location)
+        assertEquals(listOf(emptySet<String>(), setOf(moved)), next.localNotes.steps.map { it.completedOn })
     }
 
     @Test
@@ -647,6 +694,7 @@ class RecordCardDetailTest {
                 FixedEvent(
                     id = newLocalId(),
                     title = "团队共享评审",
+                    localNotes = FixedEventNotes(steps = listOf(FixedEventNotes.Step("readonly", "评审"))),
                     startsAt = at("2026-12-16", 10, 0),
                     endsAt = at("2026-12-16", 11, 0),
                     description = "共享只读议程",
@@ -666,7 +714,7 @@ class RecordCardDetailTest {
         compose.onNodeWithTag("record-title").assertTextEquals("团队共享评审")
         compose.onNodeWithTag("record-readonly-banner").assertExists()
         compose.onNodeWithTag("edit-record").assertDoesNotExist()
-        compose.onNodeWithTag("event-steps-item-${sharedEvent.id}-ag-1").assertHasNoClickAction()
+        compose.onNodeWithTag("event-steps-item-readonly").assertHasNoClickAction()
         compose.onNodeWithTag("event-resources-add-note").assertDoesNotExist()
         clickTag("event-locate-schedule")
         assertEquals("2026-12-16", locatedDate)
@@ -819,7 +867,8 @@ class RecordCardDetailTest {
         compose.onNodeWithText("调整时间与重复").assertDoesNotExist()
         compose.onNodeWithText("时间与节奏").assertDoesNotExist()
         compose.onNodeWithText("时间").assertExists()
-        compose.onNodeWithText("步骤").assertExists()
+        compose.onNodeWithText("步骤").assertDoesNotExist()
+        compose.onNodeWithText("架构研讨课 · 提纲").assertDoesNotExist()
         compose.onNodeWithText("重复时间").assertExists()
         listOf("本地日程已保护", "议程与准备要点", "线下固定空间", "议程资料", "标准课表", "日程轴联动").forEach {
             compose.onNodeWithText(it, substring = true).assertDoesNotExist()
@@ -835,11 +884,13 @@ class RecordCardDetailTest {
         clickTag("record-overflow-menu")
 
         clickTag("edit-record")
+        clickTag("event-steps-add")
         compose.onNodeWithTag("event-steps-text-0").performTextReplacement("放弃这一步")
-        clickTag("event-resources-remove-0")
+        clickTag("event-resources-add-note")
+        compose.onNodeWithTag("event-resources-name-0").performTextReplacement("放弃这条笔记")
         clickTag("event-edit-cancel")
         compose.onNodeWithText("放弃这一步").assertDoesNotExist()
-        compose.onNodeWithTag("event-resources-card-evt-res-1-${event.id}").assertExists()
+        compose.onNodeWithText("放弃这条笔记").assertDoesNotExist()
 
         // 点击顶栏唯一编辑入口「编辑事件」统一激活顶栏、左栏与右栏时间重复面板
         clickTag("edit-record")
@@ -853,12 +904,17 @@ class RecordCardDetailTest {
         compose.onNodeWithTag("event-edit-start").performTextReplacement("15:00")
         compose.onNodeWithTag("event-edit-end").performTextReplacement("16:30")
         compose.onNodeWithTag("event-edit-location").performTextReplacement("C301")
+        clickTag("event-steps-add")
         compose.onNodeWithTag("event-steps-text-0").performTextReplacement("核对版本")
+        clickTag("event-steps-add")
         clickTag("event-steps-remove-1")
         clickTag("event-steps-add")
-        compose.onNodeWithTag("event-steps-text-2").performTextReplacement("整理笔记")
+        compose.onNodeWithTag("event-steps-text-1").performTextReplacement("整理笔记")
         awaitTag("event-resources-workspace-${resource.id}")
         clickTag("event-resources-workspace-${resource.id}")
+        clickTag("event-resources-add-note")
+        compose.onNodeWithTag("event-resources-name-0").performTextReplacement("我的笔记")
+        compose.onNodeWithTag("event-resources-content-0").performTextReplacement("补充说明")
         clickTag("event-resources-add-link")
         compose.onNodeWithTag("event-resources-name-1").performTextReplacement("参考链接")
         compose.onNodeWithTag("event-resources-content-1").performTextReplacement("invalid")
@@ -880,6 +936,10 @@ class RecordCardDetailTest {
         assertEquals(at("2026-12-16", 15, 0), updated.startsAt)
         assertEquals(at("2026-12-16", 16, 30), updated.endsAt)
         listOf("核对版本", "整理笔记", "C301", "参考链接").forEach { compose.onNodeWithText(it).assertExists() }
+        clickTag("event-steps-item-${updated.localNotes.steps.first().id}")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.fixedEvents.findEventById(event.id)?.localNotes?.steps?.first()?.completedOn == setOf("") }
+        }
         clickTag(resourceCard)
         assertEquals(resource.id, openedResource)
         clickTag("edit-record")
@@ -889,6 +949,35 @@ class RecordCardDetailTest {
         awaitTag("edit-record")
         compose.onNodeWithTag(resourceCard).assertDoesNotExist()
         assertNotNull(runBlocking { sources.resources.findResourceById(resource.id) })
+
+        compose.runOnUiThread { visible.value = false }
+        compose.waitForIdle()
+        database.close()
+        runBlocking {
+            val file = directory.resolve("test.db")
+            val reopened = LocalDataSources(openDesktopDatabase(file))
+            try {
+                val events = AppGraph(reopened).fixedEventUseCases
+                val restored = requireNotNull(events.findById(event.id))
+                val notes = restored.localNotes
+                assertEquals("C301", notes.location)
+                assertEquals(listOf("核对版本", "整理笔记"), notes.steps.map { it.text })
+                assertEquals(listOf(setOf(""), emptySet()), notes.steps.map { it.completedOn })
+                assertEquals(listOf("我的笔记", "参考链接"), notes.links.map { it.name })
+                assertEquals(listOf("补充说明", "https://example.org"), notes.links.map { it.content })
+                assertEquals(listOf(false, true), notes.links.map { it.isLink })
+                events.update(FixedEventTarget.SingleOrSeries(event.id),
+                    restored.toDraft().copy(localNotes = FixedEventNotes()), zone = zone)
+            } finally {
+                reopened.close()
+            }
+            val cleared = LocalDataSources(openDesktopDatabase(file))
+            try {
+                assertEquals(FixedEventNotes(), cleared.fixedEvents.findEventById(event.id)?.localNotes)
+            } finally {
+                cleared.close()
+            }
+        }
     }
 
     @Test

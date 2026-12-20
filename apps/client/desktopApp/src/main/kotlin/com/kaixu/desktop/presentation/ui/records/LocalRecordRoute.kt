@@ -196,7 +196,6 @@ fun LocalRecordRoute(
                         nowMillis = state.nowMillis,
                         busy = state.busy,
                         viewModel = vm,
-                        extensions = extensions,
                         onBack = onBack,
                         onOpenRecord = onOpenRecord,
                         onOpenWorkspace = onOpenWorkspace,

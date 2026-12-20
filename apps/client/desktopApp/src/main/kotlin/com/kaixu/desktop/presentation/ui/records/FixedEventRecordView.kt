@@ -127,7 +127,6 @@ internal fun FixedEventRecordView(
     nowMillis: Long,
     busy: Boolean,
     viewModel: RecordDetailViewModel,
-    extensions: RecordExtensionStore,
     onBack: () -> Unit,
     onOpenRecord: (LocalRecordTarget) -> Unit = {},
     onOpenWorkspace: (String) -> Unit,
@@ -153,13 +152,9 @@ internal fun FixedEventRecordView(
         if (sources.context.mode == SpaceMode.LOCAL) WorkspaceFiles(sources, directory) else null
     }
     val stored = content.eventResources
-    val preview = extensions.eventStateFor(
-        eventId = event.id,
-        title = event.title,
-        date = occurrenceDate,
-    )
-
-    val extState = preview.copy(links = preview.links.copy(workspaceIds = stored.workspaceIds))
+    val extState = remember(event, occurrenceDate, stored) {
+        event.localNotes.toEditorState(if (event.isRecurring) occurrenceDate else "", stored.workspaceIds)
+    }
     fun currentDraft() = EventEditFormState.from(detail, extState).copy(privateFiles = stored.privateFiles)
     val editor = remember(event.id) { RecordEditState(currentDraft()) }
     var form by editor.draft
@@ -186,16 +181,6 @@ internal fun FixedEventRecordView(
             }
             when (outcome) {
                 is RecordActionOutcome.Success -> {
-                    val extras = submitted.extras
-                    extensions.saveEventState(
-                        outcome.savedRecordId ?: event.id,
-                        RecordZone.localDateOf(draft.startsAt),
-                        extras.copy(
-                            location = extras.location.trim(),
-                            steps = extras.steps.normalizedSteps(),
-                            links = extras.links.normalized().copy(workspaceIds = emptySet()),
-                        ),
-                    )
                     editor.close()
                     scopePrompt = null
                     pendingConflict = null
@@ -244,6 +229,7 @@ internal fun FixedEventRecordView(
         }
         editor.clearErrors()
         val draft = FixedEventDraft(
+            localNotes = form.extras.toNotes(event.localNotes),
             title = cleanTitle,
             startsAt = start,
             endsAt = end,
@@ -508,7 +494,9 @@ internal fun FixedEventRecordView(
                 editing = edit,
                 onChange = { steps ->
                     if (edit) form = form.copy(extras = form.extras.copy(steps = steps))
-                    else extensions.saveEventProgress(event.id, occurrenceDate, steps)
+                    else steps.firstOrNull { it !in extState.steps }?.let { changed ->
+                        scope.launchRecordAction(onToast) { viewModel.setEventStepDone(changed.id, changed.done) }
+                    }
                 },
             )
             if (edit) {
