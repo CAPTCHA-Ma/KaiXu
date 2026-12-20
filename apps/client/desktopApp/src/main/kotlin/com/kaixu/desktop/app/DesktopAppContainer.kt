@@ -1,5 +1,8 @@
 package com.kaixu.desktop.app
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.data.datasource.local.sync.SyncResult
@@ -88,6 +91,9 @@ sealed interface DesktopSpaceState {
     data object Closed : DesktopSpaceState
 }
 
+/** 本地空间可以先于认证完成挂载，在线服务就绪后一起通知当前界面。 */
+internal class DesktopOnlineServices(val resources: ResourceClient, val feeds: DesktopFeeds?)
+
 /** 一个挂载独占导航 ViewModel、后台订阅、依赖图及数据库。 */
 class DesktopSpace internal constructor(val sources: LocalDataSources) : DesktopSpaceState, ViewModelStoreOwner {
     val context = sources.context
@@ -96,13 +102,14 @@ class DesktopSpace internal constructor(val sources: LocalDataSources) : Desktop
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val chatInbox = MutableStateFlow<ChatInbox?>(null)
     internal var chatPreferences: ChatPreferences? = null
-    internal var feeds: DesktopFeeds? = null
+    internal var online by mutableStateOf<DesktopOnlineServices?>(null)
     internal var courseCache = CanvasCourseCache()
     internal var invalidChatSettings = false
     internal var accountDisplayName: String? = null
 
     internal fun invalidate() {
-        feeds?.close()
+        online?.feeds?.close()
+        online = null
         sources.invalidate()
         scope.cancel()
         viewModelStore.clear()
@@ -208,8 +215,8 @@ class DesktopAppContainer private constructor(
     private fun connect(space: DesktopSpace) {
         val sync = space.sources.sync ?: return
         val remote = session?.takeIf { it.account == space.context.accountId } ?: return
-        space.chatPreferences?.takeUnless { space.invalidChatSettings }?.let { prefs ->
-            fun mounted() = current.value === space && session === remote
+        fun mounted() = current.value === space && session === remote
+        val workspaceFeeds = space.chatPreferences?.takeUnless { space.invalidChatSettings }?.let { prefs ->
             val directory = root.resolve("accounts/${remote.account}")
             space.courseCache = CanvasCourseCache(remote.account, directory.resolve("canvas-courses.dat"))
             val repo = remote.sourceRepository(space.courseCache, ::mounted)
@@ -224,7 +231,6 @@ class DesktopAppContainer private constructor(
                     }.upload(id, upload)
                 }),
                 background = { java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow == null })
-            space.feeds = feeds
             space.scope.launch {
                 sync.resourceScopes.collect { scopes ->
                     feeds.permissions(scopes.filterValues { it.workspace.status == WorkspaceStatus.ACTIVE }
@@ -232,7 +238,9 @@ class DesktopAppContainer private constructor(
                             "CREATE_TASK" in grant.workspace.allowedActions.orEmpty(), grant.writable) })
                 }
             }
+            feeds
         }
+        space.online = DesktopOnlineServices(ResourceClient(space.sources, remote, ::mounted), workspaceFeeds)
         space.scope.launch {
             sync.requests.collect {
                 delay(250)
@@ -284,20 +292,8 @@ class DesktopAppContainer private constructor(
     internal fun chatInbox(sources: LocalDataSources) =
         (current.value as? DesktopSpace)?.takeIf { it.sources === sources }?.chatInbox
 
-    internal fun resourceClient(sources: LocalDataSources): com.kaixu.desktop.sync.ResourceClient? {
-        val space = current.value as? DesktopSpace ?: return null
-        val active = session ?: return null
-        if (space.sources !== sources || active.account != sources.context.accountId) return null
-        return com.kaixu.desktop.sync.ResourceClient(sources, active) {
-            current.value === space && session === active
-        }
-    }
-
     val hasOnlineSession: Boolean
-        get() {
-            val space = current.value as? DesktopSpace ?: return false
-            return session?.account == space.context.accountId && space.context.accountId != null
-        }
+        get() = (current.value as? DesktopSpace)?.online != null
 
     internal fun sourceRepository(sources: LocalDataSources?): SourceRepository? {
         val space = current.value as? DesktopSpace ?: return null
@@ -306,7 +302,7 @@ class DesktopAppContainer private constructor(
         return active.sourceRepository(space.courseCache) { current.value === space && session === active }.also { repo ->
             repo.sourceEdited = { id, source, credential ->
                 space.scope.launch {
-                    space.feeds?.sourceEdited(id, source, credential)
+                    space.online?.feeds?.sourceEdited(id, source, credential)
                     space.courseCache.forget(id, repo.isCurrent)
                 }
             }
@@ -488,7 +484,7 @@ class DesktopAppContainer private constructor(
         val (space, active) = requireOnlineSession()
         try {
             active.leaveWorkspace(workspaceId, membershipId)
-            space.feeds?.revoke(workspaceId)
+            space.online?.feeds?.revoke(workspaceId)
             syncImmediately(space, active)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -544,8 +540,8 @@ class DesktopAppContainer private constructor(
                     val restored = client.restore(store, saved)
                     publishIfCurrent(space) {
                         session = restored
-                        account.value = AccountStatus(displayName = restored.displayName ?: space.accountDisplayName)
                         connect(space)
+                        account.value = AccountStatus(displayName = restored.displayName ?: space.accountDisplayName)
                     }
                     return@launch
                 } catch (cancelled: CancellationException) {

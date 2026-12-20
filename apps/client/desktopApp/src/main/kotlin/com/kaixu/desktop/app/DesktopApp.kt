@@ -47,12 +47,12 @@ fun DesktopApp(
                 val host = container ?: viewModel { DesktopAppContainer() }
                 when (val space = host.state.collectAsState().value) {
                     is DesktopSpace -> key(space.context) {
+                        val online = space.online
                         CompositionLocalProvider(
                             LocalViewModelStoreOwner provides space,
                             LocalResourceDirectory provides host.localResourceDirectory,
-                            com.kaixu.desktop.presentation.ui.workspaces.LocalWorkspaceFeeds provides space.feeds,
-                            com.kaixu.desktop.presentation.ui.resources.LocalResourceClient provides
-                                remember(space) { host.resourceClient(space.sources) },
+                            com.kaixu.desktop.presentation.ui.workspaces.LocalWorkspaceFeeds provides online?.feeds,
+                            com.kaixu.desktop.presentation.ui.resources.LocalResourceClient provides online?.resources,
                         ) {
                             DesktopNavigation(
                                 graph = space.graph, workspaces = space.sources.workspaces,
