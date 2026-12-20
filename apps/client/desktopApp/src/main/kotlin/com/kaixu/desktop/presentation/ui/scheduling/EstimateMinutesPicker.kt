@@ -29,8 +29,12 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kaixu.desktop.presentation.components.DesktopDurationUnit
 import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
+import com.kaixu.desktop.presentation.components.DesktopUnitDropdownBadge
 import com.kaixu.desktop.presentation.components.desktopInteractive
+import com.kaixu.desktop.presentation.components.formatDurationInUnit
+import kotlin.math.roundToInt
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 
 @Composable
@@ -45,15 +49,26 @@ internal fun EstimateMinutesPicker(
 ) {
     val palette = currentKaiXuPalette
     val focus = LocalFocusManager.current
+    var unit by remember { mutableStateOf(DesktopDurationUnit.MINUTES) }
     var focused by remember { mutableStateOf(false) }
-    var editor by remember { mutableStateOf(TextFieldValue(value)) }
-    val field = if (editor.text == value) editor else TextFieldValue(value, TextRange(value.length))
     val minutes = value.toIntOrNull()
-    val style = TextStyle(fontSize = if (value.length > 4) 32.sp else 40.sp,
+    val displayText = remember(value, unit, focused) {
+        if (focused && unit == DesktopDurationUnit.MINUTES) value
+        else minutes?.let { formatDurationInUnit(it, unit) } ?: value
+    }
+    var editor by remember { mutableStateOf(TextFieldValue(displayText)) }
+    val field = if (unit == DesktopDurationUnit.MINUTES) {
+        if (editor.text == value) editor else TextFieldValue(value, TextRange(value.length))
+    } else {
+        val currentMins = editor.text.toDoubleOrNull()?.let { (it * unit.minutesPerUnit).roundToInt() }
+        if (currentMins == minutes && editor.text.isNotEmpty() == value.isNotEmpty()) editor
+        else TextFieldValue(displayText, TextRange(displayText.length))
+    }
+    val style = TextStyle(fontSize = if (field.text.length > 4) 32.sp else 40.sp,
         fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum", textAlign = TextAlign.Center,
         color = if (focused) palette.primary else palette.ink)
-    val textWidth = rememberTextMeasurer().measure(value.ifEmpty { "0" }, style).size.width
-    val fieldWidth = with(LocalDensity.current) { textWidth.toDp() + 6.dp }
+    val textWidth = rememberTextMeasurer().measure(field.text.ifEmpty { "0" }, style).size.width
+    val fieldWidth = with(LocalDensity.current) { textWidth.toDp() + 8.dp }
     fun step(delta: Int) {
         val next = ((minutes ?: 0) + delta).coerceIn(bounds)
         if (next != minutes) onInput(next.toString())
@@ -83,15 +98,28 @@ internal fun EstimateMinutesPicker(
             BasicTextField(
                 value = field,
                 onValueChange = { next ->
-                    if (next.text.length <= 6 && next.text.all(Char::isDigit)) {
+                    val valid = next.text.length <= 7 &&
+                        next.text.count { it == '.' } <= 1 &&
+                        next.text.all { it.isDigit() || it == '.' }
+                    if (valid) {
                         editor = next
-                        if (value != next.text) onInput(next.text)
+                        if (unit == DesktopDurationUnit.MINUTES) {
+                            if (next.text.all(Char::isDigit) && value != next.text) onInput(next.text)
+                        } else if (next.text.isBlank()) {
+                            if (value.isNotEmpty()) onInput("")
+                        } else {
+                            val parsed = next.text.toDoubleOrNull()
+                            if (parsed != null) {
+                                val converted = (parsed * unit.minutesPerUnit).roundToInt().toString()
+                                if (value != converted) onInput(converted)
+                            }
+                        }
                     }
                 },
                 singleLine = true, enabled = enabled,
-                modifier = Modifier.testTag("$tag-input").semantics { contentDescription = label + "（分钟）" }
+                modifier = Modifier.testTag("$tag-input").semantics { contentDescription = label + "（${unit.label}）" }
                     .onFocusChanged {
-                        if (it.isFocused && !focused) editor = field.copy(selection = TextRange(0, value.length))
+                        if (it.isFocused && !focused) editor = field.copy(selection = TextRange(0, field.text.length))
                         focused = it.isFocused
                     }.onPreviewKeyEvent {
                         if (!enabled || it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -107,12 +135,23 @@ internal fun EstimateMinutesPicker(
                 cursorBrush = SolidColor(palette.primary),
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.Center) {
-                        if (value.isEmpty() && !focused) Text("–", color = palette.subtle, fontSize = 32.sp)
+                        if (field.text.isEmpty() && !focused) Text("–", color = palette.subtle, fontSize = 32.sp)
                         inner()
                     }
                 },
             )
-            Text("分钟", Modifier.padding(start = 6.dp, top = 12.dp), fontSize = 14.sp, color = palette.muted)
+            DesktopUnitDropdownBadge(
+                unit = unit,
+                onUnitChange = { nextUnit ->
+                    unit = nextUnit
+                    val nextText = minutes?.let { formatDurationInUnit(it, nextUnit) }.orEmpty()
+                    editor = TextFieldValue(nextText, TextRange(nextText.length))
+                },
+                enabled = enabled,
+                modifier = Modifier.padding(start = 8.dp, top = 6.dp),
+                triggerTag = "$tag-unit-trigger",
+                itemTagPrefix = "$tag-unit",
+            )
         }
         adjust(5)
     }

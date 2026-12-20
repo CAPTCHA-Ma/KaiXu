@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.kaixu.core.platform.CalendarDate
+import com.kaixu.desktop.presentation.components.DesktopDurationUnitInput
 import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
@@ -1606,20 +1607,34 @@ private fun TaskScheduleFields(
     }
 
     EditorFieldBlock(label = "预计时长") {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (mins in (listOf(30, 45, 60, 90) + listOfNotNull(draft.estimatedMinutes)).distinct()) {
-                val selected = draft.estimatedMinutes == mins
-                EditorChoicePill(
-                    label = "${mins}m",
-                    selected = selected,
-                    enabled = editable,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        onDraftChange(
-                            draft.copy(estimatedMinutes = if (selected) null else mins),
-                        )
-                    },
-                )
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            DesktopDurationUnitInput(
+                minutes = draft.estimatedMinutes,
+                onMinutesChange = { onDraftChange(draft.copy(estimatedMinutes = it)) },
+                placeholder = "留空表示不设",
+                enabled = editable,
+                allowNull = true,
+                showClearButton = true,
+                inputTag = "schedule-editor-estimate",
+                unitTriggerTag = "schedule-editor-estimate-unit",
+                unitItemTagPrefix = "schedule-editor-estimate-unit",
+                inputContentDescription = "预计时长",
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((mins, label) in listOf(30 to "30m", 45 to "45m", 60 to "1h", 120 to "2h")) {
+                    val selected = draft.estimatedMinutes == mins
+                    EditorChoicePill(
+                        label = label,
+                        selected = selected,
+                        enabled = editable,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onDraftChange(
+                                draft.copy(estimatedMinutes = if (selected) null else mins),
+                            )
+                        },
+                    )
+                }
             }
         }
     }

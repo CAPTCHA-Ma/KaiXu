@@ -84,7 +84,7 @@ internal fun WeeklyGridBlock(
     val minute = (next.startsAt - day.atMinute(0)) / MINUTE_MS
     val top = hour * (minute / 60f)
     val height = hour * ((next.endsAt - next.startsAt) / MINUTE_MS / 60f)
-    val issue = plan.problem(next, compact = true) ?: plan.hoursWarning(next)
+    val issue = plan.problem(next, compact = true) ?: plan.warning(next, compact = true)
     val palette = currentKaiXuPalette
     val color = if (issue != null) palette.liveAccent else palette.primary
     val shape = RoundedCornerShape(9.dp)

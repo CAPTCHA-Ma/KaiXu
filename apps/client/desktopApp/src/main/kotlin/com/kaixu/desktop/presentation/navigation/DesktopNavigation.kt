@@ -39,6 +39,7 @@ import com.kaixu.desktop.presentation.ui.resources.ResourceRecordRoute
 import com.kaixu.desktop.presentation.ui.resources.WorkspaceResourcesSection
 import com.kaixu.desktop.presentation.ui.scheduling.FixedEventReminderHost
 import com.kaixu.desktop.presentation.ui.scheduling.LocalScheduleRoute
+import com.kaixu.desktop.presentation.ui.scheduling.ScheduleWorkspacePlanRequest
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.presentation.viewmodel.workspaces.WorkspaceOverviewViewModel
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +72,9 @@ fun DesktopNavigation(
     var scheduleFocusDate by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var scheduleWorkspaceSeq by remember { mutableLongStateOf(0L) }
     var scheduleFocusWorkspace by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var schedulePlanSeq by remember { mutableLongStateOf(0L) }
+    var schedulePlanRequest by remember { mutableStateOf<ScheduleWorkspacePlanRequest?>(null) }
+    var openSourcesSeq by remember { mutableLongStateOf(0L) }
     var scheduleWeeklySeq by remember { mutableLongStateOf(0L) }
     var scheduleOpenWeekly by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
     val onPreview: (String, DesktopDestination?) -> Unit = { source, destination ->
@@ -104,6 +108,22 @@ fun DesktopNavigation(
             scheduleFocusWorkspace = scheduleWorkspaceSeq to workspaceId
             navigator.open(DesktopDestination.Schedule)
         }
+    }
+    val openWorkspacePlanInSchedule: (String, String?) -> Unit = { workspaceId, taskId ->
+        if (sources != null) {
+            schedulePlanSeq += 1L
+            schedulePlanRequest = ScheduleWorkspacePlanRequest(
+                requestId = schedulePlanSeq,
+                workspaceId = workspaceId,
+                filterNeedsArrangement = true,
+                planTaskId = taskId,
+            )
+            navigator.open(DesktopDestination.Schedule)
+        }
+    }
+    val openSourcesInSettings: () -> Unit = {
+        openSourcesSeq += 1L
+        navigator.open(DesktopDestination.Settings)
     }
     val openWeeklyInSchedule: () -> Unit = {
         if (sources != null) {
@@ -165,9 +185,14 @@ fun DesktopNavigation(
                 }
             }
             composable(DesktopDestination.SETTINGS) {
+                val repository = remember(accountHost, sources) { accountHost?.sourceRepository(sources) }
                 SettingsScreen(
-                    onOpenSources = { navigator.open(DesktopDestination.Sources) },
-                    accountHost = accountHost, accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,
+                    onOpenSources = openSourcesInSettings,
+                    sourceRepository = repository,
+                    openSourcesRequest = openSourcesSeq,
+                    sourcesActive = history.current.destination == DesktopDestination.Settings,
+                    accountHost = accountHost,
+                    accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,
                     onBack = navigator::back,
                     backLabel = history.previous?.destination?.let { "返回${it.title}" } ?: "返回上一页",
                 )
@@ -197,7 +222,7 @@ fun DesktopNavigation(
                         viewModel = workspaceViewModel,
                         openFeedId = pendingFeedId,
                         onFeedOpened = { pendingFeedId = null },
-                        onOpenSources = { navigator.open(DesktopDestination.Sources) },
+                        onOpenSources = openSourcesInSettings,
                         overviewViewModel = overviewViewModel,
                         sources = sources,
                         taskUseCases = if (sources != null) graph.taskUseCases else null,
@@ -207,6 +232,7 @@ fun DesktopNavigation(
                         accountSpace = sources?.context?.mode == SpaceMode.ACCOUNT,
                         onOpenRecord = if (sources != null) openRecord else null,
                         onOpenScheduleForWorkspace = if (sources != null) locateWorkspaceInSchedule else null,
+                        onPlanWorkspaceTasks = if (sources != null) openWorkspacePlanInSchedule else null,
                         onOpenWeeklySchedule = if (sources != null) openWeeklyInSchedule else null,
                         onImportedCalendar = { workspaceId, date ->
                             scheduleFocusSeq += 1L
@@ -243,6 +269,7 @@ fun DesktopNavigation(
                         workSessionUseCases = graph.workSessionUseCases,
                         focusDateRequest = scheduleFocusDate,
                         focusWorkspaceRequest = scheduleFocusWorkspace,
+                        workspacePlanRequest = schedulePlanRequest,
                         openWeeklyRequest = scheduleOpenWeekly,
                         onExitWeeklyToCaller = {
                             navigationScope.launch(Dispatchers.Main.immediate) { navigator.back() }

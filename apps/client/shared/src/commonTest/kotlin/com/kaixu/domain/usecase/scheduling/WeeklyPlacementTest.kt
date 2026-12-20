@@ -107,4 +107,28 @@ class WeeklyPlacementTest {
             assertEquals(5, result.proposed.size)
         }
     }
+
+    @Test
+    fun defaultMinBlockSkipsShortGapsAndBalancesSixtyMinuteTask() {
+        // 60 分钟任务在默认 [25, 45] 下拆分为 35 + 25，避免产生 15 分钟碎片
+        val sixty = task.copy(id = "sixty", estimatedMinutes = 60)
+        val balanced = plan(input.copy(tasks = listOf(sixty)), rules.copy(days = 1, pace = WeekPace.EARLY))
+        assertEquals(listOf(35L, 25L), balanced.proposed.map { (it.endsAt - it.startsAt) / MINUTE })
+        assertEquals(0, balanced.workload(sixty).missing)
+
+        // 20 分钟空档小于默认每段下限 25 分钟，应跳过并安排到下一段可用空档
+        val meeting = ScheduleOccurrence("gap", "g", "会议", at(560), at(600), createdBy = "me")
+        val thirty = task.copy(id = "thirty", estimatedMinutes = 30)
+        val skipped = plan(input.copy(tasks = listOf(thirty), events = listOf(meeting)), rules.copy(days = 1, pace = WeekPace.EARLY))
+        assertEquals(at(600), skipped.proposed.single().startsAt)
+        assertEquals(30 * MINUTE, skipped.proposed.single().endsAt - skipped.proposed.single().startsAt)
+    }
+
+    @Test
+    fun minBlockValidationRejectsValueGreaterThanMaxBlock() {
+        val error = kotlin.test.assertFailsWith<IllegalArgumentException> {
+            WeekRules(monday, block = 30, minBlock = 35)
+        }
+        assertTrue(error.message.orEmpty().contains("每段下限"))
+    }
 }

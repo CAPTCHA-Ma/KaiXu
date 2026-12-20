@@ -91,6 +91,7 @@ internal enum class CalendarTaskDeadlineOption(val label: String) {
 /** 任务清单下拉筛选：排期状态维度。 */
 internal enum class CalendarTaskScheduleOption(val label: String) {
     ALL("全部排期"),
+    NEEDS_ARRANGEMENT("待安排"),
     UNSCHEDULED("仅未排期"),
     SCHEDULED("已排时段"),
 }

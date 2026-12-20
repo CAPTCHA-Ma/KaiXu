@@ -61,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaixu.core.platform.CalendarDate
+import com.kaixu.desktop.presentation.components.DesktopDurationUnit
+import com.kaixu.desktop.presentation.components.DesktopDurationUnitInput
 import com.kaixu.desktop.presentation.components.DesktopHairlineDivider
 import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
@@ -493,16 +495,22 @@ internal fun WorkSessionRecordView(
                             enabled = !busy,
                             tagPrefix = "session-target-preset",
                         )
-                        RecordCompactInput(
-                            label = "专注目标（分钟，留空则采用计划时长）",
-                            value = form.focusTargetMinutesText,
-                            onValueChange = {
-                                form = form.copy(focusTargetMinutesText = it.filter(Char::isDigit))
+                        DesktopDurationUnitInput(
+                            minutes = form.focusTargetMinutesText.toIntOrNull(),
+                            onMinutesChange = {
+                                form = form.copy(focusTargetMinutesText = it?.toString().orEmpty())
                                 editor.error = null
                             },
+                            label = "专注目标（留空则采用计划时长）",
                             placeholder = "例如 60",
                             enabled = !busy,
+                            allowNull = true,
+                            showClearButton = true,
+                            units = listOf(DesktopDurationUnit.MINUTES, DesktopDurationUnit.HOURS),
                             inputTag = "session-edit-target",
+                            unitTriggerTag = "session-edit-target-unit",
+                            unitItemTagPrefix = "session-edit-target-unit",
+                            inputContentDescription = "专注目标",
                         )
                     }
 

@@ -57,10 +57,10 @@ internal class CalendarWeeklyPlannerController(
     val problems by derivedStateOf { plan?.violations().orEmpty() }
     val warnings by derivedStateOf {
         val draft = plan ?: return@derivedStateOf emptyMap<String, String>()
-        val hours = (draft.proposed + draft.timedEdits()).mapNotNull { slot ->
-            draft.hoursWarning(slot)?.let { slot.id to it }
+        val slots = (draft.proposed + draft.timedEdits()).mapNotNull { slot ->
+            draft.warning(slot)?.let { slot.id to it }
         }.toMap()
-        hours + draft.lockWarnings()
+        slots + draft.lockWarnings()
     }
     val activeSlot get() = plan?.let { p -> (p.proposed + p.existing).find { it.id == active } }
     val current by derivedStateOf {
@@ -152,6 +152,7 @@ internal class CalendarWeeklyPlannerController(
         choices = choices + (id to checked)
         selected = ids
         if (!checked && focused == id) focused = null
+        plan = plan?.let { it.copy(suppressedMinutes = it.suppressedMinutes - id) }
         preview()
     }
 
@@ -241,7 +242,33 @@ internal class CalendarWeeklyPlannerController(
                 changed.problem(next)?.let { notice = it; return }
                 reveal = next
                 if (item in before.proposed) manual = manual + item.id
-            } else if (next == null || !next.isLocked) {
+            } else if (next == null) {
+                val taskId = item.taskId
+                val sameTaskUnlockedDrafts = if (taskId != null && item in before.proposed) {
+                    changed.proposed.filter { it.taskId == taskId && !it.isLocked }.map { it.id }
+                } else emptyList()
+                manual = (manual - item.id) + sameTaskUnlockedDrafts
+                if (reveal?.id == item.id) reveal = null
+                val hasVisible = taskId != null && changed.visible.any { it.taskId == taskId }
+                val hasEdits = taskId != null && changed.edits.keys.any { editId ->
+                    changed.input.sessions.any { it.id == editId && it.taskId == taskId }
+                }
+                if (taskId != null && !hasVisible && !hasEdits) {
+                    choices = choices + (taskId to false)
+                    val nextSelected = selected - taskId
+                    selected = nextSelected
+                    if (focused == taskId) focused = null
+                    plan = if (nextSelected.isEmpty()) null else changed.copy(
+                        input = changed.input.copy(tasks = changed.input.tasks.filter { it.id != taskId }),
+                        suppressedMinutes = changed.suppressedMinutes - taskId,
+                    )
+                } else {
+                    plan = changed
+                }
+                active = null
+                notice = null
+                return
+            } else if (!next.isLocked) {
                 manual = manual - item.id
             }
             plan = changed

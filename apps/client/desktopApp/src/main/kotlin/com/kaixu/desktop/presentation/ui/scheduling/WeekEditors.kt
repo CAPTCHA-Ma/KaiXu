@@ -59,7 +59,9 @@ internal fun WeekTimeEditor(plan: WeeklyPlan, slot: WorkSession, cancel: () -> U
     val times = remember(slot) { WeekSlotTimes(slot) }
     val next = times.adjusted(slot, day)
     val candidate = next?.let { plan.change(slot, it) }
-    val issue = times.error ?: candidate?.problem(requireNotNull(next))
+    val issue = times.error ?: next?.let { candidate?.problem(it) }
+    val warning = if (issue == null && next != null) candidate?.warning(next) else null
+    val feedback = issue ?: warning
     val gap = candidate?.workload(task)?.missing
     Column(Modifier.fillMaxWidth().background(p.primary.copy(alpha = .045f), RoundedCornerShape(12.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -75,11 +77,11 @@ internal fun WeekTimeEditor(plan: WeeklyPlan, slot: WorkSession, cancel: () -> U
             field("分钟", "slot-minutes", times.minutes, times::updateMinutes)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(issue ?: when (gap) {
+            Text(feedback ?: when (gap) {
                 null -> "未设置预计时长"
                 0 -> "调整后已覆盖预计工时"
                 else -> "调整后还需安排 $gap 分钟"
-            }, Modifier.weight(1f).testTag("slot-feedback"), color = if (issue == null) p.primary else p.liveAccent, fontSize = 13.sp)
+            }, Modifier.weight(1f).testTag("slot-feedback"), color = if (feedback == null) p.primary else p.liveAccent, fontSize = 13.sp)
             DesktopPillButton("取消", cancel, tone = DesktopPillTone.GHOST)
             DesktopPillButton("应用到草案", { apply(requireNotNull(next)) }, Modifier.testTag("slot-apply"),
                 DesktopPillTone.PRIMARY, enabled = issue == null && next != null && next != slot)

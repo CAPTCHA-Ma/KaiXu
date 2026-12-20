@@ -31,8 +31,13 @@ class WeeklyPlanning(private val repository: WorkSessionRepository) {
                 "日期范围外有未保存的调整，请先核对或撤销。"
             }
         }
-        return WeeklyPlan(input, rules, zone, previous?.proposed.orEmpty().filter { it.taskId in ids }, edits)
-            .recalculate()
+        val retainedSuppressed = previous?.suppressedMinutes.orEmpty().filterKeys { it in ids }
+        return WeeklyPlan(
+            input, rules, zone,
+            previous?.proposed.orEmpty().filter { it.taskId in ids },
+            edits,
+            retainedSuppressed,
+        ).recalculate()
     }
 
     private suspend fun WorkSessionWriteScope.snapshot(
@@ -77,12 +82,13 @@ class WeeklyPlanning(private val repository: WorkSessionRepository) {
                 this@writeTransaction.listInRange(start, end).filterNot { it.id in plan.edits }
         }
         val review = WorkSessionConflictChecker.review(reviewScope, proposed, targetKey = "weekly", zone = plan.zone)
-        require(!review.requiresConfirmation) { "发现新的冲突或超期，请重新核对。" }
+        require(review.deadlineWarnings.isEmpty()) { "发现新的冲突或超期，请重新核对。" }
+        val conflictedIds = review.conflicts.flatMapTo(hashSetOf()) { it.proposedSessionIds }
         plan.edits.forEach { (id, next) ->
             check(if (next == null) removeSessionById(id) else
-                replaceSession(if (next in plan.timedEdits()) next.copy(overlapConfirmed = false) else next))
+                replaceSession(if (next in plan.timedEdits()) next.copy(overlapConfirmed = id in conflictedIds) else next))
         }
-        check(insertSessions(additions).size == additions.size)
+        check(insertSessions(additions.map { it.copy(overlapConfirmed = it.id in conflictedIds) }).size == additions.size)
         plan.changes.size
     }
 }

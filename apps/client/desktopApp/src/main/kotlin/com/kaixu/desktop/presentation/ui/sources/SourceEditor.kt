@@ -16,7 +16,7 @@ import com.kaixu.desktop.sync.*
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Boolean) {
+internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Boolean, embedded: Boolean = false) {
     val previous = ui.selected?.config?.takeUnless { ui.creating }
     var type by remember { mutableStateOf(previous?.type ?: SourceType.CANVAS) }
     var name by remember { mutableStateOf(previous?.name.orEmpty()) }
@@ -31,13 +31,12 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
         canvasUrl = if (newCanvas) origin else previous?.canvasUrl,
     )
     Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+        if (embedded) Modifier.fillMaxWidth()
+        else Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         Arrangement.spacedBy(14.dp),
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth().animateContentSize(),
+            modifier = (if (embedded) Modifier.fillMaxWidth() else Modifier.widthIn(max = 680.dp).fillMaxWidth()).animateContentSize(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -46,7 +45,7 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
                     DeleteSourceButton(ui.selected, model, !ui.busy && !ui.listing)
                     Spacer(Modifier.width(8.dp))
                 }
-                DesktopPillButton(if (draft.local) "返回候选" else "返回", model::closeEditor, enabled = !ui.busy)
+                DesktopPillButton(if (draft.local) "返回候选" else "返回", model::closeEditor, tone = DesktopPillTone.SECONDARY, enabled = !ui.busy)
             }
             DesktopHairlineDivider()
             if (previous == null) {

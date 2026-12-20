@@ -59,6 +59,7 @@ fun WorkspaceRoute(
     accountHost: DesktopAppContainer? = null,
     onOpenRecord: ((LocalRecordTarget) -> Unit)? = null,
     onOpenScheduleForWorkspace: ((String) -> Unit)? = null,
+    onPlanWorkspaceTasks: ((String, String?) -> Unit)? = null,
     onOpenWeeklySchedule: (() -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
     openFeedId: String? = null,
@@ -155,6 +156,7 @@ fun WorkspaceRoute(
                             onMembersLoaded = { wsId, members -> cachedMembers[wsId] = members },
                             onOpenRecord = onOpenRecord,
                             onOpenScheduleForWorkspace = onOpenScheduleForWorkspace,
+                            onPlanWorkspaceTasks = onPlanWorkspaceTasks,
                             onOpenSettings = onOpenSettings,
                         )
                     }
