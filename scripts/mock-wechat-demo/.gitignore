@@ -1,0 +1,8 @@
+state/
+snapshot/
+received/
+__pycache__/
+*.pyc
+cache/*
+!cache/软工终稿提交清单.md
+!cache/答辩演示分工表.txt
