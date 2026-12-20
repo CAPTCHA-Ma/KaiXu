@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kaixu.android.data.*
 import com.kaixu.core.session.SpaceContext
+import com.kaixu.core.session.isTemporarySessionFailure
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.sync.SyncResult
 import com.kaixu.data.datasource.local.sync.Comparison
@@ -122,7 +123,8 @@ internal class WorkspaceViewModel(
     fun availability(foregroundAndOnline: Boolean) {
         if (active == foregroundAndOnline) return
         active = foregroundAndOnline
-        if (active) refresh() else {
+        if (active && session == null) restoreSession()
+        else if (active) refresh() else {
             if (submitting) message = "提交结果待确认，请重新查看后再操作"
             submitting = false
             invalidate()
@@ -130,20 +132,22 @@ internal class WorkspaceViewModel(
         }
     }
 
-    fun login(email: String, password: String) = authenticate(email, password, null)
-    fun register(email: String, password: String, name: String) = authenticate(email, password, name)
+    private fun restoreSession(): Unit = authenticate(restore = true) { auth.restore(it) }
+    fun login(email: String, password: String) = authenticate { auth.login(email, password, it) }
+    fun register(email: String, password: String, name: String) =
+        authenticate { auth.register(email, password, name, it) }
 
-    private fun authenticate(email: String, password: String, name: String?) {
-        if (!active || session != null || current.value.content !is Content.Login) return
+    private fun authenticate(restore: Boolean = false, open: suspend (Long) -> OnlineSession?) {
+        if (!active || session != null || (!restore && current.value.content !is Content.Login)) return
         invalidate()
         val generation = round
         val started = now()
         show(Content.Loading)
         request = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val next = if (name == null) auth.login(email, password, generation)
-                    else auth.register(email, password, name, generation)
+                val next = open(generation)
                 if (generation != round || !isActive) return@launch
+                if (next == null) return@launch show(Content.Login())
                 session = next
                 mountAccount(next)
                 expires = if (next.account == null) started + next.lifetimeMs else Long.MAX_VALUE
@@ -156,7 +160,8 @@ internal class WorkspaceViewModel(
                                 next.account.renew()
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
-                            } catch (_: Exception) {
+                            } catch (failure: Exception) {
+                                if (failure.isTemporarySessionFailure()) continue
                                 break
                             }
                         }
@@ -167,6 +172,15 @@ internal class WorkspaceViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                if (restore && generation == round) {
+                    val retry = failure.isTemporarySessionFailure()
+                    show(Content.Login(if (retry) "暂时无法恢复登录，稍后自动重试" else "请重新登录"))
+                    if (retry) {
+                        delay(15_000)
+                        if (generation == round && active) restoreSession()
+                    }
+                    return@launch
+                }
                 if (generation == round) show(Content.Login(
                     when ((failure as? SyncProblem)?.status) {
                         401 -> "邮箱或密码不正确，请重新登录"
@@ -182,6 +196,11 @@ internal class WorkspaceViewModel(
     }
 
     fun signOut(expired: Boolean = false) {
+        if (runCatching { auth.forget() }.isFailure && !expired) {
+            message = "无法清除本机登录凭据，请重试退出"
+            show(current.value.content)
+            return
+        }
         invalidate()
         timer?.cancel()
         timer = null

@@ -18,6 +18,7 @@ class DesktopRegistrationTest {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val user = """{"id":"$ACCOUNT_A"}"""
         val tokens = """{"user":$user,"accessToken":"access","refreshToken":"refresh"}"""
+        var rotation = 0
         server.createContext("/") { exchange ->
             val (status, data) = when (exchange.requestURI.path) {
                 "/auth/register" -> {
@@ -27,6 +28,17 @@ class DesktopRegistrationTest {
                     else 400 to "{}"
                 }
                 "/auth/login" -> 200 to tokens
+                "/auth/refresh" -> {
+                    val body = exchange.requestBody.bufferedReader().readText()
+                    when {
+                        rotation == 0 -> { rotation++; 503 to "{}" }
+                        (if (rotation == 1) "\"refresh\"" else "\"secret-$rotation\"") !in body -> 401 to "{}"
+                        else -> {
+                            rotation++
+                            200 to tokens.replace("\"refresh\"", "\"secret-$rotation\"")
+                        }
+                    }
+                }
                 "/me" -> 200 to user
                 "/auth/logout" -> 204 to ""
                 else -> 503 to "{}"
@@ -49,9 +61,21 @@ class DesktopRegistrationTest {
                 host.shutdown()
                 host = DesktopAppContainer(root, api)
                 assertEquals("draft", mounted(ACCOUNT_A).sources.tasks.listTasks().single().title)
-                assertFalse(host.hasOnlineSession)
+                if (com.kaixu.desktop.sync.windowsProfile) {
+                    host.accountStatus.first { it.result == com.kaixu.data.datasource.local.sync.SyncResult.UNAVAILABLE }
+                    assertFalse(host.hasOnlineSession)
+                    for (expected in 2..3) {
+                        host.shutdown()
+                        assertFalse(root.resolve("session.dat").readText().contains("refresh"))
+                        host = DesktopAppContainer(root, api)
+                        mounted(ACCOUNT_A)
+                        host.accountStatus.first { !it.signingIn && host.hasOnlineSession }
+                        assertEquals("secret-$expected", api.credentials(root)!!.load()!!.refresh)
+                    }
+                }
                 withContext(Dispatchers.Main) { host.logout() }
                 mounted(null)
+                assertFalse(root.resolve("session.dat").exists())
                 assertFalse(root.resolve("last-verified-account").exists())
                 withContext(Dispatchers.Main) { host.login("new@example.org", "password") }
                 assertEquals("draft", mounted(ACCOUNT_A).sources.tasks.listTasks().single().title)

@@ -5,6 +5,9 @@ import com.kaixu.data.remote.attachmentPath
 import com.kaixu.data.remote.resourceDigest
 import com.kaixu.domain.model.resources.ResourceFile
 import com.kaixu.core.session.SpaceContext
+import com.kaixu.core.session.isTemporarySessionFailure
+import com.kaixu.core.session.SessionCredentialStore
+import com.kaixu.core.session.rotateSession
 import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.data.datasource.remote.WorkspaceReads
 import java.net.HttpURLConnection
@@ -28,6 +31,8 @@ internal class OnlineSession(
 )
 
 internal fun interface SignIn {
+    suspend fun restore(generation: Long): OnlineSession? = null
+    fun forget() {}
     suspend fun login(email: String, password: String, generation: Long): OnlineSession
     suspend fun register(email: String, password: String, name: String, generation: Long): OnlineSession =
         error("Registration unavailable")
@@ -44,8 +49,22 @@ internal interface Transport {
 
 internal class AndroidWorkspaceApi(
     private val transport: Transport = AndroidHttp(),
+    private val credentials: SessionCredentialStore? = null,
     private val deviceId: () -> String,
 ) : SignIn {
+    private val restoring = Mutex()
+
+    override fun forget() {
+        credentials?.clear()
+    }
+
+    override suspend fun restore(generation: Long): OnlineSession? = restoring.withLock {
+        val store = credentials ?: return@withLock null
+        val saved = withContext(Dispatchers.IO) { store.load() } ?: return@withLock null
+        val auth = rotateSession(store, saved.account, saved.refresh) { transport.send("/auth/refresh", it) }
+        verified(auth, generation)
+    }
+
     override suspend fun login(email: String, password: String, generation: Long) =
         authenticate(email, password, null, generation)
 
@@ -59,12 +78,18 @@ internal class AndroidWorkspaceApi(
             put("deviceId", deviceId())
             if (name != null) put("displayName", name.trim())
         })
+        val session = verified(auth, generation, name ?: email.trim().substringBefore('@'))
+        if (credentials != null) withContext(Dispatchers.IO) {
+            credentials.save(requireNotNull(session.context.accountId), auth.credential("refreshToken"))
+        }
+        return session
+    }
+
+    private suspend fun verified(auth: JsonObject, generation: Long, fallback: String? = null): OnlineSession {
         val context = SpaceContext.account(auth.getValue("user").jsonObject.text("id"), generation)
-        val api = AccountApi(transport, requireNotNull(context.accountId), auth)
+        val api = AccountApi(transport, requireNotNull(context.accountId), auth, credentials)
         api.verify()
-        val resolvedName = api.displayName
-            ?: name?.trim()?.takeIf { it.isNotEmpty() }
-            ?: email.trim().substringBefore('@').takeIf { it.isNotEmpty() }
+        val resolvedName = api.displayName ?: fallback?.trim()?.takeIf { it.isNotEmpty() }
         return OnlineSession(context, api.ttl, WorkspaceReads(context) { api.call(it) }, api, resolvedName)
     }
 }
@@ -82,7 +107,12 @@ private fun JsonObject.lifetime() = Math.multiplyExact(
 )
 
 // Only this instance owns the rotating credentials for one verified login.
-internal class AccountApi(private val http: Transport, val user: String, auth: JsonObject) {
+internal class AccountApi(
+    private val http: Transport,
+    val user: String,
+    auth: JsonObject,
+    private val credentials: SessionCredentialStore? = null,
+) {
     private val rotation = Mutex()
     private var access = auth.credential("accessToken")
     private var refresh = auth.credential("refreshToken")
@@ -105,20 +135,19 @@ internal class AccountApi(private val http: Transport, val user: String, auth: J
     suspend fun renew(observed: String = access) = rotation.withLock {
         ensureOpen()
         if (observed != access) return@withLock
-        // A lost refresh response may already have consumed the token. Never reuse it.
         try {
-            val next = http.send("/auth/refresh", buildJsonObject { put("refreshToken", refresh) })
+            val next = rotateSession(credentials, user, refresh) { http.send("/auth/refresh", it) }
             if (next.getValue("user").jsonObject.text("id") != user) throw SyncProblem(401, null)
             val token = next.credential("accessToken")
+            refresh = next.credential("refreshToken")
             val me = http.send("/me", bearer = token)
             if (me.text("id") != user) throw SyncProblem(401, null)
             me["displayName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let { displayName = it }
             ttl = next.lifetime()
-            refresh = next.credential("refreshToken")
             access = token
         } catch (e: Exception) {
+            if (e is CancellationException || e.isTemporarySessionFailure()) throw e
             closed = true
-            if (e is CancellationException) throw e
             throw SyncProblem(401, null)
         }
     }

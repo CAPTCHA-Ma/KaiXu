@@ -92,6 +92,74 @@ class AccountApiTest {
         ), paths)
     }
 
+    @Test fun restoreCommitsRotationBeforeVerificationAndClearsRejectedCredentials() = runTest {
+        val root = java.nio.file.Files.createTempDirectory("android-restore").toFile()
+        val file = root.resolve("session.dat")
+        fun store() = com.kaixu.core.session.SessionCredentialStore(file, "test", { it }, { it })
+        var rotations = 0
+        val http = Fake { path, body, _, _ ->
+            when (path) {
+                "/auth/login" -> credentials("0")
+                "/auth/refresh" -> {
+                    assertEquals("rotation-$rotations", body!!.text("refreshToken"))
+                    if (rotations == 2) throw SyncProblem(401, null)
+                    credentials((++rotations).toString())
+                }
+                "/me" -> {
+                    if (rotations == 1) throw IOException()
+                    buildJsonObject { put("id", user) }
+                }
+                else -> error(path)
+            }
+        }
+        fun client() = AndroidWorkspaceApi(http, store()) { "device" }
+        try {
+            client().login("a", "b", 1)
+            assertFailsWith<IOException> { client().restore(2) }
+            assertEquals("rotation-1", store().load()?.refresh)
+            assertEquals(user, client().restore(3)?.context?.accountId)
+            assertFailsWith<SyncProblem> { client().restore(4) }
+            assertNull(client().restore(5))
+            client().login("a", "b", 6)
+            client().forget()
+            assertNull(client().restore(7))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun temporaryRestoreFailureRetriesWithoutManualLogin() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        var attempts = 0
+        val online = AndroidWorkspaceApi(Fake { path, _, _, _ ->
+            when (path) {
+                "/auth/login" -> credentials("valid")
+                "/me" -> buildJsonObject { put("id", user) }
+                "/workspaces" -> buildJsonObject { putJsonArray("items") {}; put("nextCursor", JsonNull) }
+                "/auth/logout" -> buildJsonObject {}
+                else -> error(path)
+            }
+        }) { "device" }
+        val auth = object : SignIn by online {
+            override suspend fun restore(generation: Long): OnlineSession {
+                if (++attempts == 1) throw IOException()
+                return online.login("test", "password", generation)
+            }
+        }
+        val model = WorkspaceViewModel(auth, { testScheduler.currentTime })
+        try {
+            model.availability(true)
+            assertFalse(model.state.value.signedIn)
+            testScheduler.advanceTimeBy(15_001)
+            assertEquals(2, attempts)
+            assertEquals(user, model.state.value.user)
+        } finally {
+            model.signOut()
+            Dispatchers.resetMain()
+        }
+    }
+
     @Test fun concurrentUnauthorizedCallsRotateOnlyOnce() = runTest {
         var rotations = 0
         val api = AccountApi(Fake { path, body, bearer, _ ->
