@@ -298,6 +298,93 @@ class AccountSyncTest {
         assertTrue(dao.sessionChanges(id).isEmpty())
     }
 
+    @Test fun disjointEditsRebaseAfterRestartAndPushOnlyLocalFields() = runBlocking {
+        remote.pull = { k, v, _, _ ->
+            val row = project.with("id" to JsonPrimitive(other), "workspaceId" to JsonNull,
+                "title" to JsonPrimitive(if (v == "3") "本机新版" else "原始"),
+                "priority" to JsonPrimitive(if (v == "1") "MEDIUM" else "HIGH"),
+                "status" to JsonPrimitive("TODO"), "version" to JsonPrimitive(v.toLong()),
+                "deadlineDate" to JsonNull, "deadlineAt" to JsonNull)
+            page(k, v, project).with("items" to buildJsonArray {
+                addJsonObject { put("entityType", "TASK"); put("record", row) }
+            })
+        }
+        remote.scopes = mapOf("me" to "1")
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        val task = local.tasks.listTasks().single()
+        local.tasks.updateTask(task.copy(title = "本机草稿"))
+        local.tasks.updateTask(local.tasks.listTasks().single().copy(title = "本机新版"))
+        reopen()
+        remote.scopes = mapOf("me" to "2")
+        remote.reply = { ops ->
+            if (ops.size == 2) listOf(failure(ops.first(), "CONFLICT", "VERSION_CONFLICT"),
+                failure(ops.last(), "SKIPPED", "DEPENDENCY_UNSATISFIED"))
+            else {
+                val retry = ops.single()
+                assertEquals(2L, retry.getValue("baseVersion").jsonPrimitive.long)
+                assertEquals(buildJsonObject { put("title", "本机新版") }, retry.getValue("payload"))
+                assertTrue(remote.sent.first().none { it["operationId"] == retry["operationId"] })
+                remote.scopes = mapOf("me" to "3")
+                listOf(applied(retry))
+            }
+        }
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        assertEquals(2, remote.sent.size)
+        assertTrue(dao.outstanding().isEmpty())
+        assertEquals("HIGH", local.tasks.listTasks().single().priority.name)
+        assertEquals("本机新版", local.tasks.listTasks().single().title)
+    }
+
+    @Test fun singleEventUsesServerTitleAndOfflineTimeInRetry() = runBlocking {
+        val start = 1800000000000L
+        remote.pull = { k, v, _, _ ->
+            val time = if (v == "3") start + 60000 else start
+            val event = project.with("id" to JsonPrimitive(other), "ownerUserId" to JsonPrimitive(account),
+                "workspaceId" to JsonNull, "title" to JsonPrimitive(if (v == "1") "原始" else "远端会议"),
+                "reminderOffsetMinutes" to JsonNull, "startsAt" to JsonPrimitive(timestamp(time)),
+                "endsAt" to JsonPrimitive(timestamp(start + 3600000)), "version" to JsonPrimitive(v.toLong()))
+            page(k, v, project).with("items" to buildJsonArray {
+                addJsonObject { put("entityType", "FIXED_EVENT"); put("record", event) }
+            })
+        }
+        remote.scopes = mapOf("me" to "1")
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        val event = local.fixedEvents.listEvents().single()
+        assertTrue(local.fixedEvents.updateEvent(event.copy(startsAt = start + 60000)))
+        remote.scopes = mapOf("me" to "2")
+        remote.reply = { ops ->
+            val op = ops.single()
+            if (remote.sent.size == 1) listOf(failure(op, "CONFLICT", "VERSION_CONFLICT"))
+            else {
+                val payload = op.getValue("payload").jsonObject
+                assertEquals("远端会议", payload.string("title"))
+                assertEquals(timestamp(start + 60000), payload.string("startsAt"))
+                remote.scopes = mapOf("me" to "3")
+                listOf(applied(op))
+            }
+        }
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        assertEquals(2, remote.sent.size)
+        assertTrue(dao.outstanding().isEmpty())
+    }
+
+    @Test fun threeWayMergeProtectsDeadlineAndTimeRangeAndAcceptsIdenticalValues() {
+        val initial = com.kaixu.data.datasource.local.entity.TaskEntity(title = "原始", description = "说明")
+        val draft = initial.copy(title = "相同", description = null)
+        val remote = initial.copy(title = "相同", estimatedMinutes = 45)
+        val combined = requireNotNull(mergeTask(initial.baseline(), draft, remote))
+        assertNull(combined.description)
+        assertEquals(45, combined.estimatedMinutes)
+        assertNull(mergeTask(initial.baseline(), draft, remote.copy(title = "不同")))
+        assertNull(mergeTask(initial.baseline(), draft.copy(deadlineDate = "2026-12-20"), remote.copy(deadlineAt = 5000)))
+        val event = com.kaixu.data.datasource.local.entity.FixedEventEntity(title = "课程", startsAt = 2000, endsAt = 5000)
+        val moved = event.copy(startsAt = 3000)
+        assertNull(mergeEvent(event.eventFields(), moved, event.copy(endsAt = 6000)))
+        val merged = requireNotNull(mergeEvent(event.eventFields(), moved, event.copy(title = "新标题")))
+        assertEquals("新标题", merged.title)
+        assertEquals(3000L, merged.startsAt)
+    }
+
     private fun fixture(name: String) = Json.parseToJsonElement(
         requireNotNull(javaClass.getResource("/workspace-sync/$name.json")).readText()
     )

@@ -32,6 +32,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import com.kaixu.desktop.presentation.components.DesktopDurationUnit
+import com.kaixu.desktop.presentation.components.DesktopDurationUnitInput
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -739,21 +741,25 @@ internal fun WorkspaceInlineTaskComposer(
                         label = label,
                         selected = minutes == mins?.toString().orEmpty(),
                         enabled = !saving,
-                        onClick = { minutes = mins?.toString().orEmpty() },
+                        onClick = { minutes = mins?.toString().orEmpty(); error = null },
                     )
                 }
             }
-            WorkspaceFormField(
-                label = "预计用时（分钟）",
-                value = minutes,
-                onValueChange = {
-                    minutes = it
+            DesktopDurationUnitInput(
+                minutes = minutes.toIntOrNull(),
+                onMinutesChange = {
+                    minutes = it?.toString().orEmpty()
                     error = null
                 },
-                placeholder = "选填",
-                singleLine = true,
+                placeholder = "选填，支持切换单位",
                 enabled = !saving,
-                testTag = "task-minutes",
+                allowNull = true,
+                showClearButton = true,
+                units = DesktopDurationUnit.entries,
+                inputTag = "task-minutes",
+                unitTriggerTag = "task-minutes-unit",
+                unitItemTagPrefix = "task-minutes-unit",
+                inputContentDescription = "预计时长",
             )
         }
 

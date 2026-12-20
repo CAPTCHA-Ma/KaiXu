@@ -187,6 +187,22 @@ class WorkspaceViewModelTest {
         }
     }
 
+    @Test fun pollingKeepsVisiblePageOnTransientFailureAndStillHonorsDenial() {
+        val before = state.content
+        assertIs<Content.Directory>(before)
+        for (error in listOf(SocketTimeoutException(), SyncProblem(503, null))) {
+            serve = { throw error }
+            model.poll()
+            assertSame(before, state.content)
+        }
+        serve = { empty }
+        model.poll()
+        assertTrue(directory.items.isEmpty())
+        serve = { throw SyncProblem(403, null) }
+        model.poll()
+        assertEquals(Content.Failed, state.content)
+    }
+
     @Test fun failureIsNotEmptyAndCanRetry() {
         for (error in listOf(SocketTimeoutException(), ConnectException(), SyncProblem(503, null),
             SyncProblem(500, null), SyncProblem(404, null))) {

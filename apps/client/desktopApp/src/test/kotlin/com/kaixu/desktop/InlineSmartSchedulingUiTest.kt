@@ -414,12 +414,15 @@ class InlineSmartSchedulingUiTest {
         compose.onNodeWithText("需间隔 10 分钟").assertIsDisplayed()
         bar.performMouseInput { release() }
         compose.waitForIdle()
-        assertTrue(bar.fetchSemanticsNode().boundsInRoot == before)
+        // 允许手动拖到间隔不足/重叠位置，保留红色提醒且不阻止继续核对
+        assertTrue(bar.fetchSemanticsNode().boundsInRoot != before)
+        compose.onNodeWithText("查看 · 需间隔 10 分钟").assertIsDisplayed()
         compose.onNodeWithTag("week-review").assertIsEnabled()
+        val afterTightDrag = bar.fetchSemanticsNode().boundsInRoot
         bar.performMouseInput {
             moveTo(center)
             press()
-            moveTo(center + displacement + Offset(0f, height * 1.5f))
+            moveTo(center + Offset(0f, afterTightDrag.height * 0.4f))
         }
         awaitTag("week-drag-preview")
         checkHintSize(124, 30)
@@ -428,6 +431,7 @@ class InlineSmartSchedulingUiTest {
         compose.waitForIdle()
         val moved = bar.fetchSemanticsNode().boundsInRoot
         assertTrue(moved.left > before.left && moved.top > before.top)
+        compose.onNodeWithText("查看 · 需间隔 10 分钟").assertDoesNotExist()
         clickTag("bar-draft-1")
         awaitTag("slot-apply")
         compose.onNodeWithTag("week-lock").assertDoesNotExist()
@@ -806,6 +810,178 @@ class InlineSmartSchedulingUiTest {
         clickTag("titlebar-settings")
         awaitTag("settings-screen")
         captureScreenshot("10-settings-unified")
+    }
+
+    @Test
+    fun scheduleEditorDurationInputSupportsManualDecimalAndUnitSwitch() {
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-drawer-new-task")
+        // 点击日程抽屉新建任务，验证新的可复用时长输入 + 悬浮单位下拉支持小数小时换算为分钟
+        clickTag("schedule-drawer-new-task")
+        awaitTag("schedule-editor-title")
+        compose.onNodeWithTag("schedule-editor-title").performTextInput("编写设计文档")
+        awaitTag("schedule-editor-estimate")
+        awaitTag("schedule-editor-estimate-unit")
+        compose.onNodeWithTag("schedule-editor-estimate-unit").assertTextContains("分钟")
+        clickTag("schedule-editor-estimate-unit")
+        awaitTag("schedule-editor-estimate-unit-HOURS")
+        clickTag("schedule-editor-estimate-unit-HOURS")
+        compose.onNodeWithTag("schedule-editor-estimate-unit").assertTextContains("小时")
+        compose.onNodeWithTag("schedule-editor-estimate").performTextReplacement("1.5")
+        compose.waitForIdle()
+        clickTag("schedule-editor-estimate-unit")
+        awaitTag("schedule-editor-estimate-unit-MINUTES")
+        clickTag("schedule-editor-estimate-unit-MINUTES")
+        compose.onNodeWithTag("schedule-editor-estimate").assertTextContains("90")
+        clickTag("schedule-editor-save")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.tasks.listTasks().any { it.title == "编写设计文档" && it.estimatedMinutes == 90 } }
+        }
+    }
+
+    @Test
+    fun weeklyPlannerSupportsMinBlockAutoJumpBodyIncludeAndDraftDelete() {
+        val nextMonday = LocalDate.now(zone).with(java.time.DayOfWeek.MONDAY).plusWeeks(1)
+        val (taskA, taskB) = runBlocking {
+            val a = sources.tasks.createTask(
+                Task(newLocalId(), "主排期任务", estimatedMinutes = 90, deadlineDate = nextMonday.plusDays(1).toString()),
+            )
+            val b = sources.tasks.createTask(
+                Task(newLocalId(), "后续待加入任务", estimatedMinutes = 45, deadlineDate = nextMonday.plusDays(10).toString()),
+            )
+            a to b
+        }
+        startApp()
+        clickTag("nav-schedule")
+        awaitText("整周安排")
+        clickText("整周安排")
+        awaitTag("week-min-length")
+        chooseStart(nextMonday)
+        awaitReady()
+
+        // 1. 每段下限默认 25 分钟，位于每段上限和休息间隔之间，且校验下限不能大于上限
+        compose.onNodeWithTag("week-min-length").assertTextContains("25")
+        val maxBounds = compose.onNodeWithTag("week-length").fetchSemanticsNode().boundsInRoot
+        val minBounds = compose.onNodeWithTag("week-min-length").fetchSemanticsNode().boundsInRoot
+        val restBounds = compose.onNodeWithTag("week-rest").fetchSemanticsNode().boundsInRoot
+        assertTrue(maxBounds.left < minBounds.left && minBounds.left < restBounds.left)
+
+        compose.onNodeWithTag("week-min-length").performTextReplacement("60")
+        compose.waitForIdle()
+        compose.onNodeWithText("每段下限不能大于每段上限。").assertIsDisplayed()
+        compose.onNodeWithTag("week-review").assertIsNotEnabled()
+        compose.onNodeWithTag("week-min-length").performTextReplacement("25")
+        awaitReady()
+        compose.onNodeWithTag("week-review").assertIsEnabled()
+
+        // 2. 点击未勾选任务主体直接纳入安排（不虚化），再次点击已勾选任务主体才聚焦
+        compose.onNodeWithTag("week-task-${taskB.id}").assertIsOff()
+        compose.onNodeWithTag("week-focus-${taskB.id}").performMouseInput { click() }
+        awaitReady()
+        compose.onNodeWithTag("week-task-${taskB.id}").assertIsOn()
+        compose.onNodeWithText("3 段 · 2小时15分").assertExists()
+
+        // 3. 切到下一周后点击已勾选任务主体，日历应自动跳回该任务所在周
+        clickTag("schedule-next-week")
+        compose.waitForIdle()
+        compose.onNodeWithTag("bar-draft-1").assertDoesNotExist()
+        compose.onNodeWithTag("week-focus-${taskA.id}").performMouseInput { click() }
+        awaitTag("bar-draft-1")
+        compose.onNodeWithTag("week-task-${taskA.id}").assertIsOn()
+        // 取消聚焦
+        compose.onNodeWithTag("week-focus-${taskA.id}").performMouseInput { click() }
+        compose.waitForIdle()
+
+        // 4. 删除草稿时段后更新统计与缺口，删除任务最后一段自动取消勾选，核对保存正常落库
+        clickTag("bar-draft-1")
+        awaitTag("slot-delete")
+        clickTag("slot-delete")
+        compose.waitForIdle()
+        compose.onNodeWithTag("bar-draft-1").assertDoesNotExist()
+        compose.onNodeWithText("2 段 · 1小时30分").assertExists()
+        compose.onNodeWithText("还差 45分").assertExists()
+
+        // 删除剩余全部两段，最后一段删除后对应任务自动取消勾选
+        clickTag("bar-draft-2")
+        awaitTag("slot-delete")
+        clickTag("slot-delete")
+        compose.waitForIdle()
+        clickTag("bar-draft-3")
+        awaitTag("slot-delete")
+        clickTag("slot-delete")
+        compose.waitForIdle()
+        compose.onNodeWithTag("week-task-${taskA.id}").assertIsOff()
+        compose.onNodeWithTag("week-task-${taskB.id}").assertIsOff()
+        compose.onNodeWithTag("week-review").assertIsNotEnabled()
+
+        // 重新纳入 taskB 并删完后改为仅保留 taskB 的一段并保存，验证端到端数据互通
+        compose.onNodeWithTag("week-focus-${taskA.id}").performMouseInput { click() }
+        awaitReady()
+        compose.onNodeWithText("2 段 · 1小时30分").assertExists()
+        clickTag("bar-draft-1")
+        awaitTag("slot-delete")
+        clickTag("slot-delete")
+        compose.waitForIdle()
+        compose.onNodeWithText("1 段 · 45分").assertExists()
+        clickTag("week-review")
+        awaitTag("week-save")
+        clickTag("week-save")
+        awaitText("完成并返回日程")
+        val saved = runBlocking { sources.workSessions.listWorkSessions() }
+        assertTrue(saved.size == 1 && saved.single().taskId == taskA.id)
+        assertTrue((saved.single().endsAt - saved.single().startsAt) == 45 * 60_000L)
+    }
+
+    @Test
+    fun weeklyPlannerAllowsManualSlotOverlapWithRedWarning() {
+        val nextMonday = LocalDate.now(zone).with(java.time.DayOfWeek.MONDAY).plusWeeks(1)
+        val task = runBlocking {
+            sources.tasks.createTask(
+                Task(newLocalId(), "允许重叠任务", estimatedMinutes = 90, deadlineDate = nextMonday.toString()),
+            )
+        }
+        startApp()
+        clickTag("nav-schedule")
+        awaitText("整周安排")
+        clickText("整周安排")
+        awaitTag("week-days")
+        chooseStart(nextMonday)
+        awaitReady()
+        clickTag("week-days")
+        clickTag("week-days-1")
+        awaitReady()
+        awaitTag("bar-draft-1")
+        awaitTag("bar-draft-2")
+
+        clickTag("bar-draft-2")
+        awaitTag("slot-start")
+        val targetStart = compose.onNodeWithTag("slot-start").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+        val targetEnd = compose.onNodeWithTag("slot-end").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+        clickText("关闭")
+
+        clickTag("bar-draft-1")
+        awaitTag("slot-start")
+        compose.onNodeWithTag("slot-start").performTextReplacement(targetStart)
+        compose.onNodeWithTag("slot-end").performTextReplacement(targetEnd)
+        compose.waitForIdle()
+        compose.onNodeWithTag("slot-feedback").assertTextContains("时段重叠")
+        compose.onNodeWithTag("slot-apply").assertIsEnabled()
+        clickTag("slot-apply")
+        compose.waitForIdle()
+
+        compose.onNodeWithText("查看 · 时段重叠").assertIsDisplayed()
+        compose.onNodeWithTag("week-review").assertIsEnabled()
+        clickTag("week-review")
+        awaitTag("week-save")
+        compose.onAllNodesWithText("时段重叠").onFirst().assertIsDisplayed()
+        compose.onNodeWithTag("week-save").assertIsEnabled()
+        clickTag("week-save")
+        awaitText("完成并返回日程")
+        val saved = runBlocking { sources.workSessions.listWorkSessions() }
+        assertTrue(saved.size == 2 && saved.all { it.taskId == task.id && it.overlapConfirmed })
     }
 }
 

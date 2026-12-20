@@ -97,6 +97,60 @@ internal class WorkspaceViewModel(
     private val searches = mutableMapOf<String, String>()
     private val filter get() = filters[session?.context?.accountId] ?: DirectoryFilter()
 
+    private var restoring = false
+    private var retryRestore = false
+    private var periodic: Job? = null
+
+    init {
+        if (openAccount != null) restoreSession()
+    }
+
+    private fun restoreSession() {
+        if (restoring || session != null) return
+        restoring = true
+        retryRestore = false
+        viewModelScope.launch {
+            val saved = try {
+                auth.restore(++round)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                retryRestore = failure.isTemporarySessionFailure()
+                null
+            } finally {
+                restoring = false
+            }
+            if (saved != null) activate(saved, now())
+            else if (active && retryRestore) {
+                show(Content.Login("暂时无法恢复登录，稍后自动重试"))
+                val ticket = round
+                delay(15_000)
+                if (active && ticket == round && retryRestore) restoreSession()
+            } else if (active) refresh()
+        }
+    }
+
+    private fun activate(next: OnlineSession, started: Long) {
+        session = next
+        val api = next.account
+        expires = if (api == null) started + next.lifetimeMs else Long.MAX_VALUE
+        show(if (active) Content.Loading else Content.Offline)
+        mountAccount(next)
+        startPolling()
+        timer = viewModelScope.launch {
+            // 在线调用由 AccountApi 在 401 时串行刷新。离线时不消耗刷新令牌。
+            while (session === next) {
+                val remaining = api?.remainingOfflineMs ?: (expires - now())
+                if (remaining <= 0) {
+                    signOut(expired = true)
+                    break
+                }
+                delay(remaining)
+            }
+        }
+        if (active) refresh() else syncRequests?.trySend(Unit)
+    }
+
     private fun show(content: Content, later: Boolean = false) {
         val directory = content is Content.Directory
         val user = session?.context?.accountId
@@ -120,11 +174,25 @@ internal class WorkspaceViewModel(
         request = null
     }
 
+    private fun startPolling() {
+        if (!active || syncRequests == null || periodic?.isActive == true) return
+        periodic = viewModelScope.launch {
+            while (isActive) {
+                delay(60_000)
+                if (!submitting && !accountSyncing.value) syncAccount()
+            }
+        }
+    }
+
     fun availability(foregroundAndOnline: Boolean) {
         if (active == foregroundAndOnline) return
         active = foregroundAndOnline
-        if (active && session == null) restoreSession()
-        else if (active) refresh() else {
+        periodic?.cancel()
+        if (active) {
+            if (session?.account?.remainingOfflineMs?.let { it <= 0 } == true) signOut(expired = true)
+            if (retryRestore) restoreSession() else if (!restoring) refresh()
+            startPolling()
+        } else {
             if (submitting) message = "提交结果待确认，请重新查看后再操作"
             submitting = false
             invalidate()
@@ -132,55 +200,27 @@ internal class WorkspaceViewModel(
         }
     }
 
-    private fun restoreSession(): Unit = authenticate(restore = true) { auth.restore(it) }
-    fun login(email: String, password: String) = authenticate { auth.login(email, password, it) }
-    fun register(email: String, password: String, name: String) =
-        authenticate { auth.register(email, password, name, it) }
+    fun login(email: String, password: String) = authenticate(email, password, null)
+    fun register(email: String, password: String, name: String) = authenticate(email, password, name)
 
-    private fun authenticate(restore: Boolean = false, open: suspend (Long) -> OnlineSession?) {
-        if (!active || session != null || (!restore && current.value.content !is Content.Login)) return
+    private fun authenticate(email: String, password: String, name: String?) {
+        if (!active || restoring || session != null || current.value.content !is Content.Login) return
+        retryRestore = false
         invalidate()
         val generation = round
         val started = now()
         show(Content.Loading)
         request = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val next = open(generation)
+                val next = if (name == null) auth.login(email, password, generation)
+                    else auth.register(email, password, name, generation)
                 if (generation != round || !isActive) return@launch
-                if (next == null) return@launch show(Content.Login())
-                session = next
-                mountAccount(next)
-                expires = if (next.account == null) started + next.lifetimeMs else Long.MAX_VALUE
-                timer = viewModelScope.launch {
-                    if (next.account != null) {
-                        while (session === next) {
-                            delay(next.account.ttl.coerceAtLeast(1000))
-                            if (!active) continue
-                            try {
-                                next.account.renew()
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (failure: Exception) {
-                                if (failure.isTemporarySessionFailure()) continue
-                                break
-                            }
-                        }
-                    } else delay((expires - now()).coerceAtLeast(1))
-                    if (session === next) signOut(expired = true)
-                }
-                refresh()
+                next.account?.rememberVerified()
+                if (generation != round || !isActive) return@launch
+                activate(next, started)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (restore && generation == round) {
-                    val retry = failure.isTemporarySessionFailure()
-                    show(Content.Login(if (retry) "暂时无法恢复登录，稍后自动重试" else "请重新登录"))
-                    if (retry) {
-                        delay(15_000)
-                        if (generation == round && active) restoreSession()
-                    }
-                    return@launch
-                }
                 if (generation == round) show(Content.Login(
                     when ((failure as? SyncProblem)?.status) {
                         401 -> "邮箱或密码不正确，请重新登录"
@@ -196,15 +236,13 @@ internal class WorkspaceViewModel(
     }
 
     fun signOut(expired: Boolean = false) {
-        if (runCatching { auth.forget() }.isFailure && !expired) {
-            message = "无法清除本机登录凭据，请重试退出"
-            show(current.value.content)
-            return
-        }
+        retryRestore = false
         invalidate()
+        periodic?.cancel()
         timer?.cancel()
         timer = null
         val previous = session?.account
+        previous?.forget()
         session = null
         pendingWrite?.cancel()
         pendingWrite = null
@@ -419,7 +457,7 @@ internal class WorkspaceViewModel(
             val remote = AndroidSyncRemote(api)
             try {
                 for (request in requests) {
-                    if (!active || session !== owner) continue
+                    if (session !== owner || (!active && overview != null)) continue
                     val receipt = pendingWrite
                     pendingWrite = null
                     retrySync?.cancel()
@@ -444,6 +482,7 @@ internal class WorkspaceViewModel(
                             overview = it
                             accountData.value = AccountData.Ready(it)
                         }
+                        if (!active) continue
                         val result = withContext(Dispatchers.IO) {
                             sync.synchronize(remote, limit = 200)
                         }
@@ -472,7 +511,7 @@ internal class WorkspaceViewModel(
             } finally {
                 outboxWatcher?.cancel()
                 if (session === owner) accountSyncing.value = false
-                withContext(NonCancellable + Dispatchers.IO) { sources?.close() }
+                sources?.let { local -> withContext(NonCancellable + Dispatchers.IO) { local.close() } }
             }
         }
     }
@@ -523,7 +562,12 @@ internal class WorkspaceViewModel(
                         if (destination.root != null || cursor != null) read(Target())
                         else show(Content.Failed)
                     }
-                    else -> show(Content.Failed)
+                    else -> {
+                        // 短暂网络故障不卸载当前工作区。权限变化仍按上面的分支处理。
+                        val transient = failure is java.io.IOException ||
+                            (failure is SyncProblem && failure.status in 500..599)
+                        if (!background || !transient) show(Content.Failed)
+                    }
                 }
             }
         }

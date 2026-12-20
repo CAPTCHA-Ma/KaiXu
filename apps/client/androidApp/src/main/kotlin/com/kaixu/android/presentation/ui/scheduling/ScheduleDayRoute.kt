@@ -29,7 +29,6 @@ import com.kaixu.android.presentation.theme.AndroidKaiXuColors
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.domain.model.scheduling.CalendarBlockKind
-import com.kaixu.domain.model.scheduling.CalendarDayColumn
 import com.kaixu.domain.model.scheduling.CalendarDaySlice
 import com.kaixu.domain.model.scheduling.CalendarDeadlineItem
 import com.kaixu.domain.model.scheduling.CalendarQuery
@@ -44,7 +43,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
-import kotlinx.coroutines.CancellationException
 
 internal val ScheduleZone = ZoneId.of("Asia/Shanghai")
 internal val ScheduleLocalZone = LocalZone.of("Asia/Shanghai")
@@ -80,22 +78,14 @@ fun ScheduleDayRoute(
         selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     }
 
-    val result by produceState<Result<CalendarDayColumn>?>(null, selectedDate, retry, sources, fixedEventUseCases, revision, syncRevision) {
-        value = null
-        value = try {
-            val snapshot = fixedEventUseCases.queryCalendar(
-                query = CalendarQuery(
-                    mode = CalendarViewMode.DAY,
-                    anchorDate = selectedDate.toString(),
-                ),
-                zone = ScheduleLocalZone,
-            )
-            Result.success(snapshot.days.single())
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            Result.failure(failure)
-        }
+    val result by rememberRefreshResult(sources to selectedDate, retry, fixedEventUseCases, revision, syncRevision) {
+        fixedEventUseCases.queryCalendar(
+            query = CalendarQuery(
+                mode = CalendarViewMode.DAY,
+                anchorDate = selectedDate.toString(),
+            ),
+            zone = ScheduleLocalZone,
+        ).days.single()
     }
 
     Column(

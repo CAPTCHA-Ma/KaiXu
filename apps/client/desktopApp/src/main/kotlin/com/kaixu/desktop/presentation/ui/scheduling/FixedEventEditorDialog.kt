@@ -3,10 +3,9 @@ package com.kaixu.desktop.presentation.ui.scheduling
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -15,6 +14,8 @@ import androidx.compose.ui.unit.sp
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.desktop.presentation.components.DesktopChoicePill
+import com.kaixu.desktop.presentation.components.DesktopDropdownTrigger
+import com.kaixu.desktop.presentation.components.DesktopFloatingDropdown
 import com.kaixu.desktop.presentation.components.DesktopModalDialog
 import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
@@ -410,26 +411,30 @@ private fun WorkspacePicker(
     onSelected: (String?) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val selectedName = workspaces.firstOrNull { it.id == selectedId }?.name
+    val options = remember(workspaces) { listOf<Workspace?>(null) + workspaces }
+    val selected = workspaces.firstOrNull { it.id == selectedId }
     Box(Modifier.fillMaxWidth()) {
-        DesktopPillButton(
-            text = if (selectedId == null) "不关联工作区（独立事件）" else "工作区：${selectedName ?: "已不可用"}",
-            onClick = { expanded = true },
-            tone = DesktopPillTone.SECONDARY,
+        DesktopDropdownTrigger(
+            label = if (selectedId == null) "不关联工作区（独立事件）" else "工作区：${selected?.name ?: "已不可用"}",
+            expanded = expanded,
+            onClick = { expanded = !expanded },
             modifier = Modifier.fillMaxWidth().testTag("event-editor-workspace"),
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
-                text = { Text("不关联工作区（独立事件）") },
-                onClick = { onSelected(null); expanded = false },
-            )
-            for (workspace in workspaces) {
-                DropdownMenuItem(
-                    text = { Text("${workspace.name}（${if (workspace.kind.name == "COURSE") "课程" else "项目"}）") },
-                    onClick = { onSelected(workspace.id); expanded = false },
-                )
-            }
-        }
+        DesktopFloatingDropdown(
+            expanded = expanded,
+            items = options,
+            selectedItem = selected,
+            itemLabel = { ws ->
+                if (ws == null) "不关联工作区（独立事件）"
+                else "${ws.name}（${if (ws.kind.name == "COURSE") "课程" else "项目"}）"
+            },
+            onSelect = { onSelected(it?.id) },
+            onDismissRequest = { expanded = false },
+            alignment = Alignment.TopStart,
+            yOffsetDp = 38.dp,
+            minWidth = 220.dp,
+            maxWidth = 360.dp,
+        )
     }
 }
 
@@ -442,19 +447,22 @@ private fun ReminderPicker(selected: Int?, onSelected: (Int?) -> Unit) {
     }
     var expanded by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
-        DesktopPillButton(
-            text = "站内提醒：${label(selected)}",
-            onClick = { expanded = true },
-            tone = DesktopPillTone.SECONDARY,
+        DesktopDropdownTrigger(
+            label = "站内提醒：${label(selected)}",
+            expanded = expanded,
+            onClick = { expanded = !expanded },
             modifier = Modifier.fillMaxWidth().testTag("event-editor-reminder"),
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            for (option in reminderOptions) {
-                DropdownMenuItem(
-                    text = { Text(label(option)) },
-                    onClick = { onSelected(option); expanded = false },
-                )
-            }
-        }
+        DesktopFloatingDropdown(
+            expanded = expanded,
+            items = reminderOptions,
+            selectedItem = selected,
+            itemLabel = { label(it) },
+            onSelect = onSelected,
+            onDismissRequest = { expanded = false },
+            alignment = Alignment.TopStart,
+            yOffsetDp = 38.dp,
+            minWidth = 180.dp,
+        )
     }
 }

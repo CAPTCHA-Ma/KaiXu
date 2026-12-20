@@ -14,13 +14,15 @@ data class WeekRules(
     val availability: Map<String, List<TimeWindow>> = emptyMap(),
     // Automatic placement always uses windows. Only explicit edits may opt out.
     val allowOutsideHours: Boolean = false,
+    val minBlock: Int = 25,
 ) {
     init {
         require(CalendarDate.isValidDate(date) && days in 1..14) { "请选择 1 至 14 天。" }
         require(from in 0..1439 && until in from + 1..1440) { "结束时间必须晚于开始时间。" }
         require(availability.keys.all { it in dates }) { "可用时间超出排期日期。" }
         availability.values.forEach { it.validateWindows() }
-        require(block in 5..240 && rest in 0..90) { "单段 5–240 分钟，休息 0–90 分钟。" }
+        require(minBlock in 5..240 && block in 5..240 && rest in 0..90) { "单段 5–240 分钟，休息 0–90 分钟。" }
+        require(minBlock <= block) { "每段下限不能大于每段上限。" }
     }
     val dates get() = List(days) { CalendarDate.plusDays(date, it.toLong()) }
     fun windows(day: String) = availability[day] ?: listOf(TimeWindow(from, until))
@@ -82,6 +84,7 @@ fun weekChanges(before: List<WorkSession>, after: List<WorkSession>): List<WeekC
 data class WeeklyPlan(
     val input: WeekInput, val rules: WeekRules, val zone: LocalZone,
     val proposed: List<WorkSession> = emptyList(), val edits: Map<String, WorkSession?> = emptyMap(),
+    val suppressedMinutes: Map<String, Int> = emptyMap(),
 ) {
     val existing get() = input.sessions.mapNotNull { if (it.id in edits) edits[it.id] else it }
     val changes get() = weekChanges(input.sessions, existing + proposed).filter { it.before != it.after }
@@ -93,7 +96,18 @@ data class WeeklyPlan(
     fun change(slot: WorkSession, next: WorkSession?): WeeklyPlan {
         require(next == null || next.id == slot.id && next.taskId == slot.taskId)
         require(!slot.isLocked || next == slot.copy(isLocked = false)) { "请先解锁再调整。" }
-        if (slot in proposed) return copy(proposed = proposed.mapNotNull { if (it.id == slot.id) next else it })
+        if (slot in proposed) {
+            val nextSuppressed = if (next == null && slot.taskId != null) {
+                val removedMinutes = ((slot.endsAt - slot.startsAt) / MINUTE).toInt().coerceAtLeast(0)
+                if (removedMinutes > 0) {
+                    suppressedMinutes + (slot.taskId to ((suppressedMinutes[slot.taskId] ?: 0) + removedMinutes))
+                } else suppressedMinutes
+            } else suppressedMinutes
+            return copy(
+                proposed = proposed.mapNotNull { if (it.id == slot.id) next else it },
+                suppressedMinutes = nextSuppressed,
+            )
+        }
         require(slot in existing && slot.taskId in input.tasks.map { it.id } &&
             slot.status == WorkSessionStatus.PLANNED && slot.startsAt >= input.now && slot.detachedAt == null)
         val original = input.sessions.single { it.id == slot.id }
@@ -147,7 +161,7 @@ data class WeeklyPlan(
         val cutoff = task.deadline.cutoff(zone) ?: Long.MAX_VALUE
         val bookings = (existing + proposed).filter { it.status != WorkSessionStatus.CANCELLED }
         val step = nextStage(task, missing, bookings, first)
-        val minLength = minOf(step.quota, rules.block, if (rules.pace == WeekPace.FOCUS) rules.block else 10) * MINUTE
+        val minLength = minOf(step.quota, rules.block, if (rules.pace == WeekPace.FOCUS) rules.block else rules.minBlock) * MINUTE
         val rest = rules.rest * MINUTE
         val fixed = input.events.map { WeekRange(it.startsAt, it.endsAt) }
         val ranges = rules.ranges(zone)
@@ -189,6 +203,45 @@ data class WeeklyPlan(
         return null
     }
 
+    private fun eventConflict(slot: WorkSession, compact: Boolean): String? =
+        input.events.firstOrNull { it.startsAt < slot.endsAt && it.endsAt > slot.startsAt }?.let {
+            if (compact) "与日程冲突" else "与「${it.title}」冲突"
+        }
+
+    private fun sessionOverlapOrShortBreak(slot: WorkSession): Pair<Boolean, Boolean> {
+        val rest = rules.rest * MINUTE
+        var overlapped = false
+        var shortBreak = false
+        for (other in existing + proposed) {
+            if (other.id == slot.id || other.status == WorkSessionStatus.CANCELLED) continue
+            if (other.startsAt < slot.endsAt && other.endsAt > slot.startsAt) {
+                overlapped = true
+                break
+            }
+            if (other.startsAt < slot.endsAt + rest && other.endsAt + rest > slot.startsAt) {
+                shortBreak = true
+            }
+        }
+        return overlapped to shortBreak
+    }
+
+    fun overlapWarning(slot: WorkSession, compact: Boolean = false): String? {
+        eventConflict(slot, compact)?.let { return it }
+        val (overlapped, shortBreak) = sessionOverlapOrShortBreak(slot)
+        if (overlapped) return "时段重叠"
+        if (shortBreak) return "需间隔 ${rules.rest} 分钟"
+        return null
+    }
+
+    fun warning(slot: WorkSession, compact: Boolean = false): String? {
+        eventConflict(slot, compact)?.let { return it }
+        val (overlapped, shortBreak) = sessionOverlapOrShortBreak(slot)
+        if (overlapped) return "时段重叠"
+        hoursWarning(slot)?.let { return it }
+        if (shortBreak) return "需间隔 ${rules.rest} 分钟"
+        return null
+    }
+
     fun problem(slot: WorkSession, compact: Boolean = false): String? {
         val task = input.tasks.find { it.id == slot.taskId } ?: return "任务已不可用"
         val date = zone.localDateOf(slot.startsAt)
@@ -198,17 +251,6 @@ data class WeeklyPlan(
         if (!rules.allowOutsideHours) hoursWarning(slot)?.let { return it }
         if (slot.endsAt > (task.deadline.cutoff(zone) ?: Long.MAX_VALUE)) return "晚于截止时间"
         if (!task.blockedNote.isNullOrBlank()) return "任务受阻"
-        input.events.firstOrNull { it.startsAt < slot.endsAt && it.endsAt > slot.startsAt }?.let {
-            return if (compact) "与日程冲突" else "与「${it.title}」冲突"
-        }
-        val rest = rules.rest * MINUTE
-        var shortBreak = false
-        for (other in existing + proposed) {
-            if (other.id == slot.id || other.status == WorkSessionStatus.CANCELLED) continue
-            if (other.startsAt < slot.endsAt && other.endsAt > slot.startsAt) return "时段重叠"
-            if (other.startsAt < slot.endsAt + rest && other.endsAt + rest > slot.startsAt) shortBreak = true
-        }
-        if (shortBreak) return "需间隔 ${rules.rest} 分钟"
         val index = task.stages.indexOfFirst { it.id == slot.stageId }
         if (slot.stageId != null && (index < 0 || task.stages[index].status == TaskStatus.COMPLETED)) return "阶段已变化"
         if (index >= 0 && (existing + proposed).any { other ->
@@ -277,7 +319,10 @@ data class WeeklyPlan(
             .thenByDescending { it.priority.ordinal }.thenBy { it.id })
         val remaining = targets.associateWith { task ->
             if (!task.blockedNote.isNullOrBlank()) 0
-            else task.planningWorkload(saved + result, input.owner, input.now, zone).remainingMinutes ?: 0
+            else {
+                val need = task.planningWorkload(saved + result, input.owner, input.now, zone).remainingMinutes ?: 0
+                (need - (suppressedMinutes[task.id] ?: 0)).coerceAtLeast(0)
+            }
         }.toMutableMap()
         val placement = WeeklyPlacement(rules, zone, remaining.values.sumOf { it.toLong() })
         (saved + result).filter { it.status != WorkSessionStatus.CANCELLED }.forEach {

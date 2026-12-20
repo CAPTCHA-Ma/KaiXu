@@ -1,26 +1,29 @@
 package com.kaixu.desktop.presentation.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -28,6 +31,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -37,22 +41,45 @@ import com.kaixu.desktop.app.DesktopSpace
 import com.kaixu.desktop.presentation.components.*
 import com.kaixu.desktop.presentation.theme.*
 import com.kaixu.desktop.presentation.ui.records.RecordCompactInput
-import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceIconKind
-import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceVectorIcon
+import com.kaixu.desktop.presentation.ui.sources.EmbeddedSourceManagement
 import com.kaixu.desktop.sync.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     onBack: () -> Unit,
     backLabel: String = "返回首页",
     accountHost: DesktopAppContainer? = null,
     accountSpace: Boolean = false,
     onOpenSources: (() -> Unit)? = null,
+    sourceRepository: SourceRepository? = null,
+    openSourcesRequest: Long = 0L,
+    sourcesActive: Boolean = true,
 ) {
     val space = accountHost?.state?.collectAsState()?.value as? DesktopSpace
     val p = currentKaiXuPalette
+    val scrollState = rememberScrollState()
+    var sourcesExpanded by remember { mutableStateOf(false) }
+    var handledSourcesRequest by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(accountSpace) {
+        if (!accountSpace) sourcesExpanded = false
+    }
+    LaunchedEffect(openSourcesRequest, accountSpace) {
+        if (openSourcesRequest > handledSourcesRequest && accountSpace) {
+            handledSourcesRequest = openSourcesRequest
+            sourcesExpanded = true
+        }
+    }
+
+    val targetMaxWidth by animateDpAsState(
+        targetValue = if (sourcesExpanded && accountSpace) 880.dp else 760.dp,
+        animationSpec = spring(dampingRatio = .86f, stiffness = 360f),
+        label = "settings-max-width",
+    )
+
+    val showSourcesSection = onOpenSources != null || sourceRepository != null || accountHost != null
 
     Box(
         modifier = Modifier
@@ -63,34 +90,38 @@ fun SettingsScreen(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 760.dp)
+                .widthIn(max = targetMaxWidth)
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(vertical = 2.dp),
             verticalArrangement = Arrangement.spacedBy(DesktopSurfaceTokens.PanelGap),
         ) {
-            // 顶部标题栏白板：延续日程页圆角浮动白板基准
+            // 顶部标题栏白板：左对齐轻量返回胶囊 + 清晰标题层级
             DesktopPanelSurface(Modifier.fillMaxWidth(), fillMaxSize = false) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    SettingsSectionIconBadge(
-                        background = p.primarySoft,
-                        tint = p.primary,
-                        kind = SettingsGlyphKind.SLIDERS,
-                    )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("设置与说明", fontSize = 18.5.sp, fontWeight = FontWeight.Bold, color = p.ink)
-                        Text("账号同步、来源连接与全局外观偏好", fontSize = 12.sp, color = p.muted)
-                    }
-                    DesktopPillButton(
-                        text = backLabel,
+                    SettingsBackPill(
+                        label = backLabel,
                         onClick = onBack,
                         modifier = Modifier.testTag("settings-back-btn"),
-                        tone = DesktopPillTone.SECONDARY,
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        SettingsSectionIconBadge(
+                            background = p.primarySoft,
+                            tint = p.primary,
+                            kind = SettingsGlyphKind.SLIDERS,
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("设置与说明", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = p.ink)
+                            Text("账号同步、来源连接与全局外观偏好", fontSize = 12.sp, color = p.muted)
+                        }
+                    }
                 }
             }
 
@@ -99,7 +130,7 @@ fun SettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateContentSize()
+                        .animateContentSize(animationSpec = spring(dampingRatio = .86f, stiffness = 380f))
                         .padding(horizontal = 22.dp, vertical = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -113,26 +144,56 @@ fun SettingsScreen(
                 }
             }
 
-            // 通用偏好与连接聚合面板：统一行高、图标与胶囊控件
+            // 通用偏好与连接聚合面板：统一行高、图标、自定义开关、悬浮下拉与可折叠来源管理
             DesktopPanelSurface(Modifier.fillMaxWidth(), fillMaxSize = false) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().animateContentSize(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(animationSpec = spring(dampingRatio = .86f, stiffness = 380f)),
                 ) {
-                    if (onOpenSources != null) {
+                    if (showSourcesSection) {
                         SettingsPreferenceRow(
                             iconKind = SettingsGlyphKind.SOURCES,
                             iconBg = p.primarySoft,
                             iconTint = p.primary,
                             title = "来源管理",
-                            subtitle = if (accountSpace) "管理 Canvas 课程与微信群授权" else "登录账号后可连接 Canvas 课程与微信群",
+                            subtitle = when {
+                                !accountSpace -> "登录账号后可连接 Canvas 课程与微信群"
+                                sourcesExpanded -> "点击收起，或在此管理连接与候选预览"
+                                else -> "管理 Canvas 课程与微信群授权"
+                            },
                             trailing = {
-                                DesktopPillButton(
-                                    text = "管理来源",
-                                    onClick = onOpenSources,
-                                    modifier = Modifier.testTag("settings-sources"),
-                                    tone = DesktopPillTone.SOFT,
+                                SettingsCollapseTogglePill(
+                                    label = if (sourcesExpanded && accountSpace) "收起" else "管理来源",
+                                    expanded = sourcesExpanded && accountSpace,
                                     enabled = accountSpace,
+                                    onClick = {
+                                        if (sourceRepository != null || onOpenSources == null) {
+                                            sourcesExpanded = !sourcesExpanded
+                                        } else {
+                                            onOpenSources()
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("settings-sources"),
                                 )
+                            },
+                            bottomContent = {
+                                AnimatedVisibility(
+                                    visible = sourcesExpanded && accountSpace,
+                                    enter = fadeIn() + expandVertically(animationSpec = spring(dampingRatio = .86f, stiffness = 360f)),
+                                    exit = fadeOut() + shrinkVertically(animationSpec = spring(dampingRatio = .88f, stiffness = 400f)),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        DesktopHairlineDivider()
+                                        EmbeddedSourceManagement(
+                                            repository = sourceRepository,
+                                            active = sourcesActive && sourcesExpanded && accountSpace,
+                                        )
+                                    }
+                                }
                             },
                         )
                         DesktopHairlineDivider(Modifier.padding(horizontal = 22.dp))
@@ -159,6 +220,107 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsBackPill(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = currentKaiXuPalette
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val bg by animateColorAsState(
+        targetValue = if (hovered) Color.White else DesktopSurfaceTokens.PillTrackBg.copy(alpha = .76f),
+        animationSpec = DesktopSurfaceTokens.colorTween(140),
+        label = "settings-back-bg",
+    )
+    val border by animateColorAsState(
+        targetValue = if (hovered) DesktopSurfaceTokens.StrongNeutralBorder else Color.Transparent,
+        animationSpec = DesktopSurfaceTokens.colorTween(140),
+        label = "settings-back-bd",
+    )
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, border, CircleShape)
+            .desktopInteractive(
+                interactionSource = interaction,
+                role = Role.Button,
+                pressScale = .96f,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text("←", color = if (hovered) palette.primary else palette.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = label,
+            color = if (hovered) palette.ink else palette.muted,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SettingsCollapseTogglePill(
+    label: String,
+    expanded: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = currentKaiXuPalette
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val bg by animateColorAsState(
+        targetValue = when {
+            !enabled -> DesktopSurfaceTokens.PillTrackBg.copy(alpha = .6f)
+            expanded -> palette.primarySoft
+            hovered -> palette.primarySoft.copy(alpha = .85f)
+            else -> Color.White
+        },
+        animationSpec = DesktopSurfaceTokens.colorTween(140),
+        label = "settings-collapse-bg",
+    )
+    val border by animateColorAsState(
+        targetValue = when {
+            !enabled -> DesktopSurfaceTokens.SubCardBorder
+            expanded || hovered -> palette.primaryBorder
+            else -> DesktopSurfaceTokens.NeutralBorder
+        },
+        animationSpec = DesktopSurfaceTokens.colorTween(140),
+        label = "settings-collapse-bd",
+    )
+    val fg = when {
+        !enabled -> palette.subtle
+        expanded || hovered -> palette.primary
+        else -> palette.ink
+    }
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, border, CircleShape)
+            .desktopInteractive(
+                interactionSource = interaction,
+                enabled = enabled,
+                role = Role.Button,
+                pressScale = .96f,
+                onClick = onClick,
+            )
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Text(label, color = fg, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        DesktopChevronGlyph(expanded = expanded, color = fg, modifier = Modifier.size(10.dp))
     }
 }
 
@@ -265,7 +427,7 @@ internal fun AiSettings(
                 "提取关注成员消息中的候选事项，经你确认后才加入日程"
             },
             trailing = {
-                Switch(
+                DesktopCapsuleSwitch(
                     checked = enabled,
                     onCheckedChange = { next ->
                         if (!next && profile.enabled) save(false)
@@ -277,7 +439,6 @@ internal fun AiSettings(
                     },
                     modifier = Modifier.testTag("ai-enabled"),
                     enabled = prefs != null && !saving,
-                    colors = SwitchDefaults.colors(checkedTrackColor = p.primary),
                 )
             },
             bottomContent = if (prefs != null && (enabled || profile.hasKey || notice.isNotEmpty())) {
@@ -431,63 +592,42 @@ private fun SettingsSectionIconBadge(
 private fun PaletteMenu() {
     val p = currentKaiXuPalette
     var expanded by remember { mutableStateOf(false) }
-    val angle by animateFloatAsState(if (expanded) 180f else 0f)
+    val currentOption = remember(KaiXuThemeStore.selectedId) {
+        KaiXuPalettes.all.firstOrNull { it.id == KaiXuThemeStore.selectedId } ?: KaiXuPalettes.all.first()
+    }
     Box {
-        Surface(
-            onClick = { expanded = true },
-            modifier = Modifier.testTag("settings-palette-menu"),
-            shape = CircleShape,
-            color = p.primarySoft,
-            border = BorderStroke(1.dp, p.primaryBorder),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(12.dp).background(p.primary, CircleShape))
-                Text(
-                    text = KaiXuThemeStore.selectedId.displayName,
-                    color = p.primaryDeep,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                WorkspaceVectorIcon(WorkspaceIconKind.CHEVRON_DOWN, p.primary, Modifier.size(11.dp).rotate(angle))
-            }
-        }
-        DropdownMenu(
+        DesktopDropdownTrigger(
+            label = currentOption.id.displayName,
             expanded = expanded,
+            onClick = { expanded = !expanded },
+            cornerRadius = 999.dp,
+            padding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
+            leading = {
+                Box(Modifier.size(11.dp).background(p.primary, CircleShape))
+            },
+            modifier = Modifier.testTag("settings-palette-menu"),
+        )
+        DesktopFloatingDropdown(
+            expanded = expanded,
+            items = KaiXuPalettes.all,
+            selectedItem = currentOption,
+            itemLabel = { it.id.displayName },
+            onSelect = { option -> KaiXuThemeStore.select(option.id) },
             onDismissRequest = { expanded = false },
-            shape = RoundedCornerShape(14.dp),
-            containerColor = DesktopChromeColors.ContentBackground,
-        ) {
-            KaiXuPalettes.all.forEach { option ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = option.id.displayName,
-                            color = if (KaiXuThemeStore.selectedId == option.id) p.primary else p.ink,
-                            fontWeight = if (KaiXuThemeStore.selectedId == option.id) FontWeight.SemiBold else FontWeight.Normal,
-                            fontSize = 13.sp,
-                        )
-                    },
-                    trailingIcon = {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(12.dp).background(option.primary, CircleShape))
-                            Box(Modifier.size(9.dp).background(option.sharedAccent, CircleShape))
-                            Box(Modifier.size(9.dp).background(option.sessionAccent, CircleShape))
-                        }
-                    },
-                    modifier = Modifier.testTag("settings-palette-${option.id.name}"),
-                    onClick = {
-                        KaiXuThemeStore.select(option.id)
-                        expanded = false
-                    },
-                )
-            }
-        }
+            alignment = Alignment.TopEnd,
+            yOffsetDp = 38.dp,
+            minWidth = 176.dp,
+            itemTag = { option -> "settings-palette-${option.id.name}" },
+            itemLeading = { option, _ ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(10.dp).background(option.primary, CircleShape))
+                    Box(Modifier.size(8.dp).background(option.sharedAccent, CircleShape))
+                    Box(Modifier.size(8.dp).background(option.sessionAccent, CircleShape))
+                }
+            },
+        )
     }
 }

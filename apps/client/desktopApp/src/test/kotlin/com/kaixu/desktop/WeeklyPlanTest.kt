@@ -66,7 +66,9 @@ class WeeklyPlanTest {
         }
         assertEquals("时间已过或无效", plan.problem(early.copy(startsAt = now - MINUTE_MS)))
         assertEquals("超出排期日期", plan.problem(late.dragged(3, 0f)))
-        assertEquals("时段重叠", plan.problem(plan.proposed.last().copy(id = slot.id)))
+        val overlapping = plan.proposed.last().copy(id = slot.id)
+        assertNull(plan.problem(overlapping))
+        assertEquals("时段重叠", plan.warning(overlapping))
         val adjusted = plan.change(slot, pause)
         assertEquals(4, planner.apply(adjusted, now))
         assertTrue(local.workSessions.listWorkSessions().any { it.startsAt == pause.startsAt })
@@ -289,5 +291,69 @@ class WeeklyPlanTest {
         assertTrue(keep in reduced.proposed)
         assertTrue(keep.id in reduced.violations())
         assertTrue(weekChanges(plan.proposed, reduced.proposed).any { it.label == "新增" })
+    }
+
+    @Test fun deletingDraftRecordsSuppressedMinutesAcrossIncrementalPreview() = runBlocking {
+        val main = graph.taskUseCases.create(Task(title = "主任务", estimatedMinutes = 90))
+        val other = graph.taskUseCases.create(Task(title = "新任务", estimatedMinutes = 45))
+        val initial = planner.preview(setOf(main.id), rules.copy(days = 1), now, RecordZone)
+        assertEquals(2, initial.proposed.size)
+        val removed = initial.proposed.last()
+        val removedMinutes = ((removed.endsAt - removed.startsAt) / MINUTE_MS).toInt()
+        val afterDelete = initial.change(removed, null)
+        assertEquals(1, afterDelete.proposed.size)
+        assertEquals(removedMinutes, afterDelete.suppressedMinutes[main.id])
+        // 真实缺口仍保留在 workload 中，便于抽屉展示“还差 X 分钟”
+        assertEquals(removedMinutes, afterDelete.workload(main).missing)
+        // 增量勾选其他任务重算时，被删除的草稿不会“复活”
+        val updated = planner.preview(setOf(main.id, other.id), rules.copy(days = 1), now, RecordZone, afterDelete)
+        assertEquals(1, updated.proposed.count { it.taskId == main.id })
+        assertEquals(1, updated.proposed.count { it.taskId == other.id })
+        assertEquals(removedMinutes, updated.suppressedMinutes[main.id])
+    }
+
+    @Test fun manualOverlapProducesWarningAndPersistsOverlapConfirmed() = runBlocking {
+        val task = graph.taskUseCases.create(Task(title = "可重叠任务", estimatedMinutes = 90))
+        val event = local.fixedEvents.createEvent(FixedEvent(id(), "固定例会", monday.atMinute(780), monday.atMinute(840)))
+        val plan = planner.preview(setOf(task.id), rules.copy(days = 1), now, RecordZone)
+        assertEquals(2, plan.proposed.size)
+        val first = plan.proposed.first()
+        val second = plan.proposed.last()
+
+        // 1. 手动调整为与其他草案时段重叠：不阻止应用，仅警告并保存 overlapConfirmed = true
+        val overlappedPlan = plan.change(first, second.copy(id = first.id))
+        assertTrue(overlappedPlan.violations().isEmpty())
+        assertEquals("时段重叠", overlappedPlan.warning(overlappedPlan.proposed.first()))
+        assertEquals("时段重叠", overlappedPlan.warning(overlappedPlan.proposed.last()))
+        assertEquals(2, planner.apply(overlappedPlan, now))
+        val savedOverlap = local.workSessions.listWorkSessions()
+        assertEquals(2, savedOverlap.size)
+        assertTrue(savedOverlap.all { it.overlapConfirmed })
+
+        // 2. 与固定事件重叠：不阻止应用，提示固定事件名称并保存 overlapConfirmed = true
+        local.workSessions.listWorkSessions().forEach { graph.workSessionUseCases.delete(it.id) }
+        val fresh = planner.preview(setOf(task.id), rules.copy(days = 1), now, RecordZone)
+        val hitEvent = fresh.proposed.first().copy(startsAt = event.startsAt, endsAt = event.startsAt + 45 * MINUTE_MS)
+        val eventPlan = fresh.change(fresh.proposed.first(), hitEvent)
+        assertTrue(eventPlan.violations().isEmpty())
+        assertEquals("与「固定例会」冲突", eventPlan.warning(hitEvent))
+        assertEquals(2, planner.apply(eventPlan, now))
+        val savedEvent = local.workSessions.listWorkSessions()
+        assertTrue(savedEvent.single { it.startsAt == event.startsAt }.overlapConfirmed)
+        assertFalse(savedEvent.single { it.startsAt != event.startsAt }.overlapConfirmed)
+
+        // 3. 间隔不足 rest（5 分钟 < 10 分钟）：仅提示需间隔，实际不重叠则 overlapConfirmed = false
+        local.workSessions.listWorkSessions().forEach { graph.workSessionUseCases.delete(it.id) }
+        val gapPlanBase = planner.preview(setOf(task.id), rules.copy(days = 1), now, RecordZone)
+        val gapFirst = gapPlanBase.proposed.first()
+        val gapSecond = gapPlanBase.proposed.last()
+        val tightSecond = gapSecond.copy(startsAt = gapFirst.endsAt + 5 * MINUTE_MS, endsAt = gapFirst.endsAt + 50 * MINUTE_MS)
+        val tightPlan = gapPlanBase.change(gapSecond, tightSecond)
+        assertTrue(tightPlan.violations().isEmpty())
+        assertEquals("需间隔 10 分钟", tightPlan.warning(tightSecond))
+        assertEquals(2, planner.apply(tightPlan, now))
+        val savedTight = local.workSessions.listWorkSessions()
+        assertEquals(2, savedTight.size)
+        assertTrue(savedTight.none { it.overlapConfirmed })
     }
 }

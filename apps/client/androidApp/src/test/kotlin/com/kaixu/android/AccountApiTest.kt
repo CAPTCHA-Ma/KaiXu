@@ -31,6 +31,99 @@ class AccountApiTest {
             respond(path, body, bearer, key)
     }
 
+    private class MemoryVault : SessionVault {
+        var value: JsonObject? = null
+        override fun read() = value
+        override fun write(value: JsonObject) { this.value = value }
+        override fun clear() { value = null }
+    }
+
+    @Test fun offlineRestoreIsBoundedAndSignOutCannotBeUndoneByLateWrites() = runTest {
+        val vault = MemoryVault()
+        val transport = Fake { _, _, _, _ -> error("offline startup must not call the API") }
+        val auth = AndroidWorkspaceApi(transport, vault) { "test" }
+        assertNull(auth.restore(1))
+        val api = AccountApi(transport, user, credentials("valid"), vault)
+        api.rememberVerified()
+        val stored = requireNotNull(vault.value)
+        val restored = requireNotNull(auth.restore(2))
+        assertEquals(user, restored.context.accountId)
+        restored.account!!.forget()
+        restored.account.rememberVerified()
+        assertNull(auth.restore(3))
+        vault.value = JsonObject(stored + ("verifiedAt" to JsonPrimitive(System.currentTimeMillis() - OFFLINE_WINDOW)))
+        assertNull(auth.restore(4))
+        assertNull(vault.value)
+        vault.value = JsonObject(stored + ("verifiedAt" to JsonPrimitive(System.currentTimeMillis() + 60000)))
+        assertNull(auth.restore(5))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun restoredSessionOpensAccountBeforeNetworkIsAvailable() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val vault = MemoryVault()
+        val offline = Fake { _, _, _, _ -> throw IOException("no network") }
+        val api = AccountApi(offline, user, credentials("saved"), vault)
+        api.rememberVerified()
+        val restored = requireNotNull(AndroidWorkspaceApi(offline, vault) { "device" }.restore(1))
+        var opened: String? = null
+        val model = WorkspaceViewModel(object : SignIn {
+            override suspend fun restore(generation: Long) = restored
+            override suspend fun login(email: String, password: String, generation: Long): OnlineSession =
+                error("must restore without login")
+        }, { testScheduler.currentTime }, openAccount = {
+            opened = it.accountId
+            throw IOException("test database")
+        })
+        try {
+            assertTrue(model.state.value.signedIn)
+            assertIs<Content.Offline>(model.state.value.content)
+            assertEquals(user, opened)
+            model.signOut()
+            assertNull(vault.value)
+        } finally {
+            model.signOut()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test fun lostRefreshCannotReplayItsTokenOrExtendOfflineAccess() = runTest {
+        val vault = MemoryVault()
+        var requests = 0
+        val transport = Fake { _, _, _, _ -> requests++; throw IOException("connection lost") }
+        val api = AccountApi(transport, user, credentials("old"), vault)
+        api.rememberVerified()
+        val verified = vault.value!!["verifiedAt"]
+        assertFailsWith<IOException> { api.renew() }
+        assertEquals(verified, vault.value!!["verifiedAt"])
+        assertFalse("refreshToken" in vault.value!!)
+        val auth = AndroidWorkspaceApi(transport, vault) { "device" }
+        val cached = requireNotNull(auth.restore(1)?.account)
+        assertEquals(401, assertFailsWith<SyncProblem> { cached.renew() }.status)
+        assertEquals(1, requests)
+        assertNull(vault.value)
+    }
+
+    @Test fun rotatedCredentialsSurviveRestartAndUseTheNewToken() = runTest {
+        val vault = MemoryVault()
+        val transport = Fake { path, _, bearer, _ ->
+            when (path) {
+                "/auth/refresh" -> credentials("new")
+                "/me" -> {
+                    assertEquals("new", bearer)
+                    buildJsonObject { put("id", user) }
+                }
+                else -> error(path)
+            }
+        }
+        val api = AccountApi(transport, user, credentials("old"), vault)
+        api.rememberVerified()
+        api.renew()
+        assertEquals("rotation-new", vault.read()!!.text("refreshToken"))
+        val auth = AndroidWorkspaceApi(transport, vault) { "device" }
+        requireNotNull(auth.restore(1)?.account).verify()
+    }
+
     @Test fun debugApiOnlyAllowsEmulatorHostOnApiPortAndLoopback() {
         assertTrue(isDebugApi(java.net.URL("http://10.0.2.2:8000/api/v1")))
         assertTrue(isDebugApi(java.net.URL("http://127.0.0.1:8000/api/v1")))
@@ -112,16 +205,21 @@ class AccountApiTest {
                 else -> error(path)
             }
         }
-        fun client() = AndroidWorkspaceApi(http, store()) { "device" }
+        val vault = MemoryVault()
+        fun client() = AndroidWorkspaceApi(http, vault, legacyCredentials = store()) { "device" }
         try {
-            client().login("a", "b", 1)
+            store().save(user, "rotation-0")
             assertFailsWith<IOException> { client().restore(2) }
             assertEquals("rotation-1", store().load()?.refresh)
             assertEquals(user, client().restore(3)?.context?.accountId)
-            assertFailsWith<SyncProblem> { client().restore(4) }
+            assertNull(store().load())
+            assertEquals("rotation-2", vault.read()!!.text("refreshToken"))
+            val restored = requireNotNull(client().restore(4)?.account)
+            assertFailsWith<SyncProblem> { restored.renew() }
             assertNull(client().restore(5))
-            client().login("a", "b", 6)
-            client().forget()
+            val signedIn = requireNotNull(client().login("a", "b", 6).account)
+            signedIn.rememberVerified()
+            signedIn.forget()
             assertNull(client().restore(7))
         } finally {
             root.deleteRecursively()
@@ -143,15 +241,19 @@ class AccountApiTest {
         }) { "device" }
         val auth = object : SignIn by online {
             override suspend fun restore(generation: Long): OnlineSession {
-                if (++attempts == 1) throw IOException()
+                // 首次读取凭据期间进入前台，随后模拟迁移请求断网。
+                if (++attempts == 1) {
+                    delay(1)
+                    throw IOException()
+                }
                 return online.login("test", "password", generation)
             }
         }
-        val model = WorkspaceViewModel(auth, { testScheduler.currentTime })
+        val model = WorkspaceViewModel(auth, { testScheduler.currentTime }, openAccount = { throw IOException() })
         try {
             model.availability(true)
             assertFalse(model.state.value.signedIn)
-            testScheduler.advanceTimeBy(15_001)
+            testScheduler.advanceTimeBy(15_002)
             assertEquals(2, attempts)
             assertEquals(user, model.state.value.user)
         } finally {
@@ -302,10 +404,14 @@ class AccountApiTest {
             model.availability(true)
             model.availability(true)
             assertEquals(listOf(user, user), mounted.toList())
-            model.signOut()
+            testScheduler.advanceTimeBy(60_001)
+            assertEquals(3, mounted.size)
             model.availability(false)
+            testScheduler.advanceTimeBy(120_001)
+            assertEquals(3, mounted.size)
+            model.signOut()
             model.availability(true)
-            assertEquals(2, mounted.size)
+            assertEquals(3, mounted.size)
         } finally {
             model.signOut()
             Dispatchers.resetMain()

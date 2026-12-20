@@ -137,13 +137,22 @@ internal fun CalendarWeeklyPlannerDrawer(
                     itemsIndexed(ordered, key = { _, entry -> entry.value.id }) { _, (index, task) ->
                         val selected = task.id in controller.selected
                         val focused = controller.focused == task.id
+                        val canSelect = !controller.busy && (selected || controller.selected.size < 50)
                         WeekTaskRow(task, weekColor(index), selected, focused,
                             dimmed = controller.focused != null && !focused,
-                            enabled = !controller.busy && (selected || controller.selected.size < 50),
+                            enabled = canSelect,
                             toggle = { controller.choose(task.id, it) },
-                            focus = {
-                                controller.focused = if (focused) null else task.id
-                                controller.active = null
+                            focus = if (!selected && !canSelect) null else {
+                                {
+                                    if (!selected) {
+                                        controller.active = null
+                                        controller.focused = null
+                                        controller.choose(task.id, true)
+                                    } else {
+                                        controller.focused = if (focused) null else task.id
+                                        controller.active = null
+                                    }
+                                }
                             })
                     }
                     if (expired.isNotEmpty()) {
@@ -305,11 +314,72 @@ private fun WeekPreferences(
         if (form.dates.any { it in form.custom }) {
             Text("已套用个人作息，修改起止时间可统一设置本次排程", color = palette.muted, fontSize = 11.sp)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DesktopSoftInput("每段上限（分）", form.length, { onChange(form.copy(length = it.filter(Char::isDigit))) },
-                Modifier.weight(1f), enabled = enabled, inputTag = "week-length")
-            DesktopSoftInput("休息间隔（分）", form.rest, { onChange(form.copy(rest = it.filter(Char::isDigit))) },
-                Modifier.weight(1f), enabled = enabled, inputTag = "week-rest")
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val singleRow = maxWidth >= 256.dp
+            val maxBlockField: @Composable (Modifier) -> Unit = { mod ->
+                DesktopDurationUnitInput(
+                    minutes = form.length.toIntOrNull(),
+                    onMinutesChange = { onChange(form.copy(length = it?.toString().orEmpty())) },
+                    label = "每段上限",
+                    placeholder = "分钟",
+                    enabled = enabled,
+                    allowNull = true,
+                    units = listOf(DesktopDurationUnit.MINUTES, DesktopDurationUnit.HOURS),
+                    compact = true,
+                    inputTag = "week-length",
+                    unitTriggerTag = "week-length-unit",
+                    unitItemTagPrefix = "week-length-unit",
+                    modifier = mod,
+                )
+            }
+            val minBlockField: @Composable (Modifier) -> Unit = { mod ->
+                DesktopDurationUnitInput(
+                    minutes = form.minLength.toIntOrNull(),
+                    onMinutesChange = { onChange(form.copy(minLength = it?.toString().orEmpty())) },
+                    label = "每段下限",
+                    placeholder = "分钟",
+                    enabled = enabled,
+                    allowNull = true,
+                    units = listOf(DesktopDurationUnit.MINUTES, DesktopDurationUnit.HOURS),
+                    compact = true,
+                    inputTag = "week-min-length",
+                    unitTriggerTag = "week-min-length-unit",
+                    unitItemTagPrefix = "week-min-length-unit",
+                    modifier = mod,
+                )
+            }
+            val restField: @Composable (Modifier) -> Unit = { mod ->
+                DesktopDurationUnitInput(
+                    minutes = form.rest.toIntOrNull(),
+                    onMinutesChange = { onChange(form.copy(rest = it?.toString().orEmpty())) },
+                    label = "休息间隔",
+                    placeholder = "分钟",
+                    enabled = enabled,
+                    allowNull = true,
+                    allowZero = true,
+                    units = listOf(DesktopDurationUnit.MINUTES, DesktopDurationUnit.HOURS),
+                    compact = true,
+                    inputTag = "week-rest",
+                    unitTriggerTag = "week-rest-unit",
+                    unitItemTagPrefix = "week-rest-unit",
+                    modifier = mod,
+                )
+            }
+            if (singleRow) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    maxBlockField(Modifier.weight(1f))
+                    minBlockField(Modifier.weight(1f))
+                    restField(Modifier.weight(1f))
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        maxBlockField(Modifier.weight(1f))
+                        minBlockField(Modifier.weight(1f))
+                    }
+                    restField(Modifier.fillMaxWidth())
+                }
+            }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             WeekPace.entries.forEach { mode ->

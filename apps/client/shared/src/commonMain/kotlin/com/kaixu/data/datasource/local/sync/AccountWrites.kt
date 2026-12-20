@@ -218,7 +218,7 @@ internal fun scopeOf(id: String?) = id?.let(::workspaceKey) ?: "me"
 @OptIn(kotlin.time.ExperimentalTime::class)
 internal fun timestamp(ms: Long) = Instant.fromEpochMilliseconds(ms).toString()
 
-private fun TaskEntity.payload(old: TaskEntity? = null) = buildJsonObject {
+internal fun TaskEntity.payload(old: TaskEntity? = null) = buildJsonObject {
     if (old == null) workspaceId?.let { put("workspaceId", it) }
     if (old?.title != title) put("title", title)
     if (old?.description != description) put("description", description)
@@ -260,8 +260,9 @@ internal class AccountTasks(
         require(sync.allowed(space.toDomain(), "CREATE_TASK")) { "当前工作区只读" }
     }
 
-    private suspend fun TaskEntity.send(action: String, fields: JsonObject = buildJsonObject {}) =
-        db.enqueueChange("TASK", id, action, scopeOf(workspaceId), serverVersion, localRevision, fields)
+    private suspend fun TaskEntity.send(action: String, fields: JsonObject = buildJsonObject {}, before: TaskEntity? = null) =
+        db.enqueueChange("TASK", id, action, scopeOf(workspaceId), serverVersion, localRevision, fields,
+            basePayload = before?.baseline()?.toString())
 
     override suspend fun createTask(title: String) = createTask(Task(title = title))
 
@@ -293,7 +294,7 @@ internal class AccountTasks(
         check(db.taskDao().update(next.copy(syncState = if (changed) SyncState.PENDING else before.syncState)) == 1)
         val row = requireNotNull(db.taskDao().findById(value.id))
         if (reopen) row.send("REOPEN")
-        if (fields.isNotEmpty()) row.send("UPDATE", fields)
+        if (fields.isNotEmpty()) row.send("UPDATE", fields, before)
         // 取消策略由 atomicCompletion 统一提交；这里仅保留已有安排。
         if (complete) row.send("COMPLETE", buildJsonObject { put("sessionPolicy", "KEEP_FUTURE") })
         true

@@ -3,8 +3,6 @@ package com.kaixu.desktop.presentation.ui.sources
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -107,12 +105,19 @@ internal fun LocalGroupPicker(
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 195.dp)) {
             items(members.items) { member ->
                 val checked = member.id in view.selected
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked, { chat.member(member.id) }, Modifier.testTag("member-${member.id}"),
-                        colors = androidx.compose.material3.CheckboxDefaults.colors(checkedColor = currentKaiXuPalette.primary),
-                        enabled = !busy && (checked || view.selected.size < 200))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(vertical = 4.dp),
+                ) {
+                    DesktopCheckbox(
+                        checked = checked,
+                        onCheckedChange = { chat.member(member.id) },
+                        modifier = Modifier.testTag("member-${member.id}"),
+                        enabled = !busy && (checked || view.selected.size < 200),
+                    )
                     Text(listOf(member.nickname, member.card, member.remark, member.id, member.username, member.role)
-                        .filter(String::isNotBlank).distinct().joinToString("  ·  "), color = currentKaiXuPalette.ink)
+                        .filter(String::isNotBlank).distinct().joinToString("  ·  "), color = currentKaiXuPalette.ink, fontSize = 13.sp)
                 }
             }
         }
@@ -130,8 +135,8 @@ private fun MessageList(view: LocalState, chat: LocalSourceModel, secure: Boolea
     if (messages.items.isEmpty()) Note("此范围内暂无消息。")
     if (messages.items.any { it.files.isNotEmpty() }) {
         Note("请先在本机桥接中选择接收目录。接收会校验文件，不覆盖同名文件。")
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(view.auto, chat::auto, Modifier.testTag("wechat-auto"), enabled = !view.busy)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DesktopCheckbox(view.auto, chat::auto, Modifier.testTag("wechat-auto"), enabled = !view.busy)
             Note("接收时允许微信自动下载该附件（仅在缓存缺失时）")
         }
     }
@@ -140,9 +145,13 @@ private fun MessageList(view: LocalState, chat: LocalSourceModel, secure: Boolea
             DesktopSubSurface(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(10.dp), Arrangement.spacedBy(6.dp)) {
                     val draft = view.checked[row.id]
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(draft != null, { chat.check(row) }, Modifier.testTag("message-${row.id}"),
-                            enabled = !view.busy && (draft != null || view.checked.size < 200))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DesktopCheckbox(
+                            draft != null,
+                            { chat.check(row) },
+                            Modifier.testTag("message-${row.id}"),
+                            enabled = !view.busy && (draft != null || view.checked.size < 200),
+                        )
                         Note("${row.senderName}  ·  ${row.senderId}  ·  ${row.at.atZoneSameInstant(shanghai).format(fmt)}")
                     }
                     if (draft == null) Text(row.text.displayLines(), color = currentKaiXuPalette.ink)
@@ -182,13 +191,12 @@ private fun DraftEditor(row: LocalMessage, draft: MessageDraft, enabled: Boolean
         inputTag = "message-title-${row.id}",
     )
     if (!validTitle(draft.title)) Note("请输入 1–120 字的标题，勿含链接、路径、标记、凭据或控制字符。", true)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(
-            draft.sendBody,
-            { edit(draft.copy(sendBody = it)) },
-            Modifier.testTag("message-send-${row.id}"),
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        DesktopCheckbox(
+            checked = draft.sendBody,
+            onCheckedChange = { edit(draft.copy(sendBody = it)) },
+            modifier = Modifier.testTag("message-send-${row.id}"),
             enabled = enabled,
-            colors = CheckboxDefaults.colors(checkedColor = currentKaiXuPalette.primary),
         )
         Text("同时发送正文", color = currentKaiXuPalette.ink, fontSize = 13.sp)
     }

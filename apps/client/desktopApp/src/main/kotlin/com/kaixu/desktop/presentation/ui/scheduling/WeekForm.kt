@@ -69,7 +69,7 @@ private fun TimeWindow.availableWithin(base: TimeWindow, exclusions: List<TimeWi
 internal data class WeekForm(
     val day: LocalDate, val days: Int = 7,
     val common: WindowInput = WindowInput("09:00", "18:00"),
-    val length: String = "45", val rest: String = "10", val pace: WeekPace = WeekPace.EVEN,
+    val length: String = "45", val minLength: String = "25", val rest: String = "10", val pace: WeekPace = WeekPace.EVEN,
     val custom: Map<LocalDate, List<WindowInput>> = emptyMap(),
     val exclusions: List<TimeWindow> = emptyList(),
 ) {
@@ -103,8 +103,18 @@ internal data class WeekForm(
                 throw IllegalArgumentException("${date.monthValue}/${date.dayOfMonth}  ${error.message}", error)
             }
         }
-        return WeekRules(day.toString(), days, base.from, base.until,
-            length.toIntOrNull() ?: 0, rest.toIntOrNull() ?: -1, pace, overrides, allowOutsideHours)
+        return WeekRules(
+            date = day.toString(),
+            days = days,
+            from = base.from,
+            until = base.until,
+            block = length.toIntOrNull() ?: 0,
+            rest = rest.toIntOrNull() ?: -1,
+            pace = pace,
+            availability = overrides,
+            allowOutsideHours = allowOutsideHours,
+            minBlock = minLength.toIntOrNull() ?: 0,
+        )
     }
 
     fun asRoutine(): WeeklyRoutine {
@@ -118,7 +128,7 @@ internal fun LocalDate.monday(): LocalDate = with(DayOfWeek.MONDAY)
 
 internal fun WeeklyPlan.form() = WeekForm(
     LocalDate.parse(rules.date), rules.days, WindowInput(TimeWindow(rules.from, rules.until)),
-    rules.block.toString(), rules.rest.toString(), rules.pace,
+    rules.block.toString(), rules.minBlock.toString(), rules.rest.toString(), rules.pace,
     rules.availability.entries.associate { (date, ranges) -> LocalDate.parse(date) to ranges.map(::WindowInput) },
 )
 

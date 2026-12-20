@@ -4,9 +4,10 @@ import android.app.Application
 import android.content.Context
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
+import com.kaixu.android.data.AndroidSessionVault
 import com.kaixu.android.data.AndroidWorkspaceApi
-import com.kaixu.android.data.SessionStore
 import com.kaixu.android.data.androidCredentials
+import com.kaixu.android.data.SessionStore
 import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openAndroidDatabase
@@ -20,7 +21,11 @@ class AndroidAppContainer(application: Application) : AndroidViewModel(applicati
     }
 
     internal val sessions = SessionStore()
-    internal val online = AndroidWorkspaceApi(credentials = androidCredentials(application)) {
+    internal val online = AndroidWorkspaceApi(
+        vault = AndroidSessionVault(application),
+        legacyCredentials = androidCredentials(application),
+    ) {
+        // 安装标识与加密的离线会话分开保存。
         val prefs = application.getSharedPreferences("installation", Context.MODE_PRIVATE)
         prefs.getString("deviceId", null) ?: UUID.randomUUID().toString().also {
             prefs.edit { putString("deviceId", it) }

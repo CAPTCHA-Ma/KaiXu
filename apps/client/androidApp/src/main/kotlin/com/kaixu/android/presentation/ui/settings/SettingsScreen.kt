@@ -178,7 +178,7 @@ internal fun SettingsScreen(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("离线保存与同步", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = AndroidKaiXuColors.Ink)
                     Text(
-                        text = "离线时，任务改动保存在当前账号的本机数据库中。恢复联网后自动上传改动，并合并服务器数据。",
+                        text = "联网验证身份后 7 天内可离线启动。改动保存在当前账号的本机数据库中，重连后自动合并。前台联网时每分钟同步一次。",
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
                         color = AndroidKaiXuColors.Muted,

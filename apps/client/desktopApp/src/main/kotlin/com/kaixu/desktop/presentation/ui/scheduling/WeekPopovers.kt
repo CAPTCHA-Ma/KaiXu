@@ -198,7 +198,7 @@ internal fun DraftTimePopover(controller: CalendarWeeklyPlannerController, slot:
     val times = remember(slot) { WeekSlotTimes(slot) }
     val next = times.adjusted(slot, date)
     val issue = times.error ?: next?.let { plan.problem(it) }
-    val feedback = issue ?: next?.let(plan::hoursWarning)
+    val feedback = issue ?: next?.let { plan.warning(it) }
     val close = { controller.active = null }
     WeekPopover(close) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -224,8 +224,19 @@ internal fun DraftTimePopover(controller: CalendarWeeklyPlannerController, slot:
             DesktopSoftInput("分钟", times.minutes, times::updateMinutes, Modifier.weight(.86f), inputTag = "slot-minutes")
         }
         if (feedback != null) Text(feedback, color = p.liveAccent, fontSize = 12.sp, modifier = Modifier.testTag("slot-feedback"))
-        DesktopPillButton("应用到草案", { controller.edit(slot, requireNotNull(next)) },
-            Modifier.fillMaxWidth().testTag("slot-apply"), DesktopPillTone.PRIMARY,
-            enabled = issue == null && next != null && next != slot)
+        val isDraft = slot in plan.proposed
+        if (isDraft) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DesktopPillButton("删除时段", { controller.edit(slot, null) },
+                    Modifier.testTag("slot-delete"), DesktopPillTone.DANGER)
+                DesktopPillButton("应用到草案", { controller.edit(slot, requireNotNull(next)) },
+                    Modifier.weight(1f).testTag("slot-apply"), DesktopPillTone.PRIMARY,
+                    enabled = issue == null && next != null && next != slot)
+            }
+        } else {
+            DesktopPillButton("应用到草案", { controller.edit(slot, requireNotNull(next)) },
+                Modifier.fillMaxWidth().testTag("slot-apply"), DesktopPillTone.PRIMARY,
+                enabled = issue == null && next != null && next != slot)
+        }
     }
 }
