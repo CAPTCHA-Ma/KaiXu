@@ -165,7 +165,7 @@ class SettingsAccountUiTest {
             awaitTag("settings-account-nickname")
 
             compose.onNodeWithTag("settings-account-nickname").assertTextEquals("陈楠")
-            compose.onNodeWithTag("settings-account-login").assertTextEquals("登录").assertIsEnabled()
+            compose.onNodeWithTag("settings-account-login").assertDoesNotExist()
             compose.onNodeWithTag("settings-account-sync").assertTextEquals("同步").assertIsEnabled()
             compose.onNodeWithTag("settings-account-logout").assertTextEquals("退出登录").assertIsEnabled()
 
@@ -209,6 +209,7 @@ class SettingsAccountUiTest {
             clickTag("titlebar-settings")
             awaitTag("settings-account-nickname")
             compose.onNodeWithTag("settings-account-nickname").assertTextEquals("未登录")
+            compose.onNodeWithTag("settings-account-login").assertExists().assertIsEnabled()
             compose.onNodeWithTag("settings-account-sync").assertDoesNotExist()
             compose.onNodeWithTag("settings-account-logout").assertDoesNotExist()
         } finally {

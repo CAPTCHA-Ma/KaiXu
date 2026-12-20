@@ -25,7 +25,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kaixu.data.datasource.local.sync.SyncResult
 import com.kaixu.desktop.app.DesktopAppContainer
 import com.kaixu.desktop.app.DesktopSpace
 import com.kaixu.desktop.presentation.components.*
@@ -74,8 +73,6 @@ internal fun AccountPanel(host: DesktopAppContainer?, accountSpace: Boolean) {
         "未登录"
     }
 
-    val needsLoginHighlight = !accountSpace || !host.hasOnlineSession || state.result == SyncResult.NEED_LOGIN
-
     Column(
         modifier = Modifier.fillMaxWidth().testTag("settings-account-panel"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -102,17 +99,21 @@ internal fun AccountPanel(host: DesktopAppContainer?, accountSpace: Boolean) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                DesktopPillButton(
-                    text = "登录",
-                    onClick = { showLoginDialog = true },
-                    modifier = Modifier.testTag("settings-account-login"),
-                    tone = if (needsLoginHighlight) DesktopPillTone.PRIMARY else DesktopPillTone.SECONDARY,
-                    enabled = !state.signingIn,
-                )
-                if (accountSpace) {
+                if (!accountSpace) {
+                    DesktopPillButton(
+                        text = "登录",
+                        onClick = { showLoginDialog = true },
+                        modifier = Modifier.testTag("settings-account-login"),
+                        tone = DesktopPillTone.PRIMARY,
+                        enabled = !state.signingIn,
+                    )
+                } else {
                     DesktopPillButton(
                         text = if (state.syncing) "同步中…" else "同步",
-                        onClick = host::synchronize,
+                        onClick = {
+                            if (!host.hasOnlineSession) showLoginDialog = true
+                            else host.synchronize()
+                        },
                         modifier = Modifier.testTag("settings-account-sync"),
                         tone = DesktopPillTone.SOFT,
                         enabled = !state.syncing && !state.signingIn,
