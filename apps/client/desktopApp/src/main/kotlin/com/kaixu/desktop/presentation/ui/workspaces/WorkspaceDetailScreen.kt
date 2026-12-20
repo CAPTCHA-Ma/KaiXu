@@ -162,6 +162,7 @@ internal fun WorkspaceDetailScaffold(
     onMembersLoaded: (String, List<WorkspaceMemberItem>) -> Unit,
     onOpenRecord: ((LocalRecordTarget) -> Unit)?,
     onOpenScheduleForWorkspace: ((String) -> Unit)?,
+    onPlanWorkspaceTasks: ((String, String?) -> Unit)? = null,
     onOpenSettings: (() -> Unit)?,
     openFeed: Boolean = false,
     onFeedOpened: () -> Unit = {},
@@ -395,7 +396,14 @@ internal fun WorkspaceDetailScaffold(
                             page = page,
                             editable = actions?.canPlan == true,
                             onPage = { executionPage = it },
-                            onPlan = { actions?.plan?.invoke(it) },
+                            onPlan = { taskId ->
+                                if (onPlanWorkspaceTasks != null) {
+                                    executionPage = null
+                                    onPlanWorkspaceTasks(space.id, taskId)
+                                } else {
+                                    actions?.plan?.invoke(taskId)
+                                }
+                            },
                             onManage = { actions?.manage?.invoke(it) },
                             onOpen = { target ->
                                 executionPage = null
@@ -548,6 +556,7 @@ internal fun WorkspaceDetailScaffold(
                                     savedTaskId = savedTaskId,
                                     onDismissSavedTask = { savedTaskId = null },
                                     onOpenExecutionPage = { targetPage -> executionPage = targetPage },
+                                    onPlanWorkspaceTasks = onPlanWorkspaceTasks,
                                     onOpenRecord = onOpenRecord,
                                     scrollState = if (scrollable) leftScroll else null,
                                 )
@@ -1427,6 +1436,7 @@ private fun WorkspaceTasksPanelBody(
     savedTaskId: String?,
     onDismissSavedTask: () -> Unit,
     onOpenExecutionPage: (ExecutionPage) -> Unit,
+    onPlanWorkspaceTasks: ((String, String?) -> Unit)? = null,
     onOpenRecord: ((LocalRecordTarget) -> Unit)?,
     scrollState: ScrollState?,
 ) {
@@ -1471,6 +1481,7 @@ private fun WorkspaceTasksPanelBody(
                     shared = isSharedProject,
                     editable = actions.canPlan,
                     onOpenPage = onOpenExecutionPage,
+                    onPlanPendingTasks = onPlanWorkspaceTasks?.let { jump -> { jump(space.id, null) } },
                 )
             } else if (data != null && data.allTaskCount > 0) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -1633,6 +1644,7 @@ private fun WorkspaceTasksPanelBody(
                                             sessions = sessionsByTask[task.id].orEmpty(),
                                             actions = actions,
                                             isSharedProject = isSharedProject,
+                                            onPlanTask = onPlanWorkspaceTasks?.let { jump -> { taskId -> jump(space.id, taskId) } },
                                             onClick = {
                                                 onOpenRecord?.invoke(LocalRecordTarget(RecordKind.TASK, task.id))
                                             },
@@ -1656,6 +1668,7 @@ private fun WorkspaceTasksPanelBody(
                                 sessionsByTask = sessionsByTask,
                                 actions = actions,
                                 isSharedProject = isSharedProject,
+                                onPlanTask = onPlanWorkspaceTasks?.let { jump -> { taskId -> jump(space.id, taskId) } },
                                 onOpenTask = { task ->
                                     onOpenRecord?.invoke(LocalRecordTarget(RecordKind.TASK, task.id))
                                 },
@@ -1709,6 +1722,7 @@ private fun WorkspaceTaskRowCard(
     sessions: List<WorkSession>,
     actions: WorkspaceActions?,
     isSharedProject: Boolean,
+    onPlanTask: ((String) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val palette = currentKaiXuPalette
@@ -1767,8 +1781,11 @@ private fun WorkspaceTaskRowCard(
 
         if (actions?.canPlan == true && !completed) {
             DesktopPillButton(
-                text = if (sessions.isNotEmpty()) "再安排" else if (actions.editable) "排期" else "为我排期",
-                onClick = { actions.plan(task.id) },
+                text = if (sessions.isNotEmpty()) "再安排" else "安排",
+                onClick = {
+                    if (onPlanTask != null) onPlanTask(task.id)
+                    else actions.plan(task.id)
+                },
                 modifier = Modifier.testTag("overview-plan-${task.id}"),
                 tone = DesktopPillTone.SOFT,
                 enabled = !actions.changing,
@@ -1838,6 +1855,7 @@ private fun WorkspaceKanbanBoard(
     sessionsByTask: Map<String?, List<WorkSession>>,
     actions: WorkspaceActions?,
     isSharedProject: Boolean,
+    onPlanTask: ((String) -> Unit)? = null,
     onOpenTask: (Task) -> Unit,
 ) {
     val palette = currentKaiXuPalette
@@ -1909,6 +1927,7 @@ private fun WorkspaceKanbanBoard(
                                 sessions = sessionsByTask[task.id].orEmpty(),
                                 actions = actions,
                                 isSharedProject = isSharedProject,
+                                onPlanTask = onPlanTask,
                                 onClick = { onOpenTask(task) },
                             )
                         }
@@ -1926,6 +1945,7 @@ private fun WorkspaceKanbanCard(
     sessions: List<WorkSession>,
     actions: WorkspaceActions?,
     isSharedProject: Boolean,
+    onPlanTask: ((String) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val palette = currentKaiXuPalette
@@ -2005,8 +2025,11 @@ private fun WorkspaceKanbanCard(
                     horizontalArrangement = Arrangement.End,
                 ) {
                     DesktopPillButton(
-                        text = if (sessions.isNotEmpty()) "再安排" else if (actions.editable) "排期" else "为我排期",
-                        onClick = { actions.plan(task.id) },
+                        text = if (sessions.isNotEmpty()) "再安排" else "安排",
+                        onClick = {
+                            if (onPlanTask != null) onPlanTask(task.id)
+                            else actions.plan(task.id)
+                        },
                         modifier = Modifier.testTag("overview-plan-${task.id}"),
                         tone = DesktopPillTone.SOFT,
                         enabled = !actions.changing,

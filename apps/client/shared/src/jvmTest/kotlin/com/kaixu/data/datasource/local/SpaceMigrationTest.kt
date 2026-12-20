@@ -9,6 +9,7 @@ import androidx.sqlite.execSQL
 import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.domain.model.scheduling.FixedEventNotes
+import com.kaixu.domain.model.scheduling.WorkSessionNotes
 import com.kaixu.domain.model.workspaces.CourseRelationState
 import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind.PROJECT
@@ -66,6 +67,39 @@ class SpaceMigrationTest {
             VALUES ('t','旧任务','$owner','$owner','TODO','NORMAL',45,10,10,'$owner',1,'LOCAL_ONLY')
         """)
         execSQL("PRAGMA user_version = 6")
+    }
+
+    @Test
+    fun versionFifteenKeepsSessionNoteAndFocusTargetWithoutSampleSteps() = runTest {
+        val root = Files.createTempDirectory("session-v15").toFile()
+        try {
+            val file = root.resolve("kaixu.db")
+            file.sqlite {
+                createSchema(15)
+                execSQL("""
+                    INSERT INTO tasks (id,title,created_by,status,priority,created_at,updated_at,updated_by,local_revision,sync_state)
+                    VALUES ('task','旧任务','$owner','TODO','NORMAL',10,20,'$owner',0,'LOCAL_ONLY')
+                """)
+                execSQL("""
+                    INSERT INTO work_sessions (id,task_id,starts_at,ends_at,owner_user_id,note,status,is_locked,
+                        overlap_confirmed,focus_target_seconds,created_at,updated_at,updated_by,local_revision,sync_state)
+                    VALUES ('slot','task',1000,2000,'$owner','原备注','PLANNED',1,0,1500,10,20,'$owner',1,'LOCAL_ONLY')
+                """)
+                execSQL("PRAGMA user_version = 15")
+            }
+            val local = LocalDataSources(openDesktopDatabase(file))
+            try {
+                val slot = requireNotNull(local.workSessions.findWorkSessionById("slot"))
+                assertEquals("原备注", slot.note)
+                assertTrue(slot.isLocked)
+                assertEquals(1500L, slot.focusTargetSeconds)
+                assertEquals(WorkSessionNotes(), slot.localNotes)
+            } finally {
+                local.close()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test
@@ -192,7 +226,7 @@ class SpaceMigrationTest {
                 val structure = mutableListOf<String>()
                 file.sqlite {
                     prepare("PRAGMA foreign_key_check").use { assertTrue(!it.step()) }
-                    prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(15L, it.getLong(0)) }
+                    prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(16L, it.getLong(0)) }
                     prepare("SELECT status, depends_on_json, revision FROM sync_outbox, sync_scope_state WHERE operation_id='op'").use {
                         assertTrue(it.step())
                         assertEquals("PENDING", it.getText(0))

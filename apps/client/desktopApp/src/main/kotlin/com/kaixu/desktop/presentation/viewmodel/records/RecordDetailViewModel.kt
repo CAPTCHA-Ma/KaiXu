@@ -457,6 +457,11 @@ class RecordDetailViewModel(
 
     // ==================== Work Session & Focus Commands ====================
 
+    suspend fun setSessionStepDone(session: WorkSession, stepId: String, done: Boolean) = runAction {
+        workSessionUseCases.setStepDone(session, stepId, done)
+        RecordActionOutcome.Success()
+    }
+
     suspend fun saveWorkSession(
         draft: WorkSessionEditDraft,
         confirmed: WorkSessionConfirmation? = null,

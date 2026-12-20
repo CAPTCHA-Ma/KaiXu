@@ -807,6 +807,34 @@ class InlineSmartSchedulingUiTest {
         awaitTag("settings-screen")
         captureScreenshot("10-settings-unified")
     }
+
+    @Test
+    fun scheduleEditorDurationInputSupportsManualDecimalAndUnitSwitch() {
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-drawer-new-task")
+        // 点击日程抽屉新建任务，验证新的可复用时长输入 + 悬浮单位下拉支持小数小时换算为分钟
+        clickTag("schedule-drawer-new-task")
+        awaitTag("schedule-editor-title")
+        compose.onNodeWithTag("schedule-editor-title").performTextInput("编写设计文档")
+        awaitTag("schedule-editor-estimate")
+        awaitTag("schedule-editor-estimate-unit")
+        compose.onNodeWithTag("schedule-editor-estimate-unit").assertTextContains("分钟")
+        clickTag("schedule-editor-estimate-unit")
+        awaitTag("schedule-editor-estimate-unit-HOURS")
+        clickTag("schedule-editor-estimate-unit-HOURS")
+        compose.onNodeWithTag("schedule-editor-estimate-unit").assertTextContains("小时")
+        compose.onNodeWithTag("schedule-editor-estimate").performTextReplacement("1.5")
+        compose.waitForIdle()
+        clickTag("schedule-editor-estimate-unit")
+        awaitTag("schedule-editor-estimate-unit-MINUTES")
+        clickTag("schedule-editor-estimate-unit-MINUTES")
+        compose.onNodeWithTag("schedule-editor-estimate").assertTextContains("90")
+        clickTag("schedule-editor-save")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.tasks.listTasks().any { it.title == "编写设计文档" && it.estimatedMinutes == 90 } }
+        }
+    }
 }
 
 private class InlinePlannerTestOwner : LifecycleOwner, ViewModelStoreOwner {

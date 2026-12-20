@@ -138,6 +138,7 @@ internal suspend fun mergeSession(
         // 升级前已在本机锁定的时段没有单独的锁定回执。同一版本保留本机选择，新版本以账号为准。
         isLocked = row.isLocked || (!accepting && old?.isLocked == true && old.serverVersion == row.serverVersion),
         focusTargetSeconds = old?.focusTargetSeconds, deletedAt = row.deletedAt ?: old?.deletedAt,
+        localNotes = old?.localNotes,
         stageId = old?.stageId?.takeIf { detached.taskId != null },
         status = if (!accepting && old?.status == WorkSessionStatus.COMPLETED &&
             old.serverVersion == row.serverVersion && row.status == WorkSessionStatus.PLANNED)

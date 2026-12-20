@@ -10,8 +10,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -117,11 +115,7 @@ internal fun InlineEstimateUnitControl(
         animationSpec = DesktopSurfaceTokens.colorTween(150),
         label = "inline-est-unit-bd",
     )
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (menuOpen) 180f else 0f,
-        animationSpec = spring(dampingRatio = .82f, stiffness = 420f),
-        label = "inline-est-chevron",
-    )
+    val chevronExpanded = menuOpen
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -210,47 +204,38 @@ internal fun InlineEstimateUnitControl(
                     fontWeight = FontWeight.Medium,
                     color = if (menuOpen) palette.primary else palette.ink,
                 )
-                CalendarDownChevronGlyph(
+                DesktopChevronGlyph(
+                    expanded = chevronExpanded,
                     color = if (menuOpen) palette.primary else palette.muted,
-                    modifier = Modifier
-                        .size(9.dp)
-                        .graphicsLayer { rotationZ = chevronRotation },
+                    modifier = Modifier.size(9.dp),
                 )
             }
 
-            DropdownMenu(
+            DesktopFloatingDropdown(
                 expanded = menuOpen,
+                items = EstimateTimeUnit.entries,
+                selectedItem = unit,
+                itemLabel = { it.label },
+                onSelect = { option ->
+                    val previousMinutes = lastEmittedMinutes ?: inputText.toDoubleOrNull()?.let {
+                        (it * unit.minutesPerUnit).roundToInt()
+                    }
+                    unit = option
+                    if (previousMinutes != null) {
+                        val durUnit = when (option) {
+                            EstimateTimeUnit.MINUTES -> DesktopDurationUnit.MINUTES
+                            EstimateTimeUnit.HOURS -> DesktopDurationUnit.HOURS
+                            EstimateTimeUnit.DAYS -> DesktopDurationUnit.DAYS
+                        }
+                        inputText = formatDurationInUnit(previousMinutes, durUnit)
+                    }
+                },
                 onDismissRequest = { menuOpen = false },
-                containerColor = Color.White,
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                EstimateTimeUnit.entries.forEach { option ->
-                    val selected = option == unit
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = option.label,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) palette.primary else palette.ink,
-                            )
-                        },
-                        onClick = {
-                            unit = option
-                            menuOpen = false
-                            val parsed = inputText.toDoubleOrNull()?.takeIf { it > 0.0 }
-                            if (parsed != null) {
-                                val mins = (parsed * option.minutesPerUnit).roundToInt().coerceIn(1, 999_999)
-                                lastEmittedMinutes = mins
-                                onEstimateChange(mins)
-                            }
-                        },
-                        modifier = Modifier
-                            .background(if (selected) palette.primarySoft.copy(alpha = .6f) else Color.Transparent)
-                            .testTag("estimate-unit-${option.name}"),
-                    )
-                }
-            }
+                alignment = Alignment.TopEnd,
+                yOffsetDp = 34.dp,
+                minWidth = 96.dp,
+                itemTag = { option -> "estimate-unit-${option.name}" },
+            )
         }
     }
 }

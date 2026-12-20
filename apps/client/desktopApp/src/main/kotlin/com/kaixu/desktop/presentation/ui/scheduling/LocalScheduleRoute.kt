@@ -80,6 +80,13 @@ internal fun localFixedEventUseCases(sources: LocalDataSources): FixedEventUseCa
     defaultZone = ScheduleLocalZone,
 )
 
+internal data class ScheduleWorkspacePlanRequest(
+    val requestId: Long,
+    val workspaceId: String,
+    val filterNeedsArrangement: Boolean = false,
+    val planTaskId: String? = null,
+)
+
 /**
  * 桌面统一日历工作台路由：
  * 严格读取本地数据库正式仓储数据（FixedEventUseCases + TaskUseCases + WorkspaceDataSource），
@@ -97,6 +104,7 @@ internal fun LocalScheduleRoute(
     initialDrawerOpen: Boolean = true,
     focusDateRequest: Pair<Long, String>? = null,
     focusWorkspaceRequest: Pair<Long, String>? = null,
+    workspacePlanRequest: ScheduleWorkspacePlanRequest? = null,
     openWeeklyRequest: Pair<Long, Boolean>? = null,
     onExitWeeklyToCaller: (() -> Unit)? = null,
 ) {
@@ -156,6 +164,37 @@ internal fun LocalScheduleRoute(
     var selectedBlockKey by remember { mutableStateOf<String?>(null) }
     var savedSessionId by remember(sources, presentationMode) { mutableStateOf<String?>(null) }
     var selectedSlot by remember { mutableStateOf<CalendarSlotSelection?>(null) }
+    var handledWorkspacePlan by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(workspacePlanRequest) {
+        val req = workspacePlanRequest ?: return@LaunchedEffect
+        if (handledWorkspacePlan == req.requestId) return@LaunchedEffect
+        handledWorkspacePlan = req.requestId
+        presentationMode = CalendarPresentationMode.CALENDAR
+        workspaceFilter = CalendarWorkspaceFilter.Workspace(req.workspaceId)
+        drawerOpen = true
+        restoreDrawerClosedOnExit = false
+        taskBucket = CalendarTaskBucket.INCOMPLETE
+        searchKeyword = ""
+        taskFilterCriteria = CalendarTaskFilterCriteria(
+            workspaceFilter = TaskWorkspaceFilter.Workspace(req.workspaceId),
+            deadlineOption = CalendarTaskDeadlineOption.ALL,
+            scheduleOption = if (req.filterNeedsArrangement) {
+                CalendarTaskScheduleOption.NEEDS_ARRANGEMENT
+            } else {
+                CalendarTaskScheduleOption.ALL
+            },
+        )
+        selectedBlockKey = null
+        selectedSlot = null
+        taskPlannerPreview = emptyList<CalendarPreviewSessionItem>() to emptySet()
+        weeklyController.reset()
+        exitWeeklyReturnsToCaller = false
+        editor.cancel()
+        drawerMode = CalendarDrawerMode.TASK_LIST
+        if (req.planTaskId != null) {
+            editor.planTask(CalendarTaskCardModel(id = req.planTaskId, title = "", workspaceId = req.workspaceId, canEdit = true, canPlan = true))
+        }
+    }
 
     val realWorkspaces by produceState<List<Workspace>>(emptyList(), sources, reload, eventRevision, taskRevision) {
         value = try {
@@ -255,6 +294,9 @@ internal fun LocalScheduleRoute(
         val items = taskSnapshot?.items.orEmpty()
         val scheduleFiltered = when (taskFilterCriteria.scheduleOption) {
             CalendarTaskScheduleOption.ALL -> items
+            CalendarTaskScheduleOption.NEEDS_ARRANGEMENT -> items.filter {
+                it.scheduleState == TaskScheduleState.UNSCHEDULED || (it.unplannedMinutes ?: 0) > 0
+            }
             CalendarTaskScheduleOption.UNSCHEDULED -> items.filter { it.scheduleState == TaskScheduleState.UNSCHEDULED }
             CalendarTaskScheduleOption.SCHEDULED -> items.filter { it.scheduleState == TaskScheduleState.HAS_SESSIONS }
         }

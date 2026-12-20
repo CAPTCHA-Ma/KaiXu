@@ -1,9 +1,13 @@
 package com.kaixu.desktop.presentation.ui.workspaces
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,17 +17,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -35,6 +44,7 @@ import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
 import com.kaixu.desktop.presentation.components.DesktopSubSurface
 import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
+import com.kaixu.desktop.presentation.components.desktopInteractive
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.records.RecordMenuIconKind
 import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
@@ -78,8 +88,10 @@ internal fun WorkspaceExecution.valueFor(page: ExecutionPage): String = when (pa
 }
 
 /**
- * 左栏任务面板顶部的进度与工时入口区块：
- * 移除嵌套阴影面板，采用轻量底色分区 + 4 张白瓷追光指标卡片，点击后直接打开全画布统计界面。
+ * 左栏任务面板顶部的进度与概览区块：
+ * - 顶部左侧保留任务进度条，右侧精简为单行状态提示（「X 项任务待安排」，去除冗余小字）与主操作按钮；
+ * - 底部移除重复的「待排工时」卡片，将「未来七天」「完成时段」「实际专注」收束为统一的瓷感概览条，
+ *   点击进入同屏展示未来安排与已完成/专注记录的三合一记录视图。
  */
 @Composable
 internal fun WorkspaceExecutionPanel(
@@ -87,9 +99,11 @@ internal fun WorkspaceExecutionPanel(
     shared: Boolean,
     editable: Boolean,
     onOpenPage: (ExecutionPage) -> Unit,
+    onPlanPendingTasks: (() -> Unit)? = null,
 ) {
     val stats = data.execution
     val suggestion = data.nextStep(editable)
+    val palette = currentKaiXuPalette
 
     DesktopSubSurface(
         modifier = Modifier.fillMaxWidth().testTag("execution-panel"),
@@ -97,42 +111,112 @@ internal fun WorkspaceExecutionPanel(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp),
         ) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                if (maxWidth >= 680.dp) {
+                if (maxWidth >= 660.dp) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
-                        TaskCompletion(data, shared, Modifier.weight(.92f))
-                        NextStep(suggestion, Modifier.weight(1.28f)) { onOpenPage(suggestion.page) }
+                        TaskCompletion(data, shared, Modifier.weight(.96f))
+                        NextStep(suggestion, Modifier.weight(1.18f)) {
+                            if (suggestion.jumpToSchedule && editable && onPlanPendingTasks != null) {
+                                onPlanPendingTasks()
+                            } else {
+                                onOpenPage(suggestion.page)
+                            }
+                        }
                     }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
                         TaskCompletion(data, shared, Modifier.fillMaxWidth())
-                        NextStep(suggestion, Modifier.fillMaxWidth()) { onOpenPage(suggestion.page) }
+                        NextStep(suggestion, Modifier.fillMaxWidth()) {
+                            if (suggestion.jumpToSchedule && editable && onPlanPendingTasks != null) {
+                                onPlanPendingTasks()
+                            } else {
+                                onOpenPage(suggestion.page)
+                            }
+                        }
                     }
                 }
             }
 
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val columns = when {
-                    maxWidth >= 780.dp -> 4
-                    maxWidth >= 380.dp -> 2
-                    else -> 1
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (pages in ExecutionPage.entries.chunked(columns)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            pages.forEach { target ->
-                                ExecutionShortcut(target, stats.valueFor(target)) { onOpenPage(target) }
-                            }
-                        }
-                    }
+            // 收束后的三合一瓷感概览条：未来七天 · 完成时段 · 实际专注
+            val summaryInteraction = remember { MutableInteractionSource() }
+            val summaryHovered by summaryInteraction.collectIsHoveredAsState()
+            val summaryBorder by animateColorAsState(
+                targetValue = if (summaryHovered) palette.primaryBorder else DesktopSurfaceTokens.SubCardBorder,
+                animationSpec = DesktopSurfaceTokens.colorTween(150),
+                label = "exec-summary-border",
+            )
+            val summaryShape = RoundedCornerShape(11.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(summaryShape)
+                    .background(Color.White)
+                    .border(1.dp, summaryBorder, summaryShape)
+                    .desktopInteractive(
+                        interactionSource = summaryInteraction,
+                        role = Role.Button,
+                        pressScale = .99f,
+                        onClick = { onOpenPage(ExecutionPage.WEEK) },
+                    )
+                    .padding(horizontal = 6.dp, vertical = 7.dp)
+                    .testTag("execution-summary-strip"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ConsolidatedMetricSegment(
+                    target = ExecutionPage.WEEK,
+                    label = "未来七天",
+                    value = stats.valueFor(ExecutionPage.WEEK),
+                    accent = palette.fixedAccent,
+                    onClick = { onOpenPage(ExecutionPage.WEEK) },
+                )
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(26.dp)
+                        .background(DesktopSurfaceTokens.HairlineDivider),
+                )
+                ConsolidatedMetricSegment(
+                    target = ExecutionPage.SESSIONS,
+                    label = "完成时段",
+                    value = stats.valueFor(ExecutionPage.SESSIONS),
+                    accent = palette.sessionAccent,
+                    onClick = { onOpenPage(ExecutionPage.SESSIONS) },
+                )
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(26.dp)
+                        .background(DesktopSurfaceTokens.HairlineDivider),
+                )
+                ConsolidatedMetricSegment(
+                    target = ExecutionPage.FOCUS,
+                    label = "实际专注",
+                    value = stats.valueFor(ExecutionPage.FOCUS),
+                    accent = palette.sharedAccent,
+                    onClick = { onOpenPage(ExecutionPage.FOCUS) },
+                )
+                Row(
+                    modifier = Modifier
+                        .padding(start = 4.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "安排与记录",
+                        style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = if (summaryHovered) palette.primary else palette.muted,
+                        maxLines = 1,
+                    )
+                    WorkspaceVectorIcon(
+                        kind = WorkspaceIconKind.ARROW_UP_RIGHT,
+                        color = if (summaryHovered) palette.primary else palette.subtle,
+                        modifier = Modifier.size(11.dp),
+                    )
                 }
             }
         }
@@ -140,36 +224,43 @@ internal fun WorkspaceExecutionPanel(
 }
 
 @Composable
-private fun RowScope.ExecutionShortcut(
+private fun RowScope.ConsolidatedMetricSegment(
     target: ExecutionPage,
+    label: String,
     value: String,
+    accent: Color,
     onClick: () -> Unit,
 ) {
     val palette = currentKaiXuPalette
-    val accent = when (target) {
-        ExecutionPage.WORKLOAD -> palette.primary
-        ExecutionPage.WEEK -> palette.fixedAccent
-        ExecutionPage.SESSIONS -> palette.sessionAccent
-        ExecutionPage.FOCUS -> palette.sharedAccent
-    }
-    WorkspacePorcelainCard(
-        accent = accent,
-        onClick = onClick,
-        cornerRadius = 11.dp,
-        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 9.dp),
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val segBg by animateColorAsState(
+        targetValue = if (hovered) accent.copy(alpha = .065f) else Color.Transparent,
+        animationSpec = DesktopSurfaceTokens.colorTween(140),
+        label = "exec-seg-bg-$target",
+    )
+    Row(
         modifier = Modifier
             .weight(1f)
+            .clip(RoundedCornerShape(8.dp))
+            .background(segBg)
+            .desktopInteractive(
+                interactionSource = interaction,
+                role = Role.Button,
+                pressScale = .975f,
+                onClick = onClick,
+            )
+            .padding(horizontal = 9.dp, vertical = 5.dp)
             .testTag("execution-open-$target"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         WorkspaceTintedIconBadge(accent = accent, size = 26.dp, cornerRadius = 7.dp) {
             RecordVectorIcon(target.icon, accent, Modifier.size(13.5.dp))
         }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
-                text = if (target == ExecutionPage.SESSIONS) "完成时段" else target.label,
+                text = label,
                 style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                 color = palette.muted,
                 maxLines = 1,
@@ -182,11 +273,6 @@ private fun RowScope.ExecutionShortcut(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        WorkspaceVectorIcon(
-            kind = WorkspaceIconKind.ARROW_UP_RIGHT,
-            color = palette.subtle,
-            modifier = Modifier.size(11.dp),
-        )
     }
 }
 
@@ -201,7 +287,12 @@ internal fun WorkspaceExecution.reason(item: WorkSession): String = when {
 
 internal fun TaskPlan.pastDeadline(now: Long) = cutoff?.let { it <= now } == true
 
-private data class Suggestion(val page: ExecutionPage, val title: String, val context: String, val action: String)
+private data class Suggestion(
+    val page: ExecutionPage,
+    val title: String,
+    val action: String,
+    val jumpToSchedule: Boolean = false,
+)
 
 private fun WorkspaceOverview.nextStep(editable: Boolean): Suggestion {
     val stats = execution
@@ -209,6 +300,7 @@ private fun WorkspaceOverview.nextStep(editable: Boolean): Suggestion {
     val next = stats.upcoming.firstOrNull()
     val gap = stats.gaps.firstOrNull()
     val overdue = stats.gaps.count { it.pastDeadline(stats.nowMillis) }
+    val pendingCount = (stats.gaps.map { it.task.id } + stats.unestimated.filter { it.work.coveredMinutes == 0L }.map { it.task.id }).toSet().size
     fun agenda(item: WorkSession): Suggestion {
         val active = item.startsAt <= stats.nowMillis
         val date = RecordTimeFormatter.formatDateTimeCompact(item.startsAt)
@@ -216,53 +308,44 @@ private fun WorkspaceOverview.nextStep(editable: Boolean): Suggestion {
         return Suggestion(
             if (stats.weekSessionCount > 0) ExecutionPage.WEEK else ExecutionPage.SESSIONS,
             title,
-            sessionTaskTitles[item.taskId].orEmpty(),
             "查看安排",
         )
     }
     return when {
         review.isNotEmpty() -> {
             val single = review.singleOrNull()
-            val reasons = review.groupingBy { stats.reason(it) }.eachCount()
-            val context = if (single == null) {
-                reasons.entries.joinToString(" · ") { (reason, n) -> "$n 段$reason" }
-            } else {
-                sessionTaskTitles[single.taskId].orEmpty()
-            }
             val title = if (single == null) "${review.size} 个时段待跟进" else stats.reason(single)
-            Suggestion(ExecutionPage.SESSIONS, title, context, if (editable) "去处理" else "查看时段")
+            Suggestion(ExecutionPage.SESSIONS, title, if (editable) "去处理" else "查看时段")
         }
         next != null && next.startsAt <= stats.nowMillis -> agenda(next)
         gap != null && overdue > 0 -> Suggestion(
-            ExecutionPage.WORKLOAD,
+            ExecutionPage.WEEK,
             "$overdue 项任务已逾期",
-            "${gap.task.title} · 差 ${workTime(gap.gapMinutes)}",
-            "查看工时",
+            if (editable) "去安排" else "查看安排",
+            jumpToSchedule = editable,
         )
         gap != null -> Suggestion(
-            ExecutionPage.WORKLOAD,
-            "${stats.gaps.size} 项任务待补齐",
-            "${gap.task.title} · 差 ${workTime(gap.gapMinutes)}",
-            if (editable) "去补齐" else "查看工时",
+            ExecutionPage.WEEK,
+            "${stats.gaps.size} 项任务待安排",
+            if (editable) "去安排" else "查看安排",
+            jumpToSchedule = editable,
         )
         next != null -> agenda(next)
         stats.unestimated.isNotEmpty() -> Suggestion(
-            ExecutionPage.WORKLOAD,
-            "${stats.unestimated.size} 项任务未估时",
-            stats.unestimated.first().task.title,
-            "查看任务",
+            ExecutionPage.WEEK,
+            "$pendingCount 项任务待安排",
+            if (editable) "去安排" else "查看安排",
+            jumpToSchedule = editable,
         )
         incompleteTaskCount == 0 -> Suggestion(
             ExecutionPage.SESSIONS,
             "全部任务已完成",
-            "已完成 ${stats.completed.size} 段",
-            "回顾时段",
+            "查看记录",
         )
         else -> Suggestion(
-            ExecutionPage.WORKLOAD,
-            "预估工时已覆盖",
-            "余 $incompleteTaskCount 项未完成",
-            "查看工时",
+            ExecutionPage.WEEK,
+            "任务均已安排",
+            "查看安排",
         )
     }
 }
@@ -276,35 +359,25 @@ private fun NextStep(step: Suggestion, modifier: Modifier, onClick: () -> Unit) 
             .clip(shape)
             .background(palette.primarySoft.copy(alpha = .78f))
             .border(1.dp, palette.primaryBorder.copy(alpha = .65f), shape)
-            .padding(horizontal = 14.dp, vertical = 11.dp)
+            .padding(horizontal = 15.dp, vertical = 12.dp)
             .testTag("execution-suggestion"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                text = step.title,
-                style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
-                color = palette.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (step.context.isNotBlank()) {
-                Text(
-                    text = step.context,
-                    style = TextStyle(fontSize = 12.sp, fontFeatureSettings = "tnum"),
-                    color = palette.muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+        Text(
+            text = step.title,
+            style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+            color = palette.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         DesktopPillButton(
             text = step.action,
             onClick = onClick,
             modifier = Modifier.testTag("execution-details"),
             tone = DesktopPillTone.PRIMARY,
-            padding = PaddingValues(horizontal = 13.dp, vertical = 6.5.dp),
+            padding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
         )
     }
 }

@@ -273,9 +273,11 @@ class WorkspaceDetailsScreenTest {
         val plan = "overview-plan-${task.id}"
         waitFor(plan)
         tag(plan).performScrollTo().performSemanticsAction(SemanticsActions.OnClick) { it() }
-        waitFor("estimate-value")
-        tag("estimate-open").assertIsEnabled()
-        tag("plan-duration").assertIsEnabled()
+        waitFor("estimate-open")
+        tag("estimate-open").assertIsEnabled().assertTextContains("45")
+        tag("estimate-unit-trigger").assertIsEnabled().assertTextContains("分钟")
+        tag("plan-start").assertIsEnabled()
+        tag("plan-end").assertIsEnabled()
         tag("plan-save").assertIsEnabled()
     }
 

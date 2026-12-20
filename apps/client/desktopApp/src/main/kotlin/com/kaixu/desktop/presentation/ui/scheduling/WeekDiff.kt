@@ -51,15 +51,27 @@ internal fun WeekDiff(
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             var menu by remember { mutableStateOf(false) }
-            Box(Modifier.widthIn(max = 210.dp)) {
-                DesktopPillButton((tasks.find { it.id == filter }?.title ?: "全部任务") + "  ▾",
-                    { menu = true }, Modifier.testTag("week-filter"))
-                androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
-                    (listOf<Task?>(null) + tasks.filter { it.id in groups }).forEach { task ->
-                        androidx.compose.material3.DropdownMenuItem({ Text(task?.title ?: "全部任务") },
-                            { filter = task?.id; menu = false })
-                    }
-                }
+            Box(Modifier.widthIn(max = 220.dp)) {
+                val options = remember(tasks, groups) { listOf<Task?>(null) + tasks.filter { it.id in groups } }
+                val current = tasks.find { it.id == filter }
+                DesktopDropdownTrigger(
+                    label = current?.title ?: "全部任务",
+                    expanded = menu,
+                    onClick = { menu = !menu },
+                    modifier = Modifier.testTag("week-filter"),
+                )
+                DesktopFloatingDropdown(
+                    expanded = menu,
+                    items = options,
+                    selectedItem = current,
+                    itemLabel = { it?.title ?: "全部任务" },
+                    onSelect = { filter = it?.id },
+                    onDismissRequest = { menu = false },
+                    alignment = Alignment.TopStart,
+                    yOffsetDp = 36.dp,
+                    minWidth = 160.dp,
+                    maxWidth = 260.dp,
+                )
             }
             val caption = if (additionsOnly) "新增 ${visible.size} 段  ·  ${durationLabel(after.values.sum())}"
             else visible.groupingBy { it.label }.eachCount().entries.joinToString("    ") { "${it.key} ${it.value}" }

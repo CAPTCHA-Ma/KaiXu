@@ -10,6 +10,8 @@ import com.kaixu.desktop.sync.DesktopSession
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.scheduling.WorkSessionNotes
+import com.kaixu.domain.model.tasks.TaskStep
 import com.kaixu.domain.model.scheduling.WorkSessionDraft
 import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
@@ -122,6 +124,8 @@ fun main(args: Array<String>) = runBlocking {
         val copy = requireNotNull(peer.findById(task.id))
         check(copy.estimatedMinutes == 30 && b.tasks.listTasks().size == 2)
         check(b.workSessions.findWorkSessionById(slot.id) == slot)
+        val localNotes = WorkSessionNotes(steps = listOf(TaskStep("private", "本机步骤", true)))
+        check(a.workSessions.updateWorkSession(slot.copy(localNotes = localNotes)))
         check(b.workSessions.updateWorkSession(extra.copy(status = WorkSessionStatus.COMPLETED)))
         check(b.fixedEvents.findEventById(event.id)?.title == "Event")
         check(b.resources.findResourceById(resource.id)?.textContent == "Before")
@@ -139,7 +143,8 @@ fun main(args: Array<String>) = runBlocking {
         val saved = requireNotNull(a.tasks.findTaskById(task.id))
         check(saved.title == "Edited" && saved.status == TaskStatus.COMPLETED && saved.deadlineDate == "2030-04-20")
         check(a.fixedEvents.findEventById(event.id)?.title == "Updated")
-        check(a.workSessions.findWorkSessionById(slot.id) == adjusted)
+        check(a.workSessions.findWorkSessionById(slot.id) == adjusted.copy(localNotes = localNotes))
+        check(b.workSessions.findWorkSessionById(slot.id)?.localNotes == WorkSessionNotes())
         check(a.workSessions.findWorkSessionById(extra.id)?.status == WorkSessionStatus.COMPLETED)
         check(a.resources.findResourceById(text.id)?.textContent == "After")
         println("PASS peer edits, deadline, completion and private schedule")

@@ -56,6 +56,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kaixu.desktop.presentation.components.DesktopDurationUnit
+import com.kaixu.desktop.presentation.components.DesktopDurationUnitInput
 import com.kaixu.desktop.presentation.components.DesktopHairlineDivider
 import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
@@ -376,8 +378,7 @@ internal fun TaskRecordView(
                     val stageId = newSessionForm.stageId
                     val sessionId = outcome.savedRecordId
                     if (stageId != null && sessionId != null) {
-                        val extras = extensions.sessionStateFor(sessionId)
-                        extensions.updateSessionState(sessionId, extras) { it.copy(selectedStageId = stageId) }
+                        extensions.selectedStages[sessionId] = stageId
                     }
                     pendingSessionConflict = null
                     rightView = TaskRightView.LIST
@@ -998,7 +999,7 @@ private fun TaskInlineAttributesEditor(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("预计总工时（分钟）", style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium), color = palette.muted)
+            Text("预计总工时", style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium), color = palette.muted)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("30" to "30m", "60" to "1h", "120" to "2h", "180" to "3h", "" to "不设").forEach { (value, label) ->
                     DesktopPillButton(
@@ -1010,13 +1011,18 @@ private fun TaskInlineAttributesEditor(
                     )
                 }
             }
-            RecordCompactInput(
-                label = "",
-                value = form.estimatedMinutesText,
-                onValueChange = { onFormChange(form.copy(estimatedMinutesText = it.filter(Char::isDigit))) },
-                placeholder = "自定义分钟数（选填）",
+            DesktopDurationUnitInput(
+                minutes = form.estimatedMinutesText.toIntOrNull(),
+                onMinutesChange = { onFormChange(form.copy(estimatedMinutesText = it?.toString().orEmpty())) },
+                placeholder = "自定义时长（选填）",
                 enabled = !busy,
+                allowNull = true,
+                showClearButton = true,
+                units = DesktopDurationUnit.entries,
                 inputTag = "task-edit-estimate",
+                unitTriggerTag = "task-edit-estimate-unit",
+                unitItemTagPrefix = "task-edit-estimate-unit",
+                inputContentDescription = "预计总工时",
             )
         }
 
@@ -1461,13 +1467,19 @@ private fun TaskScheduleNewSessionPanel(
                 enabled = !busy,
                 inputTag = "new-session-note",
             )
-            RecordCompactInput(
-                label = "专注目标（分钟，选填）",
-                value = form.focusTargetMinutesText,
-                onValueChange = { onFormChange(form.copy(focusTargetMinutesText = it.filter(Char::isDigit), error = null)) },
+            DesktopDurationUnitInput(
+                minutes = form.focusTargetMinutesText.toIntOrNull(),
+                onMinutesChange = { onFormChange(form.copy(focusTargetMinutesText = it?.toString().orEmpty(), error = null)) },
+                label = "专注目标（选填）",
                 placeholder = "留空则默认与计划时长一致",
                 enabled = !busy,
+                allowNull = true,
+                showClearButton = true,
+                units = listOf(DesktopDurationUnit.MINUTES, DesktopDurationUnit.HOURS),
                 inputTag = "new-session-target",
+                unitTriggerTag = "new-session-target-unit",
+                unitItemTagPrefix = "new-session-target-unit",
+                inputContentDescription = "专注目标",
             )
             RecordFormError(form.error)
         }
@@ -1524,13 +1536,20 @@ private fun TaskExtrasEditor(
             tagPrefix = "task-assignee",
         )
         if (!completed) {
-            RecordCompactInput(
-                label = "个人剩余估时（分钟）",
+            DesktopDurationUnitInput(
+                minutes = form.remaining.toIntOrNull(),
+                onMinutesChange = { onChange(form.copy(remaining = it?.toString().orEmpty())) },
+                label = "个人剩余估时",
                 placeholder = "留空自动估算，填 0 表示无需再排",
-                value = form.remaining,
-                onValueChange = { onChange(form.copy(remaining = it.filter(Char::isDigit))) },
                 enabled = enabled,
+                allowNull = true,
+                allowZero = true,
+                showClearButton = true,
+                units = DesktopDurationUnit.entries,
                 inputTag = "task-edit-remaining",
+                unitTriggerTag = "task-edit-remaining-unit",
+                unitItemTagPrefix = "task-edit-remaining-unit",
+                inputContentDescription = "个人剩余估时",
             )
         }
         RecordSectionTitle("阶段拆分")
@@ -1546,16 +1565,20 @@ private fun TaskExtrasEditor(
                             onValueChange = { update(stage.copy(name = it)) },
                             modifier = Modifier.weight(1f), inputTag = "task-stage-name-$index",
                         )
-                        RecordCompactInput(
-                            label = "", value = stage.estimatedMinutes?.toString().orEmpty(),
-                            onValueChange = { value ->
-                                if (value.isEmpty()) update(stage.copy(estimatedMinutes = null))
-                                else value.toIntOrNull()?.takeIf { it > 0 }?.let { update(stage.copy(estimatedMinutes = it)) }
-                            },
-                            placeholder = "分钟", enabled = enabled,
-                            modifier = Modifier.width(68.dp), inputTag = "task-stage-minutes-$index",
+                        DesktopDurationUnitInput(
+                            minutes = stage.estimatedMinutes,
+                            onMinutesChange = { update(stage.copy(estimatedMinutes = it)) },
+                            placeholder = "时长",
+                            enabled = enabled,
+                            allowNull = true,
+                            compact = true,
+                            units = DesktopDurationUnit.entries,
+                            inputWidth = 116.dp,
+                            inputTag = "task-stage-minutes-$index",
+                            unitTriggerTag = "task-stage-unit-$index",
+                            unitItemTagPrefix = "task-stage-unit-$index",
+                            inputContentDescription = "阶段预计时长",
                         )
-                        Text("分钟", color = currentKaiXuPalette.muted, fontSize = 12.sp)
                         RecordEditButton("移除", "task-stage-remove-$index", enabled) { updateStages(form.stages - stage) }
                     }
                     RecordSteps(stage.steps, currentKaiXuPalette.primary, "task-steps-$index", enabled, true) {

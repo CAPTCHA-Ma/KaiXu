@@ -8,8 +8,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,6 +18,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kaixu.desktop.presentation.components.DesktopCheckbox
 import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
 import com.kaixu.desktop.presentation.components.DesktopSubSurface
@@ -118,13 +117,16 @@ private fun CourseSelection(
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             for (course in courses.drop(page * 6).take(6)) {
                 val checked = course.id in draft.range
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked,
-                        { select(if (checked) draft.range - course.id else draft.range + course.id) },
-                        Modifier.testTag("course-${course.id}"),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    modifier = Modifier.padding(vertical = 3.dp),
+                ) {
+                    DesktopCheckbox(
+                        checked = checked,
+                        onCheckedChange = { select(if (checked) draft.range - course.id else draft.range + course.id) },
+                        modifier = Modifier.testTag("course-${course.id}"),
                         enabled = active && (checked || draft.range.size < 20),
-                        colors = CheckboxDefaults.colors(checkedColor = palette.primary),
                     )
                     Text("${course.name}  ·  ${course.id}", color = palette.ink, fontSize = 13.sp)
                 }
