@@ -8,6 +8,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
+import com.kaixu.domain.model.scheduling.FixedEventNotes
 import com.kaixu.domain.model.workspaces.CourseRelationState
 import com.kaixu.domain.model.workspaces.WorkspaceDetails
 import com.kaixu.domain.model.workspaces.WorkspaceKind.PROJECT
@@ -31,8 +32,8 @@ class SpaceMigrationTest {
         }
     }
 
-    private fun File.createV6() = sqlite {
-        val schema = File("schemas/com.kaixu.data.datasource.local.database.KaiXuDatabase/6.json")
+    private fun SQLiteConnection.createSchema(version: Int) {
+        val schema = File("schemas/com.kaixu.data.datasource.local.database.KaiXuDatabase/$version.json")
         var table = ""
         for (line in schema.readLines()) {
             val text = line.trim()
@@ -43,6 +44,10 @@ class SpaceMigrationTest {
                 execSQL(sql)
             }
         }
+    }
+
+    private fun File.createV6() = sqlite {
+        createSchema(6)
         execSQL("CREATE TABLE room_master_table (id INTEGER PRIMARY KEY, identity_hash TEXT)")
         execSQL("INSERT INTO room_master_table VALUES (42, '6b529558034c895e2fe974e523b34af3')")
         execSQL("""
@@ -61,6 +66,38 @@ class SpaceMigrationTest {
             VALUES ('t','旧任务','$owner','$owner','TODO','NORMAL',45,10,10,'$owner',1,'LOCAL_ONLY')
         """)
         execSQL("PRAGMA user_version = 6")
+    }
+
+    @Test
+    fun versionFourteenKeepsEventAndFileWithoutInventingNotes() = runTest {
+        val root = Files.createTempDirectory("event-v14").toFile()
+        try {
+            val file = root.resolve("kaixu.db")
+            file.sqlite {
+                createSchema(14)
+                execSQL("""
+                    INSERT INTO fixed_events (id, title, starts_at, ends_at, created_by, is_override,
+                        created_at, updated_at, updated_by, local_revision, sync_state)
+                    VALUES ('event','旧课 · B305',1000,2000,'$owner',0,10,20,'$owner',2,'LOCAL_ONLY')
+                """)
+                execSQL("INSERT INTO resource_event_link VALUES ('event','file',NULL,'课件.pdf')")
+                execSQL("PRAGMA user_version = 14")
+            }
+            val local = LocalDataSources(openDesktopDatabase(file))
+            try {
+                val event = requireNotNull(local.fixedEvents.findEventById("event"))
+                assertEquals("旧课 · B305", event.title)
+                assertEquals(FixedEventNotes(), event.localNotes)
+                assertEquals(mapOf("file" to "课件.pdf"), local.resources.eventResources(event.id).privateFiles)
+                val changed = event.copy(localNotes = FixedEventNotes(location = "C301"))
+                assertTrue(local.fixedEvents.updateEvent(changed))
+                assertEquals(changed, local.fixedEvents.findEventById(event.id))
+            } finally {
+                local.close()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test
@@ -155,7 +192,7 @@ class SpaceMigrationTest {
                 val structure = mutableListOf<String>()
                 file.sqlite {
                     prepare("PRAGMA foreign_key_check").use { assertTrue(!it.step()) }
-                    prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(14L, it.getLong(0)) }
+                    prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(15L, it.getLong(0)) }
                     prepare("SELECT status, depends_on_json, revision FROM sync_outbox, sync_scope_state WHERE operation_id='op'").use {
                         assertTrue(it.step())
                         assertEquals("PENDING", it.getText(0))

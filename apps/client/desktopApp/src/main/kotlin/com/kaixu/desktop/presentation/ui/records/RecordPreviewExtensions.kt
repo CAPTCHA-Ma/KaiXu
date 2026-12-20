@@ -5,6 +5,7 @@ import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.domain.model.resources.Resource
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.resources.isResourceHttpUrl
+import com.kaixu.domain.model.scheduling.FixedEventNotes
 import java.util.WeakHashMap
 
 internal typealias PreviewTaskStage = com.kaixu.domain.model.tasks.TaskStage
@@ -51,6 +52,26 @@ internal data class EventExtensionState(
     val location: String,
     val steps: List<PreviewChecklistItem>,
     val links: RecordLinks,
+) {
+    fun toNotes(previous: FixedEventNotes): FixedEventNotes {
+        val byId = previous.steps.associateBy { it.id }
+        return FixedEventNotes(
+            location.trim(),
+            steps.normalizedSteps().map {
+                FixedEventNotes.Step(it.id, it.text, byId[it.id]?.completedOn.orEmpty())
+            },
+            links.normalized().custom.map { FixedEventNotes.Link(it.id, it.name, it.urlOrPreview, it.isLink) },
+        )
+    }
+}
+
+internal fun FixedEventNotes.toEditorState(date: String, workspaceIds: Set<String>) = EventExtensionState(
+    location,
+    steps.map { PreviewChecklistItem(it.id, it.text, date in it.completedOn) },
+    RecordLinks(
+        custom = links.map { PreviewLinkedResource(it.id, name = it.name, urlOrPreview = it.content, isLink = it.isLink) },
+        workspaceIds = workspaceIds,
+    ),
 )
 
 internal data class SessionExtensionState(
@@ -72,45 +93,7 @@ internal class RecordExtensionStore private constructor(private val revision: Lo
         }
     }
 
-    private val eventStates = mutableStateMapOf<String, EventExtensionState>()
-    // 重复事件的步骤名称随序列保存，勾选进度只属于当日。
-    private val eventProgress = mutableStateMapOf<Pair<String, String>, Set<String>>()
     private val sessionStates = mutableStateMapOf<String, SessionExtensionState>()
-
-    fun eventStateFor(eventId: String, title: String, date: String): EventExtensionState {
-        val state = eventStates.getOrPut(eventId) {
-            EventExtensionState(
-                // 临时兼容示例数据中以「 · B305」结尾的教室编号，其他事件不预填地点。
-                location = title.substringAfterLast(" · ", "").takeIf { it.matches(Regex("[A-Z][0-9]{3,4}")) }.orEmpty(),
-                steps = listOf(
-                    PreviewChecklistItem("$eventId-ag-1", "查看相关资料", done = true),
-                    PreviewChecklistItem("$eventId-ag-2", "记录要点", done = false),
-                    PreviewChecklistItem("$eventId-ag-3", "整理后续事项", done = false),
-                ),
-                links = RecordLinks(
-                    custom = listOf(
-                        PreviewLinkedResource(
-                            id = "evt-res-1-$eventId",
-                            name = "${title.substringBefore(" · ")} · 提纲",
-                            urlOrPreview = "记录本次安排的重点和待确认事项。",
-                            isLink = false,
-                        ),
-                    ),
-                ),
-            )
-        }
-        val done = eventProgress[eventId to date] ?: return state
-        return state.copy(steps = state.steps.map { it.copy(done = it.id in done) })
-    }
-
-    fun saveEventProgress(eventId: String, date: String, steps: List<PreviewChecklistItem>) {
-        eventProgress[eventId to date] = steps.filter { it.done }.map { it.id }.toSet()
-    }
-
-    fun saveEventState(eventId: String, date: String, state: EventExtensionState) {
-        eventStates[eventId] = state.copy(steps = state.steps.map { it.copy(done = false) })
-        saveEventProgress(eventId, date, state.steps)
-    }
 
     fun sessionStateFor(sessionId: String): SessionExtensionState {
         return sessionStates.getOrPut(sessionId) {

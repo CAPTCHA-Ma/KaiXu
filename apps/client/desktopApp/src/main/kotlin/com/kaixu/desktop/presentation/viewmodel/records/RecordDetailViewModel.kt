@@ -69,7 +69,7 @@ class RecordDetailViewModel(
     val uiState = mutableState.asStateFlow()
 
     private val reloadToken = MutableStateFlow(0L)
-    // 编辑单次例外或拆分序列后，详情和临时扩展必须跟随保存结果的新 ID。
+    // 编辑单次例外或拆分序列后，详情必须跟随保存结果的新 ID。
     private var eventTarget = target
     // 仓储修订通知与主动保存都会刷新详情，串行执行以免旧快照覆盖刚保存的状态。
     private val snapshotMutex = Mutex()
@@ -408,6 +408,13 @@ class RecordDetailViewModel(
     }
 
     // ==================== Fixed Event Commands ====================
+
+    suspend fun setEventStepDone(stepId: String, done: Boolean): RecordActionOutcome = runAction {
+        val detail = checkNotNull(currentEventDetail()) { "事件已不可用。" }
+        require(detail.canEdit) { "事件只读。" }
+        fixedEventUseCases.setStepDone(detail.record, zone.localDateOf(detail.occurrenceStart), stepId, done)
+        RecordActionOutcome.Success()
+    }
 
     suspend fun saveFixedEvent(
         draft: FixedEventDraft,
