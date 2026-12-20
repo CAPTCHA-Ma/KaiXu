@@ -52,6 +52,7 @@ data class AccountStatus(
     val error: String? = null,
     val syncing: Boolean = false,
     val result: SyncResult? = null,
+    val displayName: String? = null,
 )
 
 data class WorkspaceMemberItem(
@@ -97,6 +98,7 @@ class DesktopSpace internal constructor(val sources: LocalDataSources) : Desktop
     internal var feeds: DesktopFeeds? = null
     internal var courseCache = CanvasCourseCache()
     internal var invalidChatSettings = false
+    internal var accountDisplayName: String? = null
 
     internal fun invalidate() {
         feeds?.close()
@@ -129,6 +131,7 @@ class DesktopAppContainer(
     val accountStatus = account.asStateFlow()
 
     private val resumeFile = root.resolve("last-verified-account")
+    private val pendingDisplayNames = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     fun login(email: String, password: String, displayName: String? = null) {
         val space = current.value as? DesktopSpace ?: return
@@ -137,6 +140,12 @@ class DesktopAppContainer(
         space.scope.launch {
             try {
                 val confirmed = (api ?: DesktopApi()).login(email, password, displayName)
+                val resolvedName = confirmed.displayName
+                    ?: displayName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: email.trim().substringBefore('@').takeIf { it.isNotEmpty() }
+                if (resolvedName != null) {
+                    pendingDisplayNames[confirmed.account] = resolvedName
+                }
                 publishIfCurrent(space) {
                     val previous = session
                     resumeFile.writeText(confirmed.account)
@@ -244,7 +253,14 @@ class DesktopAppContainer(
         }
     }
 
-    fun synchronize() { (current.value as? DesktopSpace)?.sources?.sync?.request() }
+    fun synchronize() {
+        val space = current.value as? DesktopSpace ?: return
+        if (space.context.accountId != null && !hasOnlineSession) {
+            account.value = account.value.copy(result = SyncResult.NEED_LOGIN)
+            return
+        }
+        space.sources.sync?.request()
+    }
 
     internal fun chatInbox(sources: LocalDataSources) =
         (current.value as? DesktopSpace)?.takeIf { it.sources === sources }?.chatInbox
@@ -478,6 +494,9 @@ class DesktopAppContainer(
                     mounted = next
                     if (isLatest(request)) {
                         current.value = next
+                        if (next.accountDisplayName != null) {
+                            account.value = account.value.copy(displayName = next.accountDisplayName)
+                        }
                         connect(next)
                     } else next.invalidate()
                 } catch (_: Exception) {
@@ -513,7 +532,20 @@ class DesktopAppContainer(
             }
             return DesktopSpace(sources).also { space ->
                 context.accountId?.let { id ->
-                    val prefs = ChatPreferences(root.resolve("accounts/$id"), id)
+                    val accountDir = root.resolve("accounts/$id")
+                    val nameFile = accountDir.resolve("display-name")
+                    val freshName = pendingDisplayNames.remove(id)?.takeIf { it.isNotBlank() }
+                    if (freshName != null) {
+                        runCatching {
+                            accountDir.mkdirs()
+                            nameFile.writeText(freshName, Charsets.UTF_8)
+                        }
+                    }
+                    space.accountDisplayName = freshName
+                        ?: runCatching { nameFile.takeIf { it.isFile }?.readText(Charsets.UTF_8)?.trim() }
+                            .getOrNull()
+                            ?.takeIf { it.isNotEmpty() }
+                    val prefs = ChatPreferences(accountDir, id)
                     try {
                         prefs.load()
                     } catch (cancelled: CancellationException) {

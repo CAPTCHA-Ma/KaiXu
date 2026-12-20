@@ -193,8 +193,13 @@ private fun JsonObject?.asProblem(status: Int) = SyncProblem(status,
 
 private fun JsonObject.id() = requireNotNull(SpaceContext.account(getValue("id").jsonPrimitive.content, 0).accountId)
 
+private fun JsonObject.optionalDisplayName(): String? =
+    this["displayName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
 private class Tokens(data: JsonObject) {
-    val account = data.getValue("user").jsonObject.id()
+    private val userObj = data.getValue("user").jsonObject
+    val account = userObj.id()
+    val displayName: String? = userObj.optionalDisplayName()
     val access = data.getValue("accessToken").jsonPrimitive.also { require(it.isString && it.content.isNotBlank()) }.content
     val refresh = data.getValue("refreshToken").jsonPrimitive.also { require(it.isString && it.content.isNotBlank()) }.content
 }
@@ -203,25 +208,31 @@ private class Tokens(data: JsonObject) {
 internal class DesktopSession(private val api: DesktopApi, response: JsonObject) : SyncRemote {
     private var tokens = Tokens(response)
     val account = tokens.account
+    var displayName: String? = tokens.displayName
+        private set
 
     override suspend fun verify(): String {
-        val user = try {
-            api.send("/me", bearer = tokens.access).id()
+        val me = try {
+            api.send("/me", bearer = tokens.access)
         } catch (error: SyncProblem) {
             if (error.status != 401) throw error
             refresh()
             return account
         }
+        val user = me.id()
         if (user != account) throw SyncProblem(401, "UNAUTHENTICATED")
+        me.optionalDisplayName()?.let { displayName = it }
         return user
     }
 
     suspend fun refresh() {
         val next = Tokens(api.send("/auth/refresh", buildJsonObject { put("refreshToken", tokens.refresh) }))
-        if (next.account != account || api.send("/me", bearer = next.access).id() != account) {
+        val me = api.send("/me", bearer = next.access)
+        if (next.account != account || me.id() != account) {
             throw SyncProblem(401, "UNAUTHENTICATED")
         }
         tokens = next
+        displayName = me.optionalDisplayName() ?: next.displayName ?: displayName
     }
 
     suspend fun logout() { api.send("/auth/logout", bearer = tokens.access) }
