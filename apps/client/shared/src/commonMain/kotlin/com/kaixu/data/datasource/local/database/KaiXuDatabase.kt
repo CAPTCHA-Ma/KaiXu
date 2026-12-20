@@ -33,8 +33,10 @@ import com.kaixu.data.datasource.local.database.migrations.Migration4To5Spec
     entities = [TaskEntity::class, FixedEventEntity::class, WorkSessionEntity::class, WorkspaceEntity::class,
         ResourceEntity::class, ResourceTaskLink::class, ResourceEventLink::class, FocusSessionEntity::class, FocusSegmentEntity::class,
         SyncOutboxEntity::class, SyncScopeStateEntity::class, PersonalEstimateEntity::class, RoutineWindowEntity::class],
-    version = 14,
+    version = 16,
     autoMigrations = [
+        AutoMigration(from = 15, to = 16),
+        AutoMigration(from = 14, to = 15),
         AutoMigration(from = 13, to = 14),
         AutoMigration(from = 12, to = 13),
         AutoMigration(from = 11, to = 12),

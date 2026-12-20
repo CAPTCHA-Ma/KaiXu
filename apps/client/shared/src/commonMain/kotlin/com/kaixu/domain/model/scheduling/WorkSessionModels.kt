@@ -30,6 +30,7 @@ data class WorkSessionEditDraft(
     val note: String? = null,
     val isLocked: Boolean = false,
     val focusTargetSeconds: Long? = null,
+    val localNotes: WorkSessionNotes? = null,
 )
 
 /** 面向日历拖拽与边缘拉伸的轻量改期参数，仅变更起止时间，保留说明、锁定与计时目标。 */

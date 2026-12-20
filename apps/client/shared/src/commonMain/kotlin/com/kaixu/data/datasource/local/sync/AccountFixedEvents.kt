@@ -8,6 +8,7 @@ import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.KaiXuDatabase
 import com.kaixu.data.datasource.local.entity.FixedEventEntity
 import com.kaixu.data.datasource.local.entity.SyncOutboxEntity
+import com.kaixu.data.mapper.toStorage
 import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.workspaces.SyncState
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
@@ -127,6 +128,13 @@ internal class AccountEvents(
         require(old.workspaceId == value.workspaceId) { "账号事件不能跨工作区移动。" }
         require(old.createdBy == value.createdBy && old.seriesId == value.seriesId &&
             old.originalDate == value.originalDate && !value.isCancelled)
+        // 仅本机详情变化时不创建同步命令，也不修改服务端版本或待提交状态。
+        if (old.localNotes != value.localNotes && old.copy(localNotes = value.localNotes) == value) {
+            val row = requireNotNull(queue.event(value.id))
+            writable(row)
+            queue.merge(row.copy(localNotes = value.localNotes.toStorage()))
+            return@write true
+        }
         if (old.isRecurring) requireNoExceptions(old.id)
         val before = queue.event(value.id)?.takeIf { it.singleEvent() }
         check(source.updateEvent(value))

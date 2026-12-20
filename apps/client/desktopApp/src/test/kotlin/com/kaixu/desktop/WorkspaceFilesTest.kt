@@ -6,6 +6,7 @@ import com.kaixu.core.session.SpaceContext
 import com.kaixu.app.di.AppGraph
 import com.kaixu.data.datasource.EventResources
 import com.kaixu.domain.model.scheduling.FixedEvent
+import com.kaixu.domain.model.scheduling.FixedEventNotes
 import com.kaixu.domain.model.scheduling.FixedEventTarget
 import com.kaixu.domain.model.scheduling.toDraft
 import com.kaixu.data.datasource.local.LocalDataSources
@@ -98,7 +99,8 @@ class WorkspaceFilesTest {
         val input = originals.resolve("已选择.txt").apply { writeText("原件") }
         val result = runCatching {
             AppGraph(sources).fixedEventUseCases.update(
-                FixedEventTarget.SingleOrSeries(event.id), event.toDraft().copy(title = "修改后"),
+                FixedEventTarget.SingleOrSeries(event.id),
+                event.toDraft().copy(title = "修改后", localNotes = FixedEventNotes(location = "C301")),
             ) { saved ->
                 library.saveEventResources(saved.id, saved.workspaceId, EventResources(), listOf(input, originals.resolve("丢失.txt")))
             }

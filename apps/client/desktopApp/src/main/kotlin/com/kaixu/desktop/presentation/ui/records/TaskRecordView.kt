@@ -376,8 +376,7 @@ internal fun TaskRecordView(
                     val stageId = newSessionForm.stageId
                     val sessionId = outcome.savedRecordId
                     if (stageId != null && sessionId != null) {
-                        val extras = extensions.sessionStateFor(sessionId)
-                        extensions.updateSessionState(sessionId, extras) { it.copy(selectedStageId = stageId) }
+                        extensions.selectedStages[sessionId] = stageId
                     }
                     pendingSessionConflict = null
                     rightView = TaskRightView.LIST

@@ -25,6 +25,23 @@ class FixedEventUseCases(
 
     fun observe(): StateFlow<List<FixedEvent>> = repository.events
 
+    /** 勾选只更新这次的本机进度，不拆分序列或重新提交日程时间。 */
+    suspend fun setStepDone(event: FixedEvent, date: String, stepId: String, done: Boolean) {
+        repository.writeTransaction {
+            val current = checkNotNull(findEventById(event.id)) { "事件已不可用。" }
+            requireEditableEvent(current)
+            check(current == event) { "事件已变化，请刷新后重试。" }
+            val key = if (current.isRecurring) date else ""
+            val notes = current.localNotes
+            check(notes.steps.any { it.id == stepId }) { "步骤已变化，请刷新后重试。" }
+            val steps = notes.steps.map { step ->
+                if (step.id != stepId) step
+                else step.copy(completedOn = if (done) step.completedOn + key else step.completedOn - key)
+            }
+            check(replaceEvent(current.copy(localNotes = notes.copy(steps = steps)))) { "事件已不可用。" }
+        }
+    }
+
     suspend fun refresh() = repository.refresh()
 
     suspend fun findById(id: String): FixedEvent? {

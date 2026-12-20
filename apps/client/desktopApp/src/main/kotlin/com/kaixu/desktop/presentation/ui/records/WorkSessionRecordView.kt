@@ -162,7 +162,7 @@ internal fun WorkSessionRecordView(
     val sessionDate = remember(session.startsAt) { RecordZone.localDateOf(session.startsAt) }
     val today = remember(nowMillis) { RecordZone.localDateOf(nowMillis) }
 
-    val sessionExt = extensions.sessionStateFor(session.id)
+    val sessionExt = session.localNotes.toEditorState(extensions.selectedStages[session.id])
     val inherited = RecordLinks(workspaceIds = content.linkedResourceIds).resolve(content.workspaceResources)
 
     val editor = remember(session.id) { RecordEditState(SessionEditFormState.from(session, sessionExt)) }
@@ -178,12 +178,7 @@ internal fun WorkSessionRecordView(
         scope.launch {
             when (val outcome = viewModel.saveWorkSession(draft, confirmed, form.original)) {
                 is RecordActionOutcome.Success -> {
-                    extensions.updateSessionState(session.id, sessionExt) {
-                        form.extras.copy(
-                            steps = form.extras.steps.normalizedSteps(),
-                            links = form.extras.links.normalized(),
-                        )
-                    }
+                    extensions.selectedStages[session.id] = form.extras.selectedStageId
                     pendingConfirmation = null
                     editor.close()
                     outcome.message?.let(onToast)
@@ -219,6 +214,7 @@ internal fun WorkSessionRecordView(
         editor.error = null
         submitEdit(
             WorkSessionEditDraft(
+                localNotes = form.extras.toNotes(),
                 startsAt = if (start == original.startsAt - original.startsAt.mod(60_000L)) original.startsAt else start,
                 endsAt = if (end == original.endsAt - original.endsAt.mod(60_000L)) original.endsAt else end,
                 note = form.note.trim().ifEmpty { null },
@@ -612,7 +608,11 @@ internal fun WorkSessionRecordView(
                 editing = edit,
                 onChange = { steps ->
                     if (edit) form = form.copy(extras = form.extras.copy(steps = steps))
-                    else extensions.updateSessionState(session.id, sessionExt) { it.copy(steps = steps) }
+                    else steps.firstOrNull { it !in sessionExt.steps }?.let { changed ->
+                        scope.launchRecordAction(onToast) {
+                            viewModel.setSessionStepDone(session, changed.id, changed.done)
+                        }
+                    }
                 },
             )
             if (edit) {
