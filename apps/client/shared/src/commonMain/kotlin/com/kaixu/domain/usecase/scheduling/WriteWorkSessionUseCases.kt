@@ -132,6 +132,7 @@ class UpdateWorkSessionCommandUseCase(
                     note = clean.note,
                     isLocked = clean.isLocked,
                     focusTargetSeconds = clean.focusTargetSeconds,
+                    localNotes = clean.localNotes ?: current.localNotes,
                     overlapConfirmed = false,
                 ),
             )

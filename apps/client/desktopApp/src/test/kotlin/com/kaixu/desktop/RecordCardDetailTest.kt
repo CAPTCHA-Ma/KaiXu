@@ -62,6 +62,9 @@ import com.kaixu.domain.model.scheduling.FixedEventTarget
 import com.kaixu.domain.model.scheduling.toDraft
 import com.kaixu.domain.model.scheduling.FocusSessionStatus
 import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.scheduling.WorkSessionNotes
+import com.kaixu.domain.model.scheduling.toEditDraft
+import com.kaixu.domain.model.tasks.TaskStep
 import com.kaixu.domain.model.scheduling.WorkSessionDraft
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.tasks.FutureSessionPolicy
@@ -518,7 +521,7 @@ class RecordCardDetailTest {
         }
         val createdSession = runBlocking { sources.workSessions.listWorkSessionsByTask(task.id).single() }
         awaitTag("task-session-row-${createdSession.id}")
-        assertEquals(stage.id, RecordExtensionStore.forSources(sources).sessionStateFor(createdSession.id).selectedStageId)
+        assertEquals(stage.id, RecordExtensionStore.forSources(sources).selectedStages[createdSession.id])
         assertEquals("完成 UI 联调", createdSession.note)
     }
 
@@ -988,11 +991,12 @@ class RecordCardDetailTest {
                 WorkSession(
                     id = newLocalId(), taskId = task.id, ownerUserId = LOCAL_ACTOR_ID,
                     startsAt = at("2026-12-17", 10), endsAt = at("2026-12-17", 11),
+                    localNotes = WorkSessionNotes(steps = listOf(TaskStep("hover", "核对步骤", false))),
                 ),
             )
         }
         mountRecord(AppGraph(sources), LocalRecordTarget(RecordKind.SESSION, session.id))
-        val tag = "session-steps-item-${session.id}-mc-2"
+        val tag = "session-steps-item-hover"
         awaitTag(tag)
         compose.waitForIdle()
         val step = compose.onNodeWithTag(tag)
@@ -1020,14 +1024,15 @@ class RecordCardDetailTest {
             compose.mainClock.autoAdvance = true
         }
         clickTag(tag)
-        compose.onNodeWithText("2 / 3").assertExists()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("1 / 1")).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
     fun workSessionUnifiedEditUpdatesTimeNoteAndTargetInOneSave() {
         val graph = AppGraph(sources)
         val session = runBlocking {
-            val t = sources.tasks.createTask(Task(id = newLocalId(), title = "统一编辑验证任务"))
+            val ws = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "时段资料验证")
+            val t = sources.tasks.createTask(Task(id = newLocalId(), title = "统一编辑验证任务", workspaceId = ws.id))
             sources.workSessions.createWorkSession(
                 WorkSession(
                     id = newLocalId(),
@@ -1039,12 +1044,26 @@ class RecordCardDetailTest {
                 ),
             )
         }
-        mountRecord(
-            graph = graph,
-            target = LocalRecordTarget(RecordKind.SESSION, session.id),
-        )
-
+        val taskId = requireNotNull(session.taskId)
+        val resource = runBlocking {
+            val workspaceId = requireNotNull(sources.tasks.findTaskById(taskId)?.workspaceId)
+            val file = sources.resources.createResource(workspaceId, "任务资料", null, ResourceKind.TEXT, textContent = "原文")
+            sources.resources.replaceTaskLinks(taskId, setOf(file.id))
+            file
+        }
+        val other = runBlocking {
+            sources.workSessions.createWorkSession(session.copy(id = newLocalId(),
+                startsAt = at("2026-12-17", 13), endsAt = at("2026-12-17", 14),
+                localNotes = WorkSessionNotes(steps = listOf(TaskStep("other", "另一时段", false)))))
+        }
+        mountRecord(graph, LocalRecordTarget(RecordKind.SESSION, session.id))
         awaitTag("record-title")
+        compose.onNodeWithText("准备资料").assertDoesNotExist()
+        clickTag("edit-record")
+        clickTag("session-steps-add")
+        compose.onNodeWithTag("session-steps-text-0").performTextReplacement("取消输入")
+        clickTag("session-edit-cancel")
+        assertEquals(session, runBlocking { sources.workSessions.findWorkSessionById(session.id) })
         clickTag("edit-record")
         awaitTag("record-editing-badge")
         awaitTag("session-edit-note")
@@ -1054,9 +1073,21 @@ class RecordCardDetailTest {
         compose.onNodeWithTag("session-edit-note").performTextReplacement("更新后的时段目标")
         compose.onNodeWithTag("session-edit-start").performTextReplacement("10:30")
         compose.onNodeWithTag("session-edit-end").performTextReplacement("12:00")
+        clickTag("session-steps-add")
         compose.onNodeWithTag("session-steps-text-0").performTextReplacement("准备时段资料")
+        clickTag("session-steps-add")
+        compose.onNodeWithTag("session-steps-text-1").performTextReplacement("撰写摘要")
+        clickTag("session-resources-workspace-${resource.id}")
         clickTag("session-resources-add-note")
         compose.onNodeWithTag("session-resources-name-0").performTextReplacement("时段资料")
+        compose.onNodeWithTag("session-resources-content-0").performTextReplacement("笔记正文")
+        clickTag("session-resources-add-link")
+        compose.onNodeWithTag("session-resources-name-1").performTextReplacement("参考链接")
+        compose.onNodeWithTag("session-resources-content-1").performTextReplacement("invalid")
+        clickTag("session-edit-save")
+        compose.onNodeWithTag("session-resources-content-0").assertTextEquals("笔记正文")
+        assertEquals(session, runBlocking { sources.workSessions.findWorkSessionById(session.id) })
+        compose.onNodeWithTag("session-resources-content-1").performTextReplacement("https://example.org")
         clickTag("session-target-preset-25")
         compose.onNodeWithTag("session-edit-target").assertTextEquals("25")
         compose.onNodeWithTag("session-edit-target").performTextReplacement("75")
@@ -1072,5 +1103,40 @@ class RecordCardDetailTest {
         assertEquals(at("2026-12-17", 10, 30), updated.startsAt)
         assertEquals(at("2026-12-17", 12, 0), updated.endsAt)
         assertEquals(75 * 60L, updated.focusTargetSeconds)
+        clickTag("session-steps-item-${updated.localNotes.steps.first().id}")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.workSessions.findWorkSessionById(session.id)?.localNotes?.steps?.first()?.done == true }
+        }
+        compose.runOnUiThread { visible.value = false }
+        compose.waitForIdle()
+        database.close()
+        runBlocking {
+            val file = directory.resolve("test.db")
+            val reopened = LocalDataSources(openDesktopDatabase(file))
+            try {
+                val sessions = AppGraph(reopened).workSessionUseCases
+                val restored = requireNotNull(sessions.findById(session.id))
+                val notes = restored.localNotes
+                assertEquals(updated, restored.copy(localNotes = updated.localNotes))
+                assertEquals(listOf("准备时段资料", "撰写摘要"), notes.steps.map { it.text })
+                assertEquals(listOf(true, false), notes.steps.map { it.done })
+                assertEquals(listOf("时段资料", "参考链接"), notes.links.map { it.name })
+                assertEquals(listOf("笔记正文", "https://example.org"), notes.links.map { it.content })
+                assertEquals(listOf(false, true), notes.links.map { it.isLink })
+                assertEquals(setOf(resource.id), notes.workspaceIds)
+                sessions.update(session.id, restored.toEditDraft().copy(localNotes = WorkSessionNotes()), restored)
+            } finally {
+                reopened.close()
+            }
+            val cleared = LocalDataSources(openDesktopDatabase(file))
+            try {
+                assertEquals(WorkSessionNotes(), cleared.workSessions.findWorkSessionById(session.id)?.localNotes)
+                assertEquals(other, cleared.workSessions.findWorkSessionById(other.id))
+                assertEquals(setOf(resource.id), cleared.resources.linkedResourceIds(taskId))
+                assertEquals("原文", cleared.resources.findResourceById(resource.id)?.textContent)
+            } finally {
+                cleared.close()
+            }
+        }
     }
 }

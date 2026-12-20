@@ -48,6 +48,17 @@ class WorkSessionUseCases(
 
     suspend fun findById(id: String): WorkSession? = repository.findById(id)
 
+    /** 单独勾选不触发排期重算，也不改变重叠确认。 */
+    suspend fun setStepDone(expected: WorkSession, stepId: String, done: Boolean) = repository.writeTransaction {
+        val current = requireNotNull(findById(expected.id)) { "时段已移除" }
+        require(current == expected) { "时段已变化，请刷新后重试。" }
+        requireEditableSession(current)
+        val notes = current.localNotes
+        require(notes.steps.any { it.id == stepId }) { "步骤已变化，请刷新后重试。" }
+        val steps = notes.steps.map { if (it.id == stepId) it.copy(done = done) else it }
+        check(replaceSession(current.copy(localNotes = notes.copy(steps = steps)))) { "步骤保存失败" }
+    }
+
     suspend fun listByTask(taskId: String): List<WorkSession> = repository.listByTask(taskId)
 
     suspend fun listInRange(start: Long, end: Long): List<WorkSession> = repository.listInRange(start, end)
