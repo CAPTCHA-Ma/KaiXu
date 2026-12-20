@@ -19,8 +19,8 @@ class AndroidAppContainer(application: Application) : AndroidViewModel(applicati
     }
 
     internal val sessions = SessionStore()
-    internal val online = AndroidWorkspaceApi {
-        // 与桌面相同，只持久化安装标识。令牌及授权结果不写入本机。
+    internal val online = AndroidWorkspaceApi(vault = com.kaixu.android.data.AndroidSessionVault(application)) {
+        // 安装标识与加密的离线会话分开保存。
         val prefs = application.getSharedPreferences("installation", Context.MODE_PRIVATE)
         prefs.getString("deviceId", null) ?: UUID.randomUUID().toString().also {
             prefs.edit { putString("deviceId", it) }

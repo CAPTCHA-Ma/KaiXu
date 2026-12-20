@@ -245,7 +245,7 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
         flush()
     }
 
-    private suspend fun download(remote: SyncRemote, initial: Map<String, String>, limit: Int): Boolean {
+    private suspend fun download(remote: SyncRemote, initial: Map<String, String>, limit: Int, allowRetry: Boolean): SyncStore.MergeResult {
         var scopes = initial
         repeat(3) { attempt ->
             val localVersions = store.revisions()
@@ -288,7 +288,7 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
                     }.toMap()
                 }
             }
-            val eventConflict = store.merge(complete)
+            val merged = store.merge(complete, allowRetry)
             complete.firstOrNull { it.key == "me" }?.let {
                 sessions.review(it.sessions, failures)
                 personalLoaded = true
@@ -312,7 +312,7 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
             if ("me" in scopes && complete.none { it.key == "me" }) local.writeTransaction {
                 db.syncDao().advance(com.kaixu.data.datasource.local.entity.SyncScopeStateEntity("me", scopes.getValue("me")))
             }
-            return eventConflict
+            return merged
         }
         error("快照发生变化，请重新同步")
     }
@@ -359,7 +359,7 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
     }
 
     suspend fun refreshResources(remote: SyncRemote) = resourceRequest(remote, null) {
-        download(remote, reconcile(remote), 50)
+        download(remote, reconcile(remote), 50, allowRetry = false).eventConflict
     }
 
     suspend fun synchronize(remote: SyncRemote, limit: Int = 50): SyncResult = lock.withLock {
@@ -373,7 +373,14 @@ class AccountSync internal constructor(private val local: LocalDataSources, priv
             submit(remote, scopes, paused)
             store.releaseBlockedCompletions()
             // 重新对账获得新建范围及写入后的 revision；批内拒绝本身绝不清库。
-            val eventConflict = download(remote, reconcile(remote), limit)
+            val merged = download(remote, reconcile(remote), limit, allowRetry = true)
+            // 仅追加一次上传和核对，避免另一台设备持续写入时陷入循环。
+            var eventConflict = merged.eventConflict
+            if (merged.retry) {
+                submit(remote, reconcile(remote), paused)
+                val final = download(remote, reconcile(remote), limit, allowRetry = false)
+                eventConflict = eventConflict || final.eventConflict
+            }
             when {
                 revoked.value != before -> SyncResult.REVOKED
                 eventConflict -> SyncResult.EVENT_CONFLICT

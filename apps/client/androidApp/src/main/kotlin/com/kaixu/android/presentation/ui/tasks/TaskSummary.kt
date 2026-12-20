@@ -35,7 +35,9 @@ internal fun TaskSummary(
     Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AndroidPillButton("返回清单", onBack)
-        ReadPanel(id to revision, { graph.taskUseCases.getDetail(id, zone = LocalZone.of("Asia/Shanghai")) }) { detail ->
+        ReadPanel(sources to id, {
+            graph.taskUseCases.getDetail(id, zone = LocalZone.of("Asia/Shanghai"))
+        }, revision) { detail ->
             if (detail == null) {
                 Text("任务已不可用，请返回清单刷新")
                 return@ReadPanel

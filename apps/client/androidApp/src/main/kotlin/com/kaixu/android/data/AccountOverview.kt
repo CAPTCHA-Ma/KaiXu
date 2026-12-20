@@ -12,7 +12,9 @@ internal class AccountOverview(val sources: LocalDataSources) {
 
 /** 与桌面共用 Room 快照合并逻辑，鉴权和令牌轮换由当前登录会话负责。 */
 internal class AndroidSyncRemote(private val api: AccountApi) : SyncRemote {
-    override suspend fun verify() = api.call("/me").text("id")
+    override suspend fun verify() = api.call("/me").text("id").also {
+        if (it == api.user) api.rememberVerified()
+    }
 
     override suspend fun scopes(known: List<String>) = api.call("/sync/scopes", buildJsonObject {
         put("knownScopeKeys", JsonArray(known.map(::JsonPrimitive)))

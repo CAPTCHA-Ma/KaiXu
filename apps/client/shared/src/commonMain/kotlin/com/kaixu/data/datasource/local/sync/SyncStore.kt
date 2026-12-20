@@ -213,7 +213,9 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
         }
     }
 
-    suspend fun merge(snapshots: List<Snapshot>) = local.writeTransaction {
+    data class MergeResult(val eventConflict: Boolean, val retry: Boolean)
+
+    suspend fun merge(snapshots: List<Snapshot>, allowRetry: Boolean = false) = local.writeTransaction {
         var eventConflict = false
         val pending = queue.outstanding().groupBy { it.scopeKey }
         // 所有页已齐。先写课程再写项目，缺失外键或任一行失败时连同 revision 一并回滚。
@@ -335,6 +337,11 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             }
             mergeSession(db, row, old)
         }
-        eventConflict
+        var retry = false
+        if (allowRetry) for (snapshot in snapshots) {
+            val operations = pending[snapshot.key] ?: continue
+            if (queue.rebaseChanges(snapshot, operations)) retry = true
+        }
+        MergeResult(eventConflict, retry)
     }
 }
