@@ -538,7 +538,7 @@ internal fun FixedEventRecordView(
             } else {
                 RecordLinkedResourcesSection(
                     extState.links.resolve(content.workspaceResources) + stored.privateFiles.map { (id, name) ->
-                        PreviewLinkedResource("file-$id", id, name, "", false)
+                        LinkedResourceCard("file-$id", id, name, "", false)
                     },
                     accent,
                     onOpenRealResource = { id ->

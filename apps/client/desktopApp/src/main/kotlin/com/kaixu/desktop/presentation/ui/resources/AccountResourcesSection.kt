@@ -5,11 +5,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceAlertBanner
@@ -25,6 +23,10 @@ import com.kaixu.desktop.presentation.components.DesktopPillTone
 import com.kaixu.desktop.presentation.components.DesktopSubSurface
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.sync.*
+import com.kaixu.desktop.presentation.ui.records.RecordEditButton
+import com.kaixu.desktop.presentation.ui.records.RecordLinkedResourcesSection
+import com.kaixu.desktop.presentation.ui.records.asLinkedResource
+import com.kaixu.desktop.presentation.ui.records.RecordSectionTitle
 import com.kaixu.domain.model.resources.Resource
 import com.kaixu.domain.model.resources.ResourceKind
 import com.kaixu.domain.model.workspaces.Workspace
@@ -86,7 +88,11 @@ internal fun rememberResourceActions(): ResourceActions {
 
 /** 打开任一入口先核对权限。停留页面时也重查，后台同步报告失联或撤权会立即收起。 */
 @Composable
-internal fun authorizedScopes(sources: LocalDataSources, signal: Int = 0): Map<String, ResourceScope> {
+internal fun authorizedScopes(sources: LocalDataSources, signal: Int = 0): Map<String, ResourceScope> =
+    checkedScopes(sources, signal).orEmpty()
+
+@Composable
+private fun checkedScopes(sources: LocalDataSources, signal: Int): Map<String, ResourceScope>? {
     val client = LocalResourceClient.current
     val sync = requireNotNull(sources.sync)
     val scopes by sync.resourceScopes.collectAsState()
@@ -105,7 +111,7 @@ internal fun authorizedScopes(sources: LocalDataSources, signal: Int = 0): Map<S
             delay(15_000)
         }
     }
-    return if (checked) scopes else emptyMap()
+    return if (checked) scopes else null
 }
 
 @Composable
@@ -277,33 +283,88 @@ internal fun DeleteResource(client: ResourceClient, scope: ResourceScope, row: C
     }
 }
 
+private enum class LinkPanel { CLOSED, PICK, CREATE }
+
+/** 账号任务只使用本轮授权快照，不能将本地草稿当作已确认的关联。 */
 @Composable
-internal fun TaskResources(sources: LocalDataSources, workspace: String, task: String, open: (String) -> Unit) {
-    val client = LocalResourceClient.current ?: return
-    val scope = authorizedScopes(sources)[workspace] ?: return
-    if (task !in scope.taskTitles) return
+internal fun AccountTaskResources(
+    sources: LocalDataSources,
+    workspace: String,
+    task: String,
+    open: (String) -> Unit,
+    inherited: Boolean = false,
+    editing: Boolean = false,
+) = key(sources, workspace, task) {
+    val client = LocalResourceClient.current
+    val palette = currentKaiXuPalette
     val actions = rememberResourceActions()
-    val active = scope.writable
-    var picking by remember(task) { mutableStateOf(false) }
-    val rows = scope.records.values
-    Column(Modifier.fillMaxWidth().testTag("task-account-resources")) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("关联资料", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            if (active) TextButton(onClick = { picking = !picking }) { Text(if (picking) "收起" else "关联已有资料") }
+    var reload by remember { mutableIntStateOf(0) }
+    val scopes = checkedScopes(sources, reload)
+    val scope = scopes?.get(workspace)
+    val title = if (inherited) "任务资料" else "关联资料"
+    Column(Modifier.fillMaxWidth().testTag("task-account-resources"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (client == null || scope == null || task !in scope.taskTitles) {
+            RecordSectionTitle(title, trailing = {
+                if (client != null && scopes != null) RecordEditButton("刷新", "task-links-retry", true) { reload++ }
+            })
+            val hint = when {
+                client == null -> "联网登录后可查看任务资料。"
+                scopes == null -> "正在核对资料权限…"
+                scope == null -> "暂时无法确认工作区权限，请检查网络后刷新。"
+                else -> "任务同步完成后可查看关联资料。"
+            }
+            Text(hint, color = palette.muted, fontSize = 12.sp)
+            return@Column
         }
-        for (row in rows) {
-            val linked = task in row.linkedTaskIds
-            if (!linked && !picking) continue
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { open(row.resource.id) }, modifier = Modifier.weight(1f)) {
-                    Text(row.resource.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                if (active) TextButton(enabled = !actions.busy, onClick = {
-                    actions.run { client.link(row, task, !linked) }
-                }) { Text(if (linked) "解除关联" else "关联") }
+        val writable = scope.writable && !inherited
+        var panel by remember(client, writable) { mutableStateOf(LinkPanel.CLOSED) }
+        val records = scope.records
+        val (linked, available) = records.values.sortedByDescending { it.resource.updatedAt }
+            .partition { task in it.linkedTaskIds }
+        fun cards(rows: List<ConfirmedResource>) = rows.map { it.resource.asLinkedResource() }
+        val toggle: (@Composable (String) -> Unit)? = if (!writable) null else { id ->
+            val row = records.getValue(id)
+            val attached = task in row.linkedTaskIds
+            RecordEditButton(if (attached) "解除关联" else "关联", "task-link-$id", !actions.busy) {
+                actions.run { client.link(row, task, !attached) }
             }
         }
-        if (picking && rows.isEmpty()) Text("当前工作区暂无可关联的资料。")
-        actions.message?.let { Text(it) }
+        if (editing && writable) Text("资料关联单独保存，取消任务编辑不会撤销关联。", color = palette.muted, fontSize = 12.sp)
+        RecordLinkedResourcesSection(
+            cards(linked), if (inherited) palette.sessionAccent else palette.primary, open, "task-resources",
+            title = title, emptyHint = if (inherited) "所属任务暂未关联资料。" else "暂未关联资料。",
+            controls = {
+                if (writable) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (panel == LinkPanel.CLOSED) {
+                        RecordEditButton("关联已有资料", "task-links-pick", !actions.busy) { panel = LinkPanel.PICK }
+                        RecordEditButton("新建资料", "task-links-create", !actions.busy) { panel = LinkPanel.CREATE }
+                    } else if (panel == LinkPanel.PICK) {
+                        RecordEditButton("收起", "task-links-close", !actions.busy) { panel = LinkPanel.CLOSED }
+                    }
+                }
+            },
+            itemAction = toggle,
+        )
+        actions.message?.let { WorkspaceAlertBanner(message = it) }
+        when (panel) {
+            LinkPanel.CLOSED -> Unit
+            LinkPanel.PICK -> RecordLinkedResourcesSection(
+                cards(available), palette.primary, open, "task-available", title = "工作区资料",
+                emptyHint = "没有其他可关联的资料。", itemAction = toggle,
+            )
+            LinkPanel.CREATE -> ResourceInlineEditor(scope.workspace, sources, null, onCancel = { panel = LinkPanel.CLOSED }) { saved ->
+                panel = LinkPanel.CLOSED
+                actions.run {
+                    try {
+                        val row = requireNotNull(client.sync.resourceScopes.value[workspace]?.records?.get(saved.id))
+                        client.link(row, task, true)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        actions.message = "资料已保存到工作区。关联结果未确认，请刷新后查看或从已有资料中关联。"
+                    }
+                }
+            }
+        }
     }
 }

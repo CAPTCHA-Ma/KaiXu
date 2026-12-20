@@ -67,6 +67,7 @@ object SchedulingInput {
             WorkSession(
                 id = clean.id,
                 taskId = clean.taskId,
+                stageId = clean.stageId,
                 startsAt = clean.startsAt,
                 endsAt = clean.endsAt,
                 ownerUserId = ownerUserId,

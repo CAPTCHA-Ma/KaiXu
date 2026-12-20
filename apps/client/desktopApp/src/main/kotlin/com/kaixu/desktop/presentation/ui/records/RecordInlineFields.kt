@@ -1,5 +1,7 @@
 package com.kaixu.desktop.presentation.ui.records
 
+import com.kaixu.domain.model.tasks.TaskStep
+import com.kaixu.domain.model.tasks.TaskStage
 import com.kaixu.desktop.presentation.ui.home.SharedDateField
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -10,6 +12,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -629,12 +632,12 @@ internal fun RecordTimeRangeEditor(
 
 @Composable
 internal fun RecordSteps(
-    items: List<PreviewChecklistItem>,
+    items: List<TaskStep>,
     accentColor: Color,
     tagPrefix: String,
     enabled: Boolean,
     editing: Boolean,
-    onChange: (List<PreviewChecklistItem>) -> Unit,
+    onChange: (List<TaskStep>) -> Unit,
 ) {
     if (!editing && items.isEmpty()) return
     val palette = currentKaiXuPalette
@@ -663,7 +666,7 @@ internal fun RecordSteps(
                 }
             }
             RecordEditButton("添加步骤", "$tagPrefix-add", enabled) {
-                onChange(items + PreviewChecklistItem(UUID.randomUUID().toString(), "", false))
+                onChange(items + TaskStep(UUID.randomUUID().toString(), "", false))
             }
             return@Column
         }
@@ -786,7 +789,7 @@ internal fun RecordLinksEditor(
         }
         links.custom.forEachIndexed { index, item ->
             key(item.id) {
-                fun update(next: PreviewLinkedResource) {
+                fun update(next: LinkedResourceCard) {
                     onChange(links.copy(custom = links.custom.map { if (it.id == item.id) next else it }))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -815,7 +818,7 @@ internal fun RecordLinksEditor(
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             fun add(isLink: Boolean) {
-                val item = PreviewLinkedResource(
+                val item = LinkedResourceCard(
                     id = UUID.randomUUID().toString(), name = "", urlOrPreview = "", isLink = isLink,
                 )
                 onChange(links.copy(custom = links.custom + item))
@@ -829,92 +832,97 @@ internal fun RecordLinksEditor(
 
 @Composable
 internal fun RecordLinkedResourcesSection(
-    resources: List<PreviewLinkedResource>,
+    resources: List<LinkedResourceCard>,
     accentColor: Color,
     onOpenRealResource: (String) -> Unit,
     tagPrefix: String,
     title: String = "关联资料",
+    emptyHint: String? = null,
+    controls: (@Composable () -> Unit)? = null,
+    itemAction: (@Composable (String) -> Unit)? = null,
 ) {
-    LocalAccountTaskLinks.current?.let { online ->
-        online()
-        return
-    }
-    if (resources.isEmpty()) return
+    if (resources.isEmpty() && emptyHint == null && controls == null) return
     val palette = currentKaiXuPalette
     val uriHandler = LocalUriHandler.current
-    var previewModalItem by remember { mutableStateOf<PreviewLinkedResource?>(null) }
+    var previewModalItem by remember { mutableStateOf<LinkedResourceCard?>(null) }
     var openError by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        RecordSectionTitle(title = title, badge = "${resources.size}")
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            resources.chunked(2).forEach { pair ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    pair.forEach { res ->
-                        val fx = rememberRecordPointerFx()
-                        val corner = 11.dp
-                        val shape = RoundedCornerShape(corner)
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .recordHoverLift(
-                                    fx = fx,
-                                    shape = shape,
-                                    shadowTint = accentColor,
-                                    lift = 1.2.dp,
-                                    hoverElevation = 6.dp,
-                                    pressScale = .985f,
-                                )
-                                .clip(shape)
-                                .recordPorcelainCard(
-                                    fx = fx,
-                                    restBorder = DesktopSurfaceTokens.HairlineDivider,
-                                    hoverBorder = accentColor.copy(alpha = .36f),
-                                    cornerRadius = corner,
-                                )
-                                .recordSpotlight(fx, glow = accentColor, cornerRadius = corner, radius = 130.dp)
-                                .recordTrackPointer(fx)
-                                .desktopInteractive(fx.interaction, pressScale = .985f) {
-                                    if (res.realResourceId != null) {
-                                        onOpenRealResource(res.realResourceId)
-                                    } else {
-                                        openError = false
-                                        previewModalItem = res
-                                    }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .testTag("$tagPrefix-card-${res.id}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
+        RecordSectionTitle(title = title, badge = "${resources.size}", trailing = controls)
+        if (resources.isEmpty() && emptyHint != null) Text(emptyHint, color = palette.muted, fontSize = 12.sp)
+        if (resources.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val cardWidth = if (itemAction == null) 166.dp else 246.dp
+            val columns = if (maxWidth >= cardWidth * 2 + 8.dp) 2 else 1
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                resources.chunked(columns).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        pair.forEach { res ->
+                            val fx = rememberRecordPointerFx()
+                            val corner = 11.dp
+                            val shape = RoundedCornerShape(corner)
+                            Row(
                                 modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(accentColor.copy(alpha = .09f)),
-                                contentAlignment = Alignment.Center,
+                                    .weight(1f)
+                                    .recordHoverLift(
+                                        fx = fx,
+                                        shape = shape,
+                                        shadowTint = accentColor,
+                                        lift = 1.2.dp,
+                                        hoverElevation = 6.dp,
+                                        pressScale = .985f,
+                                    )
+                                    .clip(shape)
+                                    .recordPorcelainCard(
+                                        fx = fx,
+                                        restBorder = DesktopSurfaceTokens.HairlineDivider,
+                                        hoverBorder = accentColor.copy(alpha = .36f),
+                                        cornerRadius = corner,
+                                    )
+                                    .recordSpotlight(fx, glow = accentColor, cornerRadius = corner, radius = 130.dp)
+                                    .recordTrackPointer(fx)
+                                    .desktopInteractive(fx.interaction, pressScale = .985f) {
+                                        if (res.realResourceId != null) {
+                                            onOpenRealResource(res.realResourceId)
+                                        } else {
+                                            openError = false
+                                            previewModalItem = res
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("$tagPrefix-card-${res.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                RecordVectorIcon(
-                                    kind = if (res.isLink) RecordMenuIconKind.LINK else RecordMenuIconKind.FILE_DOC,
-                                    color = accentColor,
-                                    modifier = Modifier.size(14.dp),
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(accentColor.copy(alpha = .09f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    RecordVectorIcon(
+                                        kind = if (res.isLink) RecordMenuIconKind.LINK else RecordMenuIconKind.FILE_DOC,
+                                        color = accentColor,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                                Text(
+                                    text = res.name,
+                                    modifier = Modifier.weight(1f),
+                                    style = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
+                                    color = palette.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
+                                if (res.realResourceId != null) itemAction?.invoke(res.realResourceId)
                             }
-                            Text(
-                                text = res.name,
-                                modifier = Modifier.weight(1f),
-                                style = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
-                                color = palette.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
-                    }
-                    if (pair.size == 1) {
-                        Spacer(Modifier.weight(1f))
+                        if (columns == 2 && pair.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -1108,7 +1116,6 @@ internal fun RecordWorkspaceLinksEditor(
     extraAction: (@Composable () -> Unit)? = null,
     onChange: (RecordLinks) -> Unit,
 ) {
-    if (LocalAccountTaskLinks.current != null) return
     key(workspaceId) {
         val available by produceState(emptyList<Resource>(), viewModel) {
             value = viewModel.loadWorkspaceResources(workspaceId)
@@ -1147,7 +1154,7 @@ internal fun RecordSummaryCell(
 
 @Composable
 internal fun RecordStageSelector(
-    stages: List<PreviewTaskStage>,
+    stages: List<TaskStage>,
     selectedId: String?,
     enabled: Boolean,
     tag: String,

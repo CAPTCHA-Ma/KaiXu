@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.records
 
+import com.kaixu.domain.model.tasks.TaskStep
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -100,10 +101,10 @@ internal inline fun parseFocusTargetSeconds(text: String, onError: (String) -> N
     return minutes * 60L
 }
 
-internal fun validateStepsAndLinks(steps: List<PreviewChecklistItem>, links: RecordLinks): String? =
+internal fun validateStepsAndLinks(steps: List<TaskStep>, links: RecordLinks): String? =
     if (steps.any { it.text.isBlank() }) "请填写步骤名称" else links.error()
 
-internal fun List<PreviewChecklistItem>.normalizedSteps() = map { it.copy(text = it.text.trim()) }
+internal fun List<TaskStep>.normalizedSteps() = map { it.copy(text = it.text.trim()) }
 
 /** 只用于无需二次确认、以提示消息反馈结果的操作。 */
 internal fun CoroutineScope.launchRecordAction(

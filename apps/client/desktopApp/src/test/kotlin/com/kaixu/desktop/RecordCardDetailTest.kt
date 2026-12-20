@@ -49,7 +49,6 @@ import com.kaixu.desktop.presentation.ui.resources.LocalFilePicker
 import com.kaixu.desktop.presentation.theme.KaiXuTheme
 import com.kaixu.desktop.presentation.ui.records.LocalRecordRoute
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
-import com.kaixu.desktop.presentation.ui.records.RecordExtensionStore
 import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailContent
@@ -62,8 +61,11 @@ import com.kaixu.domain.model.scheduling.FixedEventTarget
 import com.kaixu.domain.model.scheduling.toDraft
 import com.kaixu.domain.model.scheduling.FocusSessionStatus
 import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.scheduling.WorkSessionStageChange
 import com.kaixu.domain.model.scheduling.WorkSessionNotes
 import com.kaixu.domain.model.scheduling.toEditDraft
+import com.kaixu.desktop.presentation.ui.workspaces.LocalWorkspaceFeeds
+import com.kaixu.domain.model.tasks.TaskStage
 import com.kaixu.domain.model.tasks.TaskStep
 import com.kaixu.domain.model.scheduling.WorkSessionDraft
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
@@ -140,6 +142,7 @@ class RecordCardDetailTest {
         width: Dp = 1080.dp,
         dataSources: LocalDataSources = sources,
         pickedFiles: List<java.io.File> = emptyList(),
+        feeds: FeedTestEngine? = null,
     ) {
         compose.setContent {
             if (visible.value) {
@@ -147,6 +150,7 @@ class RecordCardDetailTest {
                     LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner,
                     LocalResourceDirectory provides directory.resolve("resources"),
                     LocalFilePicker provides { pickedFiles },
+                    LocalWorkspaceFeeds provides feeds,
                 ) {
                     KaiXuTheme {
                         Box(Modifier.width(width).height(760.dp)) {
@@ -413,6 +417,85 @@ class RecordCardDetailTest {
         }
     }
 
+    private fun captureDetail(name: String, tag: String? = null) {
+        val root = System.getenv("KAIXU_SCREENSHOT_DIR") ?: return
+        val output = java.io.File(root, "$name.png")
+        output.parentFile.mkdirs()
+        compose.waitForIdle()
+        val node = if (tag == null) compose.onRoot() else compose.onNodeWithTag(tag)
+        Image.makeFromBitmap(node.captureToImage().asSkiaBitmap()).use {
+            output.writeBytes(requireNotNull(it.encodeToData()).bytes)
+        }
+    }
+
+    @Test
+    fun narrowTaskUsesSingleColumnForLinkedCards() {
+        val (task, ids) = runBlocking {
+            val workspace = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "资料整理")
+            val task = sources.tasks.createTask(Task(newLocalId(), "核对资料", workspaceId = workspace.id))
+            val ids = listOf("访谈提纲", "问卷结果").map {
+                sources.resources.createResource(workspace.id, it, null, ResourceKind.TEXT, textContent = it).id
+            }
+            sources.resources.replaceTaskLinks(task.id, ids.toSet())
+            task to ids
+        }
+        mountRecord(AppGraph(sources), LocalRecordTarget(RecordKind.TASK, task.id), width = 360.dp)
+        awaitTag("task-stage-create")
+        compose.onNodeWithTag("task-stage-suggest").assertDoesNotExist()
+        val cards = ids.map { compose.onNodeWithTag("task-resources-card-real-$it") }
+        cards.last().performScrollTo().assertIsDisplayed()
+        assertTrue(cards[0].fetchSemanticsNode().positionInRoot.y != cards[1].fetchSemanticsNode().positionInRoot.y)
+        captureDetail("narrow")
+    }
+
+    @Test
+    fun stageSuggestionsAreOptionalEditableAndUseTheTaskEstimate() {
+        val task = runBlocking {
+            sources.tasks.createTask(Task(newLocalId(), "交付报告", description = "收集材料\n复核\n提交", estimatedMinutes = 65))
+        }
+        val feeds = FeedTestEngine(emptyMap())
+        mountRecord(AppGraph(sources), LocalRecordTarget(RecordKind.TASK, task.id), feeds = feeds)
+        awaitTag("task-stage-create")
+        compose.onNodeWithTag("task-stage-suggest").assertDoesNotExist()
+        compose.onNodeWithText("建议阶段").assertDoesNotExist()
+        feeds.state.value = feeds.state.value.copy(aiEnabled = true)
+        awaitTag("task-stage-suggest")
+        clickTag("task-stage-suggest")
+        awaitTag("stage-suggestion-dialog")
+        feeds.state.value = feeds.state.value.copy(aiEnabled = false)
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("stage-suggestion-dialog").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("task-stage-suggest").assertDoesNotExist()
+        compose.onNodeWithText("建议阶段").assertDoesNotExist()
+        compose.onNodeWithTag("task-stage-create").assertExists()
+        feeds.state.value = feeds.state.value.copy(aiEnabled = true)
+        awaitTag("task-stage-suggest")
+        compose.onNodeWithTag("stage-suggestion-dialog").assertDoesNotExist()
+        clickTag("task-stage-suggest")
+        awaitTag("stage-suggestion-1")
+        captureDetail("stage-suggestions", "stage-suggestion-dialog")
+        clickTag("stage-suggestion-1")
+        clickTag("stage-suggestion-adopt")
+        awaitTag("task-stage-name-0")
+        compose.onNodeWithTag("task-stage-name-0").assertTextEquals("收集材料")
+        compose.onNodeWithTag("task-stage-name-1").assertTextEquals("提交")
+        assertTrue(runBlocking { sources.tasks.findTaskById(task.id)!!.stages.isEmpty() })
+        clickTag("task-edit-cancel")
+        awaitTag("task-stage-suggest")
+        compose.onNodeWithTag("task-stage-row-1").assertDoesNotExist()
+        clickTag("task-stage-suggest")
+        awaitTag("stage-suggestion-adopt")
+        clickTag("stage-suggestion-adopt")
+        awaitTag("task-stage-name-0")
+        compose.onNodeWithTag("task-stage-name-1").performTextReplacement("复核引文")
+        clickTag("task-edit-save")
+        awaitTag("task-stage-row-3")
+        captureDetail("stage-saved")
+        val saved = runBlocking { sources.tasks.findTaskById(task.id)!!.stages }
+        assertEquals(listOf("收集材料", "复核引文", "提交"), saved.map { it.name })
+        assertEquals(65, saved.sumOf { it.estimatedMinutes ?: 0 })
+        assertTrue(saved.all { it.status == TaskStatus.TODO })
+    }
+
     @Test
     fun taskCardUiShowsThreePanelsWithoutNoiseAndSupportsDrillDownScheduling() {
         val graph = AppGraph(sources)
@@ -482,6 +565,7 @@ class RecordCardDetailTest {
         assertEquals("对照验收项", stage.steps.single().text)
         compose.onNodeWithText("核对交付清单").assertExists()
         compose.onNodeWithText("任务参考笔记").assertExists()
+        captureDetail("stage-linked")
         clickTag("task-steps-0-item-${stage.steps.single().id}")
         compose.waitUntil(5_000) {
             runBlocking { sources.tasks.findTaskById(task.id)?.stages?.single()?.steps?.single()?.done == true }
@@ -521,7 +605,7 @@ class RecordCardDetailTest {
         }
         val createdSession = runBlocking { sources.workSessions.listWorkSessionsByTask(task.id).single() }
         awaitTag("task-session-row-${createdSession.id}")
-        assertEquals(stage.id, RecordExtensionStore.forSources(sources).selectedStages[createdSession.id])
+        assertEquals(stage.id, createdSession.stageId)
         assertEquals("完成 UI 联调", createdSession.note)
     }
 
@@ -600,8 +684,7 @@ class RecordCardDetailTest {
             )
             workspace to task
         }
-        val extensions = RecordExtensionStore.forSources(account)
-        assertTrue(extensions !== RecordExtensionStore.forSources(sources))
+        val revision = requireNotNull(account.sync).revocations.value
         mountRecord(graph, LocalRecordTarget(RecordKind.TASK, task.id), dataSources = account)
         awaitTag("record-title")
         compose.onNodeWithText("紧急").assertExists()
@@ -627,7 +710,7 @@ class RecordCardDetailTest {
         }
         compose.onNodeWithTag("task-edit-title").assertDoesNotExist()
         compose.onNodeWithText("紧急事项").assertDoesNotExist()
-        assertTrue(extensions !== RecordExtensionStore.forSources(account))
+        assertTrue(requireNotNull(account.sync).revocations.value > revision)
     }
 
     @Test
@@ -1032,7 +1115,9 @@ class RecordCardDetailTest {
         val graph = AppGraph(sources)
         val session = runBlocking {
             val ws = sources.workspaces.createWorkspace(WorkspaceKind.PROJECT, "时段资料验证")
-            val t = sources.tasks.createTask(Task(id = newLocalId(), title = "统一编辑验证任务", workspaceId = ws.id))
+            val t = sources.tasks.createTask(Task(id = newLocalId(), title = "统一编辑验证任务", workspaceId = ws.id,
+                stages = listOf(TaskStage(newLocalId(), "准备材料", 20, TaskStatus.TODO),
+                    TaskStage(newLocalId(), "编写初稿", 40, TaskStatus.TODO))))
             sources.workSessions.createWorkSession(
                 WorkSession(
                     id = newLocalId(),
@@ -1040,6 +1125,7 @@ class RecordCardDetailTest {
                     startsAt = at("2026-12-17", 10, 0),
                     endsAt = at("2026-12-17", 11, 0),
                     ownerUserId = LOCAL_ACTOR_ID,
+                    stageId = t.stages.first().id,
                     note = "初始备注",
                 ),
             )
@@ -1058,6 +1144,8 @@ class RecordCardDetailTest {
         }
         mountRecord(graph, LocalRecordTarget(RecordKind.SESSION, session.id))
         awaitTag("record-title")
+        compose.onNodeWithText("阶段 · 准备材料").assertExists()
+        val nextStage = runBlocking { requireNotNull(sources.tasks.findTaskById(taskId)).stages.last() }
         compose.onNodeWithText("准备资料").assertDoesNotExist()
         clickTag("edit-record")
         clickTag("session-steps-add")
@@ -1070,6 +1158,7 @@ class RecordCardDetailTest {
         awaitTag("session-edit-start")
         awaitTag("session-edit-target")
 
+        clickTag("session-stage-${nextStage.id}")
         compose.onNodeWithTag("session-edit-note").performTextReplacement("更新后的时段目标")
         compose.onNodeWithTag("session-edit-start").performTextReplacement("10:30")
         compose.onNodeWithTag("session-edit-end").performTextReplacement("12:00")
@@ -1116,6 +1205,7 @@ class RecordCardDetailTest {
             try {
                 val sessions = AppGraph(reopened).workSessionUseCases
                 val restored = requireNotNull(sessions.findById(session.id))
+                assertEquals(nextStage.id, restored.stageId)
                 val notes = restored.localNotes
                 assertEquals(updated, restored.copy(localNotes = updated.localNotes))
                 assertEquals(listOf("准备时段资料", "撰写摘要"), notes.steps.map { it.text })
@@ -1124,13 +1214,18 @@ class RecordCardDetailTest {
                 assertEquals(listOf("笔记正文", "https://example.org"), notes.links.map { it.content })
                 assertEquals(listOf(false, true), notes.links.map { it.isLink })
                 assertEquals(setOf(resource.id), notes.workspaceIds)
-                sessions.update(session.id, restored.toEditDraft().copy(localNotes = WorkSessionNotes()), restored)
+                sessions.update(session.id, restored.toEditDraft().copy(
+                    localNotes = WorkSessionNotes(),
+                    stageChange = WorkSessionStageChange(null),
+                ), restored)
             } finally {
                 reopened.close()
             }
             val cleared = LocalDataSources(openDesktopDatabase(file))
             try {
-                assertEquals(WorkSessionNotes(), cleared.workSessions.findWorkSessionById(session.id)?.localNotes)
+                val clearedSession = requireNotNull(cleared.workSessions.findWorkSessionById(session.id))
+                assertEquals(WorkSessionNotes(), clearedSession.localNotes)
+                assertEquals(null, clearedSession.stageId)
                 assertEquals(other, cleared.workSessions.findWorkSessionById(other.id))
                 assertEquals(setOf(resource.id), cleared.resources.linkedResourceIds(taskId))
                 assertEquals("原文", cleared.resources.findResourceById(resource.id)?.textContent)

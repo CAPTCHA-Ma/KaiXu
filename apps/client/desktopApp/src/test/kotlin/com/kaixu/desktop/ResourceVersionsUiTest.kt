@@ -160,8 +160,20 @@ class ResourceVersionsUiTest {
             screenshot("account-library-file")
             click(hasTestTag("workspace-resources-back"))
             click(hasTestTag("overview-task-${task.id}"))
+            click(hasTestTag("task-links-create"))
+            click(hasTestTag("resource-kind-TEXT"))
+            waitFor(hasTestTag("resource-name")).performTextReplacement("课堂笔记摘要")
+            waitFor(hasTestTag("resource-text")).performTextReplacement("整理重点")
+            click(hasTestTag("resource-save"))
+            waitFor(hasText("解除关联"))
+            val note = aa.sync.resourceScopes.value.getValue(wid).records.values.single { it.resource.name == "课堂笔记摘要" }
+            assertTrue(task.id in note.linkedTaskIds)
+            click(hasTestTag("task-link-${note.resource.id}"))
+            compose.waitUntil(10_000) {
+                aa.sync.resourceScopes.value[wid]?.records?.get(note.resource.id)?.linkedTaskIds?.isEmpty() == true
+            }
             click(hasText("关联已有资料"))
-            click(hasText("关联"))
+            click(hasTestTag("task-link-$id"))
             waitFor(hasText("解除关联")).performScrollTo()
             screenshot("task")
             click(hasText(primary.name))
@@ -217,7 +229,7 @@ class ResourceVersionsUiTest {
             }
             click(hasText("删除资料"))
             click(hasText("确认删除"))
-            compose.waitUntil(45_000) { aa.sync.resourceScopes.value[wid]?.records?.isEmpty() == true }
+            compose.waitUntil(45_000) { aa.sync.resourceScopes.value[wid]?.records?.keys == setOf(note.resource.id) }
             assertEquals("第一版", primary.readText())
         } finally {
             compose.runOnUiThread { visible.value = false }

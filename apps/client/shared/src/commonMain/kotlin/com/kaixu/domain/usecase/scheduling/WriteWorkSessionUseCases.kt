@@ -99,7 +99,7 @@ class CreateWorkSessionsCommandUseCase(
 /**
  * 按 ID 编辑个人工作时段：
  * 支持可选 [expectedOriginal] 乐观并发核对；若已存在计时历史，禁止修改 `focusTargetSeconds`，
- * 但仍允许调整计划时间、说明与锁定标记，且始终保留原 `stageId`。
+ * 但仍允许调整计划时间、说明与锁定标记，未指定阶段变更时保留原 `stageId`。
  */
 class UpdateWorkSessionCommandUseCase(
     private val repository: WorkSessionRepository,
@@ -133,6 +133,7 @@ class UpdateWorkSessionCommandUseCase(
                     isLocked = clean.isLocked,
                     focusTargetSeconds = clean.focusTargetSeconds,
                     localNotes = clean.localNotes ?: current.localNotes,
+                    stageId = if (clean.stageChange == null) current.stageId else clean.stageChange.stageId,
                     overlapConfirmed = false,
                 ),
             )
