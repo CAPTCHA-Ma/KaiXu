@@ -176,7 +176,9 @@ fun DesktopNavigation(
                 }
             }
             composable(DesktopDestination.SOURCES) {
-                val repository = remember(accountHost, sources) { accountHost?.sourceRepository(sources) }
+                val repository = remember(accountHost, sources, accountHost?.hasOnlineSession) {
+                    accountHost?.sourceRepository(sources)
+                }
                 SourceRoute(
                     repository, active = history.current.destination == DesktopDestination.Sources,
                     onBack = navigator::back,

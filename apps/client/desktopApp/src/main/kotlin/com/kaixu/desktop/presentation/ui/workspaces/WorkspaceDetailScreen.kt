@@ -252,8 +252,9 @@ internal fun WorkspaceDetailScaffold(
         }
     }
 
-    LaunchedEffect(space.id, isSharedProject, isOwner, accountHost, refreshSeq) {
-        if (!isSharedProject || accountHost == null || !accountHost.hasOnlineSession) return@LaunchedEffect
+    val online = accountHost?.hasOnlineSession == true
+    LaunchedEffect(space.id, isSharedProject, isOwner, accountHost, online, refreshSeq) {
+        if (!isSharedProject || accountHost == null || !online) return@LaunchedEffect
         collabLoading = true
         collabError = null
         try {
@@ -635,7 +636,7 @@ internal fun WorkspaceDetailScaffold(
                                             loading = collabLoading,
                                             busy = collabActionBusy,
                                             errorMessage = collabError,
-                                            onlineAvailable = accountHost?.hasOnlineSession == true,
+                                            onlineAvailable = online,
                                             onBack = { rightSubView = WorkspaceRightSubView.OVERVIEW },
                                             onIssueInvite = {
                                                 val host = accountHost ?: return@WorkspaceMembersDrillDownPanel

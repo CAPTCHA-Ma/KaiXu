@@ -19,11 +19,13 @@ data class WorkSessionDraft(
     val note: String? = null,
     val isLocked: Boolean = false,
     val focusTargetSeconds: Long? = null,
+    val stageId: String? = null,
 )
 
-/**
- * 编辑既有个人工作时段的业务草稿；时段 ID、所属任务与原 stageId 由目标记录固定保留。
- */
+/** 未指定变更时保留原阶段，显式传入空 ID 时解除关联。 */
+data class WorkSessionStageChange(val stageId: String?)
+
+/** 编辑既有个人工作时段，不允许更换所属任务。 */
 data class WorkSessionEditDraft(
     val startsAt: Long,
     val endsAt: Long,
@@ -31,6 +33,7 @@ data class WorkSessionEditDraft(
     val isLocked: Boolean = false,
     val focusTargetSeconds: Long? = null,
     val localNotes: WorkSessionNotes? = null,
+    val stageChange: WorkSessionStageChange? = null,
 )
 
 /** 面向日历拖拽与边缘拉伸的轻量改期参数，仅变更起止时间，保留说明、锁定与计时目标。 */
@@ -59,6 +62,7 @@ fun WorkSession.toDraftOrNull(): WorkSessionDraft? = taskId?.let { linkedTaskId 
         startsAt = startsAt,
         endsAt = endsAt,
         id = id,
+        stageId = stageId,
         note = note,
         isLocked = isLocked,
         focusTargetSeconds = focusTargetSeconds,

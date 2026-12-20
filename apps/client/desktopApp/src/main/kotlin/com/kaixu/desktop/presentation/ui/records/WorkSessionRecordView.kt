@@ -61,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaixu.core.platform.CalendarDate
+import com.kaixu.data.datasource.local.LocalDataSources
+import com.kaixu.desktop.presentation.ui.resources.AccountTaskResources
 import com.kaixu.desktop.presentation.components.DesktopDurationUnit
 import com.kaixu.desktop.presentation.components.DesktopDurationUnitInput
 import com.kaixu.desktop.presentation.components.DesktopHairlineDivider
@@ -85,6 +87,7 @@ import com.kaixu.domain.model.scheduling.FocusSessionStatus
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
 import com.kaixu.domain.model.scheduling.WorkSessionDetail
+import com.kaixu.domain.model.scheduling.WorkSessionStageChange
 import com.kaixu.domain.model.scheduling.WorkSessionEditDraft
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.scheduling.plannedDurationMillis
@@ -145,7 +148,7 @@ internal fun WorkSessionRecordView(
     liveFocusElapsedMillis: Long,
     busy: Boolean,
     viewModel: RecordDetailViewModel,
-    extensions: RecordExtensionStore,
+    sources: LocalDataSources,
     onBack: () -> Unit,
     onOpenRecord: (LocalRecordTarget) -> Unit,
     onOpenWorkspace: (String) -> Unit,
@@ -164,7 +167,7 @@ internal fun WorkSessionRecordView(
     val sessionDate = remember(session.startsAt) { RecordZone.localDateOf(session.startsAt) }
     val today = remember(nowMillis) { RecordZone.localDateOf(nowMillis) }
 
-    val sessionExt = session.localNotes.toEditorState(extensions.selectedStages[session.id])
+    val sessionExt = session.localNotes.toEditorState(session.stageId)
     val inherited = RecordLinks(workspaceIds = content.linkedResourceIds).resolve(content.workspaceResources)
 
     val editor = remember(session.id) { RecordEditState(SessionEditFormState.from(session, sessionExt)) }
@@ -180,7 +183,6 @@ internal fun WorkSessionRecordView(
         scope.launch {
             when (val outcome = viewModel.saveWorkSession(draft, confirmed, form.original)) {
                 is RecordActionOutcome.Success -> {
-                    extensions.selectedStages[session.id] = form.extras.selectedStageId
                     pendingConfirmation = null
                     editor.close()
                     outcome.message?.let(onToast)
@@ -217,6 +219,8 @@ internal fun WorkSessionRecordView(
         submitEdit(
             WorkSessionEditDraft(
                 localNotes = form.extras.toNotes(),
+                stageChange = if (form.extras.selectedStageId != original.stageId)
+                    WorkSessionStageChange(form.extras.selectedStageId) else null,
                 startsAt = if (start == original.startsAt - original.startsAt.mod(60_000L)) original.startsAt else start,
                 endsAt = if (end == original.endsAt - original.endsAt.mod(60_000L)) original.endsAt else end,
                 note = form.note.trim().ifEmpty { null },
@@ -630,7 +634,9 @@ internal fun WorkSessionRecordView(
             } else {
                 val resources = sessionExt.links.resolve(content.workspaceResources)
                 RecordLinkedResourcesSection(resources, palette.sessionAccent, onOpenResource, "session-resources")
-                RecordLinkedResourcesSection(
+                if (sources.sync != null && linkedTask?.workspaceId != null) {
+                    AccountTaskResources(sources, requireNotNull(linkedTask.workspaceId), linkedTask.id, onOpenResource, inherited = true)
+                } else RecordLinkedResourcesSection(
                     inherited.filterNot { it.realResourceId?.let(sessionExt.links.workspaceIds::contains) == true },
                     palette.sessionAccent, onOpenResource, "session-task-resources", title = "任务资料",
                 )

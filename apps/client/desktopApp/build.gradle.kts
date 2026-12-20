@@ -45,6 +45,7 @@ compose.desktop {
         configuredJbrHome?.let { javaHome = it }
         mainClass = "com.kaixu.desktop.MainKt"
         nativeDistributions {
+            modules("java.net.http", "java.instrument", "jdk.unsupported")
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "KaiXuDemo"
             packageVersion = "0.1.0"

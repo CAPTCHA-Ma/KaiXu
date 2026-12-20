@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kaixu.android.data.*
 import com.kaixu.core.session.SpaceContext
+import com.kaixu.core.session.isTemporarySessionFailure
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.sync.SyncResult
 import com.kaixu.data.datasource.local.sync.Comparison
@@ -96,14 +97,36 @@ internal class WorkspaceViewModel(
     private val searches = mutableMapOf<String, String>()
     private val filter get() = filters[session?.context?.accountId] ?: DirectoryFilter()
 
-    private var restoring = openAccount != null
+    private var restoring = false
+    private var retryRestore = false
     private var periodic: Job? = null
 
     init {
-        if (restoring) viewModelScope.launch {
-            val saved = auth.restore(++round)
-            restoring = false
-            if (saved != null) activate(saved, now()) else if (active) refresh()
+        if (openAccount != null) restoreSession()
+    }
+
+    private fun restoreSession() {
+        if (restoring || session != null) return
+        restoring = true
+        retryRestore = false
+        viewModelScope.launch {
+            val saved = try {
+                auth.restore(++round)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                retryRestore = failure.isTemporarySessionFailure()
+                null
+            } finally {
+                restoring = false
+            }
+            if (saved != null) activate(saved, now())
+            else if (active && retryRestore) {
+                show(Content.Login("暂时无法恢复登录，稍后自动重试"))
+                val ticket = round
+                delay(15_000)
+                if (active && ticket == round && retryRestore) restoreSession()
+            } else if (active) refresh()
         }
     }
 
@@ -167,7 +190,7 @@ internal class WorkspaceViewModel(
         periodic?.cancel()
         if (active) {
             if (session?.account?.remainingOfflineMs?.let { it <= 0 } == true) signOut(expired = true)
-            if (!restoring) refresh()
+            if (retryRestore) restoreSession() else if (!restoring) refresh()
             startPolling()
         } else {
             if (submitting) message = "提交结果待确认，请重新查看后再操作"
@@ -181,7 +204,8 @@ internal class WorkspaceViewModel(
     fun register(email: String, password: String, name: String) = authenticate(email, password, name)
 
     private fun authenticate(email: String, password: String, name: String?) {
-        if (!active || session != null || current.value.content !is Content.Login) return
+        if (!active || restoring || session != null || current.value.content !is Content.Login) return
+        retryRestore = false
         invalidate()
         val generation = round
         val started = now()
@@ -212,6 +236,7 @@ internal class WorkspaceViewModel(
     }
 
     fun signOut(expired: Boolean = false) {
+        retryRestore = false
         invalidate()
         periodic?.cancel()
         timer?.cancel()

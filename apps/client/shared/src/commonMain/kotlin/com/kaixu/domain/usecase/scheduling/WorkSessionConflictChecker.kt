@@ -50,6 +50,13 @@ internal object WorkSessionConflictChecker {
             proposed.map { requireNotNull(it.taskId) }.distinct().sorted()
                 .associateWith { scope.requirePlannableTask(it).first }
         }
+        for (session in proposed) {
+            val stageId = session.stageId ?: continue
+            if (stageId != editing?.stageId) {
+                val task = tasksById.getValue(requireNotNull(session.taskId))
+                require(task.stages.any { it.id == stageId }) { "关联阶段已变更，请重新选择" }
+            }
+        }
         // 在展示冲突前核对预估，避免用户确认后才发现计划需要重新计算。
         if (estimate != null) estimate.verify(tasksById.getValue(estimate.taskId).estimatedMinutes)
 

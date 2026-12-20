@@ -1,5 +1,8 @@
 package com.kaixu.desktop.app
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.data.datasource.local.sync.SyncResult
@@ -30,6 +33,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.room.useReaderConnection
 import com.kaixu.app.di.AppGraph
 import com.kaixu.core.session.SpaceContext
+import com.kaixu.core.session.isTemporarySessionFailure
 import com.kaixu.core.session.SpaceMode
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.defaultDesktopDatabaseFile
@@ -87,6 +91,9 @@ sealed interface DesktopSpaceState {
     data object Closed : DesktopSpaceState
 }
 
+/** 本地空间可以先于认证完成挂载，在线服务就绪后一起通知当前界面。 */
+internal class DesktopOnlineServices(val resources: ResourceClient, val feeds: DesktopFeeds?)
+
 /** 一个挂载独占导航 ViewModel、后台订阅、依赖图及数据库。 */
 class DesktopSpace internal constructor(val sources: LocalDataSources) : DesktopSpaceState, ViewModelStoreOwner {
     val context = sources.context
@@ -95,13 +102,14 @@ class DesktopSpace internal constructor(val sources: LocalDataSources) : Desktop
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val chatInbox = MutableStateFlow<ChatInbox?>(null)
     internal var chatPreferences: ChatPreferences? = null
-    internal var feeds: DesktopFeeds? = null
+    internal var online by mutableStateOf<DesktopOnlineServices?>(null)
     internal var courseCache = CanvasCourseCache()
     internal var invalidChatSettings = false
     internal var accountDisplayName: String? = null
 
     internal fun invalidate() {
-        feeds?.close()
+        online?.feeds?.close()
+        online = null
         sources.invalidate()
         scope.cancel()
         viewModelStore.clear()
@@ -112,14 +120,18 @@ class DesktopSpace internal constructor(val sources: LocalDataSources) : Desktop
  * sessionEvents 由认证模块注入。每次登录/重绑发已核验的服务端 UUID，显式退出发 null。
  * 不使用可合并同值的登录状态来表示重登，不接收邮箱、昵称、凭据或未认证的输入。
  */
-class DesktopAppContainer(
-    sessionEvents: Flow<String?> = emptyFlow(),
-    private val root: File = defaultDesktopDatabaseFile().parentFile.parentFile,
+class DesktopAppContainer private constructor(
+    sessionEvents: Flow<String?>,
+    private val root: File,
+    private val client: DesktopApi,
 ) : ViewModel() {
-    private var api: DesktopApi? = null
-    internal constructor(root: File, api: DesktopApi) : this(root = root) {
-        this.api = api
-    }
+    constructor(
+        sessionEvents: Flow<String?> = emptyFlow(),
+        root: File = defaultDesktopDatabaseFile().parentFile.parentFile,
+    ) : this(sessionEvents, root, DesktopApi())
+
+    internal constructor(root: File, api: DesktopApi) : this(emptyFlow(), root, api)
+
     private data class Request(val userId: String?, val generation: Long)
     internal val localResourceDirectory = root.resolve("local/resources")
     private val requests = Channel<Request>(Channel.CONFLATED)
@@ -130,6 +142,7 @@ class DesktopAppContainer(
     private val account = MutableStateFlow(AccountStatus())
     val accountStatus = account.asStateFlow()
 
+    private val credentials = client.credentials(root)
     private val resumeFile = root.resolve("last-verified-account")
     private val pendingDisplayNames = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -139,7 +152,7 @@ class DesktopAppContainer(
         account.value = account.value.copy(signingIn = true, error = null)
         space.scope.launch {
             try {
-                val confirmed = (api ?: DesktopApi()).login(email, password, displayName)
+                val confirmed = client.login(email, password, displayName)
                 val resolvedName = confirmed.displayName
                     ?: displayName?.trim()?.takeIf { it.isNotEmpty() }
                     ?: email.trim().substringBefore('@').takeIf { it.isNotEmpty() }
@@ -149,6 +162,7 @@ class DesktopAppContainer(
                 publishIfCurrent(space) {
                     val previous = session
                     resumeFile.writeText(confirmed.account)
+                    confirmed.remember(credentials)
                     session = confirmed
                     switchTo(confirmed.account)
                     if (previous != null) revokeSession(previous)
@@ -169,6 +183,10 @@ class DesktopAppContainer(
     }
 
     fun logout() {
+        if (runCatching { credentials?.clear() }.isFailure) {
+            account.value = account.value.copy(error = "无法清除本机登录凭据，请重试退出。")
+            return
+        }
         if (resumeFile.exists() && !resumeFile.delete()) {
             account.value = account.value.copy(error = "无法清除本机登录标记，请检查目录权限后重试退出。")
             return
@@ -197,8 +215,8 @@ class DesktopAppContainer(
     private fun connect(space: DesktopSpace) {
         val sync = space.sources.sync ?: return
         val remote = session?.takeIf { it.account == space.context.accountId } ?: return
-        space.chatPreferences?.takeUnless { space.invalidChatSettings }?.let { prefs ->
-            fun mounted() = current.value === space && session === remote
+        fun mounted() = current.value === space && session === remote
+        val workspaceFeeds = space.chatPreferences?.takeUnless { space.invalidChatSettings }?.let { prefs ->
             val directory = root.resolve("accounts/${remote.account}")
             space.courseCache = CanvasCourseCache(remote.account, directory.resolve("canvas-courses.dat"))
             val repo = remote.sourceRepository(space.courseCache, ::mounted)
@@ -213,7 +231,6 @@ class DesktopAppContainer(
                     }.upload(id, upload)
                 }),
                 background = { java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow == null })
-            space.feeds = feeds
             space.scope.launch {
                 sync.resourceScopes.collect { scopes ->
                     feeds.permissions(scopes.filterValues { it.workspace.status == WorkspaceStatus.ACTIVE }
@@ -221,12 +238,22 @@ class DesktopAppContainer(
                             "CREATE_TASK" in grant.workspace.allowedActions.orEmpty(), grant.writable) })
                 }
             }
+            feeds
         }
+        space.online = DesktopOnlineServices(ResourceClient(space.sources, remote, ::mounted), workspaceFeeds)
         space.scope.launch {
             sync.requests.collect {
                 delay(250)
                 publishIfCurrent(space) { account.value = account.value.copy(syncing = true) }
                 val result = sync.synchronize(remote)
+                if (result == SyncResult.NEED_LOGIN) {
+                    publishIfCurrent(space) {
+                        session = null
+                        switchTo(remote.account)
+                        account.value = AccountStatus(result = SyncResult.NEED_LOGIN)
+                    }
+                    return@collect
+                }
                 // 即使撤权后另一范围读取失败，也要移除仓储内的旧任务快照。
                 try {
                     space.graph.fixedEventUseCases.refresh()
@@ -265,20 +292,8 @@ class DesktopAppContainer(
     internal fun chatInbox(sources: LocalDataSources) =
         (current.value as? DesktopSpace)?.takeIf { it.sources === sources }?.chatInbox
 
-    internal fun resourceClient(sources: LocalDataSources): com.kaixu.desktop.sync.ResourceClient? {
-        val space = current.value as? DesktopSpace ?: return null
-        val active = session ?: return null
-        if (space.sources !== sources || active.account != sources.context.accountId) return null
-        return com.kaixu.desktop.sync.ResourceClient(sources, active) {
-            current.value === space && session === active
-        }
-    }
-
     val hasOnlineSession: Boolean
-        get() {
-            val space = current.value as? DesktopSpace ?: return false
-            return session?.account == space.context.accountId && space.context.accountId != null
-        }
+        get() = (current.value as? DesktopSpace)?.online != null
 
     internal fun sourceRepository(sources: LocalDataSources?): SourceRepository? {
         val space = current.value as? DesktopSpace ?: return null
@@ -287,7 +302,7 @@ class DesktopAppContainer(
         return active.sourceRepository(space.courseCache) { current.value === space && session === active }.also { repo ->
             repo.sourceEdited = { id, source, credential ->
                 space.scope.launch {
-                    space.feeds?.sourceEdited(id, source, credential)
+                    space.online?.feeds?.sourceEdited(id, source, credential)
                     space.courseCache.forget(id, repo.isCurrent)
                 }
             }
@@ -469,7 +484,7 @@ class DesktopAppContainer(
         val (space, active) = requireOnlineSession()
         try {
             active.leaveWorkspace(workspaceId, membershipId)
-            space.feeds?.revoke(workspaceId)
+            space.online?.feeds?.revoke(workspaceId)
             syncImmediately(space, active)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -497,7 +512,9 @@ class DesktopAppContainer(
                         if (next.accountDisplayName != null) {
                             account.value = account.value.copy(displayName = next.accountDisplayName)
                         }
-                        connect(next)
+                        if (session == null && request.generation == 1L && request.userId != null) {
+                            restore(next, request.userId)
+                        } else connect(next)
                     } else next.invalidate()
                 } catch (_: Exception) {
                     // 挂载失败保持锁定，不能退回其他账号或独立库。
@@ -509,11 +526,44 @@ class DesktopAppContainer(
         }
     }
 
+    private fun restore(space: DesktopSpace, user: String) {
+        val store = credentials ?: return
+        space.scope.launch {
+            while (current.value === space && session == null && !account.value.signingIn) {
+                account.value = account.value.copy(signingIn = true)
+                try {
+                    val saved = withContext(Dispatchers.IO) { store.load() }
+                    if (saved == null || saved.account != user) {
+                        account.value = account.value.copy(signingIn = false, result = SyncResult.NEED_LOGIN)
+                        return@launch
+                    }
+                    val restored = client.restore(store, saved)
+                    publishIfCurrent(space) {
+                        session = restored
+                        connect(space)
+                        account.value = AccountStatus(displayName = restored.displayName ?: space.accountDisplayName)
+                    }
+                    return@launch
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    val retry = error.isTemporarySessionFailure()
+                    publishIfCurrent(space) {
+                        account.value = account.value.copy(signingIn = false,
+                            result = if (retry) SyncResult.UNAVAILABLE else SyncResult.NEED_LOGIN)
+                    }
+                    if (!retry) return@launch
+                    delay(15_000)
+                }
+            }
+        }
+    }
+
     init {
-        // 仅恢复未退出的个人缓存。网络请求仍需重新登录。
+        // 先打开上次的个人缓存，联网核验成功后再启动同步。
         val cached = runCatching { SpaceContext.account(resumeFile.readText(), 0).accountId }.getOrNull()
         switchTo(cached)
-        if (cached != null) account.value = AccountStatus(result = SyncResult.NEED_LOGIN)
+        if (cached != null && credentials == null) account.value = AccountStatus(result = SyncResult.NEED_LOGIN)
     }
 
     private val events = viewModelScope.launch { sessionEvents.collect { session = null; switchTo(it) } }

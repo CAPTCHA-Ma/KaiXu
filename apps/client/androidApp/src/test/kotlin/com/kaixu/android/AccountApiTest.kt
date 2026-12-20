@@ -185,6 +185,83 @@ class AccountApiTest {
         ), paths)
     }
 
+    @Test fun restoreCommitsRotationBeforeVerificationAndClearsRejectedCredentials() = runTest {
+        val root = java.nio.file.Files.createTempDirectory("android-restore").toFile()
+        val file = root.resolve("session.dat")
+        fun store() = com.kaixu.core.session.SessionCredentialStore(file, "test", { it }, { it })
+        var rotations = 0
+        val http = Fake { path, body, _, _ ->
+            when (path) {
+                "/auth/login" -> credentials("0")
+                "/auth/refresh" -> {
+                    assertEquals("rotation-$rotations", body!!.text("refreshToken"))
+                    if (rotations == 2) throw SyncProblem(401, null)
+                    credentials((++rotations).toString())
+                }
+                "/me" -> {
+                    if (rotations == 1) throw IOException()
+                    buildJsonObject { put("id", user) }
+                }
+                else -> error(path)
+            }
+        }
+        val vault = MemoryVault()
+        fun client() = AndroidWorkspaceApi(http, vault, legacyCredentials = store()) { "device" }
+        try {
+            store().save(user, "rotation-0")
+            assertFailsWith<IOException> { client().restore(2) }
+            assertEquals("rotation-1", store().load()?.refresh)
+            assertEquals(user, client().restore(3)?.context?.accountId)
+            assertNull(store().load())
+            assertEquals("rotation-2", vault.read()!!.text("refreshToken"))
+            val restored = requireNotNull(client().restore(4)?.account)
+            assertFailsWith<SyncProblem> { restored.renew() }
+            assertNull(client().restore(5))
+            val signedIn = requireNotNull(client().login("a", "b", 6).account)
+            signedIn.rememberVerified()
+            signedIn.forget()
+            assertNull(client().restore(7))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun temporaryRestoreFailureRetriesWithoutManualLogin() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        var attempts = 0
+        val online = AndroidWorkspaceApi(Fake { path, _, _, _ ->
+            when (path) {
+                "/auth/login" -> credentials("valid")
+                "/me" -> buildJsonObject { put("id", user) }
+                "/workspaces" -> buildJsonObject { putJsonArray("items") {}; put("nextCursor", JsonNull) }
+                "/auth/logout" -> buildJsonObject {}
+                else -> error(path)
+            }
+        }) { "device" }
+        val auth = object : SignIn by online {
+            override suspend fun restore(generation: Long): OnlineSession {
+                // 首次读取凭据期间进入前台，随后模拟迁移请求断网。
+                if (++attempts == 1) {
+                    delay(1)
+                    throw IOException()
+                }
+                return online.login("test", "password", generation)
+            }
+        }
+        val model = WorkspaceViewModel(auth, { testScheduler.currentTime }, openAccount = { throw IOException() })
+        try {
+            model.availability(true)
+            assertFalse(model.state.value.signedIn)
+            testScheduler.advanceTimeBy(15_002)
+            assertEquals(2, attempts)
+            assertEquals(user, model.state.value.user)
+        } finally {
+            model.signOut()
+            Dispatchers.resetMain()
+        }
+    }
+
     @Test fun concurrentUnauthorizedCallsRotateOnlyOnce() = runTest {
         var rotations = 0
         val api = AccountApi(Fake { path, body, bearer, _ ->

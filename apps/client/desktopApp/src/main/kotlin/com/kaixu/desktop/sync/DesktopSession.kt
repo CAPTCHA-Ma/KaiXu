@@ -1,6 +1,11 @@
 package com.kaixu.desktop.sync
 
 import com.kaixu.core.session.SpaceContext
+import com.kaixu.core.session.SessionCredentialStore
+import com.kaixu.core.session.rotateSession
+import com.sun.jna.platform.win32.Crypt32Util
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.data.datasource.local.sync.SyncRemote
 import java.io.EOFException
@@ -147,6 +152,16 @@ internal class DesktopApi(
         saveCanvasDownload(client, request, destination, isCurrent)
     }
 
+    fun credentials(directory: java.io.File) = if (windowsProfile) SessionCredentialStore(
+        directory.resolve("session.dat"), root,
+        { Crypt32Util.cryptProtectData(it) }, { Crypt32Util.cryptUnprotectData(it) },
+    ) else null
+
+    suspend fun restore(store: SessionCredentialStore, saved: SessionCredentialStore.Saved): DesktopSession {
+        val response = rotateSession(store, saved.account, saved.refresh) { send("/auth/refresh", it) }
+        return DesktopSession(this, response, store).also { it.verify() }
+    }
+
     suspend fun login(email: String, password: String, displayName: String? = null): DesktopSession {
         val response = send(if (displayName == null) "/auth/login" else "/auth/register", buildJsonObject {
             displayName?.let { put("displayName", it.trim()) }
@@ -201,19 +216,32 @@ private class Tokens(data: JsonObject) {
     val refresh = data.getValue("refreshToken").jsonPrimitive.also { require(it.isString && it.content.isNotBlank()) }.content
 }
 
-/** 令牌不持久化。轮换后必须仍是本次登录的人，且 /me 再次确认。 */
-internal class DesktopSession(private val api: DesktopApi, response: JsonObject) : SyncRemote {
-    private var tokens = Tokens(response)
+/** 仅持久化刷新令牌。轮换后必须仍是本次登录的人，且 /me 再次确认。 */
+internal class DesktopSession(
+    private val api: DesktopApi,
+    response: JsonObject,
+    private var credentials: SessionCredentialStore? = null,
+) : SyncRemote {
+    private val rotation = Mutex()
+    @Volatile private var tokens = Tokens(response)
+
+    private var refreshToken = tokens.refresh
     val account = tokens.account
     var displayName: String? = tokens.displayName
         private set
 
+    fun remember(store: SessionCredentialStore?) {
+        store?.save(account, refreshToken)
+        credentials = store
+    }
+
     override suspend fun verify(): String {
+        val observed = tokens.access
         val me = try {
-            api.send("/me", bearer = tokens.access)
+            api.send("/me", bearer = observed)
         } catch (error: SyncProblem) {
             if (error.status != 401) throw error
-            refresh()
+            refresh(observed)
             return account
         }
         val user = me.id()
@@ -222,8 +250,11 @@ internal class DesktopSession(private val api: DesktopApi, response: JsonObject)
         return user
     }
 
-    suspend fun refresh() {
-        val next = Tokens(api.send("/auth/refresh", buildJsonObject { put("refreshToken", tokens.refresh) }))
+    suspend fun refresh(observed: String = tokens.access) = rotation.withLock {
+        if (observed != tokens.access) return@withLock
+        val next = Tokens(rotateSession(credentials, account, refreshToken) { api.send("/auth/refresh", it) })
+        // Keep the old access token until the new identity has been verified.
+        refreshToken = next.refresh
         val me = api.send("/me", bearer = next.access)
         if (next.account != account || me.id() != account) {
             throw SyncProblem(401, "UNAUTHENTICATED")
@@ -232,7 +263,9 @@ internal class DesktopSession(private val api: DesktopApi, response: JsonObject)
         displayName = me.optionalDisplayName() ?: next.displayName ?: displayName
     }
 
-    suspend fun logout() { api.send("/auth/logout", bearer = tokens.access) }
+    suspend fun logout() = rotation.withLock {
+        api.send("/auth/logout", bearer = tokens.access)
+    }
     override suspend fun scopes(known: List<String>) = api.send("/sync/scopes", buildJsonObject {
         put("knownScopeKeys", JsonArray(known.map(::JsonPrimitive)))
     }, tokens.access)
@@ -260,12 +293,15 @@ internal class DesktopSession(private val api: DesktopApi, response: JsonObject)
         json: JsonObject? = null,
         method: String? = null,
         idempotencyKey: String? = null,
-    ): JsonObject = try {
-        api.send(path, json = json, bearer = tokens.access, method = method, idempotencyKey = idempotencyKey)
-    } catch (error: SyncProblem) {
-        if (error.status != 401 || error.code == "SOURCE_AUTH_FAILED") throw error
-        refresh()
-        api.send(path, json = json, bearer = tokens.access, method = method, idempotencyKey = idempotencyKey)
+    ): JsonObject {
+        val observed = tokens.access
+        return try {
+            api.send(path, json = json, bearer = observed, method = method, idempotencyKey = idempotencyKey)
+        } catch (error: SyncProblem) {
+            if (error.status != 401 || error.code == "SOURCE_AUTH_FAILED") throw error
+            refresh(observed)
+            api.send(path, json = json, bearer = tokens.access, method = method, idempotencyKey = idempotencyKey)
+        }
     }
 
     fun sourceRepository(courseCache: CanvasCourseCache = CanvasCourseCache(), isCurrent: () -> Boolean) =

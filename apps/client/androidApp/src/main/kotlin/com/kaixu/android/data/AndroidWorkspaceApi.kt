@@ -5,6 +5,9 @@ import com.kaixu.data.remote.attachmentPath
 import com.kaixu.data.remote.resourceDigest
 import com.kaixu.domain.model.resources.ResourceFile
 import com.kaixu.core.session.SpaceContext
+import com.kaixu.core.session.SessionCredentialStore
+import com.kaixu.core.session.isTemporarySessionFailure
+import com.kaixu.core.session.rotateSession
 import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.data.datasource.remote.WorkspaceReads
 import java.net.HttpURLConnection
@@ -46,12 +49,13 @@ internal interface Transport {
 internal class AndroidWorkspaceApi(
     private val transport: Transport = AndroidHttp(),
     private val vault: SessionVault? = null,
+    private val legacyCredentials: SessionCredentialStore? = null,
     private val deviceId: () -> String,
 ) : SignIn {
     override suspend fun restore(generation: Long): OnlineSession? = withContext(Dispatchers.IO) {
         val cache = vault ?: return@withContext null
         try {
-            val saved = cache.read() ?: return@withContext null
+            val saved = cache.read() ?: return@withContext migrateLegacy(cache, generation)
             val verified = saved.getValue("verifiedAt").jsonPrimitive.long
             require(System.currentTimeMillis() - verified in 0 until OFFLINE_WINDOW)
             val user = saved.getValue("user").jsonObject.text("id")
@@ -60,10 +64,25 @@ internal class AndroidWorkspaceApi(
             OnlineSession(context, api.ttl, WorkspaceReads(context) { api.call(it) }, api, api.displayName)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            if (failure.isTemporarySessionFailure()) throw failure
             cache.clear()
+            legacyCredentials?.clear()
             null
         }
+    }
+
+    // #151 的旧文件只有刷新令牌，不能据此授予离线访问。联网核验后迁移一次。
+    private suspend fun migrateLegacy(cache: SessionVault, generation: Long): OnlineSession? {
+        val legacy = legacyCredentials ?: return null
+        val saved = legacy.load() ?: return null
+        val auth = rotateSession(legacy, saved.account, saved.refresh) { transport.send("/auth/refresh", it) }
+        val context = SpaceContext.account(saved.account, generation)
+        val api = AccountApi(transport, saved.account, auth, cache)
+        api.verify()
+        api.rememberVerified()
+        legacy.clear()
+        return OnlineSession(context, api.ttl, WorkspaceReads(context) { api.call(it) }, api, api.displayName)
     }
 
     override suspend fun login(email: String, password: String, generation: Long) =
@@ -82,6 +101,7 @@ internal class AndroidWorkspaceApi(
         val context = SpaceContext.account(auth.getValue("user").jsonObject.text("id"), generation)
         val api = AccountApi(transport, requireNotNull(context.accountId), auth, vault)
         api.verify()
+        if (legacyCredentials != null) withContext(Dispatchers.IO) { legacyCredentials.clear() }
         val resolvedName = api.displayName
             ?: name?.trim()?.takeIf { it.isNotEmpty() }
             ?: email.trim().substringBefore('@').takeIf { it.isNotEmpty() }
@@ -176,14 +196,16 @@ internal class AccountApi(
             val next = http.send("/auth/refresh", buildJsonObject { put("refreshToken", previous) })
             if (next.getValue("user").jsonObject.text("id") != user) throw SyncProblem(401, null)
             val token = next.credential("accessToken")
+            // /me 暂时不可达时仍保留新刷新令牌，不延长离线授权。
+            refresh = next.credential("refreshToken")
+            if (vault != null) withContext(NonCancellable + Dispatchers.IO) { persist(verified = false) }
             verify(token)
             ttl = next.lifetime()
-            refresh = next.credential("refreshToken")
             access = token
             if (vault != null) withContext(Dispatchers.IO) { persist(verified = true, force = true) }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            if (e is java.io.IOException || e is SyncProblem && (e.status >= 500 || e.status == 429)) throw e
+            if (e.isTemporarySessionFailure()) throw e
             closed = true
             forget()
             throw SyncProblem(401, null)

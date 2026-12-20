@@ -14,6 +14,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import com.kaixu.data.datasource.local.database.openDesktopDatabase
+import com.kaixu.data.datasource.local.entity.SyncState
+import com.kaixu.data.datasource.local.entity.WorkspaceEntity
+import com.kaixu.domain.model.workspaces.WorkspaceKind
 import com.kaixu.desktop.app.DesktopApp
 import com.kaixu.desktop.app.DesktopAppContainer
 import com.kaixu.desktop.app.DesktopSpace
@@ -23,6 +27,8 @@ import com.sun.net.httpserver.HttpServer
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterIsInstance
@@ -83,6 +89,84 @@ class SettingsAccountUiTest {
         output.parentFile.mkdirs()
         Image.makeFromBitmap(image.asSkiaBitmap()).use {
             output.writeBytes(requireNotNull(it.encodeToData()).bytes)
+        }
+    }
+
+    @Test
+    fun resourcesResumeInPlaceWhenLoginFinishesAfterOpeningWorkspace() {
+        org.junit.Assume.assumeTrue(com.kaixu.desktop.sync.windowsProfile)
+        val project = WorkspaceEntity(ownerUserId = ACCOUNT_A, kind = WorkspaceKind.PROJECT,
+            name = "资料测试", serverVersion = 1, syncState = SyncState.SYNCED)
+        val database = openDesktopDatabase(root.resolve("accounts/$ACCOUNT_A/kaixu.db"))
+        try {
+            runBlocking { database.syncDao().merge(project) }
+        } finally {
+            database.close()
+        }
+
+        val ready = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val user = """{"id":"$ACCOUNT_A"}"""
+        val key = "workspace:${project.id}"
+        val record = """{"id":"${project.id}","ownerUserId":"$ACCOUNT_A","name":"${project.name}","version":1,
+            "visibility":"PERSONAL","kind":"PROJECT","status":"ACTIVE","description":null,"archivedAt":null,
+            "createdAt":"2026-12-12T00:00:00Z","updatedAt":"2026-12-12T00:00:00Z",
+            "courseRelation":{"state":"NONE"},"allowedActions":["UPDATE"]}"""
+        val resourceId = java.util.UUID.randomUUID().toString()
+        val resource = """{"id":"$resourceId","workspaceId":"${project.id}","createdBy":"$ACCOUNT_A",
+            "kind":"TEXT","name":"会议纪要","version":1,"description":null,"currentAttachmentId":null,
+            "url":null,"textContent":"已恢复的资料正文","linkedTaskIds":[],
+            "createdAt":"2026-12-12T00:00:00Z","updatedAt":"2026-12-12T00:00:00Z"}"""
+        server.createContext("/") { exchange ->
+            val body = when (exchange.requestURI.path) {
+                "/auth/refresh" -> {
+                    ready.await(12, TimeUnit.SECONDS)
+                    """{"user":$user,"accessToken":"access","refreshToken":"rotated"}"""
+                }
+                "/me" -> user
+                "/sync/scopes" -> """{"scopes":[{"scopeKey":"$key","revision":"1"}],"revokedScopeKeys":[]}"""
+                "/sync/pull" -> """{"scopeKey":"$key","revision":"1","nextCursor":null,"complete":true,
+                    "items":[{"entityType":"WORKSPACE","record":$record},{"entityType":"RESOURCE","record":$resource}]}"""
+                else -> "{}"
+            }
+            val bytes = body.toByteArray()
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        val api = DesktopApi("http://127.0.0.1:${server.address.port}")
+        root.resolve("last-verified-account").writeText(ACCOUNT_A)
+        requireNotNull(api.credentials(root)).save(ACCOUNT_A, "saved")
+        val host = DesktopAppContainer(root, api)
+        try {
+            compose.setContent {
+                if (mountedUi.value) CompositionLocalProvider(
+                    LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner,
+                ) {
+                    Box(Modifier.width(1200.dp).height(800.dp)) { DesktopApp(container = host) }
+                }
+            }
+            for (tag in listOf("nav-workspaces", "workspace-card-${project.id}", "resource-open-all")) {
+                awaitTag(tag)
+                clickTag(tag)
+            }
+            awaitTag("resources-offline")
+            val space = host.state.value as DesktopSpace
+            assertTrue(!host.hasOnlineSession)
+            ready.countDown()
+            compose.waitUntil(10_000) { space.sources.sync!!.resourceScopes.value.containsKey(project.id) }
+            awaitTag("resource-create")
+            compose.onNodeWithText("上传文件").assertExists()
+            compose.onNodeWithTag("resources-offline").assertDoesNotExist()
+            assertTrue(host.state.value === space)
+            clickTag("account-resource-$resourceId")
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("已恢复的资料正文").fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            ready.countDown()
+            compose.runOnIdle { mountedUi.value = false }
+            compose.waitForIdle()
+            runBlocking { host.shutdown() }
+            server.stop(0)
         }
     }
 
