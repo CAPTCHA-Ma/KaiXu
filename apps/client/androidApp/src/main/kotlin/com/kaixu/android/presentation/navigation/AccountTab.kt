@@ -29,6 +29,43 @@ import com.kaixu.android.presentation.viewmodel.WorkspaceViewModel
 import com.kaixu.data.datasource.local.sync.Comparison
 import com.kaixu.data.datasource.local.sync.SyncResult
 
+@Composable
+private fun SyncButton(model: WorkspaceViewModel) {
+    val running by model.isSyncingAccount.collectAsState()
+    // 快速同步不闪动图标，耗时较长时再显示进度。
+    var isSyncing by remember(running) { mutableStateOf(false) }
+    LaunchedEffect(running) {
+        if (running) {
+            kotlinx.coroutines.delay(350)
+            isSyncing = true
+        }
+    }
+    val spinAngle = if (isSyncing) {
+        val infinite = rememberInfiniteTransition(label = "sync-spin")
+        val angle by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+            label = "sync-angle",
+        )
+        angle
+    } else {
+        0f
+    }
+    AndroidIconCircleButton(
+        onClick = model::syncAccount,
+        size = 30.dp,
+    ) {
+        AndroidVectorGlyph(
+            kind = AndroidGlyphKind.REFRESH,
+            color = if (isSyncing) AndroidKaiXuColors.Primary else AndroidKaiXuColors.Muted,
+            modifier = Modifier
+                .size(13.5.dp)
+                .graphicsLayer { rotationZ = spinAngle },
+        )
+    }
+}
+
 /** 在线与离线使用同一账号库，保持正在编辑的表单和滚动位置。 */
 @Composable
 internal fun AccountTab(
@@ -37,7 +74,6 @@ internal fun AccountTab(
 ) {
     val state by model.state.collectAsState()
     val data by model.data.collectAsState()
-    val isSyncing by model.isSyncingAccount.collectAsState()
     val ready = data as? AccountData.Ready
     if (!state.signedIn) return
     if (ready == null) {
@@ -54,30 +90,7 @@ internal fun AccountTab(
         if (offline) {
             Text("离线保存", fontSize = 12.sp, color = AndroidKaiXuColors.Muted)
         } else {
-            val spinAngle = if (isSyncing) {
-                val infinite = rememberInfiniteTransition(label = "sync-spin")
-                val angle by infinite.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 360f,
-                    animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
-                    label = "sync-angle",
-                )
-                angle
-            } else {
-                0f
-            }
-            AndroidIconCircleButton(
-                onClick = model::syncAccount,
-                size = 30.dp,
-            ) {
-                AndroidVectorGlyph(
-                    kind = AndroidGlyphKind.REFRESH,
-                    color = if (isSyncing) AndroidKaiXuColors.Primary else AndroidKaiXuColors.Muted,
-                    modifier = Modifier
-                        .size(13.5.dp)
-                        .graphicsLayer { rotationZ = spinAngle },
-                )
-            }
+            SyncButton(model)
         }
     }
     key(ready.overview.sources) {

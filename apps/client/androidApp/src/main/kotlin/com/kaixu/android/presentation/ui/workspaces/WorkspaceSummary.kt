@@ -28,18 +28,14 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
 @Composable
-internal fun <T> ReadPanel(key: Any, load: suspend () -> T, content: @Composable (T) -> Unit) {
-    var attempt by remember(key) { mutableIntStateOf(0) }
-    val result by produceState<Result<T>?>(null, key, attempt) {
-        value = null
-        value = try {
-            Result.success(load())
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+internal fun <T> ReadPanel(
+    identity: Any,
+    load: suspend () -> T,
+    revision: Any? = null,
+    content: @Composable (T) -> Unit,
+) {
+    var attempt by remember(identity) { mutableIntStateOf(0) }
+    val result by rememberRefreshResult(identity, revision, attempt, load = load)
     val snapshot = result
     when {
         snapshot == null -> Text("读取中…", color = AndroidKaiXuColors.Muted)
@@ -62,9 +58,9 @@ internal fun WorkspaceSummary(space: Workspace, model: WorkspaceViewModel) {
     if (profile.isNotBlank()) Text(profile, color = AndroidKaiXuColors.Muted, fontSize = 13.sp)
     if (space.id !in scopes) return
     val window = remember(space.id, revision) { currentWorkspaceWindow() }
-    ReadPanel<WorkspaceOverview>(space.id to revision, {
+    ReadPanel<WorkspaceOverview>(mounted.sources to space.id, {
         requireNotNull(mounted.graph.workspaceOverview)(space.id, mounted.sources.actorId, window)
-    }) { summary ->
+    }, revision) { summary ->
         Text("任务已完成 ${summary.completedTaskCount} / ${summary.allTaskCount}",
             color = AndroidKaiXuColors.Primary, fontSize = 13.sp)
         val upcoming = summary.fixedEvents.filter {

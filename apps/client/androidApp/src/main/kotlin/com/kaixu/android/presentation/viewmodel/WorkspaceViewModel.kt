@@ -537,7 +537,12 @@ internal class WorkspaceViewModel(
                         if (destination.root != null || cursor != null) read(Target())
                         else show(Content.Failed)
                     }
-                    else -> show(Content.Failed)
+                    else -> {
+                        // 短暂网络故障不卸载当前工作区。权限变化仍按上面的分支处理。
+                        val transient = failure is java.io.IOException ||
+                            (failure is SyncProblem && failure.status in 500..599)
+                        if (!background || !transient) show(Content.Failed)
+                    }
                 }
             }
         }
