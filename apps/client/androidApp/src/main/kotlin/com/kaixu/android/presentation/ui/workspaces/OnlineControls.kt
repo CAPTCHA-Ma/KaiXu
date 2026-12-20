@@ -15,8 +15,6 @@ import com.kaixu.android.presentation.components.*
 import com.kaixu.android.presentation.theme.AndroidKaiXuColors
 import com.kaixu.data.datasource.remote.ReadTask
 import com.kaixu.domain.model.tasks.TaskStatus
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun QuickInput(
@@ -86,48 +84,11 @@ internal fun ConfirmAction(label: String, detail: String, run: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun TaskControls(task: ReadTask, focus: Focus?, draft: Action.Edit?, send: (Action) -> Unit) {
+internal fun TaskControls(task: ReadTask, focus: Focus?, send: (Action) -> Unit) {
     if (task.status == TaskStatus.COMPLETED) {
         AndroidPillButton("重新打开任务", { send(Action.Reopen(task)) }, tone = AndroidPillTone.PRIMARY)
         return
     }
-    var title by remember(task) { mutableStateOf(task.title) }
-    var date by remember(task) { mutableStateOf(task.deadlineDate.orEmpty()) }
-    if (draft != null) {
-        AndroidSubSurface(
-            backgroundColor = AndroidKaiXuColors.PrimarySoft,
-            borderColor = AndroidKaiXuColors.PrimaryBorder,
-        ) {
-            Text(
-                text = "上次未确认的修改：${draft.title} · ${draft.date ?: "无日期"}",
-                fontSize = 12.5.sp,
-                color = AndroidKaiXuColors.Ink,
-            )
-            AndroidPillButton(
-                text = "载入草稿",
-                onClick = {
-                    title = draft.title
-                    date = draft.date.orEmpty()
-                },
-                tone = AndroidPillTone.SOFT,
-                minHeight = 32.dp,
-            )
-        }
-    }
-    val valid = date.isEmpty() || runCatching { LocalDate.parse(date) }.isSuccess
-    AndroidSoftInput(
-        label = "任务名称",
-        value = title,
-        onValueChange = { title = it },
-    )
-    AndroidSoftInput(
-        label = "截止日期 YYYY-MM-DD",
-        value = date,
-        onValueChange = { date = it.trim() },
-        placeholder = "例如：2026-12-25",
-        isError = !valid,
-        supportingText = if (task.deadlineAt != null) "填写日期将替换原截止时间，留空保留原时间" else "留空表示无截止日期",
-    )
     var cancel by remember(task) { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(
@@ -141,12 +102,6 @@ internal fun TaskControls(task: ReadTask, focus: Focus?, draft: Action.Edit?, se
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        AndroidPillButton(
-            text = "保存修改",
-            onClick = { send(Action.Edit(task, title, date.ifEmpty { null })) },
-            tone = AndroidPillTone.PRIMARY,
-            enabled = valid && title.isNotBlank() && (title.trim() != task.title || date != task.deadlineDate.orEmpty()),
-        )
         AndroidPillButton("完成任务", { send(Action.Complete(task, cancel)) }, tone = AndroidPillTone.SOFT)
         if (focus == null || focus.status !in setOf("ACTIVE", "PAUSED")) {
             AndroidPillButton("25 分钟专注", { send(Action.Start(task.id)) }, tone = AndroidPillTone.SECONDARY)
@@ -188,53 +143,6 @@ internal fun FocusControls(focus: Focus, send: (Action) -> Unit) {
                 onClick = { send(Action.ChangeFocus(focus, Transition.STOP)) },
                 tone = AndroidPillTone.PRIMARY,
                 minHeight = 32.dp,
-            )
-        }
-    }
-}
-
-@Composable
-internal fun SlotControls(slot: Slot, send: (Action) -> Unit) {
-    val format = DateTimeFormatter.ofPattern("MM-dd HH:mm")
-    AndroidPanelCard(contentPadding = PaddingValues(14.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            AndroidSectionIconBadge(
-                kind = AndroidGlyphKind.CLOCK,
-                background = AndroidKaiXuColors.SessionTint,
-                tint = AndroidKaiXuColors.SessionAccent,
-                size = 34.dp,
-                glyphSize = 15.dp,
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "${slot.start.format(format)} — ${slot.end.format(format)}",
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = AndroidKaiXuColors.Ink,
-                )
-                Text(
-                    text = "个人工作时段 · UTC${slot.start.offset}",
-                    fontSize = 11.5.sp,
-                    color = AndroidKaiXuColors.Muted,
-                )
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AndroidPillButton(
-                text = "提前 15 分钟",
-                onClick = { send(Action.Shift(slot, -15)) },
-                tone = AndroidPillTone.SECONDARY,
-                minHeight = 34.dp,
-            )
-            AndroidPillButton(
-                text = "推迟 15 分钟",
-                onClick = { send(Action.Shift(slot, 15)) },
-                tone = AndroidPillTone.SOFT,
-                minHeight = 34.dp,
             )
         }
     }

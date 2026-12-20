@@ -176,9 +176,9 @@ internal fun SettingsScreen(
                     tint = AndroidKaiXuColors.SharedAccent,
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("本机与在线空间", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = AndroidKaiXuColors.Ink)
+                    Text("离线保存与同步", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = AndroidKaiXuColors.Ink)
                     Text(
-                        text = "本机任务持久化保存在设备数据库中；在线工作区与本机空间相互隔离，移动端共享日程采用只读保护。",
+                        text = "离线时，任务改动保存在当前账号的本机数据库中。恢复联网后自动上传改动，并合并服务器数据。",
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
                         color = AndroidKaiXuColors.Muted,

@@ -1,6 +1,9 @@
 package com.kaixu.android.data
 
 import com.kaixu.android.BuildConfig
+import com.kaixu.data.remote.attachmentPath
+import com.kaixu.data.remote.resourceDigest
+import com.kaixu.domain.model.resources.ResourceFile
 import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.data.datasource.remote.WorkspaceReads
@@ -31,6 +34,8 @@ internal fun interface SignIn {
 }
 
 internal interface Transport {
+    suspend fun download(id: String, signedPath: String, expected: ResourceFile, bearer: String): ByteArray =
+        error("Attachment transfer unavailable")
     suspend fun send(
         path: String, body: JsonObject? = null, bearer: String? = null,
         method: String = if (body == null) "GET" else "POST", key: String? = null,
@@ -135,6 +140,12 @@ internal class AccountApi(private val http: Transport, val user: String, auth: J
         return result
     }
 
+    suspend fun download(id: String, expected: ResourceFile): ByteArray {
+        val ticket = call("/attachments/$id/download-url").text("downloadUrl")
+        ensureOpen()
+        return http.download(id, ticket, expected, access).also { ensureOpen() }
+    }
+
     suspend fun logout() = rotation.withLock {
         closed = true
         try {
@@ -146,15 +157,38 @@ internal class AccountApi(private val http: Transport, val user: String, auth: J
     }
 }
 
-private class AndroidHttp(private val root: String = BuildConfig.API_ROOT) : Transport {
-    // 禁止重定向和 HTTP 缓存。错误只传状态码，不向日志或界面传递 URL、凭据或正文。
+internal fun isDebugApi(url: URL): Boolean =
+    BuildConfig.DEBUG && url.protocol == "http" &&
+        (url.host == "127.0.0.1" || url.host == "10.0.2.2" && url.port == 8000)
+
+internal class AndroidHttp(private val root: String = BuildConfig.API_ROOT) : Transport {
+    // 禁止重定向和 HTTP 缓存。错误只传状态码及同步协议字段，不向日志或界面传递 URL、凭据或正文。
     override suspend fun send(path: String, body: JsonObject?, bearer: String?, method: String, key: String?) =
-        withContext(Dispatchers.IO) {
+        request(path, body, bearer, method, key, "application/json") { http ->
+            if (http.responseCode == 204) buildJsonObject {}
+            else http.inputStream.bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonObject }
+        }
+
+    override suspend fun download(id: String, signedPath: String, expected: ResourceFile, bearer: String) =
+        request(attachmentPath(root, id, signedPath), null, bearer, "GET", null, "*/*") { http ->
+            require(expected.byteCount in 1..com.kaixu.data.remote.MAX_RESOURCE_BYTES.toLong())
+            val bytes = ByteArray(expected.byteCount.toInt())
+            java.io.DataInputStream(http.inputStream).use {
+                it.readFully(bytes)
+                require(it.read() == -1)
+            }
+            require(resourceDigest(bytes) == expected.sha256)
+            bytes
+        }
+
+    private suspend fun <T> request(
+        path: String, body: JsonObject?, bearer: String?, method: String, key: String?,
+        accept: String, read: (HttpURLConnection) -> T,
+    ): T = withContext(Dispatchers.IO) {
             val url = URL(root + path)
-            require(url.protocol == "https" || BuildConfig.DEBUG &&
-                url.protocol == "http" && url.host == "127.0.0.1")
+            require(url.protocol == "https" || isDebugApi(url))
             val http = url.openConnection() as HttpURLConnection
-            suspendCancellableCoroutine<JsonObject> { continuation ->
+            suspendCancellableCoroutine<T> { continuation ->
                 continuation.invokeOnCancellation {
                     Dispatchers.IO.dispatch(EmptyCoroutineContext) { http.disconnect() }
                 }
@@ -165,7 +199,7 @@ private class AndroidHttp(private val root: String = BuildConfig.API_ROOT) : Tra
                     http.connectTimeout = 5000
                     http.readTimeout = 15000
                     http.setRequestProperty("Cache-Control", "no-store")
-                    http.setRequestProperty("Accept", "application/json")
+                    http.setRequestProperty("Accept", accept)
                     if (bearer != null) http.setRequestProperty("Authorization", "Bearer $bearer")
                     http.requestMethod = method
                     if (key != null) http.setRequestProperty("Idempotency-Key", key)
@@ -175,9 +209,17 @@ private class AndroidHttp(private val root: String = BuildConfig.API_ROOT) : Tra
                         http.outputStream.use { it.write(body.toString().toByteArray()) }
                     }
                     val status = http.responseCode
-                    if (status !in 200..299) throw SyncProblem(status, null)
-                    if (status == 204) return@runCatching buildJsonObject {}
-                    http.inputStream.bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonObject }
+                    if (status !in 200..299) {
+                        // 同步需要区分版本变化、成员撤权与未找到回执，只提取协议字段。
+                        val problem = if (status == 403 || status == 404 || status == 409) runCatching {
+                            http.errorStream?.bufferedReader()?.use {
+                                Json.parseToJsonElement(it.readText()).jsonObject
+                            }
+                        }.getOrNull() else null
+                        fun field(name: String) = (problem?.get(name) as? JsonPrimitive)?.contentOrNull
+                        throw SyncProblem(status, field("code"), field("scopeKey"))
+                    }
+                    read(http)
                 }
                 http.disconnect()
                 continuation.resumeWith(result)

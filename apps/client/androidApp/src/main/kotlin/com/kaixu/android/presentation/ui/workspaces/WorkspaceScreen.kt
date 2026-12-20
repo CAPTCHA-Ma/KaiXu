@@ -36,6 +36,7 @@ import com.kaixu.android.presentation.components.*
 import com.kaixu.android.presentation.theme.AndroidKaiXuColors
 import com.kaixu.android.presentation.viewmodel.Content
 import com.kaixu.android.presentation.viewmodel.WorkspaceState
+import com.kaixu.android.presentation.viewmodel.WorkspaceViewModel
 import com.kaixu.data.datasource.remote.*
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.tasks.TaskStatus
@@ -44,6 +45,7 @@ import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun WorkspaceScreen(
+    model: WorkspaceViewModel,
     state: WorkspaceState,
     back: () -> Unit,
     login: (String, String) -> Unit,
@@ -108,7 +110,7 @@ internal fun WorkspaceScreen(
                         text = if (state.signedIn) {
                             state.displayName?.let { "当前账号 · $it" } ?: "已登录云端协作空间"
                         } else {
-                            "登录账号以访问课程与共享项目"
+                            "请先联网登录或注册"
                         },
                         fontSize = 11.5.sp,
                         color = AndroidKaiXuColors.Muted,
@@ -236,38 +238,10 @@ internal fun WorkspaceScreen(
                         }
                     }
 
-                    is Content.Schedule -> {
-                        item {
-                            AndroidPanelCard(contentPadding = PaddingValues(14.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    AndroidSectionIconBadge(
-                                        kind = AndroidGlyphKind.CLOCK,
-                                        background = AndroidKaiXuColors.SessionTint,
-                                        tint = AndroidKaiXuColors.SessionAccent,
-                                    )
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text("我的在线工作时段", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AndroidKaiXuColors.Ink)
-                                        Text("支持快捷微调云端个人时段", fontSize = 12.sp, color = AndroidKaiXuColors.Muted)
-                                    }
-                                }
-                            }
-                        }
-                        if (content.items.isEmpty()) {
-                            item {
-                                AndroidPanelCard {
-                                    Text("暂无已排期的在线工作时段", fontSize = 13.5.sp, color = AndroidKaiXuColors.Muted)
-                                }
-                            }
-                        }
-                        items(content.items, key = { it.id }) { SlotControls(it, send) }
-                    }
-
                     is Content.Directory -> {
                         item {
                             FiltersAndActionsCard(
+                                model = model,
                                 filter = state.filter,
                                 search = state.search,
                                 editSearch = search,
@@ -284,8 +258,8 @@ internal fun WorkspaceScreen(
                     is Content.Details -> {
                         item {
                             WorkspaceHeader(
+                                model = model,
                                 row = content.workspace,
-                                currentUserId = state.user,
                                 onOpenCourse = course,
                                 send = send,
                             )
@@ -337,9 +311,9 @@ internal fun WorkspaceScreen(
                                     Text(desc, fontSize = 13.5.sp, color = AndroidKaiXuColors.Ink, lineHeight = 20.sp)
                                 }
                             }
-                            if (ws.status != WorkspaceStatus.ARCHIVED) {
+                            if (ws.status != WorkspaceStatus.ARCHIVED && "CREATE_TASK" in ws.allowedActions.orEmpty()) {
                                 AndroidHairlineDivider()
-                                TaskControls(row, state.focus, state.draft, send)
+                                TaskControls(row, state.focus, send)
                             }
                         }
                     }
@@ -379,7 +353,7 @@ private fun SignInForm(
                     color = AndroidKaiXuColors.Ink,
                 )
                 Text(
-                    text = "保持登录前后一致的轻量化体验；本机独立任务不会被自动覆盖。",
+                    text = "登录后可离线编辑任务，联网后自动合并账号数据。",
                     fontSize = 12.5.sp,
                     color = AndroidKaiXuColors.Muted,
                     lineHeight = 18.sp,
@@ -453,6 +427,7 @@ private fun SignInForm(
 
 @Composable
 private fun FiltersAndActionsCard(
+    model: WorkspaceViewModel,
     filter: DirectoryFilter,
     search: String,
     editSearch: (String) -> Unit,
@@ -557,16 +532,8 @@ private fun FiltersAndActionsCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            QuickInput("项目名称", "＋ 新建项目", tone = AndroidPillTone.PRIMARY) { send(Action.NewProject(it)) }
-            QuickInput("邀请令牌", "加入项目") { send(Action.Join(it)) }
+            CandidateList(model)
             QuickInput("粘贴文字，保存为待确认候选", "快速录入") { send(Action.Paste(it)) }
-            AndroidPillButton(
-                text = "在线时段",
-                onClick = { send(Action.Schedule) },
-                tone = AndroidPillTone.SECONDARY,
-                minHeight = 34.dp,
-                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 6.dp),
-            )
             AndroidPillButton(
                 text = "登录设备",
                 onClick = { send(Action.Devices) },
@@ -781,8 +748,8 @@ private fun PageActions(page: ReadPage<*>, later: Boolean, name: String, next: (
 
 @Composable
 private fun WorkspaceHeader(
+    model: WorkspaceViewModel,
     row: ReadWorkspace,
-    currentUserId: String?,
     onOpenCourse: () -> Unit,
     send: (Action) -> Unit,
 ) {
@@ -812,6 +779,7 @@ private fun WorkspaceHeader(
         space.description?.takeIf { it.isNotBlank() }?.let {
             Text(it, fontSize = 13.sp, color = AndroidKaiXuColors.Muted, lineHeight = 19.sp)
         }
+        WorkspaceSummary(space, model)
         when (space.courseRelationState) {
             CourseRelationState.NONE -> Unit
             CourseRelationState.PRIVATE -> Text("关联私人课程", fontSize = 12.5.sp, color = AndroidKaiXuColors.Muted)
@@ -822,7 +790,7 @@ private fun WorkspaceHeader(
                 minHeight = 34.dp,
             )
         }
-        if (space.status != WorkspaceStatus.ARCHIVED) {
+        if (space.status != WorkspaceStatus.ARCHIVED && "CREATE_TASK" in space.allowedActions.orEmpty()) {
             AndroidHairlineDivider()
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -830,9 +798,6 @@ private fun WorkspaceHeader(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 QuickInput("任务名称", "＋ 新增任务", tone = AndroidPillTone.PRIMARY) { send(Action.Create(space.id, it)) }
-                if (space.visibility == "SHARED" && space.ownerUserId != currentUserId) {
-                    ConfirmAction("退出项目", "退出后将无法继续访问此共享项目。") { send(Action.Leave(space.id)) }
-                }
             }
         }
     }

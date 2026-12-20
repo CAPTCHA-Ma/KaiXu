@@ -7,11 +7,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.material3.Text
+import com.kaixu.android.data.Action
+import com.kaixu.android.presentation.viewmodel.Content
+import com.kaixu.android.presentation.ui.workspaces.FocusControls
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -23,32 +27,28 @@ import com.kaixu.android.presentation.components.AndroidNavTabItem
 import com.kaixu.android.presentation.theme.AndroidKaiXuColors
 import com.kaixu.android.presentation.ui.scheduling.ScheduleDayRoute
 import com.kaixu.android.presentation.ui.settings.SettingsScreen
-import com.kaixu.android.presentation.ui.tasks.TaskEditorRoute
+import com.kaixu.android.presentation.ui.tasks.AndroidTaskWorkspaceRoute
 import com.kaixu.android.presentation.ui.workspaces.WorkspaceRoute
 import com.kaixu.android.presentation.viewmodel.WorkspaceViewModel
-import com.kaixu.app.di.AppGraph
-import com.kaixu.data.datasource.local.LocalDataSources
-import com.kaixu.presentation.viewmodel.tasks.TaskEditorViewModel
 
 /** 导航层统一承载底部导航栏与页面切换动画，与 Windows 端侧栏壳层保持一致。 */
 @Composable
 internal fun AndroidNavigation(
-    graph: AppGraph,
     online: WorkspaceViewModel,
     modifier: Modifier = Modifier,
-    sources: LocalDataSources? = null,
 ) {
+    val state by online.state.collectAsState()
+    val canStart = state.content !is Content.Offline && state.content !is Content.Loading &&
+        state.focus?.status !in setOf("ACTIVE", "PAUSED")
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
-    val tabs = remember(sources != null) {
+    val tabs = remember {
         buildList {
+            add(AndroidNavTabItem(AndroidDestination.SCHEDULE, "日程", AndroidGlyphKind.CALENDAR))
             add(AndroidNavTabItem(AndroidDestination.TASK_EDITOR, "任务", AndroidGlyphKind.TASKS))
-            if (sources != null) {
-                add(AndroidNavTabItem(AndroidDestination.SCHEDULE, "日程", AndroidGlyphKind.CALENDAR))
-            }
             add(AndroidNavTabItem(AndroidDestination.ONLINE, "工作区", AndroidGlyphKind.WORKSPACES))
             add(AndroidNavTabItem(AndroidDestination.SETTINGS, "设置", AndroidGlyphKind.SETTINGS))
         }
@@ -77,48 +77,52 @@ internal fun AndroidNavigation(
     ) {
         NavHost(
             navController = navController,
-            startDestination = AndroidDestination.TASK_EDITOR,
+            startDestination = AndroidDestination.SCHEDULE,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             enterTransition = { fadeIn(tween(170)) },
             exitTransition = { fadeOut(tween(130)) },
             popEnterTransition = { fadeIn(tween(170)) },
             popExitTransition = { fadeOut(tween(130)) },
         ) {
-            composable(AndroidDestination.TASK_EDITOR) { entry ->
-                val editor = viewModel<TaskEditorViewModel>(viewModelStoreOwner = entry) {
-                    TaskEditorViewModel(graph.taskUseCases)
+            composable(AndroidDestination.TASK_EDITOR) {
+                AccountTab(online) { overview, actions ->
+                    AndroidTaskWorkspaceRoute(
+                        sources = overview.sources,
+                        graph = overview.graph,
+                        startFocus = if (canStart) ({ id -> online.perform(Action.Start(id)) }) else null,
+                        headerActions = actions,
+                    )
                 }
-                TaskEditorRoute(
-                    viewModel = editor,
-                    onOpenWorkspaces = { navigateToTab(AndroidDestination.ONLINE) },
-                    onOpenSchedule = if (sources == null) null else ({ navigateToTab(AndroidDestination.SCHEDULE) }),
-                    onOpenSettings = { navigateToTab(AndroidDestination.SETTINGS) },
-                )
             }
             composable(AndroidDestination.ONLINE) {
                 WorkspaceRoute(
                     model = online,
-                    onClose = { navigateToTab(AndroidDestination.TASK_EDITOR) },
+                    onClose = { navigateToTab(AndroidDestination.SCHEDULE) },
                 )
             }
-            if (sources != null) {
-                composable(AndroidDestination.SCHEDULE) {
+            composable(AndroidDestination.SCHEDULE) {
+                AccountTab(online) { overview, actions ->
                     ScheduleDayRoute(
-                        sources = sources,
-                        onBack = { navigateToTab(AndroidDestination.TASK_EDITOR) },
-                        fixedEventUseCases = graph.fixedEventUseCases,
+                        sources = overview.sources,
+                        graph = overview.graph,
+                        startFocus = if (canStart) ({ id, slot -> online.perform(Action.Start(id, slot)) }) else null,
+                        headerActions = actions,
                     )
                 }
             }
             composable(AndroidDestination.SETTINGS) {
                 SettingsScreen(
-                    onBack = { navigateToTab(AndroidDestination.TASK_EDITOR) },
+                    onBack = { navigateToTab(AndroidDestination.SCHEDULE) },
                     online = online,
                     onOpenWorkspaces = { navigateToTab(AndroidDestination.ONLINE) },
                 )
             }
         }
 
+        if (currentRoute != AndroidDestination.ONLINE && !keyboardVisible) {
+            state.focus?.let { FocusControls(it, online::perform) }
+            state.message?.takeIf { it.contains("专注") }?.let { Text(it, color = AndroidKaiXuColors.Muted) }
+        }
         AnimatedVisibility(visible = !keyboardVisible) {
             AndroidBottomNavBar(
                 items = tabs,

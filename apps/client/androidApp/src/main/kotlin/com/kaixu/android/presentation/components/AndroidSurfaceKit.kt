@@ -454,6 +454,9 @@ enum class AndroidGlyphKind {
     PALETTE,
     DEVICES,
     STORAGE,
+    FILTER,
+    REFRESH,
+    TRASH,
 }
 
 @Composable
@@ -625,6 +628,46 @@ fun AndroidVectorGlyph(
                     topLeft = Offset(w * 0.15f, h * 0.56f),
                     size = Size(w * 0.70f, h * 0.26f),
                     cornerRadius = CornerRadius(w * 0.10f, h * 0.10f),
+                    style = stroke,
+                )
+            }
+            AndroidGlyphKind.FILTER -> {
+                val p = Path().apply {
+                    moveTo(w * 0.14f, h * 0.22f)
+                    lineTo(w * 0.86f, h * 0.22f)
+                    lineTo(w * 0.58f, h * 0.54f)
+                    lineTo(w * 0.58f, h * 0.82f)
+                    lineTo(w * 0.42f, h * 0.74f)
+                    lineTo(w * 0.42f, h * 0.54f)
+                    close()
+                }
+                drawPath(p, color, style = stroke)
+            }
+            AndroidGlyphKind.REFRESH -> {
+                drawArc(
+                    color = color,
+                    startAngle = -55f,
+                    sweepAngle = 285f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.16f, h * 0.16f),
+                    size = Size(w * 0.68f, h * 0.68f),
+                    style = stroke,
+                )
+                val arrow = Path().apply {
+                    moveTo(w * 0.62f, h * 0.12f)
+                    lineTo(w * 0.82f, h * 0.25f)
+                    lineTo(w * 0.64f, h * 0.36f)
+                }
+                drawPath(arrow, color, style = stroke)
+            }
+            AndroidGlyphKind.TRASH -> {
+                drawLine(color, Offset(w * 0.20f, h * 0.26f), Offset(w * 0.80f, h * 0.26f), strokeWidth, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.38f, h * 0.16f), Offset(w * 0.62f, h * 0.16f), strokeWidth, StrokeCap.Round)
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(w * 0.26f, h * 0.26f),
+                    size = Size(w * 0.48f, h * 0.58f),
+                    cornerRadius = CornerRadius(w * 0.08f, h * 0.08f),
                     style = stroke,
                 )
             }

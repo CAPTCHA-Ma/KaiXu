@@ -18,6 +18,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -26,8 +28,6 @@ import com.kaixu.android.presentation.components.*
 import com.kaixu.android.presentation.theme.AndroidKaiXuColors
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.local.LocalDataSources
-import com.kaixu.data.datasource.local.entity.LOCAL_ACTOR_ID
-import com.kaixu.data.repository.DefaultFixedEventRepository
 import com.kaixu.domain.model.scheduling.CalendarBlockKind
 import com.kaixu.domain.model.scheduling.CalendarDayColumn
 import com.kaixu.domain.model.scheduling.CalendarDaySlice
@@ -35,7 +35,9 @@ import com.kaixu.domain.model.scheduling.CalendarDeadlineItem
 import com.kaixu.domain.model.scheduling.CalendarQuery
 import com.kaixu.domain.model.scheduling.CalendarViewMode
 import com.kaixu.domain.model.tasks.TaskDeadline
-import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
+import com.kaixu.app.di.AppGraph
+import com.kaixu.domain.model.scheduling.CalendarEventBlock
+import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -44,8 +46,8 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.CancellationException
 
-private val ScheduleZone = ZoneId.of("Asia/Shanghai")
-private val ScheduleLocalZone = LocalZone.of("Asia/Shanghai")
+internal val ScheduleZone = ZoneId.of("Asia/Shanghai")
+internal val ScheduleLocalZone = LocalZone.of("Asia/Shanghai")
 private val WeekdayShortLabels = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 private sealed interface ScheduleDetail {
@@ -53,30 +55,22 @@ private sealed interface ScheduleDetail {
     data class DeadlineDetail(val deadline: CalendarDeadlineItem) : ScheduleDetail
 }
 
-private fun localAndroidFixedEventUseCases(sources: LocalDataSources): FixedEventUseCases = FixedEventUseCases(
-    DefaultFixedEventRepository(
-        source = sources.fixedEvents,
-        workspaces = sources.workspaces,
-        workSessions = sources.workSessions,
-        tasks = sources.tasks,
-        ownerUserId = LOCAL_ACTOR_ID,
-        transaction = sources.transaction,
-    ),
-    defaultZone = ScheduleLocalZone,
-)
-
 /**
- * Android 只读日程页：
+ * Android 日程页：
  * 与 Windows 端日程基准视图保持同源布局——顶部年月与图例 + 7 日周日期选择条（克莱因蓝选中圆章） + 左侧色条时段卡片。
  */
 @Composable
 fun ScheduleDayRoute(
     sources: LocalDataSources,
-    onBack: () -> Unit,
-    fixedEventUseCases: FixedEventUseCases? = null,
+    graph: AppGraph,
+    startFocus: ((String, String) -> Unit)?,
+    headerActions: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    val activeUseCases = fixedEventUseCases ?: remember(sources) { localAndroidFixedEventUseCases(sources) }
-    val revision by activeUseCases.revision.collectAsState()
+    val fixedEventUseCases = graph.fixedEventUseCases
+    var editing by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<CalendarEventBlock?>(null) }
+    val revision by fixedEventUseCases.revision.collectAsState()
+    val syncRevision = sources.sync?.changes?.collectAsState()?.value
     val today = remember { LocalDate.now(ScheduleZone) }
     var selectedDate by remember { mutableStateOf(today) }
     var retry by remember { mutableIntStateOf(0) }
@@ -85,12 +79,11 @@ fun ScheduleDayRoute(
     val weekMonday = remember(selectedDate) {
         selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     }
-    val weekSunday = remember(weekMonday) { weekMonday.plusDays(6) }
 
-    val result by produceState<Result<CalendarDayColumn>?>(null, selectedDate, retry, sources, activeUseCases, revision) {
+    val result by produceState<Result<CalendarDayColumn>?>(null, selectedDate, retry, sources, fixedEventUseCases, revision, syncRevision) {
         value = null
         value = try {
-            val snapshot = activeUseCases.queryCalendar(
+            val snapshot = fixedEventUseCases.queryCalendar(
                 query = CalendarQuery(
                     mode = CalendarViewMode.DAY,
                     anchorDate = selectedDate.toString(),
@@ -123,6 +116,7 @@ fun ScheduleDayRoute(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -132,24 +126,23 @@ fun ScheduleDayRoute(
                         fontWeight = FontWeight.Bold,
                         color = AndroidKaiXuColors.Ink,
                     )
-                    Text(
-                        text = "${weekMonday.monthValue}/${weekMonday.dayOfMonth}–${weekSunday.monthValue}/${weekSunday.dayOfMonth}",
-                        fontSize = 12.sp,
-                        color = AndroidKaiXuColors.Muted,
-                        modifier = Modifier.padding(bottom = 2.dp),
-                    )
                 }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    headerActions?.invoke(this)
+                    AndroidIconCircleButton(onClick = { selected = null; editing = true }, size = 32.dp,
+                        modifier = Modifier.testTag("schedule-add").semantics { contentDescription = "新建个人日程" }) {
+                        AndroidVectorGlyph(AndroidGlyphKind.PLUS, AndroidKaiXuColors.Primary)
+                    }
                     AndroidPillButton(
                         text = "今天",
                         onClick = { selectedDate = LocalDate.now(ScheduleZone) },
                         tone = if (selectedDate == today) AndroidPillTone.SOFT else AndroidPillTone.SECONDARY,
-                        minHeight = 32.dp,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                        minHeight = 30.dp,
+                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
                     )
                 }
             }
@@ -273,7 +266,7 @@ fun ScheduleDayRoute(
                     color = AndroidKaiXuColors.Ink,
                 )
                 Text(
-                    text = "只读视图",
+                    text = "当日安排",
                     fontSize = 11.5.sp,
                     color = AndroidKaiXuColors.Muted,
                 )
@@ -447,6 +440,12 @@ fun ScheduleDayRoute(
         }
     }
 
+    if (editing) TimeEditor(graph, selectedDate, block = selected, dismiss = { editing = false }) {
+        editing = false
+        selectedDate = it
+        retry++
+    }
+
     detail?.let { current ->
         AndroidModalDialog(
             title = when (current) {
@@ -476,6 +475,27 @@ fun ScheduleDayRoute(
                     }
                     if (block.workspaceArchived) {
                         Text("工作区已归档，安排只读", fontSize = 12.5.sp, color = AndroidKaiXuColors.Muted)
+                    }
+                    block.description?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, maxLines = 4, overflow = TextOverflow.Ellipsis, color = AndroidKaiXuColors.Muted)
+                    }
+                    val workspace by produceState<com.kaixu.domain.model.workspaces.Workspace?>(null, block, syncRevision) {
+                        value = block.workspaceId?.let { sources.workspaces.findWorkspaceById(it) }
+                    }
+                    val personal = block.workspaceId == null || workspace?.visibility == "PERSONAL"
+                    val work = block.kind == CalendarBlockKind.WORK_SESSION
+                    if (block.canEdit && !block.workspaceArchived && (work ||
+                        (personal && block.kind == CalendarBlockKind.FIXED_EVENT))) {
+                        AndroidPillButton(if (block.isRecurring) "调整本次时间" else "调整时间", {
+                            selected = block
+                            detail = null
+                            editing = true
+                        })
+                    }
+                    val taskId = block.taskId
+                    if (work && block.canEdit && taskId != null && startFocus != null &&
+                        block.workSessionStatus == WorkSessionStatus.PLANNED) {
+                        AndroidPillButton("开始专注", { startFocus(taskId, block.recordId); detail = null })
                     }
                     if (block.isRecurring) {
                         AndroidStatusBadge("每周重复课次", AndroidKaiXuColors.PrimarySoft, AndroidKaiXuColors.Primary)

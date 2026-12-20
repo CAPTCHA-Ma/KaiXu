@@ -43,8 +43,7 @@ internal class WorkspaceFiles(private val sources: LocalDataSources, directory: 
             bytes
         }
 
-        fun digest(bytes: ByteArray): String = HexFormat.of().formatHex(
-            MessageDigest.getInstance("SHA-256").digest(bytes))
+        fun digest(bytes: ByteArray): String = com.kaixu.data.remote.resourceDigest(bytes)
 
         /** 同目录暂存，校验通过才发布。禁止覆盖已有文件（包括上传源文件及链接）。 */
         suspend fun saveDownload(file: File, expected: ResourceFile, bytes: ByteArray) = withContext(Dispatchers.IO) {

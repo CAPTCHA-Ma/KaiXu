@@ -6,4 +6,4 @@
 
 仓储和 UseCase 随宿主容器复用；页面 ViewModel 随导航条目创建。不要在 Screen 的重绘过程中直接 new AppGraph，也不要把所有页面草稿放进宿主容器。
 
-本机任务与日程使用 AppGraph 和 Room。在线工作区使用宿主级 WorkspaceViewModel 与 AndroidAppContainer 的 SessionStore，返回本机或跨页面保留登录，退出账号、进程结束后重新认证。安装标识保存在本机，账号视图、凭据和未提交内容只在内存中保留。账号写入通过服务端接口完成，不能自动导入本机任务。
+登录后才挂载账号库和 AppGraph。断网时继续使用当前账号库，任务改动和待同步操作一起落库。恢复联网后由 WorkspaceViewModel 调用共享同步模块上传并拉取。退出登录时关闭账号库，进程结束后需要重新认证。安装标识保存在本机，登录凭据只在内存中保留。
