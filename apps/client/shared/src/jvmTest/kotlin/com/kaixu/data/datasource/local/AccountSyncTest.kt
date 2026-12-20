@@ -677,6 +677,41 @@ class AccountSyncTest {
         assertEquals(SyncState.SYNCED, dao.task(task.id)?.syncState)
     }
 
+    @Test fun offlineTaskAndConcurrentServerTaskMergeOnceAcrossRestart() = runBlocking {
+        val mine = local.tasks.createTask("手机离线新增")
+        reopen()
+        assertEquals(mine.id, local.tasks.listTasks().single().id)
+        remote.scopes = mapOf("me" to "1")
+        remote.reply = { ops ->
+            val op = ops.single()
+            assertEquals(mine.id, op.string("entityId"))
+            assertEquals("TASK_CREATE", op.string("type"))
+            remote.scopes = mapOf("me" to "2")
+            listOf(applied(op))
+        }
+        remote.pull = { k, v, _, _ ->
+            val records = mapOf(other to "桌面同时新增", mine.id to mine.title)
+            page(k, v, project).with("items" to buildJsonArray {
+                for ((taskId, title) in records) {
+                    val task = project.with(
+                        "id" to JsonPrimitive(taskId), "workspaceId" to JsonNull,
+                        "title" to JsonPrimitive(title), "priority" to JsonPrimitive("MEDIUM"),
+                        "status" to JsonPrimitive("TODO"), "version" to JsonPrimitive(1),
+                        "deadlineDate" to JsonNull, "deadlineAt" to JsonNull,
+                    )
+                    addJsonObject { put("entityType", "TASK"); put("record", task) }
+                }
+            })
+        }
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        reopen()
+        assertEquals(SyncResult.COMPLETE, sync.synchronize(remote))
+        assertEquals(1, remote.sent.size)
+        assertTrue(dao.outstanding().isEmpty())
+        assertEquals(mapOf(other to "桌面同时新增", mine.id to mine.title),
+            local.tasks.listTasks().associate { it.id to it.title })
+    }
+
     @Test fun taskConflictRetainsDraftAndRequiresFreshConsent() = runBlocking {
         remote.pull = { k, v, _, _ ->
             val task = project.with("id" to JsonPrimitive(other), "workspaceId" to JsonNull,

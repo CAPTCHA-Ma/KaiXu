@@ -12,14 +12,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kaixu.android.presentation.components.AndroidGlyphKind
 import com.kaixu.android.presentation.components.AndroidPanelCard
 import com.kaixu.android.presentation.components.AndroidPillButton
 import com.kaixu.android.presentation.components.AndroidPillTone
+import com.kaixu.android.presentation.components.AndroidSectionIconBadge
+import com.kaixu.android.presentation.components.AndroidStatusBadge
 import com.kaixu.android.presentation.theme.AndroidKaiXuColors
 import com.kaixu.presentation.viewmodel.tasks.TaskEditorViewModel
 
-/** 连接页面状态、业务事件和导航回调；不持有导航控制器。 */
-@OptIn(ExperimentalLayoutApi::class)
+/** 连接页面状态、业务事件和导航回调；与 Windows 端圆角白板任务工作台保持统一视觉风格。 */
 @Composable
 fun TaskEditorRoute(
     viewModel: TaskEditorViewModel,
@@ -29,35 +31,49 @@ fun TaskEditorRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(AndroidKaiXuColors.CanvasBg)
-            .padding(12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (!keyboardVisible) {
-            AndroidPanelCard {
+            AndroidPanelCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("KaiXu 个人任务", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = AndroidKaiXuColors.Ink)
-                        Text("任务保存在本机，重启后可继续查看", fontSize = 12.sp, color = AndroidKaiXuColors.Muted)
+                    AndroidSectionIconBadge(
+                        kind = AndroidGlyphKind.TASKS,
+                        background = AndroidKaiXuColors.PrimarySoft,
+                        tint = AndroidKaiXuColors.Primary,
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("个人任务", fontSize = 18.5.sp, fontWeight = FontWeight.Bold, color = AndroidKaiXuColors.Ink)
+                            AndroidStatusBadge("${state.tasks.size}", AndroidKaiXuColors.PrimarySoft, AndroidKaiXuColors.Primary)
+                        }
+                        Text("本机独立保存，支持随时录入与查看", fontSize = 12.sp, color = AndroidKaiXuColors.Muted)
                     }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    AndroidPillButton("在线工作区", onOpenWorkspaces, tone = AndroidPillTone.SOFT, minHeight = 36.dp)
-                    onOpenSchedule?.let { AndroidPillButton("打开日程", it, tone = AndroidPillTone.SECONDARY, minHeight = 36.dp) }
-                    AndroidPillButton("打开设置", onOpenSettings, tone = AndroidPillTone.GHOST, minHeight = 36.dp)
+                    onOpenSchedule?.let { openSchedule ->
+                        AndroidPillButton(
+                            text = "今日日程",
+                            onClick = openSchedule,
+                            tone = AndroidPillTone.SOFT,
+                            minHeight = 34.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
         }
+
         Box(Modifier.weight(1f).fillMaxWidth()) {
             TaskEditorScreen(
                 state = state,

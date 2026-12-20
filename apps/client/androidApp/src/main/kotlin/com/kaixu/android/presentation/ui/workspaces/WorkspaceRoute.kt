@@ -11,12 +11,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.delay
 import com.kaixu.android.BuildConfig
+import com.kaixu.android.data.isDebugApi
+import java.net.URL
 import com.kaixu.android.presentation.viewmodel.WorkspaceViewModel
 
 @Composable
-internal fun WorkspaceRoute(model: WorkspaceViewModel, onClose: () -> Unit) {
+internal fun ObserveAccount(model: WorkspaceViewModel) {
     val manager = LocalContext.current.getSystemService(ConnectivityManager::class.java)!!
     LifecycleResumeEffect(model, manager) {
+        // 模拟器可直接访问宿主机，即使默认网络尚未通过外网验证。
+        val localApi = isDebugApi(URL(BuildConfig.API_ROOT))
         var observing = true
         var current: Network? = null
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -32,10 +36,8 @@ internal fun WorkspaceRoute(model: WorkspaceViewModel, onClose: () -> Unit) {
 
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 if (!observing || current != network) return
-                // 隔离模拟器可经 adb reverse 使用开发机回环，可能没有外网验证。
-                val loopback = BuildConfig.DEBUG && BuildConfig.API_ROOT.startsWith("http://127.0.0.1:")
                 model.availability(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    (loopback || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)))
+                    (localApi || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)))
             }
         }
         manager.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
@@ -45,7 +47,10 @@ internal fun WorkspaceRoute(model: WorkspaceViewModel, onClose: () -> Unit) {
             manager.unregisterNetworkCallback(callback)
         }
     }
+}
 
+@Composable
+internal fun WorkspaceRoute(model: WorkspaceViewModel, onClose: () -> Unit) {
     LaunchedEffect(model) {
         while (true) {
             delay(60_000)
@@ -58,8 +63,8 @@ internal fun WorkspaceRoute(model: WorkspaceViewModel, onClose: () -> Unit) {
             onClose()
         }
     }
-    BackHandler(onBack = back)
-    WorkspaceScreen(state, back, model::login, { model.signOut() }, model::search, model::applyFilter,
+    BackHandler(enabled = state.signedIn, onBack = back)
+    WorkspaceScreen(model, state, back, model::login, { model.signOut() }, model::search, model::applyFilter,
         model::openWorkspace, model::openCourse, model::openTask, model::next, model::refresh,
         model::register, model::perform)
 }

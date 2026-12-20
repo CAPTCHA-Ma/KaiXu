@@ -64,7 +64,8 @@ class WorkspaceReads(context: SpaceContext, private val get: suspend (String) ->
         get("/tasks/" + validId(id)).readTask(workspaceId).also { require(it.id == id) }
 
     private fun JsonObject.readWorkspace(): ReadWorkspace {
-        val space = workspaceProjection().row.toDomain()
+        val projection = workspaceProjection()
+        val space = projection.row.toDomain().copy(allowedActions = projection.actions)
         require(space.ownerUserId == account ||
             space.kind == WorkspaceKind.PROJECT && space.visibility == "SHARED")
         val name = space.linkedCourseId?.let { getValue("courseRelation").jsonObject.string("name") }

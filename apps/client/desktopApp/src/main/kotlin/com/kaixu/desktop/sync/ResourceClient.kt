@@ -7,38 +7,21 @@ import com.kaixu.domain.model.resources.Resource
 import com.kaixu.domain.model.resources.ResourceFile
 import com.kaixu.domain.model.resources.ResourceKind
 import java.io.File
-import java.time.OffsetDateTime
+import com.kaixu.data.remote.attachmentHistory
+import com.kaixu.data.remote.parseAttachment
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
-internal const val MAX_RESOURCE_BYTES = 20 * 1024 * 1024
+internal const val MAX_RESOURCE_BYTES = com.kaixu.data.remote.MAX_RESOURCE_BYTES
 internal class ResourceFileError(message: String) : Exception(message)
 
-internal data class AccountAttachmentVersion(
-    val id: String,
-    val version: Int,
-    val file: ResourceFile,
-    val uploaderId: String,
-    val uploader: String,
-    val createdAt: OffsetDateTime,
-    val current: Boolean,
-    val restoredFromVersionNo: Int? = null,
-)
-
+internal typealias AccountAttachmentVersion = com.kaixu.data.remote.AccountAttachmentVersion
 private fun JsonObject.string(key: String) = getValue(key).jsonPrimitive.content
 private fun JsonObject.id(key: String) = UUID.fromString(string(key)).toString()
-internal fun JsonObject.attachment() = AccountAttachmentVersion(
-    id("attachmentId"), getValue("versionNo").jsonPrimitive.int.also { require(it > 0) },
-    ResourceFile(string("fileName"), getValue("sizeBytes").jsonPrimitive.long.also {
-        require(it in 1L..MAX_RESOURCE_BYTES.toLong())
-    }, string("sha256")), id("uploadedByUserId"), string("uploadedByDisplayName"),
-    OffsetDateTime.parse(string("createdAt")), getValue("isCurrent").jsonPrimitive.boolean,
-    restoredFromVersionNo = this["restoredFromVersionNo"]?.takeUnless { it == JsonNull }
-        ?.jsonPrimitive?.int?.also { require(it > 0) },
-)
+internal fun JsonObject.attachment() = parseAttachment()
 
 private val types = mapOf(
     "txt" to "text/plain", "pdf" to "application/pdf", "png" to "image/png",
@@ -139,10 +122,8 @@ internal class ResourceClient(
 
     suspend fun history(row: ConfirmedResource): List<AccountAttachmentVersion> {
         val data = request(row.resource.workspaceId) { session.authed("/resources/${row.resource.id}/attachments") }
-        val items = data.getValue("items").jsonArray.map { it.jsonObject.attachment() }
+        val items = data.attachmentHistory()
         val current = data.getValue("currentAttachmentId").jsonPrimitive.contentOrNull
-        require(items.map { it.id }.distinct().size == items.size && items.map { it.version }.distinct().size == items.size)
-        require(items.filter { it.current }.map { it.id } == listOfNotNull(current))
         if (current != row.currentAttachmentId) {
             refresh()
             throw ResourceFileError("当前版本刚刚变化，正在重新读取。")
