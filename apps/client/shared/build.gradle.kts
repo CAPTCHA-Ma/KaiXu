@@ -22,6 +22,9 @@ kotlin {
         }
     }
     sourceSets {
+        // Android 和桌面共用的 JVM 标准库适配层。
+        getByName("jvmMain").kotlin.srcDir("src/jvmAndroid/kotlin")
+        if (!desktopOnly) getByName("androidMain").kotlin.srcDir("src/jvmAndroid/kotlin")
         commonMain.dependencies {
             api(libs.room.runtime)
             api(libs.serialization.json)

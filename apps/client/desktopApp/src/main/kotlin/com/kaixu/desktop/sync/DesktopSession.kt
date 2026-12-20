@@ -114,11 +114,8 @@ internal class DesktopApi(
     suspend fun transfer(id: String, signedPath: String, bearer: String, bytes: ByteArray?): ByteArray =
         runInterruptible(Dispatchers.IO) {
             try {
-                val path = "/attachments/${UUID.fromString(id)}/content"
-                val ticket = signedPath.substringAfter("?ticket=", "")
-                require(ticket.matches(Regex("[a-zA-Z0-9._-]+")) &&
-                    signedPath == URI(root).rawPath + path + "?ticket=" + ticket)
-                val request = HttpRequest.newBuilder(URI(root + path + "?ticket=" + ticket))
+                val contentPath = com.kaixu.data.remote.attachmentPath(root, id, signedPath)
+                val request = HttpRequest.newBuilder(URI(root + contentPath))
                     .timeout(Duration.ofSeconds(90)).header("Authorization", "Bearer $bearer")
                 if (bytes != null) request.PUT(HttpRequest.BodyPublishers.ofByteArray(bytes))
                 val response = client.send(request.build(), HttpResponse.BodyHandlers.ofInputStream())
@@ -301,20 +298,8 @@ internal class DesktopSession(private val api: DesktopApi, response: JsonObject)
         idempotencyKey = UUID.randomUUID().toString(),
     )
 
-    suspend fun listMembers(workspaceId: String): JsonObject {
-        val path = "/workspaces/$workspaceId/members"
-        val members = mutableListOf<JsonElement>()
-        val seen = mutableSetOf<String>()
-        var query = ""
-        while (true) {
-            val page = authed(path = path + query, method = "GET")
-            members.addAll(page.getValue("items").jsonArray)
-            val cursor = page["nextCursor"]?.jsonPrimitive?.contentOrNull ?: break
-            check(seen.add(cursor)) { "项目成员列表分页异常，请刷新后重试" }
-            query = "?cursor=${URLEncoder.encode(cursor, Charsets.UTF_8)}"
-        }
-        return buildJsonObject { put("items", JsonArray(members)) }
-    }
+    suspend fun listMembers(workspaceId: String) =
+        com.kaixu.data.remote.workspaceMembers(workspaceId) { authed(path = it, method = "GET") }
 
     suspend fun listInvitations(workspaceId: String): JsonObject =
         authed(path = "/workspaces/$workspaceId/invitations", method = "GET")

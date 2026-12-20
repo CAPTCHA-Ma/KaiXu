@@ -4,6 +4,15 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kaixu.android.data.*
+import com.kaixu.core.session.SpaceContext
+import com.kaixu.data.datasource.local.LocalDataSources
+import com.kaixu.data.datasource.local.sync.SyncResult
+import com.kaixu.data.datasource.local.sync.Comparison
+import com.kaixu.data.datasource.local.sync.ConfirmedResource
+import com.kaixu.data.remote.attachmentHistory
+import com.kaixu.data.remote.workspaceMembers
+import kotlinx.serialization.json.*
+import kotlinx.coroutines.channels.Channel
 import com.kaixu.data.datasource.local.sync.SyncProblem
 import com.kaixu.data.datasource.remote.*
 import com.kaixu.domain.model.workspaces.WorkspaceKind
@@ -11,12 +20,21 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal sealed interface AccountData {
+    data object Loading : AccountData
+    data object Failed : AccountData
+    data class Ready(
+        val overview: AccountOverview,
+        val result: SyncResult? = null,
+        val reviews: List<Comparison> = emptyList(),
+    ) : AccountData
+}
+
 internal sealed interface Content {
     data class Login(val message: String? = null) : Content
     data object Loading : Content
     data object Offline : Content
     data class Devices(val items: List<Device>) : Content
-    data class Schedule(val items: List<Slot>) : Content
     data object Failed : Content
     data class Directory(val page: ReadPage<ReadWorkspace>) : Content
     data class Details(val workspace: ReadWorkspace, val page: ReadPage<ReadTask>) : Content
@@ -32,12 +50,12 @@ internal data class WorkspaceState(
     val message: String? = null,
     val focus: Focus? = null,
     val user: String? = null,
-    val draft: Action.Edit? = null,
+    val displayName: String? = null,
     val laterPage: Boolean = false,
 )
 
 /** 返回路径只持有 ID。任何跳转、重连、前台恢复都重新授权，不回放页面。 */
-private enum class Panel { DEVICES, SCHEDULE }
+private enum class Panel { DEVICES }
 private data class Target(val root: String? = null, val course: String? = null, val task: String? = null, val panel: Panel? = null) {
     fun parent() = when {
         task != null -> copy(task = null)
@@ -50,9 +68,18 @@ internal class WorkspaceViewModel(
     private val auth: SignIn,
     private val now: () -> Long = SystemClock::elapsedRealtime,
     private val store: SessionStore = SessionStore(),
+    private val openAccount: ((SpaceContext) -> LocalDataSources)? = null,
 ) : ViewModel() {
     private val current = MutableStateFlow(WorkspaceState())
     val state = current.asStateFlow()
+    private val accountData = MutableStateFlow<AccountData>(AccountData.Loading)
+    val data = accountData.asStateFlow()
+    private val accountSyncing = MutableStateFlow(false)
+    val isSyncingAccount = accountSyncing.asStateFlow()
+    private var syncRequests: Channel<Unit>? = null
+    private var syncJob: Job? = null
+    private var pendingWrite: CompletableDeferred<SyncResult>? = null
+    private var retrySync: Job? = null
     private var active = false
     private var session: OnlineSession?
         get() = store.current
@@ -60,7 +87,6 @@ internal class WorkspaceViewModel(
     private var focus: Focus? = null
     private var message: String? = null
     private var submitting = false
-    private var draft: Action.Edit? = null
     private var expires = 0L
     private var timer: Job? = null
     private var request: Job? = null
@@ -82,7 +108,7 @@ internal class WorkspaceViewModel(
             message = message,
             focus = focus.takeIf { active },
             user = user,
-            draft = draft?.takeIf { content is Content.Task && it.task.id == content.task.id },
+            displayName = session?.account?.displayName ?: session?.displayName,
             laterPage = later,
         )
     }
@@ -119,6 +145,7 @@ internal class WorkspaceViewModel(
                     else auth.register(email, password, name, generation)
                 if (generation != round || !isActive) return@launch
                 session = next
+                mountAccount(next)
                 expires = if (next.account == null) started + next.lifetimeMs else Long.MAX_VALUE
                 timer = viewModelScope.launch {
                     if (next.account != null) {
@@ -160,8 +187,16 @@ internal class WorkspaceViewModel(
         timer = null
         val previous = session?.account
         session = null
+        pendingWrite?.cancel()
+        pendingWrite = null
+        syncRequests?.close()
+        syncRequests = null
+        retrySync?.cancel()
+        syncJob?.cancel()
+        syncJob = null
+        accountSyncing.value = false
+        accountData.value = AccountData.Loading
         focus = null
-        draft = null
         message = null
         submitting = false
         val logoutRound = round
@@ -221,14 +256,45 @@ internal class WorkspaceViewModel(
     fun back() {
         if (submitting) return
         message = null
-        draft = null
         if (active) read(target.parent()) else {
             target = target.parent()
             show(Content.Offline)
         }
     }
     fun refresh() {
-        if (!submitting) read(target)
+        if (!submitting) {
+            syncAccount()
+            read(target)
+        }
+    }
+
+    private fun activeApi() = requireNotNull(session?.account).also { check(active) }
+
+    suspend fun members(id: String): List<String> {
+        val api = activeApi()
+        return workspaceMembers(id) { api.call(it) }.getValue("items").jsonArray.map {
+            val member = it.jsonObject
+            member.text("displayName") + if (member.text("role") == "OWNER") " · 所有者" else ""
+        }
+    }
+
+    suspend fun candidates(): List<JsonObject> {
+        val api = activeApi()
+        return listOf("PENDING", "NEEDS_REVIEW").flatMap { status ->
+            api.call("/candidates?status=$status&limit=20").getValue("items").jsonArray.map { it.jsonObject }
+        }.filter { it.text("type") != "FIELD_CHANGE" && it.text("sourceType") != "QQ" }
+    }
+
+    suspend fun download(row: ConfirmedResource): Pair<String, ByteArray> {
+        val api = activeApi()
+        val sync = requireNotNull((accountData.value as AccountData.Ready).overview.sources.sync)
+        val space = row.resource.workspaceId
+        return sync.resourceRequest(AndroidSyncRemote(api), space) {
+            check(sync.resourceScopes.value[space]?.records?.get(row.resource.id) == row)
+            val history = api.call("/resources/${row.resource.id}/attachments").attachmentHistory()
+            val current = history.single { it.current && it.id == row.currentAttachmentId }
+            current.file.originalName to api.download(current.id, current.file)
+        }.also { check(activeApi() === api) }
     }
 
     fun perform(action: Action) {
@@ -239,25 +305,37 @@ internal class WorkspaceViewModel(
         invalidate()
         val ticket = round
         submitting = true
-        if (action is Action.Edit) draft = action
         message = null
         show(Content.Loading)
         request = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val id = api.submit(action)
+                val id = when (action) {
+                    is Action.Remote -> api.submit(action)
+                    is Action.Write -> {
+                        val ready = accountData.value as? AccountData.Ready ?: throw SyncProblem(409, null)
+                        val saved = ready.overview.submit(action)
+                        currentCoroutineContext().ensureActive()
+                        // 在线详情按服务器 ID 重读，等已有同步队列提交后再跳转。
+                        val receipt = CompletableDeferred<SyncResult>()
+                        pendingWrite = receipt
+                        syncAccount()
+                        when (receipt.await()) {
+                            SyncResult.COMPLETE, SyncResult.REVOKED -> saved
+                            SyncResult.NEED_LOGIN -> return@launch signOut(expired = true)
+                            SyncResult.UNAVAILABLE -> throw SyncProblem(503, null)
+                            else -> throw SyncProblem(409, null)
+                        }
+                    }
+                }
                 if (ticket != round || owner !== session || !isActive) return@launch
                 when (action) {
-                    is Action.Edit -> draft = null
-                    is Action.NewProject -> target = Target(requireNotNull(id))
                     is Action.Create -> target = target.copy(task = requireNotNull(id))
-                    is Action.Join -> target = Target(requireNotNull(id))
-                    is Action.Leave -> target = Target()
+                    is Action.Review -> message = if (action.taskTitle == null) "已忽略候选" else "已创建独立任务"
                     is Action.Paste -> message = "已保存至候选列表"
                     is Action.Start -> focus = api.focus(requireNotNull(id))
                     is Action.ChangeFocus -> focus = api.focus(action.focus.id)
                     is Action.Revoke -> if (action.device.current) return@launch signOut(expired = true)
                     Action.Devices -> target = Target(panel = Panel.DEVICES)
-                    Action.Schedule -> target = Target(panel = Panel.SCHEDULE)
                     else -> Unit
                 }
             } catch (cancelled: CancellationException) {
@@ -267,22 +345,117 @@ internal class WorkspaceViewModel(
                 message = when ((failure as? SyncProblem)?.status) {
                     401 -> return@launch signOut(expired = true)
                     403, 404 -> {
-                        draft = null
                         target = Target()
                         "记录已不可访问，请检查权限"
                     }
                     409 -> "存在版本或状态冲突，请核对最新记录后再提交"
                     400, 422 -> "输入不符合要求，请检查后再提交"
                     429 -> "操作过于频繁，请稍后再试"
-                    else -> "提交结果待确认，请重新查看后再操作"
+                    503 -> "已保存在本机，联网后会继续同步"
+                    else -> if (failure is IllegalArgumentException) "请检查输入和工作区权限"
+                        else "提交结果待确认，请重新查看后再操作"
                 }
             }
             if (ticket == round && owner === session && isActive) {
+                if (message != null && (action is Action.Start || action is Action.ChangeFocus))
+                    message = "专注操作未确认，请检查网络与任务状态"
                 submitting = false
+                if (action is Action.Remote) syncAccount()
                 read(target)
             }
         }
         request?.start()
+    }
+
+    fun syncAccount() {
+        if (active) syncRequests?.trySend(Unit)
+    }
+
+    fun resolve(review: Comparison, retry: Boolean) {
+        val snapshot = accountData.value as? AccountData.Ready ?: return
+        if (!active || review !in snapshot.reviews || accountSyncing.value) return
+        val owner = session ?: return
+        viewModelScope.launch {
+            try {
+                requireNotNull(snapshot.overview.sources.sync).resolve(review, retry)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // 版本或权限已改变时，重新取得两端的最新对比。
+                if (session === owner) syncAccount()
+            }
+        }
+    }
+
+    // 一次登录只挂载一个账号库。合并重复请求，保持已挂载视图不闪烁，并自动推送本地写入到云端。
+    private fun mountAccount(owner: OnlineSession) {
+        val open = openAccount ?: return
+        val api = owner.account ?: return
+        val requests = Channel<Unit>(Channel.CONFLATED)
+        syncRequests = requests
+        syncJob = viewModelScope.launch {
+            var sources: LocalDataSources? = null
+            var overview: AccountOverview? = null
+            var outboxWatcher: Job? = null
+            val remote = AndroidSyncRemote(api)
+            try {
+                for (request in requests) {
+                    if (!active || session !== owner) continue
+                    val receipt = pendingWrite
+                    pendingWrite = null
+                    retrySync?.cancel()
+                    accountSyncing.value = true
+                    try {
+                        val local = sources ?: open(owner.context).also { opened ->
+                            sources = opened
+                            outboxWatcher = launch {
+                                requireNotNull(opened.sync).requests.collect {
+                                    if (!submitting) {
+                                        delay(180)
+                                        requests.trySend(Unit)
+                                    }
+                                }
+                            }
+                        }
+                        val sync = requireNotNull(local.sync)
+                        val mounted = overview ?: AccountOverview(local).also {
+                            // 先挂载已验证身份对应的数据库，首次下载期间也能离线录入。
+                            local.tasks.listTasks()
+                            if (session !== owner) return@launch
+                            overview = it
+                            accountData.value = AccountData.Ready(it)
+                        }
+                        val result = withContext(Dispatchers.IO) {
+                            sync.synchronize(remote, limit = 200)
+                        }
+                        if (session !== owner) break
+                        if (result == SyncResult.NEED_LOGIN) return@launch signOut(expired = true)
+                        val reviews = sync.comparisons()
+                        if (session === owner) accountData.value = AccountData.Ready(mounted, result, reviews)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        if (session === owner) {
+                            accountData.value = overview?.let { AccountData.Ready(it, SyncResult.UNAVAILABLE) }
+                                ?: AccountData.Failed
+                        }
+                    } finally {
+                        receipt?.complete((accountData.value as? AccountData.Ready)?.result ?: SyncResult.UNAVAILABLE)
+                        if (session === owner) accountSyncing.value = false
+                    }
+                    if (session === owner && (accountData.value as? AccountData.Ready)?.result == SyncResult.UNAVAILABLE) {
+                        retrySync = launch {
+                            delay(30_000)
+                            if (active && session === owner) requests.trySend(Unit)
+                        }
+                    }
+                }
+            } finally {
+                outboxWatcher?.cancel()
+                if (session === owner) accountSyncing.value = false
+                withContext(NonCancellable + Dispatchers.IO) { sources?.close() }
+            }
+        }
     }
 
     fun poll() {
@@ -303,7 +476,6 @@ internal class WorkspaceViewModel(
             try {
                 val result = when (destination.panel) {
                     Panel.DEVICES -> Content.Devices(requireNotNull(owner.account).devices())
-                    Panel.SCHEDULE -> Content.Schedule(requireNotNull(owner.account).schedule())
                     null -> owner.reads.load(destination, cursor)
                 }
                 if (ticket != round || owner !== session || !isActive) return@launch
@@ -328,7 +500,6 @@ internal class WorkspaceViewModel(
                 when ((failure as? SyncProblem)?.status) {
                     401 -> signOut(expired = true)
                     403, 404 -> {
-                        draft = null
                         // 四个 GET 均不能证明范围撤权。丢弃返回路径和游标，首页失败不循环。
                         if (destination.root != null || cursor != null) read(Target())
                         else show(Content.Failed)

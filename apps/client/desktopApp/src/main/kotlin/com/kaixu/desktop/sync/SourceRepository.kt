@@ -381,18 +381,14 @@ internal class SourceRepository(
     private suspend fun review(item: Candidate, action: String, body: JsonObject): JsonObject = guarded {
         require(secureSources && !item.retired)
         val path = "/candidates/${UUID.fromString(item.id)}$action"
-        val key = UUID.nameUUIDFromBytes("k06:$path:$body".toByteArray())
+        val key = com.kaixu.data.remote.reviewKey(path, body)
         requireNotNull(ingest)(path, body, key.toString())
     }
 
     suspend fun accept(item: Candidate, workspaceId: String?, draft: AgendaDraft): ConfirmedAgenda {
         require(item.type != "FIELD_CHANGE" && item.status in setOf("PENDING", "NEEDS_REVIEW"))
-        val result = review(item, ":accept", buildJsonObject {
-            put("targetType", draft.kind.name)
-            workspaceId?.let { put("workspaceId", UUID.fromString(it).toString()) }
-            put("candidateVersion", item.version)
-            put("fields", draft.fields(review = true))
-        })
+        val result = review(item, ":accept", com.kaixu.data.remote.acceptance(
+            item.version, draft.kind.name, workspaceId, draft.fields(review = true)))
         return ConfirmedAgenda(draft.kind, result.getValue(draft.kind.name.lowercase()).jsonObject.uuid("id"))
     }
 
