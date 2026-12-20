@@ -1,6 +1,9 @@
 package com.kaixu.android
 
 import com.kaixu.android.data.*
+import com.kaixu.android.presentation.theme.AndroidPaletteId
+import com.kaixu.android.presentation.theme.AndroidPalettes
+import com.kaixu.android.presentation.theme.AndroidThemeStore
 import com.kaixu.android.presentation.viewmodel.Content
 import com.kaixu.android.presentation.viewmodel.WorkspaceViewModel
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -141,6 +144,48 @@ class AccountApiTest {
             assertIs<Content.Directory>(model.state.value.content)
             assertTrue(model.state.value.message!!.contains("待确认"))
             assertEquals(1, calls.count { it == "/sources:manual-paste" })
+        } finally {
+            model.signOut()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun loginExposesDisplayNameAndThemeStoreSwitchesPalettes() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val auth = AndroidWorkspaceApi(Fake { path, _, _, _ ->
+            when (path) {
+                "/auth/login" -> buildJsonObject {
+                    putJsonObject("user") {
+                        put("id", user)
+                        put("displayName", "陈楠")
+                    }
+                    put("accessToken", "valid")
+                    put("refreshToken", "rotation-valid")
+                    put("expiresIn", 900)
+                }
+                "/me" -> buildJsonObject {
+                    put("id", user)
+                    put("displayName", "陈楠")
+                }
+                "/workspaces" -> buildJsonObject {
+                    put("items", JsonArray(emptyList()))
+                    put("nextCursor", JsonNull)
+                }
+                "/auth/logout" -> buildJsonObject {}
+                else -> error("Unexpected request: $path")
+            }
+        }) { UUID.randomUUID().toString() }
+        val model = WorkspaceViewModel(auth, { testScheduler.currentTime })
+        try {
+            model.availability(true)
+            model.login("chennan@example.org", "password")
+            assertTrue(model.state.value.signedIn)
+            assertEquals("陈楠", model.state.value.displayName)
+
+            AndroidThemeStore.select(AndroidPaletteId.ULTRAVIOLET_STUDIO)
+            assertEquals(AndroidPalettes.UltravioletStudio.primary, AndroidThemeStore.currentPalette.primary)
+            AndroidThemeStore.select(AndroidPaletteId.KLEIN_COBALT)
         } finally {
             model.signOut()
             Dispatchers.resetMain()

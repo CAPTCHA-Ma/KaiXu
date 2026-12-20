@@ -21,6 +21,7 @@ internal class OnlineSession(
     val lifetimeMs: Long,
     val reads: WorkspaceReads,
     val account: AccountApi? = null,
+    val displayName: String? = null,
 )
 
 internal fun interface SignIn {
@@ -56,7 +57,10 @@ internal class AndroidWorkspaceApi(
         val context = SpaceContext.account(auth.getValue("user").jsonObject.text("id"), generation)
         val api = AccountApi(transport, requireNotNull(context.accountId), auth)
         api.verify()
-        return OnlineSession(context, api.ttl, WorkspaceReads(context) { api.call(it) }, api)
+        val resolvedName = api.displayName
+            ?: name?.trim()?.takeIf { it.isNotEmpty() }
+            ?: email.trim().substringBefore('@').takeIf { it.isNotEmpty() }
+        return OnlineSession(context, api.ttl, WorkspaceReads(context) { api.call(it) }, api, resolvedName)
     }
 }
 
@@ -80,13 +84,17 @@ internal class AccountApi(private val http: Transport, val user: String, auth: J
     private var closed = false
     var ttl = auth.lifetime()
         private set
+    var displayName: String? = auth["user"]?.jsonObject?.get("displayName")?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        private set
 
     private fun ensureOpen() {
         if (closed) throw SyncProblem(401, null)
     }
 
     suspend fun verify() {
-        if (http.send("/me", bearer = access).text("id") != user) throw SyncProblem(401, null)
+        val me = http.send("/me", bearer = access)
+        if (me.text("id") != user) throw SyncProblem(401, null)
+        me["displayName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let { displayName = it }
     }
 
     suspend fun renew(observed: String = access) = rotation.withLock {
@@ -97,7 +105,9 @@ internal class AccountApi(private val http: Transport, val user: String, auth: J
             val next = http.send("/auth/refresh", buildJsonObject { put("refreshToken", refresh) })
             if (next.getValue("user").jsonObject.text("id") != user) throw SyncProblem(401, null)
             val token = next.credential("accessToken")
-            if (http.send("/me", bearer = token).text("id") != user) throw SyncProblem(401, null)
+            val me = http.send("/me", bearer = token)
+            if (me.text("id") != user) throw SyncProblem(401, null)
+            me["displayName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let { displayName = it }
             ttl = next.lifetime()
             refresh = next.credential("refreshToken")
             access = token

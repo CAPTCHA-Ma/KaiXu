@@ -32,6 +32,7 @@ internal data class WorkspaceState(
     val message: String? = null,
     val focus: Focus? = null,
     val user: String? = null,
+    val displayName: String? = null,
     val draft: Action.Edit? = null,
     val laterPage: Boolean = false,
 )
@@ -82,6 +83,7 @@ internal class WorkspaceViewModel(
             message = message,
             focus = focus.takeIf { active },
             user = user,
+            displayName = session?.account?.displayName ?: session?.displayName,
             draft = draft?.takeIf { content is Content.Task && it.task.id == content.task.id },
             laterPage = later,
         )

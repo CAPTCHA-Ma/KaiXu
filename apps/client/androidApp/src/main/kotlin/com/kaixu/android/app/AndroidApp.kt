@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kaixu.android.presentation.navigation.AndroidNavigation
+import com.kaixu.android.presentation.theme.AndroidKaiXuColors
 import com.kaixu.android.presentation.theme.KaiXuTheme
 import com.kaixu.android.presentation.viewmodel.WorkspaceViewModel
 
@@ -15,7 +16,10 @@ import com.kaixu.android.presentation.viewmodel.WorkspaceViewModel
 fun AndroidApp() {
     val container = viewModel<AndroidAppContainer>()
     KaiXuTheme {
-        Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Surface(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+            color = AndroidKaiXuColors.CanvasBg,
+        ) {
             val online = viewModel<WorkspaceViewModel> {
                 WorkspaceViewModel(container.online, store = container.sessions)
             }
