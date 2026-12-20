@@ -14,6 +14,14 @@ import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.validation.scheduling.FixedEventForm
 import kotlinx.serialization.json.*
 
+internal fun FixedEventEntity.eventFields() = buildJsonObject {
+    put("title", title)
+    put("description", description)
+    put("startsAt", timestamp(startsAt))
+    put("endsAt", timestamp(endsAt))
+    put("reminderOffsetMinutes", reminderOffsetMinutes)
+}
+
 /** 只向现有账号 outbox 提交事件命令。系列、例外与工作区可以在首次联网前连续创建。 */
 internal class AccountEvents(
     private val local: LocalDataSources,
@@ -52,7 +60,7 @@ internal class AccountEvents(
     }
 
     private suspend fun enqueue(
-        id: String, action: String, split: FixedEventEntity? = null, from: String? = null,
+        id: String, action: String, split: FixedEventEntity? = null, from: String? = null, before: FixedEventEntity? = null,
     ) {
         val row = requireNotNull(queue.event(id))
         writable(row)
@@ -75,11 +83,7 @@ internal class AccountEvents(
             if (action == "DELETE") return@buildJsonObject
             val fields = split ?: row
             if (creating) put("workspaceId", row.workspaceId)
-            put("title", fields.title)
-            put("description", fields.description)
-            put("startsAt", timestamp(fields.startsAt))
-            put("endsAt", timestamp(fields.endsAt))
-            put("reminderOffsetMinutes", fields.reminderOffsetMinutes)
+            fields.eventFields().forEach { (key, field) -> put(key, field) }
             if (parent == null) {
                 put("repeatWeekdays", fields.repeatWeekdays?.split(',')?.let { days ->
                     JsonArray(days.map { JsonPrimitive(it.toInt()) })
@@ -105,7 +109,7 @@ internal class AccountEvents(
         }
         db.enqueueChange("FIXED_EVENT", id, action, scope,
             if (splitCreator != null) 1L else row.serverVersion, row.localRevision, payload,
-            prerequisites = prerequisites)
+            prerequisites = prerequisites, basePayload = before?.eventFields()?.toString())
         queue.merge(row.copy(syncState = SyncState.PENDING))
         if (split != null) queue.merge(split.copy(syncState = SyncState.PENDING))
     }
@@ -124,8 +128,9 @@ internal class AccountEvents(
         require(old.createdBy == value.createdBy && old.seriesId == value.seriesId &&
             old.originalDate == value.originalDate && !value.isCancelled)
         if (old.isRecurring) requireNoExceptions(old.id)
+        val before = queue.event(value.id)?.takeIf { it.singleEvent() }
         check(source.updateEvent(value))
-        enqueue(value.id, "UPDATE")
+        enqueue(value.id, "UPDATE", before = before)
         true
     }
 

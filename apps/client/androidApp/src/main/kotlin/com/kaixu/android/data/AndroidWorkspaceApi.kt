@@ -28,6 +28,7 @@ internal class OnlineSession(
 )
 
 internal fun interface SignIn {
+    suspend fun restore(generation: Long): OnlineSession? = null
     suspend fun login(email: String, password: String, generation: Long): OnlineSession
     suspend fun register(email: String, password: String, name: String, generation: Long): OnlineSession =
         error("Registration unavailable")
@@ -44,8 +45,27 @@ internal interface Transport {
 
 internal class AndroidWorkspaceApi(
     private val transport: Transport = AndroidHttp(),
+    private val vault: SessionVault? = null,
     private val deviceId: () -> String,
 ) : SignIn {
+    override suspend fun restore(generation: Long): OnlineSession? = withContext(Dispatchers.IO) {
+        val cache = vault ?: return@withContext null
+        try {
+            val saved = cache.read() ?: return@withContext null
+            val verified = saved.getValue("verifiedAt").jsonPrimitive.long
+            require(System.currentTimeMillis() - verified in 0 until OFFLINE_WINDOW)
+            val user = saved.getValue("user").jsonObject.text("id")
+            val context = SpaceContext.account(user, generation)
+            val api = AccountApi(transport, user, saved, cache, verified)
+            OnlineSession(context, api.ttl, WorkspaceReads(context) { api.call(it) }, api, api.displayName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            cache.clear()
+            null
+        }
+    }
+
     override suspend fun login(email: String, password: String, generation: Long) =
         authenticate(email, password, null, generation)
 
@@ -60,7 +80,7 @@ internal class AndroidWorkspaceApi(
             if (name != null) put("displayName", name.trim())
         })
         val context = SpaceContext.account(auth.getValue("user").jsonObject.text("id"), generation)
-        val api = AccountApi(transport, requireNotNull(context.accountId), auth)
+        val api = AccountApi(transport, requireNotNull(context.accountId), auth, vault)
         api.verify()
         val resolvedName = api.displayName
             ?: name?.trim()?.takeIf { it.isNotEmpty() }
@@ -82,11 +102,53 @@ private fun JsonObject.lifetime() = Math.multiplyExact(
 )
 
 // Only this instance owns the rotating credentials for one verified login.
-internal class AccountApi(private val http: Transport, val user: String, auth: JsonObject) {
+internal class AccountApi(
+    private val http: Transport, val user: String, auth: JsonObject,
+    private val vault: SessionVault? = null, @Volatile private var verifiedAt: Long = 0,
+) {
+    private var detached = false
+    val remainingOfflineMs: Long get() {
+        val age = System.currentTimeMillis() - verifiedAt
+        return if (vault == null) Long.MAX_VALUE else if (age < 0) 0 else OFFLINE_WINDOW - age
+    }
+
+    @Synchronized fun forget() {
+        detached = true
+        vault?.clear()
+    }
+
+    @Synchronized private fun persist(verified: Boolean, force: Boolean = false) {
+        if (detached || vault == null) return
+        val now = System.currentTimeMillis()
+        if (verified && !force && now - verifiedAt in 0..59_999) return
+        if (verified) verifiedAt = now
+        try {
+            vault.write(buildJsonObject {
+                put("verifiedAt", verifiedAt)
+                put("accessToken", access)
+                refresh?.let { put("refreshToken", it) }
+                put("expiresIn", ttl / 1000)
+                put("user", buildJsonObject {
+                    put("id", user)
+                    displayName?.let { put("displayName", it) }
+                })
+            })
+        } catch (_: Exception) {
+            vault.clear()
+        }
+    }
+
+    suspend fun rememberVerified() {
+        if (vault == null) return
+        withContext(Dispatchers.IO) {
+            rotation.withLock { ensureOpen(); persist(verified = true) }
+        }
+    }
+
     private val rotation = Mutex()
-    private var access = auth.credential("accessToken")
-    private var refresh = auth.credential("refreshToken")
-    private var closed = false
+    @Volatile private var access = auth.credential("accessToken")
+    private var refresh: String? = if (verifiedAt > 0 && "refreshToken" !in auth) null else auth.credential("refreshToken")
+    @Volatile private var closed = false
     var ttl = auth.lifetime()
         private set
     var displayName: String? = auth["user"]?.jsonObject?.get("displayName")?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
@@ -96,8 +158,8 @@ internal class AccountApi(private val http: Transport, val user: String, auth: J
         if (closed) throw SyncProblem(401, null)
     }
 
-    suspend fun verify() {
-        val me = http.send("/me", bearer = access)
+    suspend fun verify(token: String = access) {
+        val me = http.send("/me", bearer = token)
         if (me.text("id") != user) throw SyncProblem(401, null)
         me["displayName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let { displayName = it }
     }
@@ -107,18 +169,23 @@ internal class AccountApi(private val http: Transport, val user: String, auth: J
         if (observed != access) return@withLock
         // A lost refresh response may already have consumed the token. Never reuse it.
         try {
-            val next = http.send("/auth/refresh", buildJsonObject { put("refreshToken", refresh) })
+            val previous = refresh ?: throw SyncProblem(401, null)
+            // 先从缓存移除单次令牌。若响应丢失，离线授权仍保留，重连后不得重放。
+            refresh = null
+            if (vault != null) withContext(Dispatchers.IO) { persist(verified = false) }
+            val next = http.send("/auth/refresh", buildJsonObject { put("refreshToken", previous) })
             if (next.getValue("user").jsonObject.text("id") != user) throw SyncProblem(401, null)
             val token = next.credential("accessToken")
-            val me = http.send("/me", bearer = token)
-            if (me.text("id") != user) throw SyncProblem(401, null)
-            me["displayName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let { displayName = it }
+            verify(token)
             ttl = next.lifetime()
             refresh = next.credential("refreshToken")
             access = token
+            if (vault != null) withContext(Dispatchers.IO) { persist(verified = true, force = true) }
         } catch (e: Exception) {
-            closed = true
             if (e is CancellationException) throw e
+            if (e is java.io.IOException || e is SyncProblem && (e.status >= 500 || e.status == 429)) throw e
+            closed = true
+            forget()
             throw SyncProblem(401, null)
         }
     }
