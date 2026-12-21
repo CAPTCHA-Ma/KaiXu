@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,7 +59,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kaixu.core.platform.CalendarDate
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.desktop.presentation.ui.resources.AccountTaskResources
 import com.kaixu.desktop.presentation.components.DesktopDurationUnit
@@ -76,8 +74,6 @@ import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.scheduling.SessionManagementDialog
 import com.kaixu.desktop.presentation.ui.scheduling.SessionOperation
 import com.kaixu.desktop.presentation.ui.scheduling.SessionRequest
-import com.kaixu.desktop.presentation.ui.scheduling.SessionSyncLine
-import com.kaixu.desktop.presentation.ui.scheduling.sessionSyncStatus
 import com.kaixu.desktop.presentation.ui.scheduling.dayOf
 import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailContent
@@ -123,21 +119,10 @@ private data class SessionEditFormState(
     }
 }
 
-private sealed interface PendingSessionConfirmation {
-    val confirmation: WorkSessionConfirmation
-
-    data class Update(
-        val draft: WorkSessionEditDraft,
-        override val confirmation: WorkSessionConfirmation,
-    ) : PendingSessionConfirmation
-
-    data class Reschedule(
-        val original: WorkSession,
-        val startsAt: Long,
-        val endsAt: Long,
-        override val confirmation: WorkSessionConfirmation,
-    ) : PendingSessionConfirmation
-}
+private data class PendingSessionUpdate(
+    val draft: WorkSessionEditDraft,
+    val confirmation: WorkSessionConfirmation,
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -176,7 +161,7 @@ internal fun WorkSessionRecordView(
 
     var rightView by remember(session.id) { mutableStateOf(SessionRightView.TIMER) }
     var feedbackDraft by remember(session.id) { mutableStateOf("") }
-    var pendingConfirmation by remember(session.id) { mutableStateOf<PendingSessionConfirmation?>(null) }
+    var pendingConfirmation by remember(session.id) { mutableStateOf<PendingSessionUpdate?>(null) }
     var sessionRequest by remember(session.id) { mutableStateOf<SessionRequest?>(null) }
 
     fun submitEdit(draft: WorkSessionEditDraft, confirmed: WorkSessionConfirmation? = null) {
@@ -188,7 +173,7 @@ internal fun WorkSessionRecordView(
                     outcome.message?.let(onToast)
                 }
                 is RecordActionOutcome.NeedsWorkSessionConfirmation -> {
-                    pendingConfirmation = PendingSessionConfirmation.Update(draft, outcome.confirmation)
+                    pendingConfirmation = PendingSessionUpdate(draft, outcome.confirmation)
                 }
                 is RecordActionOutcome.Failed -> {
                     pendingConfirmation = null
@@ -228,26 +213,6 @@ internal fun WorkSessionRecordView(
                 focusTargetSeconds = targetSec,
             ),
         )
-    }
-
-    fun submitReschedule(startsAt: Long, endsAt: Long, confirmed: WorkSessionConfirmation? = null, original: WorkSession = session) {
-        scope.launch {
-            when (val outcome = viewModel.rescheduleWorkSession(startsAt, endsAt, confirmed, original)) {
-                is RecordActionOutcome.Success -> {
-                    pendingConfirmation = null
-                    rightView = SessionRightView.TIMER
-                    outcome.message?.let(onToast)
-                }
-                is RecordActionOutcome.NeedsWorkSessionConfirmation -> {
-                    pendingConfirmation = PendingSessionConfirmation.Reschedule(original, startsAt, endsAt, outcome.confirmation)
-                }
-                is RecordActionOutcome.Failed -> {
-                    pendingConfirmation = null
-                    onToast(outcome.message)
-                }
-                else -> Unit
-            }
-        }
     }
 
     val readOnlyNotice = when {
@@ -537,72 +502,16 @@ internal fun WorkSessionRecordView(
                     RecordFormError(editor.error)
                 }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    workSessionUseCases.sync?.let { sync ->
-                        val state = sessionSyncStatus(sync, session)
-                        SessionSyncLine(state) {
-                            if (state?.blocked == true) sessionRequest = SessionRequest(session) else sync.request()
-                        }
-                    }
-                    RecordEditorialMetricsGrid(
-                        items = listOf(
-                            RecordMetricItem("日期", RecordTimeFormatter.formatFullDateWithWeekday(sessionDate), RecordMenuIconKind.CALENDAR_LOCATE),
-                            RecordMetricItem(
-                                label = "计划时长",
-                                value = RecordTimeFormatter.formatDurationMillis(session.plannedDurationMillis),
-                                icon = RecordMenuIconKind.PLAY,
-                            ),
-                            RecordMetricItem(
-                                label = "排程",
-                                value = if (session.isLocked) "锁定时间" else "允许重排",
-                                icon = if (session.isLocked) RecordMenuIconKind.LOCK else RecordMenuIconKind.UNLOCK,
-                            ),
-                            RecordMetricItem(
-                                label = "专注目标",
-                                value = RecordTimeFormatter.formatDurationMillis(effectiveTargetMillis),
-                                icon = RecordMenuIconKind.CLOCK,
-                            ),
+                RecordEditorialMetricsGrid(
+                    items = listOf(
+                        RecordMetricItem("日期", RecordTimeFormatter.formatFullDateWithWeekday(sessionDate), RecordMenuIconKind.CALENDAR_LOCATE),
+                        RecordMetricItem(
+                            label = "计划时长",
+                            value = RecordTimeFormatter.formatDurationMillis(session.plannedDurationMillis),
+                            icon = RecordMenuIconKind.PLAY,
                         ),
-                    )
-
-                    if (detail.canReschedule) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            DesktopPillButton(
-                                "选择空档", { sessionRequest = SessionRequest(session, SessionOperation.EDIT) },
-                                Modifier.testTag("session-choose-slot"), DesktopPillTone.SOFT, enabled = !busy,
-                            )
-                            DesktopPillButton(
-                                text = "顺延 30 分钟",
-                                tone = DesktopPillTone.SECONDARY,
-                                enabled = !busy,
-                                padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                leading = {
-                                    RecordVectorIcon(RecordMenuIconKind.CLOCK, color = palette.muted, modifier = Modifier.size(11.5.dp))
-                                },
-                                onClick = {
-                                    val delta = 30 * 60_000L
-                                    submitReschedule(session.startsAt + delta, session.endsAt + delta)
-                                },
-                                modifier = Modifier.testTag("session-shift-30m"),
-                            )
-                            DesktopPillButton(
-                                text = "顺延一天",
-                                tone = DesktopPillTone.SECONDARY,
-                                enabled = !busy,
-                                padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                onClick = {
-                                    val tomorrow = CalendarDate.plusDays(sessionDate, 1L)
-                                    val start = RecordZone.atLocalDateTimeMillis(tomorrow, RecordZone.localTimeOfDayMillis(session.startsAt))
-                                    submitReschedule(start, start + session.plannedDurationMillis)
-                                },
-                                modifier = Modifier.testTag("session-shift-tomorrow"),
-                            )
-                        }
-                    }
-                }
+                    ),
+                )
 
                 RecordTextBlock(
                     title = "本段备注",
@@ -705,17 +614,7 @@ internal fun WorkSessionRecordView(
         RecordWorkSessionConflictModal(
             confirmation = pending.confirmation,
             busy = busy,
-            onConfirm = {
-                when (pending) {
-                    is PendingSessionConfirmation.Update -> submitEdit(pending.draft, confirmed = pending.confirmation)
-                    is PendingSessionConfirmation.Reschedule -> submitReschedule(
-                        pending.startsAt,
-                        pending.endsAt,
-                        confirmed = pending.confirmation,
-                        original = pending.original,
-                    )
-                }
-            },
+            onConfirm = { submitEdit(pending.draft, confirmed = pending.confirmation) },
             onDismiss = { pendingConfirmation = null },
         )
     }

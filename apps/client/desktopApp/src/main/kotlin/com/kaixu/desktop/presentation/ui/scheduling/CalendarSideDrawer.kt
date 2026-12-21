@@ -4,6 +4,7 @@ import com.kaixu.desktop.presentation.ui.home.SharedDateField
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -12,7 +13,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollbarStyle
@@ -46,6 +49,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -63,13 +68,26 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.kaixu.core.platform.CalendarDate
 import com.kaixu.desktop.presentation.components.DesktopDurationUnitInput
+import com.kaixu.desktop.presentation.components.DesktopHairlineDivider
 import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
+import com.kaixu.desktop.presentation.components.DesktopRecordGlyph
+import com.kaixu.desktop.presentation.components.DesktopRecordGlyphKind
+import com.kaixu.desktop.presentation.components.DesktopSubSurface
+import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.ui.records.RecordMenuIconKind
 import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
+import com.kaixu.desktop.presentation.ui.records.RecordVectorIcon
 import com.kaixu.desktop.presentation.ui.records.RepeatUntilInput
+import com.kaixu.domain.model.scheduling.WorkSessionDetail
+import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.domain.model.scheduling.openFocusIds
+import com.kaixu.domain.model.scheduling.plannedDurationMillis
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.tasks.TaskWorkspaceFilter
+import com.kaixu.domain.model.workspaces.SyncState
+import com.kaixu.domain.repository.WorkSessionSync
 
 /**
  * 右侧可折叠工作抽屉：
@@ -135,12 +153,18 @@ internal fun CalendarSideDrawer(
                         draft = editor.draft,
                         workspaces = workspaces,
                         availableTasks = availableTasks,
+                        sessionSync = editor.sessionSync,
                         busy = editor.busy,
                         changed = editor.changed,
                         error = editor.error,
                         onDraftChange = editor::change,
                         onPlanDraft = editor::planDraft,
-                        onManage = editor::manageSession,
+                        onOpenSessionPlanner = editor::openSessionPlanner,
+                        onReviewSessionConflict = editor::openSessionConflictReview,
+                        onToggleSessionLock = editor::toggleSessionLock,
+                        onApplySessionAction = { operation ->
+                            editor.applySessionAction(operation, onEditorBackToList)
+                        },
                         onBack = onEditorBackToList,
                         onLeave = { editor.leave(onEditorBackToList) },
                         onSave = onEditorSave,
@@ -922,12 +946,16 @@ private fun InlineEditorContent(
     draft: CalendarEditorDraft,
     workspaces: List<CalendarWorkspaceChipModel>,
     availableTasks: List<CalendarTaskCardModel>,
+    sessionSync: WorkSessionSync?,
     busy: Boolean,
     changed: Boolean,
     error: String?,
     onDraftChange: (CalendarEditorDraft) -> Unit,
     onPlanDraft: () -> Unit,
-    onManage: () -> Unit,
+    onOpenSessionPlanner: () -> Unit,
+    onReviewSessionConflict: () -> Unit,
+    onToggleSessionLock: () -> Unit,
+    onApplySessionAction: (SessionOperation) -> Unit,
     onBack: () -> Unit,
     onLeave: () -> Unit,
     onSave: () -> Unit,
@@ -935,6 +963,14 @@ private fun InlineEditorContent(
 ) {
     val editable = draft.readOnlyHint == null
     val isSession = draft.kind == CalendarEditorKind.WORK_SESSION
+    val sessionDetail = draft.sessionDetail.takeIf { isSession && !draft.isCreating }
+    val scrollState = rememberScrollState()
+    var pendingSessionOp by remember(draft.draftId, sessionDetail?.session?.id) {
+        mutableStateOf<SessionOperation?>(null)
+    }
+    LaunchedEffect(pendingSessionOp) {
+        if (pendingSessionOp != null) scrollState.animateScrollTo(scrollState.maxValue)
+    }
     val headerTitle = when {
         draft.isCreating -> "新建事项"
         draft.kind == CalendarEditorKind.TASK -> if (editable) "编辑任务" else "任务"
@@ -956,19 +992,29 @@ private fun InlineEditorContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (sessionDetail != null) {
+                DesktopRecordGlyph(
+                    kind = DesktopRecordGlyphKind.SESSION_PILL,
+                    color = CalendarWorkspaceStyle.WorkSessionAccent,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
             Text(
                 text = headerTitle,
                 style = CalendarWorkspaceStyle.HeaderTitleStyle.copy(fontSize = 17.sp),
                 color = CalendarWorkspaceStyle.Text,
             )
-            if (isSession && draft.session != null) {
-                Spacer(Modifier.weight(1f))
-                DesktopPillButton("管理时段", onManage, Modifier.testTag("schedule-manage-session"),
-                    tone = DesktopPillTone.SOFT, enabled = !busy && !changed,
-                    padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp))
-            }
             if (draft.isOccurrence) {
                 MiniTagPill("每周重复", CalendarWorkspaceStyle.FixedEventTint, CalendarWorkspaceStyle.FixedEventAccent)
+            }
+            if (sessionDetail != null) {
+                Spacer(Modifier.weight(1f))
+                val (statusLabel, statusBg, statusFg) = when (sessionDetail.session.status) {
+                    WorkSessionStatus.PLANNED -> Triple("已安排", CalendarWorkspaceStyle.WorkSessionTint, CalendarWorkspaceStyle.WorkSessionAccent)
+                    WorkSessionStatus.COMPLETED -> Triple("已完成", Color(0xFFECFDF5), Color(0xFF047857))
+                    WorkSessionStatus.CANCELLED -> Triple("已取消", CalendarWorkspaceStyle.PillTrackBg, CalendarWorkspaceStyle.Muted)
+                }
+                MiniTagPill(statusLabel, statusBg, statusFg)
             }
         }
 
@@ -991,7 +1037,7 @@ private fun InlineEditorContent(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(scrollState),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             draft.readOnlyHint?.let { hint ->
@@ -1011,7 +1057,36 @@ private fun InlineEditorContent(
                 }
             }
 
-            if (isSession) {
+            if (sessionDetail != null) {
+                SessionOverviewCard(
+                    draft = draft,
+                    detail = sessionDetail,
+                    busy = busy,
+                    onToggleLock = onToggleSessionLock,
+                )
+                val syncState = sessionSyncStatus(sessionSync, sessionDetail.session)
+                val needsSyncAttention = syncState != null &&
+                    (syncState.blocked || syncState.state == SyncState.CONFLICT || syncState.state == SyncState.FAILED)
+                AnimatedVisibility(
+                    visible = needsSyncAttention,
+                    enter = fadeIn(tween(160)) + expandVertically(tween(180)),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(150)),
+                ) {
+                    if (syncState != null && sessionSync != null) {
+                        DesktopSubSurface(
+                            modifier = Modifier.fillMaxWidth(),
+                            backgroundColor = CalendarWorkspaceStyle.HighlightOngoingTint.copy(alpha = .55f),
+                            borderColor = CalendarWorkspaceStyle.HighlightOngoing.copy(alpha = .24f),
+                        ) {
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                SessionSyncLine(syncState) {
+                                    if (syncState.blocked) onReviewSessionConflict() else sessionSync.request()
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (isSession) {
                 LinkedTaskField(draft, availableTasks, editable, onDraftChange)
                 if (draft.isCreating && draft.linkedTaskId != null && editable) {
                     DesktopPillButton(
@@ -1035,31 +1110,48 @@ private fun InlineEditorContent(
             if (draft.kind == CalendarEditorKind.TASK) {
                 TaskScheduleFields(draft, editable, onDraftChange)
             } else {
-                DrawerTimeFields(draft, editable, onDraftChange)
+                DrawerTimeFields(
+                    draft = draft,
+                    editable = editable,
+                    onDraftChange = onDraftChange,
+                    headerTrailing = if (sessionDetail?.canEdit == true) {
+                        {
+                            SessionSlotPickerTrigger(
+                                enabled = !busy,
+                                onClick = {
+                                    pendingSessionOp = null
+                                    onOpenSessionPlanner()
+                                },
+                            )
+                        }
+                    } else null,
+                )
                 if (!isSession) EventScheduleFields(draft, editable, onDraftChange)
             }
 
-            EditorFieldBlock(label = "工作区归属") {
-                if (!editable || isSession) {
-                    val workspace = draft.workspaceName ?: if (draft.workspaceId == null) "独立事项" else "工作区不可用"
-                    EditorChoicePill(workspace, true, enabled = false, onClick = {})
-                } else {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        EditorChoicePill(
-                            label = "独立事项",
-                            selected = draft.workspaceId == null,
-                            onClick = { onDraftChange(draft.copy(workspaceId = null, workspaceName = null)) },
-                        )
-                        for (ws in workspaces.filterNot { it.isArchived }) {
+            if (sessionDetail == null) {
+                EditorFieldBlock(label = "工作区归属") {
+                    if (!editable || isSession) {
+                        val workspace = draft.workspaceName ?: if (draft.workspaceId == null) "独立事项" else "工作区不可用"
+                        EditorChoicePill(workspace, true, enabled = false, onClick = {})
+                    } else {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             EditorChoicePill(
-                                label = ws.name,
-                                selected = draft.workspaceId == ws.id,
-                                modifier = Modifier.testTag("schedule-editor-workspace-${ws.id}"),
-                                onClick = { onDraftChange(draft.copy(workspaceId = ws.id, workspaceName = ws.name)) },
+                                label = "独立事项",
+                                selected = draft.workspaceId == null,
+                                onClick = { onDraftChange(draft.copy(workspaceId = null, workspaceName = null)) },
                             )
+                            for (ws in workspaces.filterNot { it.isArchived }) {
+                                EditorChoicePill(
+                                    label = ws.name,
+                                    selected = draft.workspaceId == ws.id,
+                                    modifier = Modifier.testTag("schedule-editor-workspace-${ws.id}"),
+                                    onClick = { onDraftChange(draft.copy(workspaceId = ws.id, workspaceName = ws.name)) },
+                                )
+                            }
                         }
                     }
                 }
@@ -1075,9 +1167,20 @@ private fun InlineEditorContent(
                     onValueChange = { onDraftChange(draft.copy(description = it)) },
                 )
             }
+
+            if (sessionDetail != null) {
+                DesktopHairlineDivider()
+                SessionInlineManagementSection(
+                    detail = sessionDetail,
+                    pendingOp = pendingSessionOp,
+                    busy = busy,
+                    onSelectOp = { pendingSessionOp = it },
+                    onCancelOp = { pendingSessionOp = null },
+                    onConfirmOp = { op -> onApplySessionAction(op) },
+                )
+            }
         }
 
-        if (!editable) return@Column
         if (error != null) {
             Text(
                 error, style = CalendarWorkspaceStyle.PillTextStyle,
@@ -1085,6 +1188,7 @@ private fun InlineEditorContent(
                 modifier = Modifier.testTag("schedule-editor-error"),
             )
         }
+        if (!editable) return@Column
         val valid = if (isSession) draft.linkedTaskId != null else draft.title.isNotBlank()
         EditorActions(draft.isCreating, busy, valid && (draft.isCreating || changed) && !busy, onBack, onSave)
     }
@@ -1140,15 +1244,23 @@ internal fun DrawerAddButton(tag: String, description: String, onClick: () -> Un
 @Composable
 private fun EditorFieldBlock(
     label: String,
+    trailing: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(
-            text = label,
-            style = CalendarWorkspaceStyle.SmallPillTextStyle,
-            color = CalendarWorkspaceStyle.Muted,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = label,
+                style = CalendarWorkspaceStyle.SmallPillTextStyle,
+                color = CalendarWorkspaceStyle.Muted,
+                fontWeight = FontWeight.SemiBold,
+            )
+            trailing?.invoke()
+        }
         content()
     }
 }
@@ -1664,8 +1776,9 @@ private fun DrawerTimeFields(
     draft: CalendarEditorDraft,
     editable: Boolean,
     onDraftChange: (CalendarEditorDraft) -> Unit,
+    headerTrailing: (@Composable () -> Unit)? = null,
 ) {
-    EditorFieldBlock(label = "日期与起止时间") {
+    EditorFieldBlock(label = "日期与起止时间", trailing = headerTrailing) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SharedDateField(draft.date, "schedule-editor-date", editable) {
                 onDraftChange(draft.copy(date = it))
@@ -1700,5 +1813,530 @@ private fun DrawerTimeFields(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SessionOverviewCard(
+    draft: CalendarEditorDraft,
+    detail: WorkSessionDetail,
+    busy: Boolean,
+    onToggleLock: () -> Unit,
+) {
+    val session = detail.session
+    val workspaceLabel = draft.workspaceName ?: if (draft.workspaceId == null) "独立事项" else "工作区不可用"
+    val metaLine = listOfNotNull(
+        RecordTimeFormatter.formatDurationMillis(session.plannedDurationMillis),
+        detail.focusDuration.totalMillis.takeIf { it > 0L }?.let { "已专注 ${RecordTimeFormatter.formatDurationMillis(it)}" },
+        "已锁定".takeIf { !detail.canEdit && session.isLocked },
+    ).joinToString(" · ")
+
+    DesktopSubSurface(
+        modifier = Modifier.fillMaxWidth(),
+        backgroundColor = CalendarWorkspaceStyle.CardSurface,
+        borderColor = CalendarWorkspaceStyle.CardBorderTop,
+        cornerRadius = 12.dp,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                DesktopRecordGlyph(
+                    kind = DesktopRecordGlyphKind.TASK_DIAMOND,
+                    color = CalendarWorkspaceStyle.PrimaryAccent,
+                    modifier = Modifier.size(9.dp),
+                )
+                Text(
+                    text = draft.linkedTaskTitle ?: "已解除关联",
+                    style = CalendarWorkspaceStyle.CardTitleStyle.copy(fontSize = 13.sp),
+                    color = CalendarWorkspaceStyle.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).testTag("schedule-editor-task"),
+                )
+                MiniTagPill(
+                    text = workspaceLabel,
+                    bg = CalendarWorkspaceStyle.PillTrackBg,
+                    fg = CalendarWorkspaceStyle.Muted,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = metaLine,
+                    style = CalendarWorkspaceStyle.CardMetaStyle.copy(fontSize = 11.5.sp),
+                    color = CalendarWorkspaceStyle.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (detail.canEdit) {
+                    SessionLockTogglePill(
+                        locked = session.isLocked,
+                        enabled = !busy,
+                        onClick = onToggleLock,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionLockTogglePill(
+    locked: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val fx = rememberCalendarPointerFx()
+    val hovered = fx.isHovered && enabled
+    val bg by animateColorAsState(
+        targetValue = when {
+            locked -> CalendarWorkspaceStyle.PrimarySoft
+            hovered -> Color.White
+            else -> Color.White.copy(alpha = .85f)
+        },
+        animationSpec = CalendarMotion.colorTween(160),
+        label = "session-lock-bg",
+    )
+    val border by animateColorAsState(
+        targetValue = when {
+            locked -> CalendarWorkspaceStyle.PrimaryBorder
+            hovered -> CalendarWorkspaceStyle.CardBorderBottom
+            else -> CalendarWorkspaceStyle.CardBorderTop
+        },
+        animationSpec = CalendarMotion.colorTween(160),
+        label = "session-lock-bd",
+    )
+    val fg by animateColorAsState(
+        targetValue = when {
+            locked -> CalendarWorkspaceStyle.PrimaryAccent
+            hovered -> CalendarWorkspaceStyle.Text
+            else -> CalendarWorkspaceStyle.Muted
+        },
+        animationSpec = CalendarMotion.colorTween(160),
+        label = "session-lock-fg",
+    )
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        modifier = Modifier
+            .calendarPressBounce(fx, pressScale = .94f)
+            .height(26.dp)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, border, shape)
+            .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+            .hoverable(fx.interaction, enabled = enabled)
+            .clickable(
+                enabled = enabled,
+                interactionSource = fx.interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 9.dp)
+            .testTag("session-lock"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        RecordVectorIcon(
+            kind = if (locked) RecordMenuIconKind.LOCK else RecordMenuIconKind.UNLOCK,
+            color = fg,
+            modifier = Modifier.size(11.5.dp),
+        )
+        Text(
+            text = if (locked) "已锁定" else "锁定时间",
+            style = CalendarWorkspaceStyle.SmallPillTextStyle,
+            fontWeight = FontWeight.SemiBold,
+            color = fg,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SessionSlotPickerTrigger(
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val fx = rememberCalendarPointerFx()
+    val hovered = fx.isHovered && enabled
+    val bg by animateColorAsState(
+        targetValue = if (hovered) CalendarWorkspaceStyle.PrimarySoft else CalendarWorkspaceStyle.PrimarySoft.copy(alpha = .72f),
+        animationSpec = CalendarMotion.colorTween(150),
+        label = "slot-trigger-bg",
+    )
+    val border by animateColorAsState(
+        targetValue = if (hovered) CalendarWorkspaceStyle.PrimaryAccent.copy(alpha = .45f) else CalendarWorkspaceStyle.PrimaryBorder,
+        animationSpec = CalendarMotion.colorTween(150),
+        label = "slot-trigger-bd",
+    )
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        modifier = Modifier
+            .calendarPressBounce(fx, pressScale = .94f)
+            .height(24.dp)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, border, shape)
+            .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+            .hoverable(fx.interaction, enabled = enabled)
+            .clickable(
+                enabled = enabled,
+                interactionSource = fx.interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 8.dp)
+            .testTag("session-manage-edit"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "查看空档",
+            style = CalendarWorkspaceStyle.SmallPillTextStyle,
+            fontWeight = FontWeight.SemiBold,
+            color = CalendarWorkspaceStyle.PrimaryAccent,
+            maxLines = 1,
+        )
+        CalendarChevronGlyph(
+            forward = true,
+            color = CalendarWorkspaceStyle.PrimaryAccent,
+            modifier = Modifier
+                .size(9.dp)
+                .graphicsLayer { translationX = 1.8.dp.toPx() * fx.hover },
+        )
+    }
+}
+
+@Composable
+private fun SessionInlineManagementSection(
+    detail: WorkSessionDetail,
+    pendingOp: SessionOperation?,
+    busy: Boolean,
+    onSelectOp: (SessionOperation) -> Unit,
+    onCancelOp: () -> Unit,
+    onConfirmOp: (SessionOperation) -> Unit,
+) {
+    val openFocusIds = remember(detail.focusSessions) { detail.focusSessions.openFocusIds() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(spring(dampingRatio = .82f, stiffness = 420f)),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AnimatedContent(
+            targetState = pendingOp,
+            transitionSpec = {
+                val enteringConfirm = targetState != null
+                (fadeIn(tween(170)) + slideInVertically(tween(200)) { if (enteringConfirm) it / 4 else -it / 4 })
+                    .togetherWith(
+                        fadeOut(tween(120)) + slideOutVertically(tween(150)) { if (enteringConfirm) -it / 4 else it / 4 },
+                    )
+            },
+            label = "session-inline-manage-transition",
+        ) { activeOp ->
+            if (activeOp == null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "时段操作",
+                        style = CalendarWorkspaceStyle.SmallPillTextStyle,
+                        color = CalendarWorkspaceStyle.Muted,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (detail.canComplete || detail.canCancel) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (detail.canComplete) {
+                                SessionInlineActionTile(
+                                    label = "完成时段",
+                                    icon = RecordMenuIconKind.CHECK,
+                                    accent = CalendarWorkspaceStyle.WorkSessionAccent,
+                                    tint = CalendarWorkspaceStyle.WorkSessionTint,
+                                    neutralRest = false,
+                                    enabled = !busy,
+                                    tag = "session-manage-complete",
+                                    onClick = { onSelectOp(SessionOperation.COMPLETE) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (detail.canCancel) {
+                                SessionInlineActionTile(
+                                    label = "取消时段",
+                                    icon = RecordMenuIconKind.CLOSE_CIRCLE,
+                                    accent = CalendarWorkspaceStyle.HighlightOngoing,
+                                    tint = CalendarWorkspaceStyle.HighlightOngoingTint,
+                                    neutralRest = true,
+                                    enabled = !busy,
+                                    tag = "session-manage-cancel",
+                                    onClick = { onSelectOp(SessionOperation.CANCEL) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                    if (!detail.canEdit && !detail.canComplete && !detail.canCancel) {
+                        Text(
+                            text = "此时段为只读，时间和备注已保留。",
+                            style = CalendarWorkspaceStyle.SmallPillTextStyle,
+                            color = CalendarWorkspaceStyle.Muted,
+                        )
+                    }
+                    if (detail.canDelete) {
+                        SessionDeleteTrigger(
+                            enabled = !busy,
+                            onClick = { onSelectOp(SessionOperation.DELETE) },
+                        )
+                    }
+                }
+            } else {
+                val copy = activeOp.confirmationCopy()
+                val toneAccent = if (copy.danger) CalendarWorkspaceStyle.HighlightOngoing else CalendarWorkspaceStyle.WorkSessionAccent
+                val toneTint = if (copy.danger) CalendarWorkspaceStyle.HighlightOngoingTint else CalendarWorkspaceStyle.WorkSessionTint
+                val toneIcon = when (activeOp) {
+                    SessionOperation.COMPLETE -> RecordMenuIconKind.CHECK
+                    SessionOperation.CANCEL -> RecordMenuIconKind.CLOSE_CIRCLE
+                    else -> RecordMenuIconKind.TRASH
+                }
+                DesktopSubSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    backgroundColor = toneTint.copy(alpha = .45f),
+                    borderColor = toneAccent.copy(alpha = .28f),
+                    cornerRadius = 12.dp,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(toneAccent.copy(alpha = .14f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                RecordVectorIcon(toneIcon, color = toneAccent, modifier = Modifier.size(11.dp))
+                            }
+                            Text(
+                                text = copy.title,
+                                style = CalendarWorkspaceStyle.CardTitleStyle.copy(fontSize = 13.sp),
+                                color = CalendarWorkspaceStyle.Text,
+                            )
+                        }
+                        Text(
+                            text = copy.message,
+                            style = TextStyle(fontSize = 11.5.sp, lineHeight = 17.sp),
+                            color = CalendarWorkspaceStyle.Muted,
+                        )
+                        if (openFocusIds.isNotEmpty()) {
+                            Text(
+                                text = "此操作会中断尚未结束的专注计时。",
+                                style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp),
+                                color = CalendarWorkspaceStyle.HighlightOngoing,
+                                modifier = Modifier.testTag("session-focus-warning"),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        ) {
+                            DesktopPillButton(
+                                text = "返回",
+                                onClick = onCancelOp,
+                                modifier = Modifier.testTag("session-action-back"),
+                                tone = DesktopPillTone.SECONDARY,
+                                enabled = !busy,
+                                padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                            DesktopPillButton(
+                                text = if (busy) "处理中…" else copy.confirmLabel,
+                                onClick = { onConfirmOp(activeOp) },
+                                modifier = Modifier.testTag(copy.confirmTag),
+                                tone = if (copy.danger) DesktopPillTone.DANGER else DesktopPillTone.PRIMARY,
+                                enabled = !busy,
+                                padding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionInlineActionTile(
+    label: String,
+    icon: RecordMenuIconKind,
+    accent: Color,
+    tint: Color,
+    neutralRest: Boolean,
+    enabled: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fx = rememberCalendarPointerFx()
+    val hovered = fx.isHovered && enabled
+    val shape = RoundedCornerShape(11.dp)
+    val bg by animateColorAsState(
+        targetValue = when {
+            hovered -> tint
+            neutralRest -> CalendarWorkspaceStyle.CardSurface
+            else -> tint.copy(alpha = .55f)
+        },
+        animationSpec = CalendarMotion.colorTween(160),
+        label = "session-tile-bg-$tag",
+    )
+    val border by animateColorAsState(
+        targetValue = when {
+            hovered -> accent.copy(alpha = .36f)
+            neutralRest -> CalendarWorkspaceStyle.CardBorderTop
+            else -> accent.copy(alpha = .22f)
+        },
+        animationSpec = CalendarMotion.colorTween(160),
+        label = "session-tile-bd-$tag",
+    )
+    val fg by animateColorAsState(
+        targetValue = when {
+            hovered -> accent
+            neutralRest -> CalendarWorkspaceStyle.Text
+            else -> accent
+        },
+        animationSpec = CalendarMotion.colorTween(160),
+        label = "session-tile-fg-$tag",
+    )
+    val badgeBg by animateColorAsState(
+        targetValue = if (hovered || !neutralRest) accent.copy(alpha = .14f) else DesktopSurfaceTokens.PillTrackBg,
+        animationSpec = CalendarMotion.colorTween(160),
+        label = "session-tile-badge-$tag",
+    )
+    Row(
+        modifier = modifier
+            .calendarLift(
+                fx = fx,
+                shape = shape,
+                shadowTint = accent,
+                lift = 1.dp,
+                hoverElevation = 5.dp,
+                pressScale = .96f,
+                hoverShadowAlpha = .16f,
+            )
+            .height(38.dp)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, border, shape)
+            .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+            .hoverable(fx.interaction, enabled = enabled)
+            .clickable(
+                enabled = enabled,
+                interactionSource = fx.interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 10.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(badgeBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            RecordVectorIcon(
+                kind = icon,
+                color = if (hovered || !neutralRest) accent else CalendarWorkspaceStyle.Muted,
+                modifier = Modifier.size(10.5.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = CalendarWorkspaceStyle.PillTextStyle,
+            fontWeight = FontWeight.SemiBold,
+            color = fg,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SessionDeleteTrigger(
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val fx = rememberCalendarPointerFx()
+    val hovered = fx.isHovered && enabled
+    val accent = CalendarWorkspaceStyle.HighlightOngoing
+    val shape = RoundedCornerShape(10.dp)
+    val bg by animateColorAsState(
+        targetValue = if (hovered) CalendarWorkspaceStyle.HighlightOngoingTint else Color.Transparent,
+        animationSpec = CalendarMotion.colorTween(150),
+        label = "session-delete-bg",
+    )
+    val border by animateColorAsState(
+        targetValue = if (hovered) accent.copy(alpha = .28f) else CalendarWorkspaceStyle.SubtleDivider,
+        animationSpec = CalendarMotion.colorTween(150),
+        label = "session-delete-bd",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (hovered) accent else CalendarWorkspaceStyle.Muted,
+        animationSpec = CalendarMotion.colorTween(150),
+        label = "session-delete-fg",
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .calendarPressBounce(fx, pressScale = .97f)
+            .height(32.dp)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, border, shape)
+            .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+            .hoverable(fx.interaction, enabled = enabled)
+            .clickable(
+                enabled = enabled,
+                interactionSource = fx.interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 10.dp)
+            .testTag("session-manage-delete"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    ) {
+        RecordVectorIcon(
+            kind = RecordMenuIconKind.TRASH,
+            color = fg,
+            modifier = Modifier.size(11.5.dp),
+        )
+        Text(
+            text = "删除时段记录",
+            style = CalendarWorkspaceStyle.SmallPillTextStyle.copy(fontSize = 11.5.sp),
+            fontWeight = FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+        )
     }
 }

@@ -150,8 +150,17 @@ class LocalScheduleScreenTest {
         val entry = "schedule-entry-${original.id}"
         awaitTag(entry)
         clickTag(entry)
-        awaitTag("schedule-manage-session")
-        clickTag("schedule-manage-session")
+        awaitTag("schedule-drawer-editor")
+        compose.onNodeWithTag("schedule-manage-session").assertDoesNotExist()
+        awaitTag("session-lock")
+        clickTag("session-lock")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.workSessions.findWorkSessionById(original.id)?.isLocked == true }
+        }
+        clickTag("session-lock")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.workSessions.findWorkSessionById(original.id)?.isLocked == false }
+        }
         awaitTag("session-manage-edit")
         clickTag("session-manage-edit")
         awaitTag("plan-start")
@@ -163,8 +172,6 @@ class LocalScheduleScreenTest {
         val moved = original.copy(startsAt = at(21), endsAt = at(22))
         assertEquals(moved, runBlocking { sources.workSessions.findWorkSessionById(original.id) })
         clickTag(entry)
-        awaitTag("schedule-manage-session")
-        clickTag("schedule-manage-session")
         awaitTag("session-manage-edit")
         clickTag("session-manage-edit")
         awaitTag("plan-note")
@@ -177,8 +184,9 @@ class LocalScheduleScreenTest {
         assertEquals(latest, runBlocking { sources.workSessions.findWorkSessionById(original.id) })
         clickTag("plan-dismiss")
         clickTag("plan-discard")
-        awaitTag("session-manage-close")
-        clickTag("session-manage-close")
+        awaitTag("schedule-drawer-editor")
+        clickTag("schedule-editor-back")
+        awaitTag("schedule-drawer-task-list")
     }
 
     @Test
@@ -193,14 +201,14 @@ class LocalScheduleScreenTest {
         startApp()
         clickTag("nav-schedule")
         val entry = "schedule-entry-${session.id}"
-        fun manage() {
+        fun openSessionDrawer() {
             awaitTag(entry)
             clickTag(entry)
-            awaitTag("schedule-manage-session")
-            clickTag("schedule-manage-session")
+            awaitTag("schedule-drawer-editor")
+            compose.onNodeWithTag("schedule-manage-session").assertDoesNotExist()
             awaitTag("session-manage-cancel")
         }
-        manage()
+        openSessionDrawer()
         clickTag("session-manage-edit")
         awaitTag("plan-start")
         compose.onNodeWithTag("estimate-open").assertDoesNotExist()
@@ -208,8 +216,9 @@ class LocalScheduleScreenTest {
         clickTag("plan-save")
         awaitTagGone("plan-dialog")
         assertEquals(at(11), runBlocking { sources.workSessions.findWorkSessionById(session.id)?.startsAt })
-        manage()
+        openSessionDrawer()
         clickTag("session-manage-cancel")
+        awaitTag("session-cancel-confirm")
         clickTag("session-cancel-confirm")
         awaitTagGone(entry)
         assertEquals(task, runBlocking { sources.tasks.findTaskById(task.id) })
@@ -236,11 +245,12 @@ class LocalScheduleScreenTest {
         val entry = "schedule-entry-${session.id}"
         awaitTag(entry)
         clickTag(entry)
-        awaitTag("schedule-manage-session")
-        clickTag("schedule-manage-session")
+        awaitTag("schedule-drawer-editor")
+        compose.onNodeWithTag("schedule-manage-session").assertDoesNotExist()
         awaitTag("session-manage-cancel")
         compose.onNodeWithTag("session-manage-edit").assertDoesNotExist()
         clickTag("session-manage-cancel")
+        awaitTag("session-cancel-confirm")
         clickTag("session-cancel-confirm")
         awaitTagGone(entry)
         assertEquals(TaskStatus.COMPLETED, runBlocking { sources.tasks.findTaskById(task.id) }?.status)

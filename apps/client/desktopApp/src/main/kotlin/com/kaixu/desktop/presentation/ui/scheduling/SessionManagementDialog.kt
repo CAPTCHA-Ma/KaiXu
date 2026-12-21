@@ -36,6 +36,38 @@ internal enum class SessionOperation(val title: String, val feedback: String = "
     DELETE("删除这个时段？", "工作时段已删除"),
 }
 
+internal data class SessionActionConfirmationCopy(
+    val title: String,
+    val message: String,
+    val confirmLabel: String,
+    val confirmTag: String,
+    val danger: Boolean,
+)
+
+internal fun SessionOperation.confirmationCopy(): SessionActionConfirmationCopy = when (this) {
+    SessionOperation.COMPLETE -> SessionActionConfirmationCopy(
+        title = title,
+        message = "将保留这段安排和专注历史。关联任务和其他时段保持原状。",
+        confirmLabel = "确认完成",
+        confirmTag = "session-complete-confirm",
+        danger = false,
+    )
+    SessionOperation.CANCEL -> SessionActionConfirmationCopy(
+        title = title,
+        message = "从日历中释放这段时间，保留取消记录。若之后需要执行，可重新安排。",
+        confirmLabel = "确认取消时段",
+        confirmTag = "session-cancel-confirm",
+        danger = true,
+    )
+    else -> SessionActionConfirmationCopy(
+        title = title,
+        message = "这条记录将从列表和日历移除，无法在此恢复。任务、其他时段和已有专注历史会保留。",
+        confirmLabel = "确认删除",
+        confirmTag = "session-delete-confirm",
+        danger = true,
+    )
+}
+
 internal data class SessionRequest(
     val original: WorkSession,
     val operation: SessionOperation = SessionOperation.MANAGE,
@@ -256,23 +288,16 @@ internal fun SessionManagementDialog(
                 DesktopPillButton("关闭", ::back, Modifier.testTag("session-manage-close"))
             }
         } else {
-            val (message, label, tag) = when (operation) {
-                SessionOperation.COMPLETE -> Triple("将保留这段安排和专注历史。关联任务和其他时段保持原状。",
-                    "确认完成", "session-complete-confirm")
-                SessionOperation.CANCEL -> Triple("从日历中释放这段时间，保留取消记录。若之后需要执行，可重新安排。",
-                    "确认取消时段", "session-cancel-confirm")
-                else -> Triple("这条记录将从列表和日历移除，无法在此恢复。任务、其他时段和已有专注历史会保留。",
-                    "确认删除", "session-delete-confirm")
-            }
-            Text(message, color = palette.ink, fontSize = 13.sp, lineHeight = 20.sp)
+            val copy = operation.confirmationCopy()
+            Text(copy.message, color = palette.ink, fontSize = 13.sp, lineHeight = 20.sp)
             if (openFocusIds.isNotEmpty()) {
                 Text("此操作会中断尚未结束的专注计时。", Modifier.testTag("session-focus-warning"),
                     color = palette.liveAccent, fontSize = 13.sp)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 DesktopPillButton("返回", ::back, Modifier.testTag("session-action-back"), enabled = !busy)
-                DesktopPillButton(if (busy) "处理中…" else label, ::confirm, Modifier.testTag(tag),
-                    if (operation == SessionOperation.COMPLETE) DesktopPillTone.PRIMARY else DesktopPillTone.DANGER,
+                DesktopPillButton(if (busy) "处理中…" else copy.confirmLabel, ::confirm, Modifier.testTag(copy.confirmTag),
+                    if (copy.danger) DesktopPillTone.DANGER else DesktopPillTone.PRIMARY,
                     enabled = !busy)
             }
         }

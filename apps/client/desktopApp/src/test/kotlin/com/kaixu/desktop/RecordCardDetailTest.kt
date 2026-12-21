@@ -610,20 +610,21 @@ class RecordCardDetailTest {
     }
 
     @Test
-    fun sessionCardUiLinksToTaskAndSupportsFocusAndQuickReschedule() {
-        val graph = AppGraph(sources)
+    fun sessionCardUiLinksToTaskAndSupportsFocus() {
+        val account = LocalDataSources(database, SpaceContext.account(newLocalId(), 1))
+        val graph = AppGraph(account)
         val (task, session) = runBlocking {
-            val ws = sources.workspaces.createWorkspace(WorkspaceKind.COURSE, "系统分析")
-            val t = sources.tasks.createTask(
+            val ws = account.workspaces.createWorkspace(WorkspaceKind.COURSE, "系统分析")
+            val t = account.tasks.createTask(
                 Task(id = newLocalId(), title = "完成架构文档", workspaceId = ws.id, priority = TaskPriority.HIGH),
             )
-            val s = sources.workSessions.createWorkSession(
+            val s = account.workSessions.createWorkSession(
                 WorkSession(
                     id = newLocalId(),
                     taskId = t.id,
                     startsAt = at("2026-12-15", 14, 0),
                     endsAt = at("2026-12-15", 15, 30),
-                    ownerUserId = LOCAL_ACTOR_ID,
+                    ownerUserId = account.actorId,
                     note = "整理核心模块交互图",
                 ),
             )
@@ -636,11 +637,21 @@ class RecordCardDetailTest {
             target = LocalRecordTarget(RecordKind.SESSION, session.id),
             onOpenRecord = { openedTarget = it },
             onLocateInSchedule = { locatedDate = it },
+            dataSources = account,
         )
 
         awaitTag("record-title")
         compose.onNodeWithTag("record-title").assertTextEquals("完成架构文档")
         compose.onNodeWithText("仅我", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("日期").assertExists()
+        compose.onNodeWithText("计划时长").assertExists()
+        compose.onNodeWithTag("session-sync-label").assertDoesNotExist()
+        compose.onNodeWithText("已同步到个人账号").assertDoesNotExist()
+        compose.onNodeWithText("排程").assertDoesNotExist()
+        compose.onNodeWithText("专注目标").assertDoesNotExist()
+        compose.onNodeWithTag("session-choose-slot").assertDoesNotExist()
+        compose.onNodeWithTag("session-shift-30m").assertDoesNotExist()
+        compose.onNodeWithTag("session-shift-tomorrow").assertDoesNotExist()
 
         // 点击关联任务卡跳转任务详情
         clickTag("session-open-task")
@@ -652,11 +663,6 @@ class RecordCardDetailTest {
 
         compose.onNodeWithTag("session-custom-reschedule").assertDoesNotExist()
         compose.onNodeWithText("专注流水实时保存").assertDoesNotExist()
-        clickTag("session-shift-30m")
-        compose.waitUntil(5_000) {
-            runBlocking { sources.workSessions.findWorkSessionById(session.id)?.startsAt == at("2026-12-15", 14, 30) }
-        }
-        compose.waitForIdle()
 
         // 启动专注并进入结束记录二级面板
         clickTag("session-focus-start")
