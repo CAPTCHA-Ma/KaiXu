@@ -325,10 +325,9 @@ data class WeeklyPlan(
             }
         }.toMutableMap()
         val placement = WeeklyPlacement(rules, zone, remaining.values.sumOf { it.toLong() })
-        (saved + result).filter { it.status != WorkSessionStatus.CANCELLED }.forEach {
-            occupy(it)
-            placement.include(it)
-        }
+        val commitments = (saved + result).filter { it.status != WorkSessionStatus.CANCELLED }
+        placement.includeExisting(busy, commitments)
+        commitments.forEach(::occupy)
         // Leave time to review a plan that starts today, even at an exact minute boundary.
         val first = ((input.now / (5 * MINUTE)) + 1) * 5 * MINUTE
         while (result.size < 100) {

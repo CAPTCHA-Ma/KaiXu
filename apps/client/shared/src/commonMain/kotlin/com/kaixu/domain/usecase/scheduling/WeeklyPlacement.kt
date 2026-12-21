@@ -28,15 +28,39 @@ internal class WeeklyPlacement(
     // blocks, and never split a long focus block just to satisfy a soft preference.
     private val block = rules.block.toLong()
     private val dailyTarget = (((demandMinutes + 2 * block - 1) / (2 * block)) * block)
-        .coerceIn(90L, 180L).coerceAtLeast(block) * MINUTE
-    private val halfTarget = maxOf(90L, block) * MINUTE
+        .coerceIn(90L, 300L).coerceAtLeast(block) * MINUTE
+    private val halfTarget = maxOf(maxOf(90L, block) * MINUTE, dailyTarget / 2)
+
+    // Count overlapping commitments once, without the rest buffers used for conflict checks.
+    fun includeExisting(events: List<WeekRange>, sessions: List<WorkSession>) {
+        val ranges = events + sessions.map { WeekRange(it.startsAt, it.endsAt) }
+        var coveredUntil = Long.MIN_VALUE
+        for (range in ranges.sortedBy { it.start }) {
+            val start = maxOf(range.start, coveredUntil)
+            if (start >= range.end) continue
+            addLoad(start, range.end)
+            coveredUntil = range.end
+        }
+        sessions.forEach { rememberTask(it) }
+    }
 
     fun include(slot: WorkSession) {
+        rememberTask(slot)
+        addLoad(slot.startsAt, slot.endsAt)
+    }
+
+    private fun rememberTask(slot: WorkSession) {
+        val taskId = slot.taskId ?: return
         for (day in days) {
-            if (slot.endsAt <= day.start || slot.startsAt >= day.end) continue
-            slot.taskId?.let(day.tasks::add)
-            day.morningLoad += (minOf(slot.endsAt, day.noon) - maxOf(slot.startsAt, day.start)).coerceAtLeast(0)
-            day.afternoonLoad += (minOf(slot.endsAt, day.end) - maxOf(slot.startsAt, day.noon)).coerceAtLeast(0)
+            if (slot.endsAt > day.start && slot.startsAt < day.end) day.tasks.add(taskId)
+        }
+    }
+
+    private fun addLoad(start: Long, end: Long) {
+        for (day in days) {
+            if (end <= day.start || start >= day.end) continue
+            day.morningLoad += (minOf(end, day.noon) - maxOf(start, day.start)).coerceAtLeast(0)
+            day.afternoonLoad += (minOf(end, day.end) - maxOf(start, day.noon)).coerceAtLeast(0)
         }
     }
 
