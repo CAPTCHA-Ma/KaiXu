@@ -249,6 +249,7 @@ fun DesktopPillButton(
     enabled: Boolean = true,
     padding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
     leading: (@Composable RowScope.() -> Unit)? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val palette = currentKaiXuPalette
     val interaction = remember { MutableInteractionSource() }
@@ -331,6 +332,7 @@ fun DesktopPillButton(
             color = fg,
             maxLines = 1,
         )
+        if (trailing != null) trailing()
     }
 }
 

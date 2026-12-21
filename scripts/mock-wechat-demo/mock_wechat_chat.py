@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import mimetypes
@@ -27,6 +28,7 @@ RECEIVED_DIR = BASE_DIR / "received"
 
 STATE_FILE = STATE_DIR / "chat-server-state.json"
 EXPORT_FILE = SNAPSHOT_DIR / "demo-wechat-export.json"
+RECEIVER_FILE = "walkthrough-receiver.json"
 
 ACCOUNTS = [
     {"id": "demo_student_chen", "name": "陈同学", "avatar": "陈", "color": "#07C160"},
@@ -224,14 +226,17 @@ def atomic_write_json(path: pathlib.Path, payload: dict) -> str:
 
 
 class MockChatModel:
-    def __init__(self) -> None:
+    def __init__(self, receiver: str | None = None) -> None:
+        if receiver is not None and receiver not in ACCOUNT_BY_ID:
+            raise ValueError("未知的模拟接收账号")
+        self.receiver = receiver
         ensure_dirs()
         if STATE_FILE.exists():
             self.state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
         else:
             self.state = build_initial_server_state()
             self.save_and_export()
-        if not EXPORT_FILE.exists():
+        if receiver or not EXPORT_FILE.exists():
             self.export_for_current_account()
 
     @property
@@ -248,7 +253,14 @@ class MockChatModel:
         ]
 
     def export_for_current_account(self) -> str:
-        uid = self.current_account_id
+        current = self.current_account_id
+        digest = self.export_snapshot(current, EXPORT_FILE)
+        if self.receiver:
+            # The sender window and the simulated receiver see different group memberships.
+            return self.export_snapshot(self.receiver if current else None, SNAPSHOT_DIR / RECEIVER_FILE)
+        return digest
+
+    def export_snapshot(self, uid: str | None, path: pathlib.Path) -> str:
         if not uid:
             payload = {
                 "format": "kaixu-wechat-v1",
@@ -272,7 +284,7 @@ class MockChatModel:
                 "loggedIn": True,
                 "groups": groups_out,
             }
-        return atomic_write_json(EXPORT_FILE, payload)
+        return atomic_write_json(path, payload)
 
     def save_and_export(self) -> str:
         atomic_write_json(STATE_FILE, self.state)
@@ -349,14 +361,14 @@ class MockChatModel:
 
 
 class MockWeChatApp(tk.Tk):
-    def __init__(self) -> None:
+    def __init__(self, receiver: str | None = None) -> None:
         super().__init__()
         self.title("微信")
         self.geometry("920x640")
         self.minsize(760, 520)
         self.configure(bg="#F5F5F5")
 
-        self.model = MockChatModel()
+        self.model = MockChatModel(receiver)
         self.selected_group_id: str | None = None
         self.pending_file: pathlib.Path | None = None
 
@@ -547,6 +559,10 @@ class MockWeChatApp(tk.Tk):
 
     def _refresh_all(self) -> None:
         uid = self.model.current_account_id
+        if self.model.receiver:
+            receiver = ACCOUNT_BY_ID[self.model.receiver]["name"]
+            self.title(f"模拟微信 · 发言：{ACCOUNT_BY_ID[uid]['name']} · KaiXu 接收：{receiver}" if uid
+                       else "模拟微信 · 已退出，请选择发言账号恢复桥接")
         for aid, btn in self.account_buttons.items():
             active = aid == uid
             if aid is None:
@@ -672,5 +688,7 @@ class MockWeChatApp(tk.Tk):
 
 
 if __name__ == "__main__":
-    app = MockWeChatApp()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--receiver", choices=ACCOUNT_BY_ID, help="固定 KaiXu 的模拟接收账号")
+    app = MockWeChatApp(parser.parse_args().receiver)
     app.mainloop()

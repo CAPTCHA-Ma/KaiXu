@@ -10,7 +10,7 @@ private val hex = Regex("[0-9a-f]{64}")
 
 internal fun Source.checkFeed(type: SourceType, account: String) {
     check(!isTest && !hasOtherScope && !type.retired && config.type == type && config.account == account &&
-        config.valid(false) && status in setOf("CONNECTED", "ERROR"))
+        config.valid(false, discovering = true) && status in setOf("CONNECTED", "ERROR"))
     if (type == SourceType.CANVAS && hasCredential == false) throw FeedUnavailable("SOURCE_AUTH_FAILED")
 }
 

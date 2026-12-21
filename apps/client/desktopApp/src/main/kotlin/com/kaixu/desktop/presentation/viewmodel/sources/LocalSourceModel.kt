@@ -160,12 +160,12 @@ internal class LocalSourceModel(
         replace(ui.clearPreview().copy(source = source))
     }
 
-    fun choose(group: Group) {
+    fun choose(group: Group, initial: Set<String>? = null) {
         if (!ui.ready || group !in ui.groups?.items.orEmpty()) return
         val saved = ui.source?.config?.takeIf { it.range.singleOrNull() == group.id }
         replace(LocalState(ui.account, ui.source, ui.groups, group,
             groupQuery = ui.groupQuery, localGroupSearch = ui.localGroupSearch,
-            selected = saved?.memberIds.orEmpty().toSet(), days = saved?.days?.toString() ?: "7"))
+            selected = initial ?: saved?.memberIds.orEmpty().toSet(), days = saved?.days?.toString() ?: "7"))
         search()
     }
 

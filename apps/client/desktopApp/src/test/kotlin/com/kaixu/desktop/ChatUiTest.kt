@@ -196,9 +196,6 @@ class ChatUiTest {
                 }
             }
             compose.onNodeWithText("QQ").assertDoesNotExist()
-            tap("feed-add")
-            compose.waitUntil(8_000) { compose.onAllNodesWithTag("feed-source-${source.id}").fetchSemanticsNodes().isNotEmpty() }
-            tap("feed-source-${source.id}")
             val group = hasText("课程讨论", substring = true)
             compose.waitUntil(8_000) { compose.onAllNodes(group).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(group).performSemanticsAction(SemanticsActions.OnClick) { it() }
@@ -208,10 +205,10 @@ class ChatUiTest {
             shot("group")
             compose.onNodeWithTag("chat-bind").assertIsEnabled()
             tap("chat-bind")
-            // Wait for both the protected file write and the editor's return to the list.
+            // Wait for both the protected file write and the inline binding row.
             compose.waitUntil(20_000) {
                 prefs.profile.value.bindings.isNotEmpty() &&
-                    compose.onAllNodesWithTag("feed-edit-legacy").fetchSemanticsNodes().isNotEmpty()
+                    compose.onAllNodesWithTag("feed-remove-legacy").fetchSemanticsNodes().isNotEmpty()
             }
             val restored = ChatPreferences(temp.root, workspace)
             runBlocking { restored.load() }
@@ -220,10 +217,8 @@ class ChatUiTest {
             assertEquals("g1", bound.groupId)
             assertEquals(setOf("u1"), bound.senders)
             assertEquals(listOf("g2"), runBlocking { repo.status(source.id).config.range })
-            tap("feed-edit-legacy")
             compose.waitUntil(8_000) { compose.onAllNodesWithTag("member-u1").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("member-u1").assertIsOn()
-            tap("feed-bindings-back")
             tap("feed-remove-legacy")
             tap("feed-remove-confirm")
             compose.waitUntil(20_000) { prefs.profile.value.bindings.isEmpty() }

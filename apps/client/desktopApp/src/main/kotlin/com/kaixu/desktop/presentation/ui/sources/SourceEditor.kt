@@ -27,7 +27,7 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
     val origin = site.trim().removeSuffix("/").lowercase()
     var values by remember { mutableStateOf(previous?.range.orEmpty()) }
     val draft = SourceConfig(
-        type, if (newCanvas) connectionId else account.trim(), name.trim(), values,
+        type, if (newCanvas) connectionId else account.trim(), name.trim().ifEmpty { type.label }, values,
         canvasUrl = if (newCanvas) origin else previous?.canvasUrl,
     )
     Column(
@@ -40,12 +40,12 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Heading(if (ui.creating) "连接来源" else if (draft.local) "群成员与文件" else "修改配置", Modifier.weight(1f))
+                Heading(if (ui.creating) "连接来源" else if (draft.local) "微信账号" else "修改配置", Modifier.weight(1f))
                 if (!ui.creating && ui.selected != null) {
                     DeleteSourceButton(ui.selected, model, !ui.busy && !ui.listing)
                     Spacer(Modifier.width(8.dp))
                 }
-                DesktopPillButton(if (draft.local) "返回候选" else "返回", model::closeEditor, tone = DesktopPillTone.SECONDARY, enabled = !ui.busy)
+                DesktopPillButton("返回", model::closeEditor, tone = DesktopPillTone.SECONDARY, enabled = !ui.busy)
             }
             DesktopHairlineDivider()
             if (previous == null) {
@@ -73,16 +73,31 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
                     }, tone = if (draft.demo) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY, enabled = !ui.busy)
                 }
             } else Note("${type.label}  ·  更换账号请新建连接。")
-            DesktopSoftInput(
-                label = if (draft.local) "显示名称" else "名称",
-                value = name,
-                onValueChange = { name = it.take(120) },
-                placeholder = "例如：秋季学期课程平台",
-                enabled = !ui.busy,
-                inputTag = "source-name",
-            )
             if (draft.local) {
-                LocalSourceEditor(name, ui, model)
+                val chat = model.chat
+                val view by chat.state.collectAsState()
+                val connection = ui.selected?.takeUnless { ui.creating }
+                LaunchedEffect(connection?.id) { chat.open(connection) }
+                var manual by remember { mutableStateOf(false) }
+                if (connection != null) {
+                    DesktopPillButton(if (manual) "收起手动导入" else "手动导入", { manual = !manual })
+                }
+                if (manual) {
+                    LocalSourceEditor(name.ifBlank { "微信" }, ui, model)
+                    return@Column
+                }
+                val id = view.account
+                if (id != null && view.ready) {
+                    Note("微信 · $id")
+                    Note("可读取此账号授权快照中的群聊、成员和消息。只推送工作区选择的内容。")
+                    DesktopPillButton(if (connection == null) "连接微信" else "更新连接", {
+                        model.save(SourceConfig(type, id, previous?.name ?: "微信", emptyList()))
+                    }, tone = DesktopPillTone.PRIMARY,
+                        enabled = model.secureSources && !view.busy && !ui.busy && view.groups != null)
+                } else if (view.busy) Note("正在读取本机微信账号…")
+                (view.notice ?: ui.notice)?.let { Note(it, true) }
+                if (!model.secureSources) Note("请先连接 HTTPS 服务。", true)
+                if (!view.busy && view.groups == null) DesktopPillButton("重新读取", { chat.open(connection) })
                 return@Column
             }
             if (draft.canvasUrl != null) {
@@ -111,7 +126,9 @@ internal fun SourceEditor(ui: SourceState, model: SourceViewModel, allowTest: Bo
                     }
                 } else Note("此测试账号不可用。", true)
             } else {
-                key(draft.canvasUrl) { CanvasDiscovery(ui, model, draft) { values = it } }
+                CanvasDiscovery(ui, model, draft)
+                ui.notice?.let { Note(it, true) }
+                return@Column
             }
             if (!ui.creating && ui.selected?.running == true) Note("保存将停止当前获取。", true)
             ui.notice?.let { Note(it, true) }

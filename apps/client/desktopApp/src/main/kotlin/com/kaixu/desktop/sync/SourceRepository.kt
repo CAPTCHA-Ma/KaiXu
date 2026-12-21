@@ -38,6 +38,7 @@ internal data class SourceConfig(
     val days: Int = 7,
     val canvasUrl: String? = null,
 ) {
+    val workspaceChat get() = local && range.isEmpty() && memberIds.isEmpty()
     val local get() = type == SourceType.WECHAT
     val demo get() = account.startsWith("kaixu-test:")
     val scopeKey get() = if (demo) "scenario" else type.scopeKey
@@ -49,6 +50,7 @@ internal data class SourceConfig(
             range.singleOrNull() in demoScenarios
         if (type == SourceType.CANVAS) return (discovering && range.isEmpty()) ||
             (range.size in 1..20 && range.distinct() == range && range.all(courseId::matches))
+        if (workspaceChat) return safeIdentifier(account) && days == 7
         if (!local || range.isEmpty() || range.any(String::isBlank)) return false
         // Legacy gateway identifiers are opaque. Only bridge scopes carry memberIds and days.
         if (memberIds.isEmpty()) return true
@@ -149,7 +151,7 @@ internal fun JsonObject.source(): Source {
         },
         jobId = jobId, lastSuccessAt = value("lastSuccessAt")?.let(OffsetDateTime::parse),
         lastErrorCode = error, retryable = value("retryable")?.toBooleanStrictOrNull() ?: (error != "SOURCE_BLOCKED"),
-        hasOtherScope = scope.keys.any { it != config.scopeKey && !(config.local && it in setOf("memberIds", "days")) } ||
+        hasOtherScope = scope.keys.any { it != config.scopeKey && !(config.local && (it in setOf("memberIds", "days") || it == "workspaceSelection" && values(it) == listOf("confirmed"))) } ||
             ("days" in scope && values("days").singleOrNull()?.toIntOrNull() !in 1..90),
         hasCredential = value("hasCredential")?.toBooleanStrictOrNull(),
         retryAfterSeconds = value("retryAfterSeconds")?.toLongOrNull()?.coerceIn(0, 86400),
@@ -291,12 +293,12 @@ internal class SourceRepository(
     }
 
     suspend fun save(config: SourceConfig, previous: Source?, credential: String? = null): Source {
-        if (config.local && config.memberIds.isNotEmpty()) require(secureSources)
+        if (config.local && (config.workspaceChat || config.memberIds.isNotEmpty())) require(secureSources)
         if (credential != null) {
             require(secureSources && config.type == SourceType.CANVAS && !config.demo && previous?.isTest != true)
             require(credential.isNotBlank() && credential.none(Char::isWhitespace))
         }
-        require(config.valid(allowTest, discovering = credential != null))
+        require(config.valid(allowTest, discovering = credential != null || previous != null))
         if (previous != null) {
             require(enabled(previous) && !previous.hasOtherScope)
             require(previous.config.type == config.type && previous.config.account == config.account)
@@ -312,6 +314,10 @@ internal class SourceRepository(
                 put("displayName", config.name)
                 putJsonObject("scope") {
                     put(config.scopeKey, JsonArray(config.range.map(::JsonPrimitive)))
+                    if (config.workspaceChat) {
+                        put("memberIds", JsonArray(emptyList()))
+                        put("workspaceSelection", JsonArray(listOf(JsonPrimitive("confirmed"))))
+                    }
                     if (config.local && config.memberIds.isNotEmpty()) {
                         put("memberIds", JsonArray(config.memberIds.map(::JsonPrimitive)))
                         put("days", JsonArray(listOf(JsonPrimitive(config.days.toString()))))

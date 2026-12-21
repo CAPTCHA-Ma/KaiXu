@@ -47,6 +47,25 @@ class MockWeChatChatTests(unittest.TestCase):
         raw = self.export_file.read_bytes()
         return json.loads(raw.decode("utf-8")), hashlib.sha256(raw).hexdigest()
 
+    def test_fixed_receiver_has_independent_membership_and_logout(self):
+        model = mwc.MockChatModel("demo_student_chen")
+        path = self.snapshot_dir / mwc.RECEIVER_FILE
+        def snapshot():
+            return json.loads(path.read_text(encoding="utf-8"))
+
+        model.switch_account("demo_teacher_zhang")
+        sent = model.send_message("demo-group-se-class@chatroom", "新通知")
+        self.assertEqual(self._read_export()[0]["accountId"], "demo_teacher_zhang")
+        self.assertEqual(snapshot()["accountId"], "demo_student_chen")
+        self.assertIn(sent, snapshot()["groups"][0]["messages"])
+        before = snapshot()
+        model.send_message("demo-group-faculty@chatroom", "仅教师可见")
+        self.assertEqual(snapshot(), before)
+        model.switch_account(None)
+        self.assertFalse(snapshot()["loggedIn"])
+        model.switch_account("demo_student_li")
+        self.assertEqual(snapshot(), before)
+
     def test_initial_state_and_chen_snapshot_isolation(self) -> None:
         model = mwc.MockChatModel()
 

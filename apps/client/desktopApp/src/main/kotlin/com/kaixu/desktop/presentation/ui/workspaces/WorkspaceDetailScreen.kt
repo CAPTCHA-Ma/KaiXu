@@ -1026,13 +1026,6 @@ private fun WorkspaceDetailHeroBanner(
                     }
 
                     WorkspaceSyncBadge(workspaceId = space.id, syncState = space.syncState)
-                    if (!isEditing && onOpenFeed != null) {
-                        DesktopPillButton(
-                            "来源动态", onOpenFeed, Modifier.testTag("workspace-open-feed"), DesktopPillTone.SOFT,
-                            padding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
-                            leading = { FeedUnreadBadge(space.id, unread) },
-                        )
-                    }
                 }
 
                 Row(
@@ -1091,6 +1084,27 @@ private fun WorkspaceDetailHeroBanner(
                                         modifier = Modifier.size(12.dp),
                                     )
                                 },
+                            )
+                        }
+
+                        if (onOpenFeed != null) {
+                            DesktopPillButton(
+                                text = "来源动态",
+                                tone = DesktopPillTone.SECONDARY,
+                                enabled = !state.isSaving,
+                                padding = PaddingValues(horizontal = 12.dp, vertical = 5.5.dp),
+                                onClick = onOpenFeed,
+                                modifier = Modifier.testTag("workspace-open-feed"),
+                                leading = {
+                                    WorkspaceVectorIcon(
+                                        kind = WorkspaceIconKind.FEED,
+                                        color = if (unread > 0) palette.primary else palette.ink,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                },
+                                trailing = if (unread > 0) {
+                                    { FeedUnreadBadge(space.id, unread) }
+                                } else null,
                             )
                         }
 

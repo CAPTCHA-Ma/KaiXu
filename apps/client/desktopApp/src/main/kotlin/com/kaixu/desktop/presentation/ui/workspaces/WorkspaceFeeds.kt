@@ -8,6 +8,14 @@ import kotlinx.coroutines.flow.StateFlow
 internal interface WorkspaceFeeds {
     val state: StateFlow<WorkspaceFeedState>
     fun dismissNotice(id: String)
+    suspend fun setCourses(workspaceId: String, sourceId: String, courses: List<com.kaixu.desktop.sync.Course>) {
+        val old = state.value.workspaces[workspaceId]?.bindings.orEmpty().filter { it.sourceId == sourceId }
+        for (course in courses) if (old.none { it.targetId == course.id }) {
+            save(workspaceId, FeedBinding(sourceId, SourceType.CANVAS, course.id, course.name,
+                kinds = FeedKind.entries.toSet() - FeedKind.MESSAGE))
+        }
+        for (binding in old) if (courses.none { it.id == binding.targetId }) remove(workspaceId, binding.bindingId)
+    }
     suspend fun save(workspaceId: String, binding: FeedBinding)
     suspend fun remove(workspaceId: String, bindingId: String)
     suspend fun refresh(workspaceId: String, days: Int? = null)

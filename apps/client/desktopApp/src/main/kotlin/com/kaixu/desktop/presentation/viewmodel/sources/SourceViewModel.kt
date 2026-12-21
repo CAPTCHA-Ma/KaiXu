@@ -67,16 +67,20 @@ internal data class RetrievalProgress(
     fun stop(result: RetrievalPhase) = copy(phase = result, stoppedAt = seconds)
 }
 
+internal data class SourceNotice(val text: String, val isError: Boolean = false)
+
 internal data class SourceState(
     val sources: Page<Source> = Page(emptyList()),
     val selected: Source? = null,
     val listing: Boolean = false,
     val listError: String? = null,
     val busy: Boolean = false,
+    val busyType: SourceType? = null,
     val progress: RetrievalProgress? = null,
     val editing: Boolean = false,
     val creating: Boolean = false,
     val notice: String? = null,
+    val typeNotices: Map<SourceType, SourceNotice> = emptyMap(),
     val courses: List<Course>? = null,
     val candidates: Page<Candidate> = Page(emptyList()),
     val detail: Candidate? = null,
@@ -87,6 +91,7 @@ internal data class SourceState(
 internal class SourceViewModel(
     private val repository: SourceRepository,
     private val clock: TimeSource = TimeSource.Monotonic,
+    private val loadCandidates: Boolean = true,
 ) : ViewModel() {
     private val mutable = MutableStateFlow(SourceState())
     val state = mutable.asStateFlow()
@@ -145,9 +150,16 @@ internal class SourceViewModel(
         chat.close()
         statusJob?.cancel()
         previewJob?.cancel()
-        ui = SourceState(sources = ui.sources, selected = source, listing = ui.listing, listError = ui.listError)
+        ui = SourceState(
+            sources = ui.sources,
+            selected = source,
+            listing = ui.listing,
+            listError = ui.listError,
+            typeNotices = ui.typeNotices,
+            courses = if (source?.config?.type == SourceType.CANVAS) ui.courses else null,
+        )
         if (source != null) {
-            preview()
+            if (loadCandidates) preview()
             if (source.running) {
                 ui = ui.copy(progress = observing())
                 statusJob = viewModelScope.launch { watch(source) }
@@ -197,15 +209,160 @@ internal class SourceViewModel(
     fun save(config: SourceConfig) {
         if (!ui.editing) return
         val previous = if (ui.creating) null else ui.selected ?: return
-        if (config.local && (config != chat.state.value.config(config.name) || chat.state.value.busy)) return
-        change(previous, keepEditor = config.local) { repository.save(config, previous) }
+        if (config.local) {
+            val view = chat.state.value
+            if (!view.ready || view.busy || view.account != config.account || view.groups == null) return
+            if (!config.workspaceChat && config != view.config(config.name)) return
+        }
+        change(previous, keepEditor = config.local && !config.workspaceChat) { repository.save(config, previous) }
     }
 
     fun updateCredential(config: SourceConfig, value: String) {
         if (!ui.editing || ui.busy) return
         val previous = if (ui.creating) null else ui.selected ?: return
         ui = ui.copy(courses = null)
-        change(previous, keepEditor = true) { repository.save(previous?.config ?: config, previous, value) }
+        change(previous, discover = true) { repository.save(previous?.config ?: config, previous, value) }
+    }
+
+    fun clearTypeNotice(type: SourceType) {
+        if (type in ui.typeNotices) ui = ui.copy(typeNotices = ui.typeNotices - type)
+    }
+
+    fun bindCanvas(url: String, token: String) {
+        if (ui.busy || ui.listing) return
+        val origin = url.trim().removeSuffix("/").lowercase()
+        val config = SourceConfig(
+            type = SourceType.CANVAS,
+            account = java.util.UUID.randomUUID().toString(),
+            name = "Canvas",
+            range = emptyList(),
+            canvasUrl = origin,
+        )
+        ui = ui.copy(courses = null, typeNotices = ui.typeNotices - SourceType.CANVAS)
+        change(
+            previous = null,
+            discover = true,
+            targetType = SourceType.CANVAS,
+            successNotice = "Canvas 账号已绑定。",
+        ) { repository.save(config, null, token) }
+    }
+
+    fun updateCanvasToken(source: Source, token: String) {
+        if (ui.busy || ui.listing || source.config.type != SourceType.CANVAS || source.config.type.retired) return
+        ui = ui.copy(courses = null, typeNotices = ui.typeNotices - SourceType.CANVAS)
+        change(
+            previous = source,
+            discover = true,
+            targetType = SourceType.CANVAS,
+            successNotice = "令牌已更新。",
+        ) { repository.save(source.config, source, token) }
+    }
+
+    fun bindWeChat(accountId: String) {
+        if (ui.busy || ui.listing) return
+        val view = chat.state.value
+        if (!view.ready || view.busy || view.account != accountId || view.groups == null) return
+        val config = SourceConfig(SourceType.WECHAT, accountId, "微信", emptyList())
+        ui = ui.copy(typeNotices = ui.typeNotices - SourceType.WECHAT)
+        change(
+            previous = null,
+            targetType = SourceType.WECHAT,
+            successNotice = "微信账号已绑定。",
+        ) { repository.save(config, null) }
+    }
+
+    fun switchWeChat(previous: Source, accountId: String) {
+        if (ui.busy || ui.listing || !previous.config.local) return
+        val view = chat.state.value
+        if (!view.ready || view.busy || view.account != accountId || view.groups == null) return
+        val config = SourceConfig(SourceType.WECHAT, accountId, "微信", emptyList())
+        files.close()
+        statusJob?.cancel()
+        previewJob?.cancel()
+        ui = ui.copy(busy = true, busyType = SourceType.WECHAT, notice = null, typeNotices = ui.typeNotices - SourceType.WECHAT)
+        statusJob = viewModelScope.launch {
+            try {
+                repository.delete(previous)
+                val created = repository.save(config, null)
+                val rows = ui.sources.items.filterNot { it.id == previous.id } + created
+                ui = ui.copy(
+                    busy = false,
+                    busyType = null,
+                    sources = ui.sources.copy(items = rows),
+                    selected = created,
+                    typeNotices = ui.typeNotices + (SourceType.WECHAT to SourceNotice("已切换绑定为 $accountId。", false)),
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val msg = failure.safeMessage()
+                ui = ui.copy(
+                    busy = false,
+                    busyType = null,
+                    notice = msg,
+                    typeNotices = ui.typeNotices + (SourceType.WECHAT to SourceNotice(msg, true)),
+                )
+                list(autoSelect = false)
+            }
+        }
+    }
+
+    fun togglePause(source: Source) {
+        if (ui.busy || ui.listing || source.config.type.retired || source.revoked || source.running) return
+        val action = if (source.paused) SourceAction.RESUME else SourceAction.PAUSE
+        val label = if (action == SourceAction.PAUSE) "已暂停同步。" else "已恢复同步。"
+        change(
+            previous = source,
+            action = action,
+            targetType = source.config.type,
+            successNotice = label,
+        ) { repository.act(source, action) }
+    }
+
+    fun unbind(source: Source) {
+        if (ui.busy || ui.listing) return
+        files.close()
+        chat.close()
+        statusJob?.cancel()
+        previewJob?.cancel()
+        val type = source.config.type
+        ui = ui.copy(
+            busy = true,
+            busyType = type,
+            previewLoading = false,
+            notice = null,
+            typeNotices = ui.typeNotices - type,
+        )
+        statusJob = viewModelScope.launch {
+            try {
+                repository.delete(source)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val notice = if (failure is SyncProblem) failure.safeMessage()
+                    else "未能确认解绑结果，请刷新核对。"
+                ui = ui.copy(
+                    busy = false,
+                    busyType = null,
+                    notice = notice,
+                    typeNotices = ui.typeNotices + (type to SourceNotice(notice, true)),
+                )
+                return@launch
+            }
+            val remaining = ui.sources.items.filterNot { it.id == source.id }
+            val nextSelected = if (ui.selected?.id == source.id) remaining.firstOrNull() else ui.selected
+            val msg = "已解除绑定，已导入的记录与任务会保留。"
+            ui = ui.copy(
+                busy = false,
+                busyType = null,
+                sources = ui.sources.copy(items = remaining),
+                selected = nextSelected,
+                courses = if (type == SourceType.CANVAS) null else ui.courses,
+                notice = msg,
+                typeNotices = ui.typeNotices + (type to SourceNotice(msg, false)),
+            )
+            list(autoSelect = false)
+        }
     }
 
     fun courses() {
@@ -236,14 +393,21 @@ internal class SourceViewModel(
         change(source) { repository.status(source.id) }
     }
 
-    private fun change(previous: Source?, keepEditor: Boolean = false, action: SourceAction? = null,
-                       operation: suspend () -> Source) {
+    private fun change(
+        previous: Source?,
+        keepEditor: Boolean = false,
+        discover: Boolean = false,
+        action: SourceAction? = null,
+        targetType: SourceType? = previous?.config?.type,
+        successNotice: String? = null,
+        operation: suspend () -> Source,
+    ) {
         if (ui.busy || ui.listing || previous?.config?.type?.retired == true) return
         files.close()
         statusJob?.cancel()
         val submitting = action == SourceAction.RETRIEVE
         val progress = if (submitting) RetrievalProgress(RetrievalPhase.SUBMITTING, clock.markNow()) else ui.progress
-        ui = ui.copy(busy = true, notice = null, progress = progress)
+        ui = ui.copy(busy = true, busyType = targetType, notice = null, progress = progress)
         statusJob = viewModelScope.launch {
             val result = try {
                 operation()
@@ -278,24 +442,60 @@ internal class SourceViewModel(
                     unknown -> progress?.stop(RetrievalPhase.UNKNOWN)
                     else -> progress?.stop(RetrievalPhase.FAILED)
                 }
-                val next = ui.copy(busy = false, notice = notice, progress = after)
+                val nextNotices = if (targetType != null && notice != null) {
+                    ui.typeNotices + (targetType to SourceNotice(notice, true))
+                } else ui.typeNotices
+                val next = ui.copy(busy = false, busyType = null, notice = notice, typeNotices = nextNotices, progress = after)
                 if (latest != null) {
                     publish(latest, next)
-                    preview()
+                    if (loadCandidates) preview()
                 } else ui = next
                 watch(ui.selected)
                 return@launch
             }
             if (keepEditor && result.config.local) chat.saved(result)
-            val next = ui.copy(busy = false, editing = keepEditor, creating = false, courses = null,
+            val resolvedType = targetType ?: result.config.type
+            val nextNotices = if (successNotice != null && !discover) {
+                ui.typeNotices + (resolvedType to SourceNotice(successNotice, false))
+            } else ui.typeNotices
+            val next = ui.copy(
+                busy = false,
+                busyType = null,
+                editing = keepEditor,
+                creating = false,
+                courses = null,
+                typeNotices = nextNotices,
                 progress = if (action == SourceAction.CANCEL) progress?.stop(RetrievalPhase.CANCELLED) else progress,
                 notice = when {
                     !keepEditor -> null
                     result.config.local -> "范围已保存。"
                     else -> null
-                })
+                },
+            )
             publish(result, next)
-            if (!result.running) preview()
+            if (discover) {
+                ui = ui.copy(busy = true, busyType = resolvedType, notice = "正在读取课程…")
+                try {
+                    val courses = repository.courses(result)
+                    val okMsg = "已读取 ${courses.size} 门课程，可在工作区选择需要同步的课程。"
+                    ui = ui.copy(
+                        busy = false,
+                        busyType = null,
+                        courses = courses,
+                        notice = null,
+                        typeNotices = ui.typeNotices + (resolvedType to SourceNotice(okMsg, false)),
+                    )
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    val errMsg = "课程读取失败，" + e.safeMessage()
+                    ui = ui.copy(
+                        busy = false,
+                        busyType = null,
+                        notice = errMsg,
+                        typeNotices = ui.typeNotices + (resolvedType to SourceNotice(errMsg, true)),
+                    )
+                }
+            } else if (!result.running && loadCandidates) preview()
             watch(result)
         }
     }
@@ -333,7 +533,7 @@ internal class SourceViewModel(
                 val latest = repository.status(source.id)
                 publish(latest)
                 if (!latest.running) {
-                    preview()
+                    if (loadCandidates) preview()
                     break
                 }
             }

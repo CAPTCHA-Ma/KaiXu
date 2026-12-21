@@ -31,11 +31,23 @@ internal class ChatInbox(
     private val failures = MutableStateFlow<Map<String, WatchProblem>>(emptyMap())
     val problems = failures.asStateFlow()
 
-    private suspend fun authorized(watch: ChatWatch): MessageFilter = repository.guarded {
+    private fun ChatWatch.selection(source: Source): MessageFilter {
+        val scoped = source.copy(config = source.config.copy(range = listOf(groupId), memberIds = senders.sorted()))
+        return MessageFilter(scoped, groupId, senders, source.config.days, clock(), allMembers)
+    }
+
+    private suspend fun authorized(watch: ChatWatch, confirming: Boolean = false): MessageFilter = repository.guarded {
         check(watch.type == SourceType.WECHAT && repository.secureSources && workspaceActive(watch.workspaceId))
         val source = repository.status(watch.sourceId)
         check(watch.permits(source))
-        MessageFilter(source, watch.groupId, source.config.memberIds.toSet(), source.config.days, clock())
+        // Keep legacy single-group accounts unchanged until a reviewed import needs another scope.
+        val config = source.config
+        if (confirming && !config.workspaceChat &&
+            (watch.allMembers || config.range.singleOrNull() != watch.groupId || !config.memberIds.containsAll(watch.senders))) {
+            val updated = repository.save(config.copy(range = emptyList(), memberIds = emptyList(), days = 7), source)
+            check(watch.permits(updated) && updated.config.workspaceChat && workspaceActive(watch.workspaceId))
+            watch.selection(updated)
+        } else watch.selection(source)
     }
 
     private fun publish(watch: ChatWatch, pending: List<HomeSuggestion>) {
@@ -65,7 +77,7 @@ internal class ChatInbox(
             edits.withLock { publish(watch, emptyList()) }
             return@withContext
         }
-        val filter = MessageFilter(source, watch.groupId, source.config.memberIds.toSet(), source.config.days, clock())
+        val filter = watch.selection(source)
         val first = edits.withLock {
             val start = store.open(since)
             store.prune(filter.from)
@@ -76,7 +88,7 @@ internal class ChatInbox(
         var failed = false
         var verified = filter.until
         for (row in rows) {
-            if (!filter.contains(row) || row.senderId !in watch.senders || row.at.isBefore(first)) continue
+            if (!filter.contains(row) || row.at.isBefore(first)) continue
             val id = digest(listOf(watch.key, row.id))
             if (edits.withLock { store.seen(id) }) continue
             if (clock().isAfter(verified.plusMinutes(1))) {
@@ -217,9 +229,14 @@ internal class ChatInbox(
         edits.withLock {
             val item = pending(id)
             reviewed.fields(review = true)
-            val filter = authorized(item.watch)
+            val watch = item.watch
+            val allowed = authorized(watch, confirming = true)
             val row = item.message
-            require(filter.contains(row) && row.senderId in item.watch.senders)
+            require(allowed.contains(row))
+            // The reviewed item always carries just its sender, even for a whole-group feed.
+            val filter = if (watch.allMembers) {
+                watch.copy(senders = setOf(row.senderId), allMembers = false).selection(allowed.source)
+            } else allowed
             // Only the reviewed title and selected attachment metadata accompany the source locator.
             val selection = MessageDraft(reviewed.title.trim(), sendBody = false)
             val candidateId = repository.syncSelected(filter.source, filter, listOf(row),

@@ -586,6 +586,26 @@ internal fun WorkspaceVerticalScrollbar(
 }
 
 @Composable
+internal fun WorkspaceVerticalScrollbar(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    modifier: Modifier = Modifier,
+) {
+    val palette = currentKaiXuPalette
+    VerticalScrollbar(
+        adapter = rememberScrollbarAdapter(listState),
+        modifier = modifier.fillMaxHeight().padding(vertical = 8.dp, horizontal = 3.dp),
+        style = ScrollbarStyle(
+            minimalHeight = 32.dp,
+            thickness = 4.dp,
+            shape = RoundedCornerShape(999.dp),
+            hoverDurationMillis = 250,
+            unhoverColor = palette.subtle.copy(alpha = .24f),
+            hoverColor = palette.muted.copy(alpha = .48f),
+        ),
+    )
+}
+
+@Composable
 internal fun WorkspaceSlimLoadingBar(visible: Boolean, modifier: Modifier = Modifier) {
     val palette = currentKaiXuPalette
     AnimatedVisibility(
@@ -629,6 +649,10 @@ internal enum class WorkspaceIconKind {
     LOGOUT,
     TRASH,
     CALENDAR,
+    FEED,
+    CLOCK,
+    DOWNLOAD,
+    UPLOAD,
 }
 
 @Composable
@@ -898,6 +922,52 @@ internal fun WorkspaceVectorIcon(
                 drawLine(color, Offset(5.2f * u, 1.8f * u), Offset(5.2f * u, 4.5f * u), stroke, StrokeCap.Round)
                 drawLine(color, Offset(10.8f * u, 1.8f * u), Offset(10.8f * u, 4.5f * u), stroke, StrokeCap.Round)
                 drawLine(color, Offset(2.4f * u, 6.8f * u), Offset(13.6f * u, 6.8f * u), stroke, StrokeCap.Round)
+            }
+            WorkspaceIconKind.FEED -> {
+                drawCircle(color, radius = 1.45f * u, center = Offset(3.8f * u, 12.2f * u))
+                drawArc(
+                    color = color,
+                    startAngle = -90f,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(-1.2f * u, 7.2f * u),
+                    size = Size(10.0f * u, 10.0f * u),
+                    style = lineStyle,
+                )
+                drawArc(
+                    color = color,
+                    startAngle = -90f,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(-5.4f * u, 3.0f * u),
+                    size = Size(18.4f * u, 18.4f * u),
+                    style = lineStyle,
+                )
+            }
+            WorkspaceIconKind.CLOCK -> {
+                drawCircle(color, radius = 5.8f * u, center = Offset(8.0f * u, 8.0f * u), style = lineStyle)
+                drawLine(color, Offset(8.0f * u, 4.8f * u), Offset(8.0f * u, 8.2f * u), stroke, StrokeCap.Round)
+                drawLine(color, Offset(8.0f * u, 8.2f * u), Offset(10.6f * u, 9.8f * u), stroke, StrokeCap.Round)
+            }
+            WorkspaceIconKind.DOWNLOAD -> {
+                drawLine(color, Offset(8.0f * u, 2.8f * u), Offset(8.0f * u, 10.2f * u), stroke, StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(5.0f * u, 7.6f * u)
+                    lineTo(8.0f * u, 10.6f * u)
+                    lineTo(11.0f * u, 7.6f * u)
+                }
+                drawPath(arrow, color, style = lineStyle)
+                drawLine(color, Offset(3.2f * u, 13.0f * u), Offset(12.8f * u, 13.0f * u), stroke, StrokeCap.Round)
+            }
+            WorkspaceIconKind.UPLOAD -> {
+                drawLine(color, Offset(8.0f * u, 10.6f * u), Offset(8.0f * u, 3.2f * u), stroke, StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(5.0f * u, 5.8f * u)
+                    lineTo(8.0f * u, 2.8f * u)
+                    lineTo(11.0f * u, 5.8f * u)
+                }
+                drawPath(arrow, color, style = lineStyle)
+                drawLine(color, Offset(3.2f * u, 13.0f * u), Offset(12.8f * u, 13.0f * u), stroke, StrokeCap.Round)
             }
         }
     }

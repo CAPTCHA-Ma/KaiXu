@@ -32,7 +32,7 @@ internal fun File.writePrivate(content: JsonObject, limit: Int, current: () -> B
     } finally { Files.deleteIfExists(tmp) }
 }
 
-/** Local consent never expands the server-side :ingest scope. The same account may have many local groups. */
+/** Each local workspace chooses groups independently. Only confirmed items reach :ingest. */
 internal data class FeedRule(
     val workspace: String, val account: String, val binding: FeedBinding, val since: OffsetDateTime,
 ) {
@@ -41,8 +41,8 @@ internal data class FeedRule(
     val type get() = binding.type
     val target get() = binding.targetId
     val identity get() = listOf(workspace, source, target)
-    val watch get() = if (type.retired || type == SourceType.WECHAT && !binding.allMembers)
-        ChatWatch(workspace, source, type, account, target, binding.members) else null
+    val watch get() = if (type.retired || type == SourceType.WECHAT)
+        ChatWatch(workspace, source, type, account, target, binding.members, binding.allMembers) else null
 
     init {
         require(listOf(workspace, source, id).all { UUID.fromString(it).toString() == it })

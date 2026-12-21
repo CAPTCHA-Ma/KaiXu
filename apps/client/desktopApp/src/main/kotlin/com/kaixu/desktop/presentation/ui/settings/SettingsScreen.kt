@@ -73,11 +73,7 @@ internal fun SettingsScreen(
         }
     }
 
-    val targetMaxWidth by animateDpAsState(
-        targetValue = if (sourcesExpanded && accountSpace) 880.dp else 760.dp,
-        animationSpec = spring(dampingRatio = .86f, stiffness = 360f),
-        label = "settings-max-width",
-    )
+    val targetMaxWidth = 760.dp
 
     val showSourcesSection = onOpenSources != null || sourceRepository != null || accountHost != null
 
@@ -156,15 +152,15 @@ internal fun SettingsScreen(
                             iconKind = SettingsGlyphKind.SOURCES,
                             iconBg = p.primarySoft,
                             iconTint = p.primary,
-                            title = "来源管理",
+                            title = "来源绑定",
                             subtitle = when {
-                                !accountSpace -> "登录账号后可连接 Canvas 课程与微信群"
-                                sourcesExpanded -> "点击收起，或在此管理连接与候选预览"
-                                else -> "管理 Canvas 课程与微信群授权"
+                                !accountSpace -> "登录账号后可绑定 Canvas 与微信账号"
+                                sourcesExpanded -> "Canvas 与微信各可绑定一个账号，在工作区中订阅具体课程与群聊"
+                                else -> "绑定 Canvas 访问令牌与本机微信账号"
                             },
                             trailing = {
                                 SettingsCollapseTogglePill(
-                                    label = if (sourcesExpanded && accountSpace) "收起" else "管理来源",
+                                    label = if (sourcesExpanded && accountSpace) "收起" else "管理绑定",
                                     expanded = sourcesExpanded && accountSpace,
                                     enabled = accountSpace,
                                     onClick = {
@@ -374,10 +370,10 @@ internal fun AiSettings(
     val p = currentKaiXuPalette
     val profile = prefs?.profile?.collectAsState()?.value ?: ChatProfile()
     val scope = rememberCoroutineScope()
-    var enabled by remember { mutableStateOf(profile.enabled) }
-    var endpoint by remember { mutableStateOf(profile.endpoint) }
-    var model by remember { mutableStateOf(profile.model) }
-    var secret by remember { mutableStateOf("") }
+    var enabled by remember(prefs) { mutableStateOf(profile.enabled) }
+    var endpoint by remember(prefs) { mutableStateOf(profile.endpoint.ifBlank { "https://api.openai.com/v1/chat/completions" }) }
+    var model by remember(prefs) { mutableStateOf(profile.model.ifBlank { "gpt-4o-mini" }) }
+    var secret by remember(prefs) { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf(if (invalid) "上次配置无法读取，请重新保存。" else "") }
     var failed by remember { mutableStateOf(invalid) }
@@ -397,8 +393,8 @@ internal fun AiSettings(
                 model = prefs.profile.value.model
                 notice = when {
                     clear -> "配置已清除"
-                    turnOn && profile.watches.none { !it.type.retired } -> "已启用，请在工作区为指定成员开启 AI 辅助。"
-                    turnOn -> "配置已保存，关注 ${profile.watches.count { !it.type.retired }} 项指定成员绑定。"
+                    turnOn && profile.watches.none { !it.type.retired } -> "已启用，绑定微信成员后自动提取。"
+                    turnOn -> "已启用，自动提取 ${profile.watches.count { !it.type.retired }} 个群的已选成员消息。"
                     else -> "已保存，AI 辅助已关闭"
                 }
                 failed = false
@@ -424,7 +420,7 @@ internal fun AiSettings(
             subtitle = if (prefs == null) {
                 "登录账号后可配置模型服务，并在工作区绑定课程群"
             } else {
-                "提取关注成员消息中的候选事项，经你确认后才加入日程"
+                "启用后，所有工作区绑定成员（含全群绑定）的新消息文本、时间和文件名会发送至所配置的 AI 服务。确认后才加入日程。"
             },
             trailing = {
                 DesktopCapsuleSwitch(
@@ -454,9 +450,9 @@ internal fun AiSettings(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 RecordCompactInput(
-                                    "API 地址",
+                                    "API 地址（使用其他服务商时请先修改）",
                                     endpoint,
-                                    { endpoint = it.trim(); notice = "" },
+                                    { endpoint = it.trim(); secret = ""; notice = "" },
                                     "https://…/v1/chat/completions",
                                     !saving,
                                     inputTag = "ai-endpoint",

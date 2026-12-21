@@ -247,7 +247,7 @@ internal class SourceFixture : AutoCloseable {
             path.startsWith("/sync/") -> x.respond("""{"scopes":[]}""")
             path == "/sources" && x.requestMethod == "GET" ->
                 x.respond("""{"items":[${sources.values.joinToString()}]}""")
-            id in setOf(canvas, retiredId) && path == "/sources/$id" && x.requestMethod == "DELETE" -> {
+            id in sources && path == "/sources/$id" && x.requestMethod == "DELETE" -> {
                 check(data.isEmpty() && x.requestHeaders["Idempotency-Key"] == null)
                 deletes++
                 if (denyDelete) return x.respond("""{"code":"FORBIDDEN"}""", 403)
@@ -255,6 +255,12 @@ internal class SourceFixture : AutoCloseable {
                 if (id == retiredId) chatCandidate = JsonObject(checkNotNull(chatCandidate) + ("sourceId" to JsonNull))
                 deleted = true
                 x.sendResponseHeaders(204, -1)
+            }
+            id in sources && (path == "/sources/$id:pause" || path == "/sources/$id:resume") && x.requestMethod == "POST" -> {
+                val nextStatus = if (path.endsWith(":pause")) "PAUSED" else "CONNECTED"
+                val updated = JsonObject(sources.getValue(id) + ("status" to JsonPrimitive(nextStatus)))
+                sources[id] = updated
+                x.respond(updated.toString())
             }
             path == "/sources" || x.requestMethod == "PATCH" -> {
                 val sourceId = if (path == "/sources") uuid() else id
