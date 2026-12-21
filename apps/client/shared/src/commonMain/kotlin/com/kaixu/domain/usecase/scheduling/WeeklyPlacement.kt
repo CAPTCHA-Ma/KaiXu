@@ -27,8 +27,9 @@ internal class WeeklyPlacement(
     // Aim to share longer jobs across at least two days when feasible. Round to whole
     // blocks, and never split a long focus block just to satisfy a soft preference.
     private val block = rules.block.toLong()
+    private val dailyCapMinutes = if (rules.pace == WeekPace.EARLY) 480L else 300L
     private val dailyTarget = (((demandMinutes + 2 * block - 1) / (2 * block)) * block)
-        .coerceIn(90L, 300L).coerceAtLeast(block) * MINUTE
+        .coerceIn(90L, dailyCapMinutes).coerceAtLeast(block) * MINUTE
     private val halfTarget = maxOf(maxOf(90L, block) * MINUTE, dailyTarget / 2)
 
     // Count overlapping commitments once, without the rest buffers used for conflict checks.

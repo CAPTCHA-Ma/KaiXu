@@ -86,11 +86,15 @@ class WeeklyPlacementTest {
     }
 
     @Test
-    fun dailyTargetCapsAtFiveHoursForLargeBacklogs() {
-        val data = input.copy(tasks = listOf(task.copy(estimatedMinutes = 900)))
-        val result = plan(data, rules.copy(block = 30))
-        assertEquals(10, result.proposed.count { it.startsAt < at(1440) })
-        assertEquals(30, result.proposed.size)
+    fun dailyTargetDependsOnPaceForLargeBacklogs() {
+        val data = input.copy(tasks = listOf(task.copy(estimatedMinutes = 1080)), now = at(420))
+        val options = rules.copy(from = 480, until = 1200, block = 30, rest = 0)
+        // With four open days, EVEN distributes the 36 blocks equally.
+        for ((pace, firstDayBlocks) in listOf(WeekPace.EARLY to 16, WeekPace.FOCUS to 10, WeekPace.EVEN to 9)) {
+            val result = plan(data, options.copy(pace = pace))
+            assertEquals(firstDayBlocks, result.proposed.count { it.startsAt < at(1440) }, pace.name)
+            assertEquals(36, result.proposed.size)
+        }
     }
 
     @Test
