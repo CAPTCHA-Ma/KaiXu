@@ -30,7 +30,7 @@ import com.kaixu.desktop.sync.Course
 import com.kaixu.desktop.sync.SourceConfig
 
 @Composable
-internal fun CanvasDiscovery(ui: SourceState, model: SourceViewModel, draft: SourceConfig, select: (List<String>) -> Unit) {
+internal fun CanvasDiscovery(ui: SourceState, model: SourceViewModel, draft: SourceConfig) {
     val previous = ui.selected?.takeUnless { ui.creating }
     val active = !ui.busy && model.secureSources
     val palette = currentKaiXuPalette
@@ -38,8 +38,8 @@ internal fun CanvasDiscovery(ui: SourceState, model: SourceViewModel, draft: Sou
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Note(when {
                 !model.secureSources -> "请连接 KaiXu HTTPS 服务后再配置令牌和发现课程。"
-                previous == null -> "填写名称、网址和个人访问令牌，保存后即可获取课程列表。"
-                previous.hasCredential == true -> "令牌已保存，可获取课程列表或更新令牌。"
+                previous == null -> "连接后自动读取课程，推送范围在工作区选择。"
+                previous.hasCredential == true -> "令牌已保存。"
                 previous.hasCredential == false -> "未配置个人访问令牌。"
                 else -> "当前服务未返回令牌状态。"
             })
@@ -69,67 +69,12 @@ internal fun CanvasDiscovery(ui: SourceState, model: SourceViewModel, draft: Sou
                         },
                     )
                 }
-                DesktopPillButton(if (previous == null) "保存令牌" else "更新令牌", {
+                DesktopPillButton(if (previous == null) "连接 Canvas" else "更新令牌", {
                     val value = secret.text.toString()
                     secret = TextFieldState()
                     model.updateCredential(draft, value)
                 }, tone = DesktopPillTone.PRIMARY, enabled = active && secret.text.isNotBlank() &&
                     secret.text.none(Char::isWhitespace) && (previous != null || draft.valid(false, discovering = true)))
-            }
-            val courses = ui.courses
-            var expanded by remember(courses) { mutableStateOf(false) }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DesktopPillButton("获取课程列表", model::courses, enabled = active && previous != null &&
-                    !previous.running && previous.hasCredential != false && secret.text.isEmpty())
-                if (courses != null) {
-                    Text("共 ${courses.size} 门课程", color = palette.primaryDeep, fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("canvas-course-count"))
-                    if (courses.isNotEmpty()) DesktopPillButton(if (expanded) "收起" else "选择课程",
-                        { expanded = !expanded }, tone = DesktopPillTone.GHOST)
-                }
-            }
-            if (courses != null) {
-                if (courses.isEmpty()) Note("未找到正在修读的课程，请核对选课状态。")
-                AnimatedVisibility(expanded && courses.isNotEmpty()) {
-                    CourseSelection(courses, draft, active, select)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CourseSelection(
-    courses: List<Course>, draft: SourceConfig, active: Boolean,
-    select: (List<String>) -> Unit,
-) {
-    val palette = currentKaiXuPalette
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Note("已选 ${draft.range.size} / 20 门 · 保存配置后可在工作区绑定课程。")
-        var page by remember(courses) { mutableIntStateOf(0) }
-        val last = courses.lastIndex / 6
-        if (last > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Note("第 ${page + 1} / ${last + 1} 页 · 共 ${courses.size} 门")
-            Spacer(Modifier.weight(1f))
-            DesktopPillButton("上一页", { page-- }, enabled = page > 0, padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp))
-            DesktopPillButton("下一页", { page++ }, enabled = page < last, padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp))
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            for (course in courses.drop(page * 6).take(6)) {
-                val checked = course.id in draft.range
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    modifier = Modifier.padding(vertical = 3.dp),
-                ) {
-                    DesktopCheckbox(
-                        checked = checked,
-                        onCheckedChange = { select(if (checked) draft.range - course.id else draft.range + course.id) },
-                        modifier = Modifier.testTag("course-${course.id}"),
-                        enabled = active && (checked || draft.range.size < 20),
-                    )
-                    Text("${course.name}  ·  ${course.id}", color = palette.ink, fontSize = 13.sp)
-                }
             }
         }
     }

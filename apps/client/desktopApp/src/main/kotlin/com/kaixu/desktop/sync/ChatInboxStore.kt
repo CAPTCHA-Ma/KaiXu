@@ -12,18 +12,18 @@ import kotlinx.serialization.json.*
 internal data class ChatWatch(
     val workspaceId: String, val sourceId: String, val type: SourceType,
     val externalAccount: String, val groupId: String, val senders: Set<String>,
+    val allMembers: Boolean = false,
 ) {
     init {
         require(UUID.fromString(workspaceId).toString() == workspaceId && UUID.fromString(sourceId).toString() == sourceId)
         require(type.retired || type == SourceType.WECHAT)
         require(safeIdentifier(externalAccount) && safeIdentifier(groupId))
-        require(senders.size in 1..200 && senders.all(::safeIdentifier))
+        require(if (allMembers) !type.retired && senders.isEmpty() else senders.size in 1..200 && senders.all(::safeIdentifier))
     }
 
     fun permits(source: Source): Boolean = source.id == sourceId && source.status == "CONNECTED" &&
         !source.running && !source.isTest && !source.hasOtherScope && source.config.run {
-            valid(false) && type == this@ChatWatch.type && account == externalAccount &&
-                range.singleOrNull() == groupId && memberIds.containsAll(senders)
+            valid(false) && type == this@ChatWatch.type && account == externalAccount
         }
 
     // Pin the consent boundary. Changing the account, group or senders starts a new watch.
@@ -147,6 +147,6 @@ internal class ChatInboxStore(private val directory: File, val watch: ChatWatch)
             field("senderName"), OffsetDateTime.parse(field("at")), field("text"), files)
         val draft = AgendaDraft.parse(AgendaKind.valueOf(field("kind")), obj.getValue("fields").jsonObject,
             field("uncertain").toBooleanStrict())
-        HomeSuggestion(id, watch, row, draft)
+        HomeSuggestion(id, watch, row, draft.withMessageLocation(row.text))
     }
 }

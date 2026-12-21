@@ -43,6 +43,7 @@ internal fun LocalSourceEditor(name: String, ui: SourceState, model: SourceViewM
 internal fun LocalGroupPicker(
     previous: Source?, chat: LocalSourceModel, busy: Boolean, notice: String? = null,
     bindingMode: Boolean = false, showMembers: Boolean = true,
+    onChoose: (Group) -> Unit = { chat.choose(it) },
     modeSelector: (@Composable () -> Unit)? = null,
 ) {
     val view by chat.state.collectAsStateWithLifecycle()
@@ -74,10 +75,10 @@ internal fun LocalGroupPicker(
         else -> "暂无获授权的群，请核对账号后刷新。"
     })
     else {
-        Note("选择一个群 · 搜索或切换群将清除预览与未提交的选择")
+        if (!bindingMode) Note("选择一个群 · 搜索或切换群将清除预览与未提交的选择")
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 144.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(groups.items) { group ->
-                DesktopPillButton("${group.name}  ·  ${group.id}", { chat.choose(group) }, enabled = !busy,
+                DesktopPillButton(if (bindingMode) group.name else "${group.name}  ·  ${group.id}", { onChoose(group) }, enabled = !busy,
                     tone = if (group == view.group) DesktopPillTone.SOFT else DesktopPillTone.SECONDARY)
             }
         }
@@ -116,14 +117,14 @@ internal fun LocalGroupPicker(
                         modifier = Modifier.testTag("member-${member.id}"),
                         enabled = !busy && (checked || view.selected.size < 200),
                     )
-                    Text(listOf(member.nickname, member.card, member.remark, member.id, member.username, member.role)
+                    Text(listOf(member.nickname.ifBlank { member.id }, member.card, member.remark, member.role)
                         .filter(String::isNotBlank).distinct().joinToString("  ·  "), color = currentKaiXuPalette.ink, fontSize = 13.sp)
                 }
             }
         }
         if (members.next != null) DesktopPillButton("更多成员", { chat.search(true) }, enabled = idle)
     }
-    Note("已选 ${view.selected.size} / 200 人  " + view.selected.joinToString("、"))
+    Note("已选 ${view.selected.size} / 200 人")
 }
 
 @Composable

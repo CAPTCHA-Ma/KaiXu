@@ -5,7 +5,7 @@ import com.kaixu.desktop.sync.*
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 
-/** Discovery never rewrites the single-group source used by the explicit import path. */
+/** Discovery lists connected accounts before the workspace has selected any courses. */
 internal class FeedSourcePicker(private val repository: SourceRepository) {
     var offline = false
         private set
@@ -31,7 +31,7 @@ internal class FeedSourcePicker(private val repository: SourceRepository) {
             val page = repository.sources(cursor)
             result += page.items.filter { source ->
                 !source.hasOtherScope && !source.isTest &&
-                    source.config.valid(false) && when (source.config.type) {
+                    source.config.valid(false, discovering = true) && when (source.config.type) {
                         SourceType.CANVAS -> source.status in setOf("CONNECTED", "ERROR") && source.hasCredential != false
                         SourceType.WECHAT -> source.status == "CONNECTED" && !source.running
                         else -> false

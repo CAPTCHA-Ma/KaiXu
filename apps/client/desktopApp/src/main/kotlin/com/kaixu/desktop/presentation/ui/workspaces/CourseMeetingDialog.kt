@@ -254,6 +254,7 @@ internal fun WorkspaceCourseMeetingSubPanel(
 internal fun WorkspaceTimetableImportScreen(
     space: Workspace,
     tools: WorkspaceTools,
+    onSchoolImport: () -> Unit,
     onClose: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -396,6 +397,7 @@ internal fun WorkspaceTimetableImportScreen(
                             }
                             TimetablePreview(
                                 space = space,
+                                onSchoolImport = onSchoolImport,
                                 enabled = !busy,
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
                             ) {
@@ -564,6 +566,7 @@ internal val LocalTimetablePicker = staticCompositionLocalOf<() -> File?> {
 @Composable
 private fun TimetablePreview(
     space: Workspace,
+    onSchoolImport: () -> Unit,
     enabled: Boolean,
     modifier: Modifier = Modifier,
     select: (List<FixedEventDraft>) -> Unit,
@@ -620,6 +623,8 @@ private fun TimetablePreview(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (rows.isEmpty()) DesktopPillButton("同济教务 · 整学期", onSchoolImport,
+                    Modifier.testTag("course-tongji"), DesktopPillTone.PRIMARY, enabled = enabled && !reading)
                 DesktopPillButton(
                     text = if (reading) "读取中…" else "选择 CSV 文件",
                     onClick = { preview(true) },

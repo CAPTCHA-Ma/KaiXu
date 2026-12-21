@@ -15,6 +15,12 @@
 | `test_mock_wechat_chat.py` | 无头标准库 `unittest` 单元测试，覆盖多账号权限隔离、登出状态、附件摘要与防撞名后缀、重置清空 `received/` |
 | `.gitignore` | 忽略运行期生成的 `state/`、`snapshot/`、`received/`、`__pycache__/`、`*.pyc` 及运行期附件副本，避免污染 `git status` |
 
+## 与 KaiXu 一起启动
+
+本地演示脚本 `kaixu-walkthrough.py demo` 使用 `--receiver demo_student_chen`，窗口标题分别显示发言账号和接收账号。桥接读取 `snapshot/walkthrough-receiver.json`，只包含陈同学可见的群。切到张老师发送班级通知后，可直接在工作区刷新，无需切回陈同学。点击退出会暂停接收，选择任一模拟账号恢复。原有 `snapshot/demo-wechat-export.json` 仍按当前发言人导出。
+
+单独运行下面的程序时，接收账号随登录账号切换，适合测试账号不一致的拦截行为。
+
 ## 快速启动
 
 1. **方式一（直接在仓库运行）**：双击 `启动模拟微信群聊.bat`，或在终端执行：

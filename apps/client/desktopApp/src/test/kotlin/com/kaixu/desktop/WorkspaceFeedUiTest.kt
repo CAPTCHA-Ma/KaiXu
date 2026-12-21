@@ -190,10 +190,46 @@ class WorkspaceFeedUiTest {
         assertEquals(listOf("TASK:$a:task:revision", "EVENT:$a:chat:chat-version"), engine.operations)
     }
 
+    @Test fun feedButtonIsUnifiedWithEditButtonAndUnreadBadgeDoesNotStretchHeight() {
+        engine.replace(a) { it.copy(entries = emptyList()) }
+        app()
+        tap("nav-workspaces")
+        waitFor("workspace-card-$a")
+        tap("workspace-card-$a")
+        waitFor("workspace-open-feed")
+        waitFor("workspace-edit-btn")
+        tag("workspace-source-settings").assertDoesNotExist()
+
+        val editBounds = tag("workspace-edit-btn").fetchSemanticsNode().boundsInRoot
+        val feedZeroBounds = tag("workspace-open-feed").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "来源动态按钮应位于编辑工作区按钮左侧 (feedRight=${feedZeroBounds.right}, editLeft=${editBounds.left})",
+            feedZeroBounds.right <= editBounds.left + 1f,
+        )
+        assertEquals("无未读时来源动态按钮高度应与编辑工作区一致", editBounds.height, feedZeroBounds.height, 1f)
+
+        engine.replace(a) { it.copy(entries = listOf(task)) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("feed-unread-$a", useUnmergedTree = true).assertTextEquals("1")
+        screenshot("workspace-header-unread")
+        val feedOneBounds = tag("workspace-open-feed").fetchSemanticsNode().boundsInRoot
+        assertEquals("出现1条未读红点时不应撑大按钮高度", editBounds.height, feedOneBounds.height, 1f)
+
+        val manyUnread = (1..25).map { idx -> task.copy(id = "u-$idx", unread = true) }
+        engine.replace(a) { it.copy(entries = manyUnread) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("feed-unread-$a", useUnmergedTree = true).assertTextEquals("25")
+        val feedManyBounds = tag("workspace-open-feed").fetchSemanticsNode().boundsInRoot
+        assertEquals("出现两位数未读红点时不应撑大按钮高度", editBounds.height, feedManyBounds.height, 1f)
+    }
+
     @Test fun settingsRefreshBackfillAndReadableFailureStates() {
         open()
+        tag("feed-settings").assertDoesNotExist()
+        tag("feed-bindings").assertDoesNotExist()
+        tag("feed-management-panel").assertExists()
+        tag("feed-update-settings").assertExists()
         tap("feed-refresh")
-        tap("feed-settings")
         compose.onNodeWithText("检测到快照变化后约 2–3 秒", substring = true).assertExists()
         compose.onNodeWithText("不读取运行中的微信进程", substring = true).assertExists()
         screenshot("ux-settings")
@@ -214,8 +250,8 @@ class WorkspaceFeedUiTest {
             group.copy(status = "桥接离线，稍后自动重试"),
             course.copy(status = "授权已过期，请更新 Token", needsResume = true)),
             message = "更新频繁，已延长重试间隔") }
-        compose.onNodeWithText("桥接离线", substring = true).assertExists()
-        compose.onNodeWithText("请更新 Token", substring = true).assertExists()
+        compose.onAllNodesWithText("桥接离线", substring = true).onFirst().assertExists()
+        compose.onAllNodesWithText("请更新 Token", substring = true).onFirst().assertExists()
         compose.onNodeWithText("暂无动态", substring = true).assertExists()
         screenshot("status")
         compose.onNodeWithText("已更新授权，恢复").performClick()
@@ -225,7 +261,7 @@ class WorkspaceFeedUiTest {
         compose.onNodeWithText("操作未完成", substring = true).assertExists()
         compose.onNodeWithText("private-error", substring = true).assertDoesNotExist()
         engine.replace(a) { WorkspaceFeed() }
-        compose.onNodeWithText("尚未绑定来源", substring = true).assertExists()
+        compose.onAllNodesWithText("尚未绑定来源", substring = true).onFirst().assertExists()
     }
 
     @Test fun accountSwitchOrRevocationInvalidatesNotificationsBadgesAndStaleApprovals() {
@@ -448,7 +484,7 @@ class WorkspaceFeedUiTest {
         }
     }
 
-    @Test fun normalBindingShowsLatestStoredNamesAndKeepsRefreshedNamesAcrossOfflineReopen() {
+    @Test fun workspacePickerLoadsAllCoursesAndHandlesNetworkFailure() {
         val id = UUID.randomUUID().toString()
         val ownerId = UUID.randomUUID().toString()
         val file = directory.resolve("courses.dat")
@@ -508,53 +544,29 @@ class WorkspaceFeedUiTest {
         compose.setContent {
             if (mounted.value) KaiXuTheme {
                 val state by engine.state.collectAsState()
-                WorkspaceFeedScreen(project, engine, state, state.workspaces.getValue(a),
-                    mountedRepo.value, null, null, null) {}
+                Box(Modifier.size(960.dp, 740.dp)) {
+                    WorkspaceFeedScreen(project, engine, state, state.workspaces.getValue(a),
+                        mountedRepo.value, null, null, null) {}
+                }
             }
         }
-        tap("feed-bindings")
-        tap("feed-add")
-        waitFor("feed-source-$id")
-        tap("feed-source-$id")
-        waitEnabled("feed-course-names")
-        assertEquals(0, calls)
-        compose.onNodeWithText("交互设计").assertExists()
-        compose.onNodeWithText("图形学").assertExists()
-        compose.onNodeWithText("课程 9").assertExists()
-        compose.onNodeWithText("错误", substring = true).assertDoesNotExist()
-        tag("feed-course-2").assertDoesNotExist()
-        screenshot("ux-courses")
-        tap("feed-course-names")
-        waitText("暂时无法刷新")
-        compose.onNodeWithText("交互设计").assertExists()
+        waitText("无法读取课程")
+        assertEquals(1, calls)
         failed = false
-        tap("feed-course-names")
+        compose.onNodeWithText("重试").performClick()
         waitText("交互设计进阶")
-        compose.onNodeWithText("图形学").assertExists()
-        tag("feed-course-2").assertDoesNotExist()
-        failed = true
-        tap("feed-course-names")
-        waitText("暂时无法刷新")
-        compose.onNodeWithText("交互设计进阶").assertExists()
-        assertEquals(3, calls)
-        tap("feed-bindings-back")
+        waitFor("feed-course-2")
+        assertEquals(2, calls)
+        screenshot("ux-courses")
         compose.runOnIdle { mountedRepo.value = repository(ownerId, true) }
-        tap("feed-add")
-        waitFor("feed-source-$id")
-        tap("feed-source-$id")
-        waitText("交互设计进阶")
-        tap("feed-course-7")
-        tag("chat-bind").assertIsNotEnabled()
-        screenshot("ux-offline")
-        tap("feed-bindings-back")
+        waitText("暂时无法连接来源")
+        tag("feed-courses-save").assertDoesNotExist()
         compose.runOnIdle { mountedRepo.value = repository("another", true) }
-        tap("feed-add")
-        waitText("无法读取来源")
-        tag("feed-source-$id").assertDoesNotExist()
+        waitText("暂时无法连接来源")
         compose.onNodeWithText("交互设计进阶").assertDoesNotExist()
     }
 
-    @Test fun multipleBindingsAreIndependentAllMembersExplicitAndCanvasLimitedToSelectedCourses() {
+    @Test fun workspacePickerSwitchesBetweenAllCoursesAndMultipleWeChatGroups() {
         SourceFixture().use { fixture ->
             fixture.userReady = true
             fixture.savedCourses()
@@ -569,19 +581,12 @@ class WorkspaceFeedUiTest {
                 if (mounted.value) CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                     KaiXuTheme {
                         val state by engine.state.collectAsState()
-                        Box(Modifier.size(920.dp, 740.dp)) {
+                        Box(Modifier.size(1040.dp, 780.dp)) {
                             WorkspaceFeedScreen(project, engine, state, state.workspaces.getValue(a),
                                 repo, null, null, null) {}
                         }
                     }
                 }
-            }
-            tap("feed-bindings")
-            fun add(source: String) {
-                waitFor("feed-add")
-                tap("feed-add")
-                waitFor("feed-source-$source")
-                tap("feed-source-$source")
             }
             fun group(label: String) {
                 val match = hasText(label, substring = true) and hasClickAction()
@@ -589,45 +594,26 @@ class WorkspaceFeedUiTest {
                 compose.onNode(match).performSemanticsAction(SemanticsActions.OnClick) { it() }
                 waitFor("member-u1")
             }
-            add(wechat.id)
+            waitFor("feed-course-1")
+            tap("feed-type-WECHAT")
             group("课程讨论")
             tag("chat-bind").assertIsNotEnabled()
             tap("member-u1")
-            tap("feed-ai")
+            tag("feed-ai").assertDoesNotExist()
             tap("chat-bind")
-            add(wechat.id)
             group("实验小组")
             tap("member-u1")
-            tag("feed-ai").assertIsNotEnabled()
-            tap("feed-all")
-            tag("feed-ai").assertDoesNotExist()
-            compose.onNodeWithText("全群消息量", substring = true).assertExists()
-            screenshot("all-members")
             tap("chat-bind")
-            for (id in listOf("1", "8")) {
-                add(canvas.id)
-                waitEnabled("feed-course-names")
-                tap("feed-course-names")
-                waitEnabled("feed-course-names")
-                compose.waitUntil(10_000) { compose.onAllNodesWithText("示例课程 1").fetchSemanticsNodes().isNotEmpty() }
-                tag("feed-course-2").assertDoesNotExist()
-                tap("feed-course-$id")
-                if (id == "1") {
-                    tap("feed-kind-ANNOUNCEMENT")
-                    tap("feed-kind-ASSIGNMENT")
-                    tap("feed-kind-FILE")
-                    tag("chat-bind").assertIsNotEnabled()
-                    tap("feed-kind-FILE")
-                }
-                tap("chat-bind")
-            }
-            waitFor("feed-add")
+            tap("feed-type-CANVAS")
+            waitFor("feed-course-1")
+            tap("feed-course-1")
+            tap("feed-course-2")
+            tap("feed-courses-save")
             screenshot("bindings")
             val records = engine.state.value.workspaces.getValue(a).bindings
             assertEquals(4, records.size)
-            assertTrue(records[0].ai && records[0].members == setOf("u1") && !records[0].allMembers)
-            assertTrue(records[1].allMembers && records[1].members.isEmpty() && !records[1].ai)
-            assertEquals(setOf(FeedKind.FILE), records[2].kinds)
+            assertTrue(records.take(2).all { it.ai && it.members == setOf("u1") })
+            assertEquals(setOf("1", "2"), records.drop(2).map { it.targetId }.toSet())
             assertTrue(FeedKind.QUIZ in records[3].kinds)
             tap("feed-toggle-new-0")
             val after = engine.state.value.workspaces.getValue(a).bindings

@@ -7,6 +7,16 @@ pluginManagement {
 }
 dependencyResolutionManagement {
     repositories {
+        exclusiveContent {
+            forRepository {
+                ivy {
+                    url = uri("https://api.nuget.org/v3-flatcontainer/")
+                    patternLayout { artifact("[module]/[revision]/[module].[revision].[ext]") }
+                    metadataSources { artifact() }
+                }
+            }
+            filter { includeModule("nuget", "microsoft.web.webview2") }
+        }
         google()
         mavenCentral()
     }

@@ -157,8 +157,9 @@ class WorkspaceFeedTest {
         }
     }
 
+    private var ingest: (String, JsonObject) -> JsonObject = { _, _ -> error("private data left device") }
     private val repo = SourceRepository(false, { mounted }, true, bridge,
-        ingest = { _, _, _ -> error("private data left device") },
+        ingest = { path, body, _ -> ingest(path, body) },
         canvasDownload = { _, fileId, file ->
             check(fileId == "42")
             downloading?.complete(Unit)
@@ -166,6 +167,10 @@ class WorkspaceFeedTest {
             if (releaseDownload != null) throw SyncProblem(503, "SOURCE_AUTH_FAILED")
             file.writeText("test")
         }) { path, body, method ->
+        if (method == "PATCH" && path == "/sources/$canvas") {
+            selected = body!!.getValue("scope").jsonObject.getValue("courseIds").jsonArray.map { it.jsonPrimitive.content }
+            return@SourceRepository source(canvas)
+        }
         check(body == null)
         val id = path.substringAfter("/sources/").substringBefore('/').substringBefore(':')
         if (method != "GET") writes += path
@@ -353,6 +358,74 @@ class WorkspaceFeedTest {
         assertEquals(page.records, page.merge(listOf(record), 2, false).records)
         store.write(rule, page) { true }
         assertEquals(page, store.read(rule))
+    }
+
+    @Test fun homeDecisionsUpdateOnlyTheMatchingFeedAndSurviveReload() = runTest {
+        val rule = wechat(a)
+        val watch = rule.watch!!
+        val rows = listOf(message("ignore"), message("task"), message("event"))
+        messages += rows
+        mount(rule, wechat(b))
+        assertEquals(3, feed(a).unreadCount)
+        val draft = AgendaDraft(AgendaKind.TASK, "课程作业", "提交报告")
+        val store = ChatInboxStore(temp.root.resolve("$account/chat-inbox"), watch)
+        store.open(start)
+        fun id(row: LocalMessage) = digest(listOf(watch.key, row.id))
+        rows.forEach { store.save(HomeSuggestion(id(it), watch, it, draft)) }
+        prefs.configure(true, "https://example.invalid/v1/chat/completions", "demo", "synthetic")
+        runCurrent()
+        val inbox = requireNotNull(home.value)
+        // 读取已保存的候选，不访问模型。
+        inbox.consume(watch, repo.status(chat), emptyList(), start) { true }
+        assertEquals(3, inbox.suggestions.value.size)
+        inbox.ignore(id(rows[0]))
+        assertEquals(2, feed(a).unreadCount)
+        assertFalse(feed(a).entries.any { it.body == rows[0].text })
+
+        suspend fun confirm(row: LocalMessage, reviewed: AgendaDraft) {
+            val candidate = uuid()
+            history[candidate] = buildJsonObject {
+                put("candidateId", candidate)
+                put("candidateVersion", 1)
+                put("title", draft.title)
+                put("sourceId", chat)
+                put("sourceType", "WECHAT")
+                put("sourceMessageId", row.id)
+                put("groupId", row.groupId)
+                put("senderId", row.senderId)
+                put("type", "NEW")
+                put("status", "PENDING")
+            }
+            ingest = { path, body ->
+                when (path) {
+                    "/sources/$chat:ingest" -> buildJsonObject { putJsonArray("candidateIds") { add(candidate) } }
+                    "/candidates/$candidate:accept" -> buildJsonObject {
+                        putJsonObject(body.value("targetType")!!.lowercase()) { put("id", uuid()) }
+                    }
+                    else -> error(path)
+                }
+            }
+            inbox.confirm(id(row), reviewed)
+        }
+        assertTrue(runCatching { inbox.confirm(id(rows[1]), draft.copy(needsDateReview = true)) }.isFailure)
+        assertEquals(2, feed(a).unreadCount)
+        confirm(rows[1], draft)
+        assertEquals(1, feed(a).unreadCount)
+        confirm(rows[2], draft.copy(kind = AgendaKind.EVENT, startsAt = start, endsAt = start.plusHours(1)))
+        fun checkResults() {
+            assertEquals(0, feed(a).unreadCount)
+            assertEquals(mapOf(rows[1].text to "已转为任务", rows[2].text to "已转为固定事件"),
+                feed(a).entries.associate { it.body to it.result })
+            assertEquals(3, feed(b).unreadCount)
+        }
+        checkResults()
+        assertTrue(inbox.suggestions.value.isEmpty())
+        advance(10_250)
+        assertEquals(b, runtime.state.value.notice?.workspaceId)
+        prefs.configure(false, "", "", "")
+        runtime.close()
+        mount()
+        checkResults()
     }
 
     @Test fun manyToManyFiltersIndependentMarksAndRemount() = runTest {
@@ -584,6 +657,34 @@ class WorkspaceFeedTest {
         assertNull(runtime.state.value.notice)
     }
 
+    @Test fun workspaceCoursesShareOneSelectionAndCanBeCleared() = runTest {
+        selected = emptyList()
+        mount()
+        runtime.setCourses(a, canvas, listOf(Course("7", "甲"), Course("8", "乙")))
+        runtime.setCourses(b, canvas, listOf(Course("8", "乙")))
+        assertEquals(setOf("7", "8"), selected.toSet())
+        assertEquals(2, feed(a).bindings.size)
+        runtime.setCourses(a, canvas, emptyList())
+        assertEquals(listOf("8"), selected)
+        assertEquals("8", feed(b).bindings.single().targetId)
+        runtime.setCourses(b, canvas, emptyList())
+        assertTrue(selected.isEmpty())
+        assertTrue(feed(b).bindings.isEmpty())
+    }
+
+    @Test fun globalAiFollowsEnabledWorkspaceMembersAcrossGroups() = runTest {
+        val first = wechat(a)
+        val second = wechat(a, setOf("three"), "other")
+        mount(first, second)
+        assertNull(prefs.settings.value)
+        prefs.configure(true, "https://example.invalid/v1/chat/completions", "demo", "synthetic")
+        assertEquals(setOf("g", "other"), prefs.settings.value!!.watches.map { it.groupId }.toSet())
+        runtime.save(a, first.binding.copy(enabled = false))
+        assertEquals(setOf("three"), prefs.settings.value!!.watches.single().senders)
+        prefs.configure(false, "", "", "")
+        assertNull(prefs.settings.value)
+    }
+
     @Test fun legacyMigrationCollisionAndFiniteBounds() = runTest {
         val directory = temp.root.resolve(account)
         val old = listOf(wechat(a), wechat(b).copy(binding = wechat(b).binding.copy(type = SourceType.QQ)))
@@ -644,7 +745,13 @@ class WorkspaceFeedTest {
         assertTrue(model.suggestions.value.isEmpty())
         assertTrue(writes.isEmpty())
         assertTrue(queries.isEmpty())
-        assertNull(wechat(a, emptySet(), all = true).watch)
+        val whole = wechat(a, emptySet(), all = true).watch!!
+        assertTrue(whole.allMembers)
+        val groupInbox = ChatInbox(temp.root, ChatSettings(listOf(whole), ChatExtractor { text, _, _ ->
+            ChatSuggestion(AgendaDraft(AgendaKind.TASK, text, "练习"), emptySet())
+        }, start), repo, { true }, {}, { start })
+        groupInbox.consume(whole, sources, listOf(message("ok", "three"), message("wrong", group = "x")), start) { true }
+        assertEquals("three", groupInbox.suggestions.value.single().message.senderId)
     }
 
     @Test fun onlyExplicitVerifiedFileCanLeaveTheAccount() = runTest {

@@ -225,6 +225,13 @@ class DesktopAppContainer private constructor(
                 space.chatInbox, ::mounted,
                 granted = { sync.resourceScopes.value[it]?.workspace?.status == WorkspaceStatus.ACTIVE },
                 sync = sync::request,
+                saveLocation = { eventId, location ->
+                    // 候选在服务端创建。先拉取正式事件，再按返回的 ID 补齐本机地点。
+                    check(mounted())
+                    if (space.sources.fixedEvents.findEventById(eventId) == null) sync.synchronize(remote)
+                    check(mounted())
+                    space.sources.saveCandidateLocation(eventId, location)
+                },
                 files = FeedFiles(repo, { id, upload, valid ->
                     ResourceClient(space.sources, remote) {
                         mounted() && valid() && sync.resourceScopes.value[id]?.writable == true
@@ -649,5 +656,14 @@ class DesktopAppContainer private constructor(
 
     override fun onCleared() {
         stop()
+    }
+}
+
+internal suspend fun LocalDataSources.saveCandidateLocation(eventId: String, location: String) = writeTransaction {
+    val event = requireNotNull(fixedEvents.findEventById(eventId))
+    check(event.createdBy == actorId)
+    // 重试确认时保留用户已编辑的地点及其他本机详情。
+    if (event.localNotes.location.isBlank() && location.isNotBlank()) {
+        check(fixedEvents.updateEvent(event.copy(localNotes = event.localNotes.copy(location = location.trim()))))
     }
 }

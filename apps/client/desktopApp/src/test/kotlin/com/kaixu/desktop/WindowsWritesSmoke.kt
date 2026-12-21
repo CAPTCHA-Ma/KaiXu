@@ -5,6 +5,7 @@ import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.sync.SyncResult
+import com.kaixu.desktop.app.saveCandidateLocation
 import com.kaixu.desktop.sync.DesktopApi
 import com.kaixu.desktop.sync.DesktopSession
 import com.kaixu.domain.model.resources.ResourceKind
@@ -127,7 +128,7 @@ fun main(args: Array<String>) = runBlocking {
         val localNotes = WorkSessionNotes(steps = listOf(TaskStep("private", "本机步骤", true)))
         check(a.workSessions.updateWorkSession(slot.copy(localNotes = localNotes)))
         check(b.workSessions.updateWorkSession(extra.copy(status = WorkSessionStatus.COMPLETED)))
-        check(b.fixedEvents.findEventById(event.id)?.title == "Event")
+        prepareEventLocation(b, event.id)
         check(b.resources.findResourceById(resource.id)?.textContent == "Before")
         println("PASS offline reopen, paged task, event, private session and resource snapshots")
 
@@ -142,7 +143,7 @@ fun main(args: Array<String>) = runBlocking {
         sync(a, first)
         val saved = requireNotNull(a.tasks.findTaskById(task.id))
         check(saved.title == "Edited" && saved.status == TaskStatus.COMPLETED && saved.deadlineDate == "2030-04-20")
-        check(a.fixedEvents.findEventById(event.id)?.title == "Updated")
+        verifyEventLocation(a, b, event.id)
         check(a.workSessions.findWorkSessionById(slot.id) == adjusted.copy(localNotes = localNotes))
         check(b.workSessions.findWorkSessionById(slot.id)?.localNotes == WorkSessionNotes())
         check(a.workSessions.findWorkSessionById(extra.id)?.status == WorkSessionStatus.COMPLETED)
@@ -205,6 +206,17 @@ fun main(args: Array<String>) = runBlocking {
         first.logout()
         second.logout()
     }
+}
+
+private suspend fun prepareEventLocation(local: LocalDataSources, id: String) {
+    check(local.fixedEvents.findEventById(id)?.title == "Event")
+    local.saveCandidateLocation(id, "博楼 B111")
+}
+
+private suspend fun verifyEventLocation(a: LocalDataSources, b: LocalDataSources, id: String) {
+    val synced = requireNotNull(a.fixedEvents.findEventById(id))
+    check(synced.title == "Updated" && synced.localNotes.location.isEmpty())
+    check(b.fixedEvents.findEventById(id)?.localNotes?.location == "博楼 B111")
 }
 
 private suspend fun sync(local: LocalDataSources, remote: DesktopSession) {

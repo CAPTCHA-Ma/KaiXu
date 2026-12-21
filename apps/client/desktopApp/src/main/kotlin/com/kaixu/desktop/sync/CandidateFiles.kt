@@ -46,7 +46,8 @@ internal fun Candidate.fileRestriction(file: Attachment, source: Source?): FileR
     if (file.bytes == null || file.bytes < 0) return FileRestriction.INVALID
     if (source != null) {
         val config = source.config
-        if (groupId != config.range.singleOrNull() || senderId !in config.memberIds) return FileRestriction.SCOPE
+        if (!config.workspaceChat && (groupId != config.range.singleOrNull() || senderId !in config.memberIds))
+            return FileRestriction.SCOPE
         val now = OffsetDateTime.now(shanghai)
         if (occurredAt.isAfter(now) || occurredAt.isBefore(now.minusDays(config.days.toLong())))
             return FileRestriction.WINDOW
@@ -74,7 +75,10 @@ internal suspend fun SourceRepository.transferCandidateFile(
     val config = current.config
     val account = local { status() }
     if (account != config.account) throw RestrictedFile(FileRestriction.SCOPE)
-    val filter = MessageFilter(current, requireNotNull(candidate.groupId), config.memberIds.toSet(), config.days)
+    val group = requireNotNull(candidate.groupId)
+    val selection = if (config.workspaceChat) current.copy(config = config.copy(
+        range = listOf(group), memberIds = listOf(requireNotNull(candidate.senderId)))) else current
+    val filter = MessageFilter(selection, group, selection.config.memberIds.toSet(), config.days)
     val selected = LocalFile(requireNotNull(file.sourceId), file.name, requireNotNull(file.bytes), FileState.UNVERIFIED)
     val row = LocalMessage(requireNotNull(candidate.sourceMessageId), account, filter.groupId,
         requireNotNull(candidate.senderId), candidate.senderName.orEmpty(), requireNotNull(candidate.occurredAt),

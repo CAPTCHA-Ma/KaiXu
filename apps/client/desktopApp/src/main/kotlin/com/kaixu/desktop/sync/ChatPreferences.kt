@@ -26,7 +26,7 @@ internal data class ChatProfile(
         require(rules.size <= 200 && rules.distinctBy { it.id }.size == rules.size &&
             rules.distinctBy { it.identity }.size == rules.size)
     }
-    val watches get() = rules.filter { it.type.retired || it.binding.enabled && it.binding.ai }.mapNotNull { it.watch }
+    val watches get() = rules.filter { it.type.retired || it.binding.enabled }.mapNotNull { it.watch }
     // Legacy single-group editor. The scheduler and the new editor always use rules.
     val bindings get() = rules.mapNotNull { it.watch }.associateBy { it.workspaceId }
     val names get() = rules.associate { it.workspace to it.binding.name }
@@ -65,14 +65,17 @@ internal class ChatPreferences(
                     FeedRule.migrate(it, names.value(it.workspaceId), start)
                 }
             } else json.getValue("bindings").jsonArray.map { FeedRule.parse(it.jsonObject) }
+            // Existing accounts may have deliberately excluded some groups from AI.
+            // Start the expanded scope at upgrade time, never replay their prior messages.
+            val upgraded = "workspaceAi" !in json && rules.any { it.type == SourceType.WECHAT }
             val next = ChatProfile(json.value("enabled") == "true" && key.isNotEmpty(),
                 json.value("endpoint").orEmpty(), json.value("model").orEmpty(), key.isNotEmpty(), rules,
-                json.value("enabledSince")?.let(OffsetDateTime::parse),
+                if (upgraded && key.isNotEmpty()) clock() else json.value("enabledSince")?.let(OffsetDateTime::parse),
                 json.value("wechatMinutes")?.toInt() ?: 5, json.value("canvasMinutes")?.toInt() ?: 15)
             val config = config(next, key)
             writable = true
             // A retired-only profile must remain byte-for-byte unchanged when opened.
-            if (migrated && rules.any { !it.type.retired }) save(next, key) else publish(next, key, config)
+            if (upgraded || migrated && rules.any { !it.type.retired }) save(next, key) else publish(next, key, config)
         }
     }
 
@@ -111,6 +114,7 @@ internal class ChatPreferences(
         file.writePrivate(buildJsonObject {
             put("account", account)
             put("enabled", next.enabled)
+            put("workspaceAi", true)
             next.enabledSince?.let { put("enabledSince", it.toString()) }
             put("endpoint", next.endpoint)
             put("model", next.model)

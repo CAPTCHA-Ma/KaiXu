@@ -1,7 +1,7 @@
 package com.kaixu.desktop
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.CompositionLocalProvider
@@ -14,9 +14,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.kaixu.desktop.presentation.ui.sources.LocalCandidateSaveAs
-import com.kaixu.desktop.presentation.ui.sources.SourceRoute
+import com.kaixu.desktop.presentation.ui.sources.candidatePreview
+import com.kaixu.desktop.presentation.viewmodel.sources.SourceViewModel
 import com.kaixu.desktop.sync.FileRestriction
 import java.io.File
 import kotlinx.serialization.json.JsonNull
@@ -65,8 +68,11 @@ class CandidateFilesUiTest {
                         System.getProperty("os.name").startsWith("Windows")) FontFamily("Microsoft YaHei UI")
                         else FontFamily.SansSerif),
                 ) {
-                    Box(Modifier.fillMaxSize().background(Color.White)) {
-                        SourceRoute(server.repo) { error("Unexpected login") }
+                    // 账号绑定页只显示连接状态，附件交互由候选预览组件负责。
+                    val model = viewModel<SourceViewModel> { SourceViewModel(server.repo) }
+                    val ui = model.state.collectAsStateWithLifecycle().value
+                    LazyColumn(Modifier.fillMaxSize().background(Color.White)) {
+                        candidatePreview(ui, model)
                     }
                 }
             }

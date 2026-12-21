@@ -101,6 +101,7 @@ internal fun CandidateDetail(
     val original = item.draft
     var title by remember { mutableStateOf(original.title) }
     var description by remember { mutableStateOf(original.description) }
+    var location by remember { mutableStateOf(original.location) }
     var kind by remember { mutableStateOf(original.kind) }
     var deadline by remember { mutableStateOf(original.deadlineDate?.toString()
         ?: original.deadlineAt?.local()?.toLocalDate()?.toString().orEmpty()) }
@@ -121,7 +122,7 @@ internal fun CandidateDetail(
         return if (kind == AgendaKind.EVENT) {
             val (start, end) = requireNotNull(event.parse())
             fun at(ms: Long) = Instant.ofEpochMilli(ms).atZone(shanghai).toOffsetDateTime()
-            draft.copy(startsAt = at(start), endsAt = at(end))
+            draft.copy(startsAt = at(start), endsAt = at(end), location = location.trim())
         } else {
             val date = deadline.trim().takeIf(String::isNotEmpty)?.let(LocalDate::parse)
             if (time.isBlank()) draft.copy(deadlineDate = date)
@@ -177,8 +178,11 @@ internal fun CandidateDetail(
             RecordOptionChipRow(listOf(AgendaKind.TASK to "任务", AgendaKind.EVENT to "固定事件"),
                 kind, { kind = it }, !busy, "suggestion-kind")
             AnimatedContent(kind, label = "suggestion-time") { selected ->
-                if (selected == AgendaKind.EVENT) RecordTimeRangeEditor(event, "suggestion-event", !busy, overnight = true) { event = it }
-                else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (selected == AgendaKind.EVENT) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    RecordTimeRangeEditor(event, "suggestion-event", !busy, overnight = true) { event = it }
+                    RecordCompactInput("地点", location, { location = it }, "地点或会议链接", !busy,
+                        inputTag = "suggestion-location")
+                } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SharedDateField(deadline, "suggestion-date", !busy, label = "截止日期（可选）",
                         optional = true) { deadline = it }
                     RecordCompactInput("截止时间（可选）", time, { time = it }, "HH:mm", !busy,

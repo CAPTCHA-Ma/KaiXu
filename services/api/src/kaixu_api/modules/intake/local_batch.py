@@ -127,16 +127,21 @@ class LocalBatch(Input):
         scope = source.scope
         now = datetime.now(SHANGHAI_TZ)
         start = now - timedelta(days=self.days)
+        # Account connections delegate group selection to the local workspace.
+        # Only a reviewed batch is accepted; legacy per-group scopes remain strict.
+        workspace = scope == {
+            "groupIds": [], "memberIds": [], "workspaceSelection": ["confirmed"]
+        }
         members = set(scope.get("memberIds", []))
         if (
             is_simulated(source.external_account_id)
             or source.source_type != self.source_type
             or source.external_account_id != self.external_account_id
-            or scope.get("groupIds") != [self.group_id]
+            or (not workspace and scope.get("groupIds") != [self.group_id])
             or scope.get("days", ["7"]) != [str(self.days)]
-            or not 1 <= len(members) <= 200
+            or (not workspace and not 1 <= len(members) <= 200)
             or any(
-                r.sender_id not in members or not start <= r.occurred_at <= now
+                (not workspace and r.sender_id not in members) or not start <= r.occurred_at <= now
                 for r in self.records
             )
         ):

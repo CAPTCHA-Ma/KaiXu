@@ -28,6 +28,7 @@ internal class DesktopFeeds(
     private val elapsed: () -> Long = { System.nanoTime() / 1_000_000 },
     private val background: () -> Boolean = { false },
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val saveLocation: suspend (String, String) -> Unit = { _, _ -> },
 ) : WorkspaceFeeds {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
     private val view = MutableStateFlow(WorkspaceFeedState())
@@ -135,7 +136,12 @@ internal class DesktopFeeds(
             slots.values.forEach { it.ai?.cancel() }
             inbox.value?.restrict(emptySet())
             inbox.value = config?.let {
-                ChatInbox(inboxDirectory, it, repository, { id -> permitted(id) && prefs.settings.value === config }, sync, now)
+                ChatInbox(inboxDirectory, it, repository,
+                    { id -> permitted(id) && prefs.settings.value === config }, sync, now, saveLocation) { item, kind ->
+                    withContext(scope.coroutineContext.minusKey(Job)) {
+                        if (prefs.settings.value === config) resolveSuggestion(item, kind)
+                    }
+                }
             }
         }
         schedules.keys.retainAll(rules.filter { !it.type.retired && it.binding.enabled }.map { it.source }.toSet())
@@ -235,6 +241,45 @@ internal class DesktopFeeds(
         reconcile()
     }
 
+    private val courseEdits = Mutex()
+
+    override suspend fun setCourses(workspaceId: String, sourceId: String, courses: List<Course>) {
+        courseEdits.withLock {
+            require(repository.secureSources && permitted(workspaceId))
+            val source = repository.status(sourceId)
+            source.checkFeed(SourceType.CANVAS, source.config.account)
+            val original = prefs.profile.value.rules.filter { it.source == sourceId }
+            require(original.all { it.type == SourceType.CANVAS && it.account == source.config.account })
+            val here = original.filter { it.workspace == workspaceId }.associateBy { it.target }
+            val next = courses.distinctBy { it.id }.map { course ->
+                here[course.id] ?: FeedRule(workspaceId, source.config.account,
+                    FeedBinding(sourceId, SourceType.CANVAS, course.id, course.name.courseLabel() ?: "课程 ${course.id}",
+                        UUID.randomUUID().toString(), kinds = FeedKind.entries.toSet() - FeedKind.MESSAGE), now())
+            }
+            val union = (original.filter { it.workspace != workspaceId } + next).map { it.target }.distinct()
+            if (union.size > 20) throw FeedTransferError("该 Canvas 账号在所有工作区合计最多同步 20 门课程。")
+            require(prefs.profile.value.rules.size - here.size + next.size <= 200)
+            if (source.config.range.toSet() != union.toSet()) {
+                repository.save(source.config.copy(range = union), source)
+            }
+            prefs.edit({ permitted(workspaceId) }) { profile ->
+                check(profile.rules.filter { it.source == sourceId } == original)
+                profile.copy(rules = profile.rules.filterNot { it.source == sourceId && it.workspace == workspaceId } + next)
+            }
+            reconcile()
+            for (removed in here.values - next.toSet()) {
+                writes.withLock { withContext(io) { store.remove(removed) } }
+            }
+            // Wait until all new journals are open, then start a single live retrieval.
+            val added = next.filter { it.target !in here }
+            if (added.isNotEmpty()) scope.launch {
+                added.mapNotNull { slots[it.id]?.read }.forEach { it.join() }
+                runs[sourceId]?.join()
+                if (permitted(workspaceId)) launchSource(sourceId, manual = true)
+            }
+        }
+    }
+
     override suspend fun save(workspaceId: String, binding: FeedBinding) {
         require(repository.secureSources && permitted(workspaceId) && binding.type in listOf(SourceType.WECHAT, SourceType.CANVAS))
         require(safeIdentifier(binding.name) && UUID.fromString(binding.sourceId).toString() == binding.sourceId)
@@ -249,8 +294,6 @@ internal class DesktopFeeds(
         if (input.type == SourceType.CANVAS) require(input.targetId in source.config.range)
         else {
             require(repository.local { status() } == source.config.account)
-            require(!input.ai || source.config.range.singleOrNull() == input.targetId &&
-                source.config.memberIds.containsAll(input.members))
         }
         val old = previous?.rule
         val unchanged = old != null && old.binding.copy(enabled = input.enabled, name = input.name) == input
@@ -407,7 +450,7 @@ internal class DesktopFeeds(
                     val matched = rows.filter { history != null || !it.at.isBefore(rule.since) }
                     slot.message = null
                     commit(slot, matched.map(rule::messageRecord), silent = history != null)
-                    if (history == null && rule.binding.ai) suggest(slot, source, matched)
+                    if (history == null && aiConfig != null) suggest(slot, source, matched)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
@@ -473,6 +516,22 @@ internal class DesktopFeeds(
     private fun find(workspaceId: String, id: String, version: String?) = slots.values.singleOrNull {
         it.rule.workspace == workspaceId && it.enabled() && it.inScope &&
             it.journal?.records?.get(id)?.entry?.let { row -> row.version == version } == true
+    }
+
+    private suspend fun resolveSuggestion(item: HomeSuggestion, kind: AgendaKind?) {
+        // 同一群消息可投递到多个工作区，只处理当前候选所属的绑定。
+        val slot = active(item.watch.sourceId).singleOrNull { it.rule.watch == item.watch } ?: return
+        val id = slot.rule.messageEntryId(item.message.id)
+        val action = when (kind) {
+            AgendaKind.TASK -> FeedMark.TASK
+            AgendaKind.EVENT -> FeedMark.EVENT
+            null -> FeedMark.IGNORE
+        }
+        update(slot) { journal ->
+            val record = journal.records[id]
+            if (record?.messageId == item.message.id && record.sender == item.message.senderId)
+                journal.mark(id, action) else journal
+        }
     }
 
     override fun mark(workspaceId: String, entryId: String, action: FeedMark, version: String?) {

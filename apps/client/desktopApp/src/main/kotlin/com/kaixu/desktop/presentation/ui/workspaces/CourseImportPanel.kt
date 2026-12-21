@@ -21,6 +21,7 @@ import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import java.time.Instant
 import java.time.LocalDate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import com.kaixu.desktop.presentation.ui.records.RecordZone
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -28,11 +29,13 @@ import kotlinx.coroutines.*
 
 private val dateTime = DateTimeFormatter.ofPattern("yyyy/MM/dd   HH:mm").withZone(ZoneId.of("Asia/Shanghai"))
 private fun stamp(time: Long) = dateTime.format(Instant.ofEpochMilli(time))
+internal val CourseImportWarning = Color(0xFFA05212)
 
 @Composable
 internal fun CourseImportPanel(
     sources: LocalDataSources, close: () -> Unit, refresh: () -> Unit,
     open: (String) -> Unit, calendar: ((String, String) -> Unit)?,
+    startWithSchool: Boolean = false,
 ) {
     val p = currentKaiXuPalette
     val picker = LocalTimetablePicker.current
@@ -45,6 +48,21 @@ internal fun CourseImportPanel(
     var excluded by remember { mutableStateOf(emptySet<String>()) }
     var approved by remember(groups, excluded) { mutableStateOf(false) }
     var saved by remember { mutableStateOf(emptyList<Workspace>()) }
+    val browser = LocalTongjiBrowser.current
+    var school by remember { mutableStateOf<TongjiTimetable?>(null) }
+    var login by remember { mutableStateOf<Job?>(null) }
+    var monday by remember { mutableStateOf("") }
+    var term by remember { mutableStateOf("") }
+    var previousRows by remember { mutableStateOf(emptyList<TimetableRow>()) }
+    fun resetSource() {
+        preview = null
+        school = null
+        previousRows = emptyList()
+        groups = emptyList()
+        excluded = emptySet()
+        approved = false
+        error = null
+    }
     fun submit(action: suspend () -> Unit) {
         if (busy) return
         busy = true
@@ -55,40 +73,96 @@ internal fun CourseImportPanel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = (e as? IllegalArgumentException)?.message ?: "未能完成导入，请检查文件编码和课程状态后重试。"
+                error = (e as? IllegalArgumentException)?.message ?: "未能完成导入，请核对课程和日程后重试。"
             } finally {
                 busy = false
             }
         }
     }
+    suspend fun review(rows: List<TimetableRow>) {
+        val snapshot = sources.reviewCourses(rows)
+        val matches = snapshot.group(rows)
+        // Revising the semester expands the same extracted rows in the same order.
+        // Keep explicit exclusions even when the new date changes each record ID.
+        val revising = school != null && previousRows.isNotEmpty()
+        val oldChoices = groups
+        excluded = if (revising) previousRows.zip(rows).mapNotNullTo(mutableSetOf()) { (old, new) ->
+            new.recordId.takeIf { old.recordId in excluded }
+        } else emptySet()
+        groups = matches.mapIndexed { i, match ->
+            val old = oldChoices.getOrNull(i)
+            when {
+                !revising || old == null || !old.chosenByUser -> match
+                old.target == SKIP_COURSE -> match.copy(target = SKIP_COURSE, chosenByUser = true)
+                old.header == match.header && (old.target == NEW_COURSE || snapshot.courses.any {
+                    it.id == old.target && it.status == WorkspaceStatus.ACTIVE
+                }) -> match.copy(target = old.target, chosenByUser = true)
+                else -> match
+            }
+        }
+        previousRows = if (school != null) rows else emptyList()
+        preview = snapshot
+        val conflicts = snapshot.check(groups, excluded).filter { it.clash != null }.mapTo(hashSetOf()) { it.group }
+        index = groups.indexOfFirst { it.target == null || it in conflicts }
+            .takeIf { it >= 0 } ?: if (revising) index.coerceIn(groups.indices) else 0
+        approved = false
+    }
     fun choose() {
         val file = picker() ?: return
         submit {
-            val rows = withContext(Dispatchers.IO) { CourseTimetableCsv.read(file) }
-            val snapshot = sources.reviewCourses(rows)
-            groups = snapshot.group(rows)
-            preview = snapshot
-            val conflicts = snapshot.check(groups, emptySet()).filter { it.clash != null }.mapTo(hashSetOf()) { it.group }
-            index = groups.indexOfFirst { it.target == null || it in conflicts }.coerceAtLeast(0)
-            excluded = emptySet()
-            approved = false
+            review(withContext(Dispatchers.IO) { CourseTimetableCsv.read(file) })
         }
     }
+    fun connect() {
+        if (busy || login != null) return
+        error = null
+        login = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val json = browser("#%06X".format(p.primary.toArgb() and 0xffffff)) ?: return@launch
+                school = withContext(Dispatchers.Default) { TongjiTimetable.parse(json) }
+                monday = ""
+                term = ""
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = (e as? IllegalArgumentException)?.message ?: "未能读取同济课表，请重试或选择 CSV 文件。"
+            } finally {
+                login = null
+            }
+        }
+        login?.start()
+    }
+    LaunchedEffect(Unit) { if (startWithSchool) connect() }
+    val extracted = school
     val current = preview
     val reviews = remember(groups, current, excluded) { current?.check(groups, excluded).orEmpty() }
     val selected = reviews.filter { it.selected }
     val conflicts = selected.count { it.clash != null }
     val unresolved = groups.count { it.target == null }
     val duplicates = reviews.count { it.blocked == "重复" }
-    val newCount = selected.map { it.group }.distinct().count { it.target == NEW_COURSE }
+    val selectedGroups = selected.map { it.group }.distinct()
+    val newCount = selectedGroups.count { it.target == NEW_COURSE }
     DesktopPanelSurface(modifier = Modifier.fillMaxSize().testTag("import-review")) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                DesktopPillButton("← 工作区", close, Modifier.testTag("import-back"), enabled = !busy)
+                DesktopPillButton(if (startWithSchool) "← 返回课程" else "← 工作区", close,
+                    Modifier.testTag("import-back"), enabled = !busy)
                 Text(if (saved.isNotEmpty()) "已导入 ${selected.size} 次课" else "导入课表",
                     color = p.ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                if (saved.isEmpty() && (current != null || extracted != null)) {
+                    DesktopStatusBadge(if (extracted != null) "同济教务" else "CSV 文件", p.primarySoft, p.primary)
+                }
                 Spacer(Modifier.weight(1f))
-                if (current != null && saved.isEmpty()) DesktopPillButton("更换文件", ::choose, enabled = !busy)
+                if (saved.isEmpty() && (current != null || extracted != null)) {
+                    if (current != null && extracted != null) DesktopPillButton("修改学期", {
+                        preview = null
+                        approved = false
+                        error = null
+                    }, Modifier.testTag("import-edit-term"), enabled = !busy)
+                    if (extracted == null) DesktopPillButton("更换文件", ::choose, enabled = !busy)
+                    DesktopPillButton("更换来源", ::resetSource, Modifier.testTag("import-source"),
+                        DesktopPillTone.GHOST, enabled = !busy)
+                }
             }
             error?.let { Text(it, color = p.liveAccent, fontSize = 13.sp) }
             if (saved.isNotEmpty()) {
@@ -108,30 +182,30 @@ internal fun CourseImportPanel(
                         }
                     }
                 }
-            } else if (current == null) {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Text("一次导入整个学期", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 24.sp)
-                    Text("CSV 必填列   recordId, title, startsAt, endsAt", Modifier.padding(top = 16.dp), color = p.muted)
-                    Text("可选   courseName, courseCode, term, teacher, classroom, workspaceId, description",
-                        Modifier.padding(vertical = 8.dp), color = p.muted, fontSize = 13.sp)
-                    Text("时间示例   2026-09-07T08:00:00+08:00", color = p.muted, fontSize = 13.sp)
-                    Spacer(Modifier.height(22.dp))
-                    DesktopPillButton("选择 CSV 文件", ::choose, Modifier.testTag("import-pick"), DesktopPillTone.PRIMARY, enabled = !busy)
+            } else if (current == null && extracted == null) {
+                TimetableSources(busy, login != null, ::connect, { login?.cancel() }, ::choose)
+            } else if (current == null && extracted != null) {
+                TongjiSemesterPanel(extracted, monday, { monday = it; error = null }, term, { term = it; error = null }, busy) { date ->
+                    submit { review(extracted.rows(date, term)) }
                 }
-            } else {
+            } else if (current != null) {
                 val group = groups[index]
                 val rows = reviews.filter { it.group == group }
                 val courses = current.courses.filter { it.status == WorkspaceStatus.ACTIVE }
                 val target = courses.find { it.id == group.target }
                 val info = group.header.details
-                val warning = Color(0xFFA05212)
+                val warning = CourseImportWarning
                 val grouped = remember(reviews) { reviews.groupBy { it.group } }
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                Row(Modifier.weight(1f).workspaceStaggeredEntrance("course-preview"), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     Column(Modifier.width(226.dp).fillMaxHeight().background(p.muted.copy(alpha = .045f),
                         RoundedCornerShape(14.dp)).padding(10.dp)) {
                         Text("课程   ${groups.size}", Modifier.padding(10.dp), color = p.muted, fontSize = 13.sp)
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val courseList = rememberLazyListState()
+                        LaunchedEffect(index) {
+                            if (courseList.layoutInfo.visibleItemsInfo.none { it.index == index })
+                                courseList.scrollToItem(index)
+                        }
+                        LazyColumn(state = courseList, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             itemsIndexed(groups) { i, item ->
                                 val lines = grouped.getValue(item)
                                 val issues = lines.count { it.clash != null || it.blocked?.startsWith("来源") == true }
@@ -180,7 +254,7 @@ internal fun CourseImportPanel(
                                 }
                                 DropdownMenu(menu, { menu = false }) {
                                     fun assign(id: String) {
-                                        groups = groups.toMutableList().also { it[index] = group.copy(target = id) }
+                                        groups = groups.toMutableList().also { it[index] = group.copy(target = id, chosenByUser = true) }
                                         menu = false
                                     }
                                     DropdownMenuItem({ Text("新建   ${group.newName}") }, { assign(NEW_COURSE) })
@@ -227,14 +301,17 @@ internal fun CourseImportPanel(
                 HorizontalDivider(color = p.muted.copy(alpha = .14f))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(listOfNotNull(if (newCount > 0) "新建 $newCount 门课程" else null,
+                    Text(listOfNotNull("已选 ${selectedGroups.size} 门", if (newCount > 0) "新建 $newCount 门课程" else null,
                         if (duplicates > 0) "跳过 $duplicates 次重复" else null).joinToString("  ·  "),
                         Modifier.weight(1f), color = p.muted, fontSize = 13.sp)
                     when {
                         unresolved > 0 -> DesktopPillButton("$unresolved 门待选择", {
                             index = groups.indexOfFirst { it.target == null }
                         }, enabled = !busy)
-                        selected.any { it.internal } -> Text("请取消重叠的课次", color = p.liveAccent)
+                        selected.any { it.internal } -> DesktopPillButton("查看重叠课次", {
+                            val overlaps = groups.indices.filter { i -> grouped[groups[i]].orEmpty().any { it.internal } }
+                            index = overlaps.firstOrNull { it > index } ?: overlaps.first()
+                        }, Modifier.testTag("import-overlap"), DesktopPillTone.SOFT, accentOverride = p.liveAccent, enabled = !busy)
                         conflicts > 0 -> Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(approved, { approved = it }, Modifier.testTag("import-allow"), enabled = !busy)
                             Text("仍导入 $conflicts 次冲突", color = warning, fontSize = 13.sp)
@@ -264,9 +341,9 @@ private fun LessonChoice(item: MeetingReview, enabled: Boolean, toggle: () -> Un
     val date = LocalDate.parse(start.take(10).replace('/', '-'))
     val weekday = "周" + "一二三四五六日"[date.dayOfWeek.value - 1]
     val time = start.takeLast(5) + " – " + if (start.take(10) == end.take(10)) end.takeLast(5) else end
-    val issue = item.clash ?: item.blocked
+    val issue = item.clash ?: item.blocked ?: if (item.fillLocation) "补填地点，保留原课次" else null
     val notice = item.clash != null || item.blocked?.startsWith("来源") == true
-    val color = if (item.internal) p.liveAccent else Color(0xFFA05212)
+    val color = if (item.internal) p.liveAccent else CourseImportWarning
     val shape = RoundedCornerShape(12.dp)
     val paint = if (notice) color.copy(alpha = .055f) else Color.Transparent
     Row(Modifier.fillMaxWidth().background(paint, shape)

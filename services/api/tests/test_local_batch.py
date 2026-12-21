@@ -341,3 +341,22 @@ async def test_new_local_binding_cannot_expand_confirmed_ingest(api_client, sele
     )
     assert invalid.status_code == 422
     assert (await api_client.get(INBOX, headers=headers)).json()["items"] == []
+
+
+async def test_workspace_selection_imports_reviewed_messages_from_two_groups(api_client, selection):
+    path, headers, batch = selection
+    scope = {"groupIds": [], "memberIds": [], "workspaceSelection": ["confirmed"]}
+    updated = await api_client.patch(path, headers=headers, json={"scope": scope})
+    assert updated.status_code == 200
+    for group in ("group-a", "group-b"):
+        request = {**batch, "groupId": group}
+        sent = await api_client.post(
+            path + ":ingest", headers={**headers, "Idempotency-Key": str(uuid4())}, json=request
+        )
+        assert sent.status_code in (200, 201), sent.text
+    for change in ({"externalAccountId": "other"}, {"days": 90}, {"confirmed": False}):
+        rejected = await api_client.post(
+            path + ":ingest", headers={**headers, "Idempotency-Key": str(uuid4())},
+            json={**batch, **change},
+        )
+        assert rejected.status_code in (400, 403, 422)

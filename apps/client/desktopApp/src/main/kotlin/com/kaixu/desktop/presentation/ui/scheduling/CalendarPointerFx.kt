@@ -34,7 +34,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
+import com.kaixu.desktop.presentation.components.pointerLift
 
 /**
  * 日历工作台统一的指针动效语言：
@@ -56,6 +56,7 @@ internal object CalendarMotion {
 internal class CalendarPointerFx(val interaction: MutableInteractionSource) {
     internal val hoverAnim = Animatable(0f)
     internal val pressAnim = Animatable(0f)
+    internal var releasePending = false
 
     /** 指针在组件内的本地坐标（离开后保留最后位置，以便柔光原地淡出）。 */
     var pointer by mutableStateOf(Offset.Unspecified)
@@ -82,15 +83,14 @@ internal fun rememberCalendarPointerFx(
     LaunchedEffect(hovered) {
         fx.hoverAnim.animateTo(if (hovered) 1f else 0f, CalendarMotion.HoverSpring)
     }
-    LaunchedEffect(pressed) {
+    LaunchedEffect(fx, pressed) {
         if (pressed) {
+            fx.releasePending = true
             fx.pressAnim.animateTo(1f, CalendarMotion.PressSpring)
-        } else {
-            // 即便是极短的单击，也保证完成一次「下沉 → 回弹」的完整反馈
-            launch {
-                if (fx.pressAnim.value < .6f) fx.pressAnim.animateTo(.6f, tween(60))
-                fx.pressAnim.animateTo(0f, CalendarMotion.PressSpring)
-            }
+        } else if (fx.releasePending) {
+            fx.releasePending = false
+            if (fx.pressAnim.value < .6f) fx.pressAnim.animateTo(.6f, tween(60))
+            fx.pressAnim.animateTo(0f, CalendarMotion.PressSpring)
         }
     }
     return fx
@@ -122,22 +122,10 @@ internal fun Modifier.calendarLift(
     pressScale: Float = .972f,
     restShadowAlpha: Float = .10f,
     hoverShadowAlpha: Float = .30f,
-): Modifier = graphicsLayer {
-    val h = fx.hover
-    val p = fx.press
-    val settle = 1f - p * .65f
-    translationY = -lift.toPx() * h * settle
-    val s = 1f - (1f - pressScale) * p
-    scaleX = s
-    scaleY = s
-    val elevation = restElevation.toPx() + (hoverElevation - restElevation).toPx() * h * settle
-    shadowElevation = elevation
-    this.shape = shape
-    clip = false
-    val a = restShadowAlpha + (hoverShadowAlpha - restShadowAlpha) * h
-    ambientShadowColor = shadowTint.copy(alpha = a * .55f)
-    spotShadowColor = shadowTint.copy(alpha = a)
-}
+): Modifier = pointerLift(
+    shape, shadowTint, lift, restElevation, hoverElevation, pressScale,
+    restShadowAlpha, hoverShadowAlpha, hover = { fx.hover }, press = { fx.press },
+)
 
 /** 仅按压回弹（用于小尺寸胶囊、圆按钮等不需要上浮的元素）。 */
 internal fun Modifier.calendarPressBounce(fx: CalendarPointerFx, pressScale: Float = .94f): Modifier = graphicsLayer {
