@@ -12,6 +12,7 @@ import com.kaixu.domain.model.scheduling.CalendarViewMode
 import com.kaixu.domain.model.scheduling.CalendarWindowSnapshot
 import com.kaixu.domain.model.scheduling.FixedEventDetail
 import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.scheduling.WorkSessionDetail
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.tasks.TaskDeadline
@@ -286,6 +287,7 @@ internal data class CalendarEditorDraft(
     val event: FixedEventDetail? = null,
     val task: Task? = null,
     val session: WorkSession? = null,
+    val sessionDetail: WorkSessionDetail? = null,
     val kind: CalendarEditorKind = CalendarEditorKind.TASK,
     val title: String = "",
     val description: String = "",

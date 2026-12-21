@@ -21,6 +21,8 @@ import com.kaixu.domain.model.scheduling.FixedEventTarget
 import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
 import com.kaixu.domain.model.scheduling.WorkSessionDraft
 import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
+import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.domain.model.scheduling.openFocusIds
 import com.kaixu.domain.model.scheduling.toEditDraft
 import com.kaixu.domain.model.tasks.CompleteTaskResult
 import com.kaixu.domain.model.tasks.FutureSessionPolicy
@@ -29,6 +31,7 @@ import com.kaixu.domain.model.tasks.TaskDraft
 import com.kaixu.domain.model.tasks.deadline
 import com.kaixu.domain.model.tasks.localDateOrNull
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
+import com.kaixu.domain.repository.WorkSessionSync
 import com.kaixu.domain.usecase.scheduling.FixedEventConfirmation
 import com.kaixu.domain.usecase.scheduling.FixedEventSaveResult
 import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
@@ -62,6 +65,7 @@ internal class CalendarDrawerEditor(
     private var loading: Job? = null
     private var writing: Job? = null
     val changed get() = draft != initial
+    val sessionSync: WorkSessionSync? get() = sessions.sync
     var busy by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
@@ -78,9 +82,48 @@ internal class CalendarDrawerEditor(
         initial = value
     }
 
-    fun manageSession() {
-        if (busy || changed) return
-        draft.session?.let { managing = SessionRequest(it) }
+    fun openSessionPlanner() {
+        val current = draft.session ?: return
+        if (busy || draft.sessionDetail?.canEdit != true) return
+        leave {
+            managing = SessionRequest(current, SessionOperation.EDIT)
+        }
+    }
+
+    fun openSessionConflictReview() {
+        if (busy) return
+        draft.session?.let { managing = SessionRequest(it, SessionOperation.MANAGE) }
+    }
+
+    fun toggleSessionLock() {
+        val current = draft.session ?: return
+        if (draft.sessionDetail?.canEdit != true) return
+        submit {
+            val updated = sessions.setLocked(current, !current.isLocked)
+            draft = draft.copy(
+                session = updated,
+                sessionDetail = draft.sessionDetail?.copy(session = updated),
+            )
+            initial = initial.copy(
+                session = updated,
+                sessionDetail = initial.sessionDetail?.copy(session = updated),
+            )
+        }
+    }
+
+    fun applySessionAction(operation: SessionOperation, onApplied: () -> Unit) {
+        val detail = draft.sessionDetail ?: return
+        val original = draft.session ?: return
+        val openFocusIds = detail.focusSessions.openFocusIds()
+        submit(onSuccess = onApplied) {
+            when (operation) {
+                SessionOperation.COMPLETE -> sessions.changeStatus(original.id, WorkSessionStatus.COMPLETED, original, openFocusIds)
+                SessionOperation.CANCEL -> sessions.changeStatus(original.id, WorkSessionStatus.CANCELLED, original, openFocusIds)
+                SessionOperation.DELETE -> check(sessions.delete(original.id, original, openFocusIds)) { "时段已移除，请返回刷新。" }
+                else -> return@submit
+            }
+            reset()
+        }
     }
 
     fun dismissSession() {
@@ -150,15 +193,21 @@ internal class CalendarDrawerEditor(
         if (changed) prompt = DrawerPrompt.Discard(action) else action()
     }
 
-    private fun submit(failureMessage: String? = null, action: suspend () -> Unit) {
+    private fun submit(
+        failureMessage: String? = null,
+        onSuccess: (() -> Unit)? = null,
+        action: suspend () -> Unit,
+    ) {
         if (busy) return
         loading?.cancel()
         busy = true
         error = null
         prompt = null
         writing = scope.launch {
+            var succeeded = false
             try {
                 action()
+                succeeded = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -170,6 +219,7 @@ internal class CalendarDrawerEditor(
             } finally {
                 busy = false
             }
+            if (succeeded) onSuccess?.invoke()
         }
     }
 
@@ -323,6 +373,7 @@ internal class CalendarDrawerEditor(
                 val session = detail.session
                 base.withTimes(session.startsAt, session.endsAt).copy(
                     session = session,
+                    sessionDetail = detail,
                     kind = CalendarEditorKind.WORK_SESSION,
                     linkedTaskId = session.taskId,
                     linkedTaskTitle = detail.task?.title,
