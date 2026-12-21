@@ -98,9 +98,10 @@ internal sealed partial class TongjiBrowser {
                             if (sessionStorage.getItem('ready') === 'yes') setTimeout(() => {
                                 document.getElementById('app').innerHTML =
                                 '<div class=el-table><div class=el-table__header-wrapper><table><thead><tr>' +
-                                '<th>课程名称</th><th>上课时间</th></tr></thead></table></div>' +
+                                '<th>课程名称</th><th>上课时间</th><th>教学地点</th></tr></thead></table></div>' +
                                 '<div class=el-table__body-wrapper><table><tbody><tr><td>操作系统</td>' +
-                                '<td>星期三 3-4节 [1-16]</td></tr></tbody></table></div></div>';
+                                '<td>星期三 3-4节 [1-16]<br>星期五 1-2节 [1-8]</td>' +
+                                '<td><div class=cell>博楼 B111<br>济事楼 201</div></td></tr></tbody></table></div></div>';
                             }, 1200);
                         </script>";
                         break;

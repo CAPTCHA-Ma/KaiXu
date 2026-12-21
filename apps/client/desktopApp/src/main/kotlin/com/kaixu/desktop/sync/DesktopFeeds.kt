@@ -28,6 +28,7 @@ internal class DesktopFeeds(
     private val elapsed: () -> Long = { System.nanoTime() / 1_000_000 },
     private val background: () -> Boolean = { false },
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val saveLocation: suspend (String, String) -> Unit = { _, _ -> },
 ) : WorkspaceFeeds {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
     private val view = MutableStateFlow(WorkspaceFeedState())
@@ -135,7 +136,8 @@ internal class DesktopFeeds(
             slots.values.forEach { it.ai?.cancel() }
             inbox.value?.restrict(emptySet())
             inbox.value = config?.let {
-                ChatInbox(inboxDirectory, it, repository, { id -> permitted(id) && prefs.settings.value === config }, sync, now) { item, kind ->
+                ChatInbox(inboxDirectory, it, repository,
+                    { id -> permitted(id) && prefs.settings.value === config }, sync, now, saveLocation) { item, kind ->
                     withContext(scope.coroutineContext.minusKey(Job)) {
                         if (prefs.settings.value === config) resolveSuggestion(item, kind)
                     }

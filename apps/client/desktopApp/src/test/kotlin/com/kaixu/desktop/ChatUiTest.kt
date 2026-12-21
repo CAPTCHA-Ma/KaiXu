@@ -78,7 +78,7 @@ class ChatUiTest {
             listOf(LocalFile("f", "实验安排.pdf", 234, FileState.AVAILABLE)))
         val item = HomeSuggestion("first", watch, message, AgendaDraft(AgendaKind.EVENT, "实验室小组讨论",
             "提前阅读实验安排，在实验室集合。", startsAt = now.plusDays(1), endsAt = now.plusDays(1).plusHours(1),
-            needsDateReview = true))
+            needsDateReview = true, location = "实验室"))
         val task = item.copy(id = "next", draft = AgendaDraft(AgendaKind.TASK, "提交实验报告", "附实验结果"))
         var submitted: AgendaDraft? = null
         compose.setContent {
@@ -100,9 +100,11 @@ class ChatUiTest {
         compose.onNodeWithText("实验安排.pdf").assertExists()
         shot("detail")
         compose.onNodeWithTag("record-edit-title").performTextReplacement("小组讨论")
+        compose.onNodeWithTag("suggestion-location").assertTextEquals("实验室").performTextReplacement("博楼 B111")
         tap("suggestion-verified")
         tap("suggestion-confirm")
         assertEquals("小组讨论", submitted?.title)
+        assertEquals("博楼 B111", submitted?.location)
         assertEquals(now.plusDays(1), submitted?.startsAt)
         tap("suggestion-next")
         compose.onNodeWithTag("suggestion-date").performTextReplacement("2026-12-19")

@@ -341,7 +341,7 @@ private fun LessonChoice(item: MeetingReview, enabled: Boolean, toggle: () -> Un
     val date = LocalDate.parse(start.take(10).replace('/', '-'))
     val weekday = "周" + "一二三四五六日"[date.dayOfWeek.value - 1]
     val time = start.takeLast(5) + " – " + if (start.take(10) == end.take(10)) end.takeLast(5) else end
-    val issue = item.clash ?: item.blocked
+    val issue = item.clash ?: item.blocked ?: if (item.fillLocation) "补填地点，保留原课次" else null
     val notice = item.clash != null || item.blocked?.startsWith("来源") == true
     val color = if (item.internal) p.liveAccent else CourseImportWarning
     val shape = RoundedCornerShape(12.dp)

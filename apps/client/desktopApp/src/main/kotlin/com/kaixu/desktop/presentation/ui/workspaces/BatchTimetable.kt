@@ -92,6 +92,9 @@ internal data class CourseReview(
             val d = row.draft
             val id = lessonId(target.orEmpty(), row.recordId)
             val source = byId[id]
+            val fillLocation = source != null && source.workspaceId == target && source.title == d.title &&
+                source.startsAt == d.startsAt && source.endsAt == d.endsAt && source.localNotes.location.isBlank() &&
+                !row.course.details.classroom.isNullOrBlank() && row.recordId.startsWith("tongji:")
             val same = meetings.any { it.workspaceId == target && it.title == d.title &&
                 it.startsAt == d.startsAt && it.endsAt == d.endsAt }
             val key = listOf(if (target == NEW_COURSE) group.newName else target.orEmpty(), d.title, d.startsAt, d.endsAt)
@@ -99,6 +102,7 @@ internal data class CourseReview(
                 target == null -> "待选课程"
                 target == SKIP_COURSE -> "已跳过"
                 id in deleted -> "已删除，保留删除状态"
+                fillLocation -> null
                 source != null && (source.title != d.title || source.startsAt != d.startsAt ||
                     source.endsAt != d.endsAt || source.description != row.lessonNote()) -> "来源已变，保留原课次"
                 same || source != null -> "重复"
@@ -109,10 +113,11 @@ internal data class CourseReview(
                 else -> null
             }
             if (blocked == null && row.recordId !in excluded) seen[key] = row
-            MeetingReview(group, row, blocked, blocked == null && row.recordId !in excluded)
+            MeetingReview(group, row, blocked, blocked == null && row.recordId !in excluded,
+                fillLocation = fillLocation)
         }
         return preliminary.map { entry ->
-            if (!entry.selected) return@map entry
+            if (!entry.selected || entry.fillLocation) return@map entry
             val d = entry.row.draft
             fun overlaps(from: Long, to: Long) = from < d.endsAt && to > d.startsAt
             val other = preliminary.find { it !== entry && it.selected && overlaps(it.row.draft.startsAt, it.row.draft.endsAt) }
@@ -130,6 +135,7 @@ internal data class CourseReview(
 internal data class MeetingReview(
     val group: CourseGroup, val row: TimetableRow, val blocked: String?, val selected: Boolean,
     val clash: String? = null, val internal: Boolean = false,
+    val fillLocation: Boolean = false,
 )
 
 private fun TimetableRow.lessonNote() =
@@ -170,10 +176,19 @@ internal suspend fun LocalDataSources.importCourses(
         val course = if (group.target == NEW_COURSE) {
             workspaces.createWorkspace(WorkspaceKind.COURSE, group.newName, details = group.header.details)
         } else current.courses.single { it.id == group.target && it.status == WorkspaceStatus.ACTIVE }
-        rows.forEach { (_, row) ->
+        rows.forEach { entry ->
+            val row = entry.row
+            val id = lessonId(course.id, row.recordId)
+            if (entry.fillLocation) {
+                val existing = current.events.single { it.id == id }
+                val notes = existing.localNotes.copy(location = requireNotNull(row.course.details.classroom))
+                check(fixedEvents.updateEvent(existing.copy(localNotes = notes)))
+                return@forEach
+            }
             val draft = FixedEventForm.normalizedDraft(row.draft.copy(workspaceId = course.id), RecordZone)
-            fixedEvents.createEvent(FixedEvent(lessonId(course.id, row.recordId), draft.title,
-                draft.startsAt, draft.endsAt, row.lessonNote(), course.id, actorId))
+            fixedEvents.createEvent(FixedEvent(id, draft.title,
+                draft.startsAt, draft.endsAt, row.lessonNote(), course.id, actorId,
+                localNotes = FixedEventNotes(location = row.course.details.classroom.orEmpty())))
         }
         course
     }.distinctBy { it.id }

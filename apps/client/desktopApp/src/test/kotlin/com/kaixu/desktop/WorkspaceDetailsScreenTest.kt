@@ -17,6 +17,7 @@ import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.desktop.app.DesktopApp
+import com.kaixu.desktop.app.saveCandidateLocation
 import com.kaixu.desktop.presentation.ui.workspaces.*
 import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.desktop.presentation.ui.workspaces.workspaceToday
@@ -414,6 +415,34 @@ class WorkspaceDetailsScreenTest {
         compose.onAllNodesWithText("CS301").onFirst().assertIsDisplayed()
     }
 
+    @Test fun reimportFillsOnlyMissingLocationsWithoutCreatingDuplicateLessons() = runBlocking {
+        fun rows(room: String) = TongjiTimetable.parse("""[{"name":"计算机网络","code":"CS101",
+            "room":"$room","time":"周三 3-4节 [1-2]"}]""").rows(java.time.LocalDate.parse("2026-09-07"), "秋")
+        val original = rows("")
+        val first = sources.reviewCourses(original)
+        sources.importCourses(first, first.group(original), emptySet(), false)
+        val before = sources.fixedEvents.listEvents().sortedBy { it.startsAt }
+        sources.saveCandidateLocation(before.first().id, "手动地点")
+        val updated = rows("博楼 B111")
+        val preview = sources.reviewCourses(updated)
+        val groups = preview.group(updated)
+        assertTrue(preview.check(groups, emptySet()).single { it.selected }.fillLocation)
+        sources.importCourses(preview, groups, emptySet(), false)
+        val after = sources.fixedEvents.listEvents().sortedBy { it.startsAt }
+        assertEquals(before.map { it.id }, after.map { it.id })
+        assertEquals(listOf("手动地点", "博楼 B111"), after.map { it.localNotes.location })
+    }
+
+    @Test fun confirmedLocationIsAttachedByEventIdAndDoesNotOverwriteEdits() = runBlocking {
+        val event = sources.fixedEvents.createEvent(FixedEvent(java.util.UUID.randomUUID().toString(),
+            "课程讨论", 1000L, 2000L, description = "先阅读材料"))
+        sources.saveCandidateLocation(event.id, "博楼 B111")
+        sources.saveCandidateLocation(event.id, "其他地点")
+        val saved = requireNotNull(sources.fixedEvents.findEventById(event.id))
+        assertEquals("博楼 B111", saved.localNotes.location)
+        assertEquals("先阅读材料", saved.description)
+    }
+
     @Test fun tongjiRequiresReviewBeforeCreatingCoursesAndMeetings() {
         schoolPage = """[
             {"name":"计算机网络","code":"CS101","teacher":"陈老师","room":"博楼 B111","time":"星期三 3-4节 [1-2]"},
@@ -446,7 +475,9 @@ class WorkspaceDetailsScreenTest {
             assertEquals(setOf("CS101", "CS102"), courses.map { it.details.code }.toSet())
             val meetings = sources.fixedEvents.listEvents()
             assertEquals(4, meetings.size)
-            assertTrue(meetings.all { event -> courses.any { it.name == event.title && it.id == event.workspaceId } })
+            assertEquals(setOf("博楼 B111", "博楼 B316"), meetings.map { it.localNotes.location }.toSet())
+            assertTrue(meetings.all { event -> courses.any { it.name == event.title && it.id == event.workspaceId &&
+                it.details.classroom == event.localNotes.location } })
             val rows = TongjiTimetable.parse(schoolPage!!).rows(java.time.LocalDate.parse("2026-09-07"), "2026 秋季")
             val state = sources.reviewCourses(rows)
             assertTrue(state.check(state.group(rows), emptySet()).all { it.blocked == "重复" })

@@ -26,6 +26,7 @@ class ChatInboxTest {
     private var sourceStatus = "CONNECTED"
     private var current = true
     private var refreshed = 0
+    private val locations = mutableMapOf<String, String>()
     private var committed = false
     private var loseResponse = false
     private var failModel = false
@@ -92,7 +93,8 @@ class ChatInboxTest {
         inputs += text
         check(!failModel)
         if (text == "闲聊") null else ChatSuggestion(draft, names.indices.take(1).toSet())
-    }, enabledSince), repo, { it == workspace && active }, { refreshed++ }, { now })
+    }, enabledSince), repo, { it == workspace && active }, { refreshed++ }, { now },
+        saveLocation = { id, location -> locations[id] = location })
 
     @Test fun retiredWatchReadsOnlyItsExistingJournalAndDoesNotAffectWeChat() = runBlocking {
         val legacy = watch.copy(workspaceId = UUID.randomUUID().toString(), sourceId = UUID.randomUUID().toString(),
@@ -242,15 +244,36 @@ class ChatInboxTest {
         assertEquals("2026-12-18", suggestion.draft.fields(true).value("deadlineDate"))
     }
 
+    @Test fun missingModelLocationCanBeRecoveredFromMessage() {
+        val event = draft.copy(kind = AgendaKind.EVENT)
+        assertEquals("嘉定校区 博楼 B111", event.withMessageLocation("明天讨论，地点：嘉定校区 博楼 B111。").location)
+        assertEquals("实验室", event.withMessageLocation("下午三点在实验室集合").location)
+        assertEquals("", event.withMessageLocation("地点待定").location)
+    }
+
+    @Test fun eventLocationSurvivesReloadButIsNotSentInAcceptance() {
+        val output = """{"kind":"EVENT","title":"讨论","location":" 嘉定校区 博楼 B111 ","needsDateReview":true}"""
+        val proposal = requireNotNull(ChatCompletions.parse(output, 0)).draft
+        val store = ChatInboxStore(temp.root, watch)
+        store.open(now)
+        store.save(HomeSuggestion("pending", watch, row, proposal))
+        val reopened = ChatInboxStore(temp.root, watch)
+        reopened.open(now)
+        assertEquals("嘉定校区 博楼 B111", reopened.pending().single().draft.location)
+    }
+
     @Test fun uncertainTimeRequiresReviewAndEventIsCreatedOnlyAfterConfirmation() = runBlocking {
         val inbox = inbox()
         inbox.poll()
         val id = inbox.suggestions.value.single().id
         assertTrue(runCatching { inbox.confirm(id, draft.copy(needsDateReview = true)) }.isFailure)
-        val event = draft.copy(kind = AgendaKind.EVENT, startsAt = now, endsAt = now.minusHours(1))
+        val event = draft.copy(kind = AgendaKind.EVENT, startsAt = now, endsAt = now.minusHours(1), location = "博楼 B111")
         assertTrue(runCatching { inbox.confirm(id, event) }.isFailure)
         assertTrue(writes.isEmpty())
+        assertTrue(locations.isEmpty())
         val result = inbox.confirm(id, event.copy(title = "报告会", endsAt = now.plusHours(1)))
+        assertEquals(mapOf(target to "博楼 B111"), locations)
+        assertFalse(writes.toString().contains("博楼 B111"))
         assertEquals(ConfirmedAgenda(AgendaKind.EVENT, target), result)
         assertEquals(2, writes.size)
         assertFalse(writes.toString().contains("原消息"))

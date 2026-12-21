@@ -20,6 +20,7 @@ internal class ChatInbox(
     private val workspaceActive: suspend (String) -> Boolean,
     private val refresh: () -> Unit,
     private val clock: () -> OffsetDateTime = { OffsetDateTime.now(shanghai) },
+    private val saveLocation: suspend (String, String) -> Unit = { _, _ -> },
     private val onResolved: suspend (HomeSuggestion, AgendaKind?) -> Unit = { _, _ -> },
 ) {
     private val extractor = settings.extractor
@@ -212,7 +213,7 @@ internal class ChatInbox(
         val text = input.content.orEmpty().displayLines()
         val result = extractor.extract(text, row.at, files.map { it.name }) ?: return null
         val message = row.copy(text = text, files = files.filterIndexed { i, _ -> i in result.fileIndexes })
-        return HomeSuggestion(id, watch, message, result.draft)
+        return HomeSuggestion(id, watch, message, result.draft.withMessageLocation(text))
     }
 
     private fun pending(id: String) = home.value.single { it.id == id && !it.watch.type.retired }
@@ -253,6 +254,9 @@ internal class ChatInbox(
             } else {
                 check(candidate.type == "NEW" && candidate.status == "PENDING")
                 repository.accept(candidate, item.watch.workspaceId, reviewed)
+            }
+            if (result.kind == AgendaKind.EVENT && reviewed.location.isNotBlank()) {
+                saveLocation(result.id, reviewed.location.trim())
             }
             resolve(item, result.kind)
             refresh()

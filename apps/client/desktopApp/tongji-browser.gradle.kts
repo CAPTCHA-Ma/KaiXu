@@ -63,6 +63,7 @@ tasks.register<Exec>("testTongjiBrowser") {
     standardOutput = output
     doLast {
         val json = output.toString("UTF-8")
-        check("操作系统" in json && "星期三 3-4节 [1-16]" in json) { "模拟课表未能正确提取" }
+        check("操作系统" in json && "星期三 3-4节 [1-16]" in json &&
+            "博楼 B111" in json && "济事楼 201" in json) { "模拟课表未能正确提取" }
     }
 }

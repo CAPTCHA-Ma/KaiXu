@@ -147,6 +147,6 @@ internal class ChatInboxStore(private val directory: File, val watch: ChatWatch)
             field("senderName"), OffsetDateTime.parse(field("at")), field("text"), files)
         val draft = AgendaDraft.parse(AgendaKind.valueOf(field("kind")), obj.getValue("fields").jsonObject,
             field("uncertain").toBooleanStrict())
-        HomeSuggestion(id, watch, row, draft)
+        HomeSuggestion(id, watch, row, draft.withMessageLocation(row.text))
     }
 }
