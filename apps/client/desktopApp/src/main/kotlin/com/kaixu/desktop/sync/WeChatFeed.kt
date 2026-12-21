@@ -43,6 +43,8 @@ internal suspend fun SourceRepository.readMessages(
     }
 }
 
+internal fun FeedRule.messageEntryId(messageId: String) = digest(listOf(id, messageId))
+
 internal fun FeedRule.messageRecord(row: LocalMessage): FeedRecord {
     val files = row.files.mapNotNull { file ->
         if (!safeIdentifier(file.id) || !safeFileName(file.name) || !safeSelectionText(file.name) ||
@@ -50,7 +52,7 @@ internal fun FeedRule.messageRecord(row: LocalMessage): FeedRecord {
         FeedAttachment(file.id, file.name, file.size, file.size >= 0 && file.state != FileState.EXPIRED,
             file.state.label)
     }
-    val key = digest(listOf(id, row.id))
+    val key = messageEntryId(row.id)
     val item = FeedEntry(key, id, FeedKind.MESSAGE, row.senderName, row.text.take(100_000).displayLines(),
         row.at.toInstant().toEpochMilli(), attachments = files, version = key)
     return FeedRecord(item.withMessageTitle(), row.id, row.senderId)

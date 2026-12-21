@@ -20,6 +20,7 @@ internal class ChatInbox(
     private val workspaceActive: suspend (String) -> Boolean,
     private val refresh: () -> Unit,
     private val clock: () -> OffsetDateTime = { OffsetDateTime.now(shanghai) },
+    private val onResolved: suspend (HomeSuggestion, AgendaKind?) -> Unit = { _, _ -> },
 ) {
     private val extractor = settings.extractor
     private val enabledSince = settings.enabledSince
@@ -216,13 +217,15 @@ internal class ChatInbox(
 
     private fun pending(id: String) = home.value.single { it.id == id && !it.watch.type.retired }
 
-    private fun remove(item: HomeSuggestion) {
+    private suspend fun resolve(item: HomeSuggestion, kind: AgendaKind?) {
+        // 先写入来源动态，写入失败时保留候选，重试可复用已确认的服务端结果。
+        onResolved(item, kind)
         stores.getValue(item.watch).dismiss(item.id, item.message.at)
         home.value = home.value.filterNot { it.id == item.id }
     }
 
     suspend fun ignore(id: String) = withContext(Dispatchers.IO) {
-        edits.withLock { repository.guarded { remove(pending(id)) } }
+        edits.withLock { repository.guarded { resolve(pending(id), null) } }
     }
 
     suspend fun confirm(id: String, reviewed: AgendaDraft): ConfirmedAgenda = withContext(Dispatchers.IO) {
@@ -251,7 +254,7 @@ internal class ChatInbox(
                 check(candidate.type == "NEW" && candidate.status == "PENDING")
                 repository.accept(candidate, item.watch.workspaceId, reviewed)
             }
-            remove(item)
+            resolve(item, result.kind)
             refresh()
             result
         }

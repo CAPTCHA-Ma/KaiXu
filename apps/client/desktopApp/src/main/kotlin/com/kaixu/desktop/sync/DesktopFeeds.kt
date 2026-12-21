@@ -135,7 +135,11 @@ internal class DesktopFeeds(
             slots.values.forEach { it.ai?.cancel() }
             inbox.value?.restrict(emptySet())
             inbox.value = config?.let {
-                ChatInbox(inboxDirectory, it, repository, { id -> permitted(id) && prefs.settings.value === config }, sync, now)
+                ChatInbox(inboxDirectory, it, repository, { id -> permitted(id) && prefs.settings.value === config }, sync, now) { item, kind ->
+                    withContext(scope.coroutineContext.minusKey(Job)) {
+                        if (prefs.settings.value === config) resolveSuggestion(item, kind)
+                    }
+                }
             }
         }
         schedules.keys.retainAll(rules.filter { !it.type.retired && it.binding.enabled }.map { it.source }.toSet())
@@ -510,6 +514,22 @@ internal class DesktopFeeds(
     private fun find(workspaceId: String, id: String, version: String?) = slots.values.singleOrNull {
         it.rule.workspace == workspaceId && it.enabled() && it.inScope &&
             it.journal?.records?.get(id)?.entry?.let { row -> row.version == version } == true
+    }
+
+    private suspend fun resolveSuggestion(item: HomeSuggestion, kind: AgendaKind?) {
+        // 同一群消息可投递到多个工作区，只处理当前候选所属的绑定。
+        val slot = active(item.watch.sourceId).singleOrNull { it.rule.watch == item.watch } ?: return
+        val id = slot.rule.messageEntryId(item.message.id)
+        val action = when (kind) {
+            AgendaKind.TASK -> FeedMark.TASK
+            AgendaKind.EVENT -> FeedMark.EVENT
+            null -> FeedMark.IGNORE
+        }
+        update(slot) { journal ->
+            val record = journal.records[id]
+            if (record?.messageId == item.message.id && record.sender == item.message.senderId)
+                journal.mark(id, action) else journal
+        }
     }
 
     override fun mark(workspaceId: String, entryId: String, action: FeedMark, version: String?) {

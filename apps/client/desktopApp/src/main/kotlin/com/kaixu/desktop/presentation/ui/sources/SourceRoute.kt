@@ -288,7 +288,7 @@ private fun SourcePanel(ui: SourceState, model: SourceViewModel, source: Source,
     }
 }
 
-private fun LazyListScope.candidatePreview(ui: SourceState, model: SourceViewModel) {
+internal fun LazyListScope.candidatePreview(ui: SourceState, model: SourceViewModel) {
     val enabled = !ui.previewLoading && !ui.busy
     item {
         Row(verticalAlignment = Alignment.CenterVertically) {

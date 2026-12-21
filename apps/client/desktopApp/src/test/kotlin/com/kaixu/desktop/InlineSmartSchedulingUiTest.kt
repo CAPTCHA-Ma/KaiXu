@@ -798,18 +798,14 @@ class InlineSmartSchedulingUiTest {
         }
         captureScreenshot("08-workspaces-unified")
 
-        // 来源与动态
-        clickTag("titlebar-settings")
-        awaitTag("settings-screen")
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("来源管理").fetchSemanticsNodes().isNotEmpty()
-        }
-        captureScreenshot("09-sources-unified")
-
-        // 设置
+        // 独立空间可见来源绑定入口，登录账号后才能展开。
         clickTag("titlebar-settings")
         awaitTag("settings-screen")
         captureScreenshot("10-settings-unified")
+        awaitTag("settings-sources")
+        compose.onNodeWithTag("settings-sources").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("来源绑定").assertIsDisplayed()
+        captureScreenshot("09-sources-unified")
     }
 
     @Test
