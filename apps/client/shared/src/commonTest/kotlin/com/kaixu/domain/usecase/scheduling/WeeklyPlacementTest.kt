@@ -56,11 +56,41 @@ class WeeklyPlacementTest {
         assertTrue(focus.proposed.groupBy { it.taskId }.values.all { slots ->
             slots.size == 3 && slots.map { zone.localDateOf(it.startsAt) }.distinct().size == 1
         })
-        assertEquals(3, early.proposed.groupBy { zone.localDateOf(it.startsAt) }.size)
+        assertEquals(2, early.proposed.groupBy { zone.localDateOf(it.startsAt) }.size)
         for (result in listOf(focus, early)) {
             assertTrue(tasks.all { result.workload(it).missing == 0 })
             assertTrue(result.proposed.none { zone.localTimeOfDayMillis(it.startsAt) in 720 * MINUTE until 780 * MINUTE })
         }
+    }
+
+    @Test
+    fun fixedAppointmentsReduceDailyBudgetAcrossPaces() {
+        val meeting = ScheduleOccurrence("1", "a", "课程", at(540), at(720), createdBy = "me")
+        for (pace in WeekPace.entries) {
+            val result = plan(input.copy(events = listOf(meeting)), rules.copy(pace = pace))
+            assertTrue(result.proposed.none { it.startsAt < at(1440) })
+            assertEquals(0, result.workload(task).missing)
+        }
+    }
+
+    @Test
+    fun overlappingEventsAndOvernightEventsCountOnlyOccupiedMinutesPerDay() {
+        val events = listOf(
+            ScheduleOccurrence("1", "a", "跨日", at(1380), at(1530), createdBy = "me"),
+            ScheduleOccurrence("2", "b", "重叠", at(1390), at(1435), createdBy = "me"),
+        )
+        val data = input.copy(tasks = listOf(task.copy(estimatedMinutes = 45)), events = events)
+        val result = plan(data, rules.copy(days = 2, pace = WeekPace.EVEN))
+        // Monday has 60 occupied minutes, Tuesday has 90.
+        assertEquals(monday, zone.localDateOf(result.proposed.single().startsAt))
+    }
+
+    @Test
+    fun dailyTargetCapsAtFiveHoursForLargeBacklogs() {
+        val data = input.copy(tasks = listOf(task.copy(estimatedMinutes = 900)))
+        val result = plan(data, rules.copy(block = 30))
+        assertEquals(10, result.proposed.count { it.startsAt < at(1440) })
+        assertEquals(30, result.proposed.size)
     }
 
     @Test
@@ -119,7 +149,10 @@ class WeeklyPlacementTest {
         // 20 分钟空档小于默认每段下限 25 分钟，应跳过并安排到下一段可用空档
         val meeting = ScheduleOccurrence("gap", "g", "会议", at(560), at(600), createdBy = "me")
         val thirty = task.copy(id = "thirty", estimatedMinutes = 30)
-        val skipped = plan(input.copy(tasks = listOf(thirty), events = listOf(meeting)), rules.copy(days = 1, pace = WeekPace.EARLY))
+        val data = input.copy(tasks = listOf(thirty), events = listOf(meeting))
+        val skipped = plan(data, rules.copy(days = 1, until = 720, pace = WeekPace.EARLY))
+        // With the afternoon available, prefer its lighter load over the busy morning.
+        assertEquals(at(780), plan(data, rules.copy(days = 1)).proposed.single().startsAt)
         assertEquals(at(600), skipped.proposed.single().startsAt)
         assertEquals(30 * MINUTE, skipped.proposed.single().endsAt - skipped.proposed.single().startsAt)
     }

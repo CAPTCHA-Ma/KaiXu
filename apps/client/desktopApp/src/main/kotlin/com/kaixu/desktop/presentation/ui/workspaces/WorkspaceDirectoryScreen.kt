@@ -842,12 +842,11 @@ private fun WorkspaceGridCard(
                                 color = palette.sharedAccent,
                                 modifier = Modifier.size(12.dp),
                             )
-                            members.take(3).forEach { (name, isLeader) ->
-                                WorkspaceMemberAvatarChip(name = name, isLeader = isLeader, compact = true)
-                            }
-                            if (members.size > 3) {
+                            val leader = members.firstOrNull { it.second }?.first ?: "项目组长"
+                            WorkspaceMemberAvatarChip(name = leader, isLeader = true, compact = true)
+                            if (members.size > 1) {
                                 Text(
-                                    text = "+${members.size - 3}",
+                                    text = "+${members.size - 1}",
                                     style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
                                     color = palette.muted,
                                 )
