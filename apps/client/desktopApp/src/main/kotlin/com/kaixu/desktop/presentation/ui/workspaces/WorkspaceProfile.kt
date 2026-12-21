@@ -102,9 +102,7 @@ internal fun WorkspaceProfile(
     val course = space.kind == WorkspaceKind.COURSE
     val editable = space.status == WorkspaceStatus.ACTIVE && space.allowedActions?.contains("UPDATE") != false
     val fields = remember(space) { space.facts() }
-    val showCourseCalendar = course && tools != null
-
-    if (fields.isEmpty() && !showCourseCalendar && !course) return
+    if (fields.isEmpty() && !course) return
 
     Column(
         modifier = Modifier
@@ -146,7 +144,7 @@ internal fun WorkspaceProfile(
             }
         }
 
-        if (showCourseCalendar && tools != null) {
+        if (course && tools != null) {
             CourseCalendarSection(
                 space = space,
                 tools = tools,

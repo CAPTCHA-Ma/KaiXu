@@ -8,6 +8,10 @@ plugins {
 }
 kotlin { jvmToolchain(21) }
 
+if (System.getProperty("os.name").startsWith("Windows")) {
+    apply(from = "tongji-browser.gradle.kts")
+}
+
 // 本机路径通过用户级 Gradle 属性或环境变量提供，不提交到仓库。
 val configuredJbrHome = providers.gradleProperty("jbrHome")
     .orElse(providers.environmentVariable("JBR_HOME"))

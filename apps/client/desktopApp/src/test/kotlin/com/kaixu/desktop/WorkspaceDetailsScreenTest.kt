@@ -45,6 +45,7 @@ class WorkspaceDetailsScreenTest {
     private val sources = LocalDataSources(database)
     private val timetable = directory.resolve("课表.csv")
     private val courseName = "系统分析与设计"
+    private var schoolPage: String? = null
 
     private fun start(viewport: Modifier = Modifier, mounted: LocalDataSources = sources) {
         val graph = AppGraph(mounted)
@@ -52,6 +53,7 @@ class WorkspaceDetailsScreenTest {
             if (visible.value) CompositionLocalProvider(
                 LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner,
                 LocalTimetablePicker provides { timetable },
+                LocalTongjiBrowser provides { schoolPage },
             ) {
                 Box(viewport) {
                     DesktopApp(graph, localDataSources = mounted)
@@ -412,6 +414,75 @@ class WorkspaceDetailsScreenTest {
         compose.onAllNodesWithText("CS301").onFirst().assertIsDisplayed()
     }
 
+    @Test fun tongjiRequiresReviewBeforeCreatingCoursesAndMeetings() {
+        schoolPage = """[
+            {"name":"计算机网络","code":"CS101","teacher":"陈老师","room":"博楼 B111","time":"星期三 3-4节 [1-2]"},
+            {"name":"操作系统","code":"CS102","teacher":"林老师","room":"博楼 B316","time":"星期一 5-7节 [1-4单]"},
+            {"name":"课程设计","time":"另行通知"}
+        ]"""
+        start()
+        tag("directory-import").performClick()
+        waitFor("import-tongji")
+        screenshot("tongji-sources", "import-review")
+        tag("import-tongji").performClick()
+        waitFor("tongji-term")
+        input("tongji-term", "2026 秋季")
+        input("tongji-monday", "2026-09-08")
+        tag("tongji-preview").assertIsNotEnabled()
+        tag("tongji-use-monday").performClick()
+        tag("tongji-monday").assertTextEquals("2026-09-07")
+        screenshot("tongji-semester", "import-review")
+        tag("tongji-preview").performClick()
+        waitFor("import-confirm")
+        runBlocking {
+            assertTrue(sources.workspaces.listWorkspaces().isEmpty())
+            assertTrue(sources.fixedEvents.listEvents().isEmpty())
+        }
+        screenshot("tongji-review", "import-review")
+        tag("import-confirm").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("已导入 4 次课").fetchSemanticsNodes().isNotEmpty() }
+        runBlocking {
+            val courses = sources.workspaces.listWorkspaces()
+            assertEquals(setOf("CS101", "CS102"), courses.map { it.details.code }.toSet())
+            val meetings = sources.fixedEvents.listEvents()
+            assertEquals(4, meetings.size)
+            assertTrue(meetings.all { event -> courses.any { it.name == event.title && it.id == event.workspaceId } })
+            val rows = TongjiTimetable.parse(schoolPage!!).rows(java.time.LocalDate.parse("2026-09-07"), "2026 秋季")
+            val state = sources.reviewCourses(rows)
+            assertTrue(state.check(state.group(rows), emptySet()).all { it.blocked == "重复" })
+        }
+    }
+
+    @Test fun editingSemesterKeepsOmissionsAndChangingSourceClearsThem() {
+        schoolPage = """[{"name":"操作系统","code":"CS100","time":"周一 1-2节 [1-2]"}]"""
+        timetable.writeText(semester)
+        start()
+        tag("directory-import").performClick()
+        tag("import-pick").performClick()
+        waitFor("import-source")
+        tag("import-source").performClick()
+        tag("import-tongji").performClick()
+        waitFor("tongji-term")
+        input("tongji-term", "秋季")
+        input("tongji-monday", "2026-09-07")
+        tag("tongji-preview").performClick()
+        waitFor("import-confirm")
+        fun firstLesson(day: String) = "lesson-" + TongjiTimetable.parse(schoolPage!!)
+            .rows(java.time.LocalDate.parse(day), "秋季").first().recordId
+        tag(firstLesson("2026-09-07")).performClick()
+        tag("import-edit-term").performClick()
+        input("tongji-monday", "2026-09-14")
+        tag("tongji-preview").performClick()
+        waitFor("import-confirm")
+        tag(firstLesson("2026-09-14")).assertIsOff()
+        compose.onNodeWithText("导入 1 次课").assertIsDisplayed()
+        tag("import-source").performClick()
+        tag("import-pick").performClick()
+        waitFor("lesson-a")
+        tag("lesson-a").assertIsOn()
+        assertTrue(runBlocking { sources.workspaces.listWorkspaces().isEmpty() })
+    }
+
     @Test fun importedCourseLinksToFirstSelectedLessonAndCorrectCalendar() {
         timetable.writeText(semester)
         start()
@@ -483,6 +554,22 @@ class WorkspaceDetailsScreenTest {
             assertEquals(7, database.syncDao().outstanding().size)
             assertTrue(runCatching { local.importCourses(before, before.group(rows), emptySet(), false) }.isFailure)
             assertEquals(7, database.syncDao().outstanding().size)
+        }
+    }
+
+    @Test fun courseEntryOpensSchoolReviewAndBackDiscardsTheWholeSemester() {
+        val space = runBlocking { sources.workspaces.createWorkspace(WorkspaceKind.COURSE, courseName) }
+        schoolPage = """[{"name":"另一门课","time":"周一 1-2节 [1-8]"}]"""
+        start()
+        tag("workspace-card-${space.id}").performClick()
+        tag("course-import").performClick()
+        tag("course-tongji").assertIsDisplayed().performClick()
+        waitFor("tongji-term")
+        tag("import-back").performClick()
+        waitFor("workspace-profile")
+        runBlocking {
+            assertEquals(space.id, sources.workspaces.listWorkspaces().single().id)
+            assertTrue(sources.fixedEvents.listEvents().isEmpty())
         }
     }
 

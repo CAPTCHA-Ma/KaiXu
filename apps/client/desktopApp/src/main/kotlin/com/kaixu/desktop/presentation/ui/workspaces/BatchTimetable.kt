@@ -10,7 +10,7 @@ import java.util.UUID
 
 internal data class CourseGroup(
     val header: CourseHeader, val rows: List<TimetableRow>, val newName: String,
-    val target: String?, val reason: String,
+    val target: String?, val reason: String, val chosenByUser: Boolean = false,
 )
 
 internal const val NEW_COURSE = "new"

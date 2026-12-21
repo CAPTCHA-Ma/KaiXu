@@ -372,10 +372,16 @@ internal fun WorkspaceDetailScaffold(
                 }
             }
             WorkspaceFullScreenLayer.TIMETABLE_IMPORT -> {
-                if (tools != null) {
+                var schoolImport by remember(space.id) { mutableStateOf(false) }
+                if (schoolImport && sources != null && tools != null) {
+                    CourseImportPanel(sources, close = { importingTimetable = false },
+                        refresh = { vm.refresh(); tools.onSaved(space.id); refreshSeq += 1 },
+                        open = { vm.openWorkspace(it) }, calendar = null, startWithSchool = true)
+                } else if (tools != null) {
                     WorkspaceTimetableImportScreen(
                         space = space,
                         tools = tools,
+                        onSchoolImport = { schoolImport = true },
                         onClose = { notice ->
                             importingTimetable = false
                             if (notice != null) {

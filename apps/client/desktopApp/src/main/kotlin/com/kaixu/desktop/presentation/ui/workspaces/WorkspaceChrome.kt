@@ -93,7 +93,7 @@ import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.workspaces.SyncState
 import com.kaixu.domain.model.workspaces.WorkspaceKind
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.kaixu.desktop.presentation.components.pointerLift
 
 /**
  * 工作区模块统一弹簧物理动效、白瓷追光卡面与克制交互组件库：
@@ -112,6 +112,7 @@ internal object WorkspaceMotion {
 internal class WorkspacePointerFx(val interaction: MutableInteractionSource) {
     internal val hoverAnim = Animatable(0f)
     internal val pressAnim = Animatable(0f)
+    internal var releasePending = false
 
     var pointer by mutableStateOf(Offset.Unspecified)
         internal set
@@ -136,14 +137,14 @@ internal fun rememberWorkspacePointerFx(
     LaunchedEffect(hovered) {
         fx.hoverAnim.animateTo(if (hovered) 1f else 0f, WorkspaceMotion.HoverSpring)
     }
-    LaunchedEffect(pressed) {
+    LaunchedEffect(fx, pressed) {
         if (pressed) {
+            fx.releasePending = true
             fx.pressAnim.animateTo(1f, WorkspaceMotion.PressSpring)
-        } else {
-            launch {
-                if (fx.pressAnim.value < .5f) fx.pressAnim.animateTo(.5f, tween(50))
-                fx.pressAnim.animateTo(0f, WorkspaceMotion.PressSpring)
-            }
+        } else if (fx.releasePending) {
+            fx.releasePending = false
+            if (fx.pressAnim.value < .5f) fx.pressAnim.animateTo(.5f, tween(50))
+            fx.pressAnim.animateTo(0f, WorkspaceMotion.PressSpring)
         }
     }
     return fx
@@ -170,21 +171,10 @@ internal fun Modifier.workspaceHoverLift(
     pressScale: Float = .985f,
     restShadowAlpha: Float = .04f,
     hoverShadowAlpha: Float = .18f,
-): Modifier = graphicsLayer {
-    val h = fx.hover
-    val p = fx.press
-    val settle = 1f - p * .65f
-    translationY = -lift.toPx() * h * settle
-    val s = 1f - (1f - pressScale) * p
-    scaleX = s
-    scaleY = s
-    shadowElevation = restElevation.toPx() + (hoverElevation - restElevation).toPx() * h * settle
-    this.shape = shape
-    clip = false
-    val a = restShadowAlpha + (hoverShadowAlpha - restShadowAlpha) * h
-    ambientShadowColor = shadowTint.copy(alpha = a * .55f)
-    spotShadowColor = shadowTint.copy(alpha = a)
-}
+): Modifier = pointerLift(
+    shape, shadowTint, lift, restElevation, hoverElevation, pressScale,
+    restShadowAlpha, hoverShadowAlpha, hover = { fx.hover }, press = { fx.press },
+)
 
 internal fun Modifier.workspaceSpotlight(
     fx: WorkspacePointerFx,

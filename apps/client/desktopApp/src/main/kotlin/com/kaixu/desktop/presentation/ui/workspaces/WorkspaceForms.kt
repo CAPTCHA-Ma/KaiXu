@@ -30,6 +30,7 @@ import com.kaixu.core.platform.CalendarDate
 import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
 import com.kaixu.desktop.presentation.components.DesktopSubSurface
+import com.kaixu.desktop.presentation.components.DesktopSoftInput
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.home.MiniMonthCalendar
 import com.kaixu.desktop.presentation.ui.records.RecordCompactInput
@@ -62,6 +63,7 @@ internal fun DateField(
     tag: String,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    weekStartOnly: Boolean = false,
     onChange: (String) -> Unit,
 ) {
     val today = remember { workspaceToday() }
@@ -81,7 +83,7 @@ internal fun DateField(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            RecordCompactInput(
+            DesktopSoftInput(
                 label = label,
                 value = value,
                 onValueChange = onChange,
@@ -137,11 +139,11 @@ internal fun DateField(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         DesktopPillButton(
-                            text = "今天",
+                            text = if (weekStartOnly) "本周一" else "今天",
                             tone = DesktopPillTone.SOFT,
                             padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             onClick = {
-                                onChange(today.toString())
+                                onChange((if (weekStartOnly) today.with(java.time.DayOfWeek.MONDAY) else today).toString())
                                 open = false
                             },
                         )
