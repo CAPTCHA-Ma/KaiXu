@@ -1,5 +1,6 @@
 package com.kaixu.data.datasource.local.dao
 
+import androidx.room.Transaction
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
@@ -8,7 +9,7 @@ import androidx.room.Upsert
 import com.kaixu.data.datasource.local.entity.*
 
 @Dao
-interface SyncDao {
+interface SyncDao : MilestoneCleanup {
     @Upsert suspend fun merge(row: PersonalEstimateEntity)
 
     @Query("SELECT * FROM personal_estimates WHERE owner_id = :owner AND task_id = :id")
@@ -23,7 +24,16 @@ interface SyncDao {
     @Insert suspend fun enqueue(row: SyncOutboxEntity)
     @Update suspend fun update(row: SyncOutboxEntity): Int
     @Upsert suspend fun merge(row: WorkspaceEntity)
-    @Upsert suspend fun merge(row: TaskEntity)
+    @Upsert suspend fun mergeTask(row: TaskEntity)
+
+    @Transaction
+    suspend fun merge(row: TaskEntity) {
+        val old = task(row.id)
+        if (row.deletedAt != null) deleteByTask(row.id)
+        else if (old != null && old.stagesJson != row.stagesJson) pruneMilestones(row)
+        mergeTask(row)
+    }
+
     @Upsert suspend fun advance(state: SyncScopeStateEntity)
 
     @Query("SELECT * FROM sync_scope_state")

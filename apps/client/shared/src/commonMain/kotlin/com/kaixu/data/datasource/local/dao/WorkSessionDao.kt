@@ -4,7 +4,7 @@ import androidx.room.*
 import com.kaixu.data.datasource.local.entity.*
 
 @Dao
-abstract class WorkSessionDao {
+abstract class WorkSessionDao : WorkSessionMilestoneDao {
     @Query("SELECT * FROM work_sessions WHERE deleted_at IS NULL ORDER BY starts_at, id")
     abstract suspend fun list(): List<WorkSessionEntity>
 
@@ -50,6 +50,23 @@ abstract class WorkSessionDao {
         entities.forEach { insert(it) }
     }
 
+    @Transaction
+    open suspend fun insertWithTargets(rows: List<WorkSessionEntity>, targets: List<WorkSessionMilestoneEntity>) {
+        insertAll(rows)
+        if (targets.isNotEmpty()) insertTargets(targets)
+    }
+
+    @Transaction
+    open suspend fun updateWithTargets(row: WorkSessionEntity, targets: List<WorkSessionMilestoneEntity>): Boolean {
+        if (update(row) != 1) return false
+        val old = listBySession(row.id).associateBy { it.targetKind to it.targetId }
+        val next = targets.map { item ->
+            old[item.targetKind to item.targetId]?.copy(sortOrder = item.sortOrder) ?: item
+        }
+        if (old.values.toList() != next) replaceForSession(row.id, row.taskId, next)
+        return true
+    }
+
     @Update
     protected abstract suspend fun updateRow(entity: WorkSessionEntity): Int
 
@@ -69,6 +86,7 @@ abstract class WorkSessionDao {
         require(entity.taskId == null || activeTaskCount(entity.taskId) == 1) { "关联任务不存在或已删除" }
         val at = currentTimeMillis()
         if (entity.status != WorkSessionStatus.PLANNED || entity.taskId == null) interruptFocusSessions(entity.id, at)
+        if (entity.taskId != old.taskId) deleteBySession(entity.id)
         return updateRow(entity.copy(createdAt = old.createdAt, updatedAt = at, localRevision = old.localRevision + 1))
     }
 
@@ -80,6 +98,7 @@ abstract class WorkSessionDao {
         if (findById(id) == null) return 0
         val at = currentTimeMillis()
         interruptFocusSessions(id, at)
+        deleteBySession(id)
         return markDeleted(id, at)
     }
 }

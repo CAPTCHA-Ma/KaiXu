@@ -1,5 +1,8 @@
 package com.kaixu.data.datasource.local.database
 
+import com.kaixu.data.datasource.local.database.migrations.Migration16To17Spec
+import com.kaixu.data.datasource.local.dao.WorkSessionMilestoneDao
+import com.kaixu.data.datasource.local.entity.WorkSessionMilestoneEntity
 import com.kaixu.data.datasource.local.dao.SyncDao
 import com.kaixu.data.datasource.local.dao.WeeklyRoutineDao
 import com.kaixu.data.datasource.local.entity.RoutineWindowEntity
@@ -30,11 +33,12 @@ import com.kaixu.data.datasource.local.entity.FocusSegmentEntity
 import com.kaixu.data.datasource.local.database.migrations.Migration4To5Spec
 
 @Database(
-    entities = [TaskEntity::class, FixedEventEntity::class, WorkSessionEntity::class, WorkspaceEntity::class,
+    entities = [WorkSessionMilestoneEntity::class, TaskEntity::class, FixedEventEntity::class, WorkSessionEntity::class, WorkspaceEntity::class,
         ResourceEntity::class, ResourceTaskLink::class, ResourceEventLink::class, FocusSessionEntity::class, FocusSegmentEntity::class,
         SyncOutboxEntity::class, SyncScopeStateEntity::class, PersonalEstimateEntity::class, RoutineWindowEntity::class],
-    version = 16,
+    version = 17,
     autoMigrations = [
+        AutoMigration(from = 16, to = 17, spec = Migration16To17Spec::class),
         AutoMigration(from = 15, to = 16),
         AutoMigration(from = 14, to = 15),
         AutoMigration(from = 13, to = 14),
@@ -52,6 +56,7 @@ abstract class KaiXuDatabase : RoomDatabase() {
     abstract fun syncDao(): SyncDao
     abstract fun taskDao(): TaskDao
     abstract fun fixedEventDao(): FixedEventDao
+    abstract fun workSessionMilestoneDao(): WorkSessionMilestoneDao
     abstract fun workSessionDao(): WorkSessionDao
     abstract fun workspaceDao(): WorkspaceDao
     abstract fun resourceDao(): ResourceDao
