@@ -1,5 +1,6 @@
 package com.kaixu.domain.usecase.scheduling
 
+import com.kaixu.domain.model.scheduling.resolveMilestones
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.domain.model.scheduling.Recurrence
 import com.kaixu.domain.model.scheduling.WorkSession
@@ -51,10 +52,11 @@ internal object WorkSessionConflictChecker {
                 .associateWith { scope.requirePlannableTask(it).first }
         }
         for (session in proposed) {
-            val stageId = session.stageId ?: continue
-            if (stageId != editing?.stageId) {
+            if (session.milestones != editing?.milestones) {
                 val task = tasksById.getValue(requireNotNull(session.taskId))
-                require(task.stages.any { it.id == stageId }) { "关联阶段已变更，请重新选择" }
+                require(task.resolveMilestones(session.milestones).size == session.milestones.size) {
+                    "关联阶段或步骤已变更，请重新选择"
+                }
             }
         }
         // 在展示冲突前核对预估，避免用户确认后才发现计划需要重新计算。
@@ -215,7 +217,7 @@ internal object WorkSessionConflictChecker {
                 s.note.orEmpty(),
                 s.isLocked.toString(),
                 s.focusTargetSeconds?.toString().orEmpty(),
-                s.stageId.orEmpty(),
+                s.milestones.joinToString { "${it.kind}:${it.targetId}" },
             ).joinToString(",")
         }
         val taskPart = tasksById.entries

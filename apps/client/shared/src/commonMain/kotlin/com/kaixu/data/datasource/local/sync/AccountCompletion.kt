@@ -3,7 +3,6 @@ package com.kaixu.data.datasource.local.sync
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.KaiXuDatabase
 import com.kaixu.data.datasource.local.entity.SyncOutboxEntity
-import com.kaixu.data.mapper.toDomain
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.tasks.Task
@@ -50,7 +49,7 @@ internal class AccountCompletion(
             for (session in sessions) {
                 val row = requireNotNull(queue.session(session.id))
                 require(row.ownerUserId == local.actorId && row.taskId == task.id && row.deletedAt == null &&
-                    row.status == WorkSessionStatus.PLANNED && row.startsAt > at && row.toDomain() == session)
+                    row.status == WorkSessionStatus.PLANNED && row.startsAt > at && local.workSessions.findWorkSessionById(session.id) == session)
                 // 先上传离线新建、改期和锁定，核对的是它们全部生效后的版本。
                 versions[row.id] = related[row.id]?.last()?.let { (it.baseVersion ?: 0L) + 1 }
                     ?: requireNotNull(row.serverVersion) { "请先同步时段再完成任务。" }

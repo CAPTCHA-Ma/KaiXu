@@ -1,5 +1,6 @@
 package com.kaixu.data.repository
 
+import com.kaixu.domain.usecase.tasks.canEditTask
 import com.kaixu.data.datasource.FixedEventDataSource
 import com.kaixu.data.datasource.FocusDataSource
 import com.kaixu.data.datasource.TaskDataSource
@@ -163,6 +164,17 @@ class DefaultWorkSessionRepository(
 
             override suspend fun getFocusDuration(workSessionId: String): FocusDuration =
                 this@DefaultWorkSessionRepository.getFocusDuration(workSessionId)
+
+            override suspend fun updateTaskProgress(task: Task, change: Task): Boolean {
+                val workspace = task.workspaceId?.let { findWorkspaceById(it) }
+                require(canEditTask(task, ownerUserId, workspace)) { "任务只读，不能修改进度" }
+                require(task == findTaskById(task.id)) { "任务已变化，请刷新后重试" }
+                require(change == task.copy(stages = change.stages, blockedNote = change.blockedNote))
+                if (change == task) return true
+                if (tasks?.updateTask(TaskInput.normalized(change)) != true) return false
+                mutated = true
+                return true
+            }
 
             override suspend fun updateEstimate(task: Task, minutes: Int?): Boolean {
                 require(supportsEstimateUpdates) { "当前空间暂不支持修改任务预估" }

@@ -56,7 +56,7 @@ internal class AccountSessionSync(
             SessionSyncStatus(
                 state = state, blocked = terminal != null,
                 remote = conflicts.value[id]?.version()?.takeIf { terminal != null },
-                stored = row.toDomain(), removed = row.deletedAt != null,
+                stored = plans.findById(id) ?: row.toDomain(), removed = row.deletedAt != null,
             )
         }
     }.distinctUntilChanged()
@@ -87,7 +87,7 @@ internal class AccountSessionSync(
         require(row != null && row.version() == reviewed) { "账号版本已更新，请重新核对。" }
         val result = plans.writeTransaction {
             val old = requireNotNull(queue.session(row.id))
-            require(old.ownerUserId == local.actorId && old.toDomain() == expected && old.deletedAt == null) {
+            require(old.ownerUserId == local.actorId && findById(row.id) == expected && old.deletedAt == null) {
                 "本机时段已变化，请重新打开后核对。"
             }
             val work = queue.sessionChanges(row.id)
@@ -110,7 +110,7 @@ internal class AccountSessionSync(
             for (op in work) check(queue.update(op.copy(status = "SUPERSEDED")) == 1)
             mergeSession(db, row, old, accepting = true)
             if (candidate != null) check(replaceSession(candidate))
-            WorkSessionSaveResult.Saved(listOf(candidate ?: row.toDomain()))
+            WorkSessionSaveResult.Saved(listOf(candidate ?: findById(row.id) ?: row.toDomain()))
         }
         if (result is WorkSessionSaveResult.Saved) {
             conflicts.update { it - row.id }
@@ -133,13 +133,16 @@ internal suspend fun mergeSession(
         (detached.taskId == null || row.deletedAt != null || row.status != WorkSessionStatus.PLANNED)) {
         db.workSessionDao().interruptFocusSessions(row.id, currentTimeMillis())
     }
+    val keepTargets = detached.taskId != null && detached.taskId == old?.taskId &&
+        row.deletedAt == null && old?.deletedAt == null
+    if (!keepTargets) db.workSessionMilestoneDao().deleteBySession(row.id)
     db.syncDao().merge(detached.copy(
         localRevision = old?.localRevision ?: 0,
         // 升级前已在本机锁定的时段没有单独的锁定回执。同一版本保留本机选择，新版本以账号为准。
         isLocked = row.isLocked || (!accepting && old?.isLocked == true && old.serverVersion == row.serverVersion),
         focusTargetSeconds = old?.focusTargetSeconds, deletedAt = row.deletedAt ?: old?.deletedAt,
         localNotes = old?.localNotes,
-        stageId = old?.stageId?.takeIf { detached.taskId != null },
+        stageId = old?.stageId?.takeIf { keepTargets },
         status = if (!accepting && old?.status == WorkSessionStatus.COMPLETED &&
             old.serverVersion == row.serverVersion && row.status == WorkSessionStatus.PLANNED)
             old.status else row.status,

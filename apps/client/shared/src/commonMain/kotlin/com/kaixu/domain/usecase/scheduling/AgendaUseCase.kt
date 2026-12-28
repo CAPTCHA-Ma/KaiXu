@@ -24,6 +24,7 @@ data class AgendaEntry(
     val dateOnly: Boolean = false,
     val workspace: String? = null,
     val completed: Boolean = false,
+    val milestoneSummary: String? = null,
 ) {
     fun isOngoing(now: Long): Boolean = !completed && endsAt != null && time <= now && now < endsAt
 }

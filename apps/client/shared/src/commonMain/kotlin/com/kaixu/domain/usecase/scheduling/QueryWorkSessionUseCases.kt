@@ -1,5 +1,7 @@
 package com.kaixu.domain.usecase.scheduling
 
+import com.kaixu.domain.model.scheduling.resolveMilestones
+import com.kaixu.domain.usecase.tasks.canEditTask
 import com.kaixu.domain.model.scheduling.FocusDuration
 import com.kaixu.domain.model.scheduling.FocusSessionStatus
 import com.kaixu.domain.model.scheduling.TaskWorkSessionItem
@@ -38,6 +40,7 @@ class GetWorkSessionDetailUseCase(
         }
 
         return WorkSessionDetail(
+            canEditTask = editable && task != null && canEditTask(task, repository.ownerUserId, workspace),
             session = session,
             task = task,
             workspace = workspace,
@@ -97,6 +100,7 @@ class QueryTaskWorkSessionsUseCase(
                 it.status == FocusSessionStatus.ACTIVE || it.status == FocusSessionStatus.PAUSED
             }
             TaskWorkSessionItem(
+                resolvedMilestones = task.resolveMilestones(session.milestones),
                 session = session,
                 focusSessions = focusSessions,
                 focusDuration = focusDuration,

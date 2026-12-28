@@ -1,5 +1,6 @@
 package com.kaixu.domain.usecase.scheduling
 
+import com.kaixu.domain.model.scheduling.stageRefs
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
@@ -133,7 +134,7 @@ class UpdateWorkSessionCommandUseCase(
                     isLocked = clean.isLocked,
                     focusTargetSeconds = clean.focusTargetSeconds,
                     localNotes = clean.localNotes ?: current.localNotes,
-                    stageId = if (clean.stageChange == null) current.stageId else clean.stageChange.stageId,
+                    milestones = clean.milestones ?: clean.stageChange?.let { stageRefs(it.stageId) } ?: current.milestones,
                     overlapConfirmed = false,
                 ),
             )
@@ -187,6 +188,7 @@ class UpdateWorkSessionCommandUseCase(
                     note = clean.note,
                     isLocked = clean.isLocked,
                     focusTargetSeconds = clean.focusTargetSeconds,
+                    milestones = clean.milestones ?: current.milestones,
                     overlapConfirmed = false,
                 ),
             )
@@ -272,7 +274,7 @@ class RescheduleWorkSessionCommandUseCase(
     }
 }
 
-private suspend fun WorkSessionWriteScope.verifyOpenFocus(id: String, reviewed: Set<String>?) {
+internal suspend fun WorkSessionWriteScope.verifyOpenFocus(id: String, reviewed: Set<String>?) {
     if (reviewed == null) return
     require(listFocusSessions(id).openFocusIds() == reviewed) { "专注计时已变化，请返回重新打开时段再确认。" }
 }

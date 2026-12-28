@@ -19,6 +19,7 @@ data class WorkSession(
     /** 个人计时目标；关联的有效片段均计入，不按计划窗口截断，也不以目标封顶。 */
     val focusTargetSeconds: Long? = null,
     val localNotes: WorkSessionNotes = WorkSessionNotes(),
+    val milestones: List<MilestoneRef> = stageRefs(stageId),
 )
 
 /** 本机时段清单与资料。继承的任务资料由详情页单独读取。 */
