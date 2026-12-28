@@ -112,6 +112,8 @@ class TaskStageEdit(StrictRequestModel):
     name: str = Field(min_length=1, max_length=120)
     estimated_minutes: int | None = Field(default=None, alias="estimatedMinutes", ge=1, le=100_000)
     status: StageStatus
+    goal: str | None = Field(default=None, max_length=240)
+    depends_on: list[UUID] = Field(default_factory=list, alias="dependsOn", max_length=100)
     steps: list[TaskStep] = Field(default_factory=list, max_length=100)
 
     @field_validator("name")
@@ -253,6 +255,12 @@ class TaskResponse(ResponseModel):
     def _serialize_compat(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         """省略为空的阶段 3 扩展字段，保持与首轮冻结契约 Task（11 字段）严格兼容。"""
         data = handler(self)
+        for stage in data.get("stages", []):
+            if not stage.get("goal"):
+                stage.pop("goal", None)
+            for key in ("dependsOn", "depends_on"):
+                if not stage.get(key):
+                    stage.pop(key, None)
         if not self.stages:
             data.pop("stages", None)
         for ext_key in (
@@ -291,6 +299,8 @@ class TaskResponse(ResponseModel):
                     name=row["name"],
                     status=row["status"],
                     estimatedMinutes=row.get("estimatedMinutes"),
+                    goal=row.get("goal"),
+                    dependsOn=row.get("dependsOn", []),
                     steps=row.get("steps", []),
                 )
                 for row in sorted(task.stages or [], key=lambda item: item.get("sortOrder", 0))
