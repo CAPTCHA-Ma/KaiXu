@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,7 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -532,6 +530,7 @@ private fun ConsolidatedAgendaRow(
     val color = if (alert) palette.liveAccent else palette.sessionAccent
     val cropped = item.startsAt != slot.startsAt || item.endsAt != slot.endsAt
     val note = listOfNotNull(
+        overview.milestoneSummaries[item.id],
         if (cropped) "完整时段 ${duration(item.endsAt - item.startsAt)}" else null,
         item.note?.takeIf { it.isNotBlank() },
     ).joinToString(" · ")

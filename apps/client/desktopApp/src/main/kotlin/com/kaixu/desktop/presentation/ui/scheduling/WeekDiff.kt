@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
+import com.kaixu.domain.model.scheduling.milestoneSummary
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -139,8 +140,8 @@ internal fun WeekDiff(
                                         fontWeight = FontWeight.Medium, fontSize = 14.sp)
                                     if (warning != null) Text(warning, color = p.liveAccent, fontSize = 12.sp)
                                 }
-                                val stage = task?.stages?.find { it.id == item.session.stageId }
-                                if (stage != null) Text(stage.name, Modifier.widthIn(max = 110.dp), color = p.muted, fontSize = 12.sp)
+                                val stage = item.session.milestoneSummary(task)
+                                if (stage != null) Text(stage, Modifier.widthIn(max = 110.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, color = p.muted, fontSize = 12.sp)
                                 if (new?.isLocked == true && item.label != "锁定") Text("已锁定", color = p.muted, fontSize = 12.sp)
                             }
                         }
@@ -171,7 +172,7 @@ private fun NewTaskSlots(task: Task?, slots: List<WorkSession>, tint: Color, war
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             daySlots.forEach { slot ->
                                 val end = if (slot.endsAt == day.atMinute(1440)) "24:00" else millisToClock(slot.endsAt)
-                                val stage = task?.stages?.find { it.id == slot.stageId }?.name
+                                val stage = slot.milestoneSummary(task)
                                 val detail = listOfNotNull(stage, "已锁定".takeIf { slot.isLocked }).joinToString(" · ")
                                 Column(Modifier.testTag("change-${slot.id}")) {
                                     val warning = warnings[slot.id]
