@@ -1,5 +1,7 @@
 package com.kaixu.domain.usecase.scheduling
 
+import com.kaixu.domain.model.tasks.TaskStage
+import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.domain.model.scheduling.ScheduleOccurrence
 import com.kaixu.domain.model.scheduling.WorkSession
@@ -18,6 +20,22 @@ class WeeklyPlacementTest {
     private val rules = WeekRules(monday, days = 4)
     private fun plan(data: WeekInput = input, options: WeekRules = rules): WeeklyPlan =
         WeeklyPlan(data, options, zone).recalculate().also { assertTrue(it.violations().isEmpty()) }
+
+    @Test
+    fun explicitDependenciesAllowIndependentWorkBeforeLaterPrerequisite() {
+        val root = TaskStage("a", "准备", 45, TaskStatus.TODO)
+        val child = TaskStage("b", "实施", 45, TaskStatus.TODO, dependsOn = listOf("a"))
+        val parallel = TaskStage("c", "资料", 45, TaskStatus.TODO)
+        val report = task.copy(stages = listOf(child, root, parallel), estimatedMinutes = 135)
+        val reserved = WorkSession("later", task.id, at(900), at(945), "me", stageId = "a")
+        val data = input.copy(tasks = listOf(report), sessions = listOf(reserved))
+        val result = plan(data, rules.copy(pace = WeekPace.EARLY))
+        assertTrue(result.proposed.single { it.stageId == "b" }.startsAt >= reserved.endsAt)
+        assertTrue(result.proposed.single { it.stageId == "c" }.endsAt <= reserved.startsAt)
+        val unbooked = plan(data.copy(sessions = emptyList()))
+        assertTrue(unbooked.proposed.single { it.stageId == "b" }.startsAt >=
+            unbooked.proposed.single { it.stageId == "a" }.endsAt)
+    }
 
     @Test
     fun evenBalancesBothDaysAndHalfDays() {
