@@ -294,6 +294,7 @@ internal fun AccountTaskResources(
     open: (String) -> Unit,
     inherited: Boolean = false,
     editing: Boolean = false,
+    onLinked: ((List<Resource>) -> Unit)? = null,
 ) = key(sources, workspace, task) {
     val client = LocalResourceClient.current
     val palette = currentKaiXuPalette
@@ -304,6 +305,7 @@ internal fun AccountTaskResources(
     val title = if (inherited) "任务资料" else "关联资料"
     Column(Modifier.fillMaxWidth().testTag("task-account-resources"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (client == null || scope == null || task !in scope.taskTitles) {
+            SideEffect { onLinked?.invoke(emptyList()) }
             RecordSectionTitle(title, trailing = {
                 if (client != null && scopes != null) RecordEditButton("刷新", "task-links-retry", true) { reload++ }
             })
@@ -321,6 +323,7 @@ internal fun AccountTaskResources(
         val records = scope.records
         val (linked, available) = records.values.sortedByDescending { it.resource.updatedAt }
             .partition { task in it.linkedTaskIds }
+        SideEffect { onLinked?.invoke(linked.map { it.resource }) }
         fun cards(rows: List<ConfirmedResource>) = rows.map { it.resource.asLinkedResource() }
         val toggle: (@Composable (String) -> Unit)? = if (!writable) null else { id ->
             val row = records.getValue(id)

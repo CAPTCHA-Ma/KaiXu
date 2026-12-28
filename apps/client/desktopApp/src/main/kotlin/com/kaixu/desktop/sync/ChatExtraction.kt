@@ -102,11 +102,15 @@ internal class ChatCompletions(
             put("sentAt", sentAt.atZoneSameInstant(shanghai).toOffsetDateTime().toString())
             put("files", JsonArray(fileNames.map(::JsonPrimitive)))
         }
+        return parse(complete(INSTRUCTIONS, input), fileNames.size)
+    }
+
+    suspend fun complete(instructions: String, input: JsonObject): String {
         val body = buildJsonObject {
             put("model", model)
             putJsonObject("response_format") { put("type", "json_object") }
             putJsonArray("messages") {
-                addJsonObject { put("role", "system"); put("content", INSTRUCTIONS) }
+                addJsonObject { put("role", "system"); put("content", instructions) }
                 addJsonObject { put("role", "user"); put("content", input.toString()) }
             }
         }
@@ -116,7 +120,7 @@ internal class ChatCompletions(
         val reply = post(request, body)
         val choice = reply.getValue("choices").jsonArray.first().jsonObject
         check(choice.value("finish_reason") in setOf(null, "stop"))
-        return parse(choice.getValue("message").jsonObject.getValue("content").jsonPrimitive.content, fileNames.size)
+        return choice.getValue("message").jsonObject.getValue("content").jsonPrimitive.content
     }
 
     companion object {

@@ -457,6 +457,21 @@ class RecordDetailViewModel(
 
     // ==================== Work Session & Focus Commands ====================
 
+    suspend fun rollover(session: WorkSession, next: WorkSession?, draft: WorkSessionDraft?) = runAction {
+        workSessionUseCases.rollover(session, next, draft)
+        RecordActionOutcome.Success("已保存专注记录，未完成目标已顺延")
+    }
+
+    suspend fun updateMilestones(session: WorkSession, refs: List<com.kaixu.domain.model.scheduling.MilestoneRef>) = runAction {
+        workSessionUseCases.updateMilestones(session, refs)
+        RecordActionOutcome.Success()
+    }
+
+    suspend fun syncRemaining(task: Task, minutes: Int) = runAction {
+        workSessionUseCases.savePersonalEstimate(task, minutes)
+        RecordActionOutcome.Success("个人剩余估时已同步")
+    }
+
     suspend fun setSessionStepDone(session: WorkSession, stepId: String, done: Boolean) = runAction {
         workSessionUseCases.setStepDone(session, stepId, done)
         RecordActionOutcome.Success()

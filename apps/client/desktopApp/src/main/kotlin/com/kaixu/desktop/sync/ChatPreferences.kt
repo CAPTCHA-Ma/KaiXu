@@ -44,6 +44,14 @@ internal class ChatPreferences(
     private val active = MutableStateFlow<ChatSettings?>(null)
     val settings = active.asStateFlow()
     private var secret = ""
+
+    // 拆解无需绑定群聊，复用当前账号的已解密配置。
+    suspend fun breakdownClient(expected: ChatProfile): ChatCompletions = lock.withLock {
+        val profile = state.value
+        require(profile == expected && profile.enabled && secret.isNotBlank())
+        active.value?.extractor as? ChatCompletions ?: ChatCompletions(URI(profile.endpoint), profile.model, secret)
+    }
+
     private var writable = !file.exists()
     private val limit = 16 * 1024 * 1024
 
