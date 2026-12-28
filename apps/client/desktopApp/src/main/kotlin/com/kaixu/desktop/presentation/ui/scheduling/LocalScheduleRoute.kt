@@ -458,6 +458,7 @@ internal fun LocalScheduleRoute(
                 controller = weeklyController,
                 accountSync = sources.sync != null,
                 onExit = ::closeWeeklyPlanner,
+                onBreakdown = { onOpenRecord(LocalRecordTarget(RecordKind.TASK, it)) },
                 onNavigateToDate = { targetDate ->
                     anchorDate = targetDate
                     dateFocusSeq++

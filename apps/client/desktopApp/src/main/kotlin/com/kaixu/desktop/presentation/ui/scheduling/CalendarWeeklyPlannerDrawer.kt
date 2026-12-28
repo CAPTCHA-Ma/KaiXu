@@ -46,6 +46,7 @@ internal fun CalendarWeeklyPlannerDrawer(
     accountSync: Boolean,
     onExit: () -> Unit,
     onNavigateToDate: (String) -> Unit,
+    onBreakdown: ((String) -> Unit)? = null,
 ) {
     val palette = currentKaiXuPalette
     val plan = controller.plan
@@ -142,6 +143,7 @@ internal fun CalendarWeeklyPlannerDrawer(
                             dimmed = controller.focused != null && !focused,
                             enabled = canSelect,
                             toggle = { controller.choose(task.id, it) },
+                            breakdown = onBreakdown,
                             focus = if (!selected && !canSelect) null else {
                                 {
                                     if (!selected) {
@@ -233,6 +235,7 @@ internal fun CalendarWeeklyPlannerDrawer(
 private fun WeekTaskRow(
     task: Task, color: Color, selected: Boolean, focused: Boolean, dimmed: Boolean, enabled: Boolean,
     toggle: ((Boolean) -> Unit)? = null, focus: (() -> Unit)? = null,
+    breakdown: ((String) -> Unit)? = null,
 ) {
     val palette = currentKaiXuPalette
     val expired = toggle == null
@@ -269,6 +272,11 @@ private fun WeekTaskRow(
         Box(Modifier.width(4.dp).height(32.dp).calendarAccentBar(null,
             if (selected || expired) color else CalendarWorkspaceStyle.CardBorderBottom))
         WorkspaceTaskSummary(task, signals, editLabel = null)
+        val estimate = task.personalEstimate.minutes ?: task.estimatedMinutes
+        if (breakdown != null && (estimate == null || estimate >= 120 && task.stages.isEmpty())) {
+            DesktopPillButton("去拆解", { breakdown(task.id) }, tone = DesktopPillTone.GHOST,
+                padding = PaddingValues(horizontal = 6.dp, vertical = 4.dp))
+        }
         if (toggle != null) WeekTaskSelection(task, selected, enabled, toggle)
     }
 }
