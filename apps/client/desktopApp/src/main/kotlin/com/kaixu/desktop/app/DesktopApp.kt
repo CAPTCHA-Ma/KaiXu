@@ -24,6 +24,7 @@ import com.kaixu.desktop.presentation.theme.KaiXuTheme
 import com.kaixu.app.di.AppGraph
 import com.kaixu.data.datasource.WorkspaceDataSource
 import com.kaixu.data.datasource.local.LocalDataSources
+import com.kaixu.desktop.window.LocalWindowsTitleBar
 import com.kaixu.desktop.window.WindowsTitleBarState
 import androidx.compose.runtime.remember
 
@@ -37,6 +38,7 @@ fun DesktopApp(
     container: DesktopAppContainer? = null,
 ) {
     KaiXuTheme {
+        CompositionLocalProvider(LocalWindowsTitleBar provides titleBar) {
         Surface(Modifier.fillMaxSize()) {
             if (graph != null) {
                 DesktopNavigation(
@@ -85,6 +87,7 @@ fun DesktopApp(
                     DesktopSpaceState.Switching, DesktopSpaceState.Closed -> Unit
                 }
             }
+        }
         }
     }
 }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -42,6 +43,7 @@ import com.kaixu.desktop.presentation.components.DesktopSubSurface
 import com.kaixu.desktop.presentation.components.DesktopSurfaceTokens
 import com.kaixu.desktop.presentation.components.desktopInteractive
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.window.LocalWindowsTitleBar
 import com.kaixu.domain.model.scheduling.EditScope
 import com.kaixu.domain.usecase.scheduling.FixedEventConfirmation
 import com.kaixu.domain.usecase.scheduling.ScheduleConflictKind
@@ -98,6 +100,11 @@ internal fun RecordModalShell(
             }
         }
     } else {
+        val titleBar = LocalWindowsTitleBar.current
+        DisposableEffect(titleBar) {
+            val release = titleBar?.acquireDim()
+            onDispose { release?.invoke() }
+        }
         Dialog(onDismissRequest = { if (dismissEnabled) onDismiss() }) {
             Surface(
                 modifier = modifier

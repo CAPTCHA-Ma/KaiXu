@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +72,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.kaixu.desktop.presentation.theme.DesktopChromeColors
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.window.LocalWindowsTitleBar
 
 /** 桌面端通用的中性雾面、边框与动效参数，供首页、日历工作台与事项详情卡片共用。 */
 object DesktopSurfaceTokens {
@@ -281,7 +283,9 @@ fun DesktopPillButton(
             targetFg = if (enabled) palette.ink else palette.subtle
         }
         DesktopPillTone.GHOST -> {
-            targetBg = if (hovered && enabled) DesktopSurfaceTokens.PillTrackBg.copy(alpha = .85f) else Color.Transparent
+            // 与同色零透明插值，避免从 Color.Transparent(黑) 插值产生深灰闪烁。
+            targetBg = if (hovered && enabled) DesktopSurfaceTokens.PillTrackBg.copy(alpha = .85f)
+            else DesktopSurfaceTokens.PillTrackBg.copy(alpha = 0f)
             targetBorder = Color.Transparent
             targetFg = when {
                 !enabled -> palette.subtle
@@ -538,6 +542,11 @@ fun DesktopModalDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = currentKaiXuPalette
+    val titleBar = LocalWindowsTitleBar.current
+    DisposableEffect(titleBar) {
+        val release = titleBar?.acquireDim()
+        onDispose { release?.invoke() }
+    }
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false),
