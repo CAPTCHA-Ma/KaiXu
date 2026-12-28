@@ -67,7 +67,7 @@ internal fun FixedEventNotes.toEditorState(date: String, workspaceIds: Set<Strin
 )
 
 internal data class SessionExtensionState(
-    val selectedStageId: String? = null,
+    val milestones: List<com.kaixu.domain.model.scheduling.MilestoneRef>,
     val steps: List<TaskStep>,
     val links: RecordLinks = RecordLinks(),
 ) {
@@ -78,8 +78,8 @@ internal data class SessionExtensionState(
     )
 }
 
-internal fun WorkSessionNotes.toEditorState(stageId: String?) = SessionExtensionState(
-    stageId, steps, RecordLinks(
+internal fun WorkSessionNotes.toEditorState(milestones: List<com.kaixu.domain.model.scheduling.MilestoneRef>) = SessionExtensionState(
+    milestones, steps, RecordLinks(
         custom = links.map { LinkedResourceCard(it.id, name = it.name, urlOrPreview = it.content, isLink = it.isLink) },
         workspaceIds = workspaceIds,
     ),

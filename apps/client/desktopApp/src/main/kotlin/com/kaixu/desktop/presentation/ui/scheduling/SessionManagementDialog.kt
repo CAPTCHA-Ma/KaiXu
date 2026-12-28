@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
+import com.kaixu.desktop.presentation.ui.records.SessionMilestones
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -288,8 +289,21 @@ internal fun SessionManagementDialog(
                 DesktopPillButton("关闭", ::back, Modifier.testTag("session-manage-close"))
             }
         } else {
+            if (operation == SessionOperation.COMPLETE) {
+                val live by remember(cases, original.id) { cases.getDetail.observe(original.id) }.collectAsState(detail)
+                live?.takeIf { it.session == original }?.let { current ->
+                    SessionMilestones(current, cases, busy) { next, draft ->
+                        save {
+                            cases.rollover(original, next, draft, openFocusIds)
+                            onApplied(operation, requireNotNull(cases.findById(original.id)))
+                        }
+                    }
+                }
+            }
             val copy = operation.confirmationCopy()
-            Text(copy.message, color = palette.ink, fontSize = 13.sp, lineHeight = 20.sp)
+            val hint = if (operation == SessionOperation.COMPLETE && detail.resolvedMilestones.isNotEmpty())
+                "直接确认只结束本段。已勾选的步骤会保留，未完成的目标不会自动顺延。" else copy.message
+            Text(hint, color = palette.ink, fontSize = 13.sp, lineHeight = 20.sp)
             if (openFocusIds.isNotEmpty()) {
                 Text("此操作会中断尚未结束的专注计时。", Modifier.testTag("session-focus-warning"),
                     color = palette.liveAccent, fontSize = 13.sp)

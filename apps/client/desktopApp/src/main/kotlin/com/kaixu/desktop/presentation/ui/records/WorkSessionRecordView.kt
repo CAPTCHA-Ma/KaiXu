@@ -83,7 +83,6 @@ import com.kaixu.domain.model.scheduling.FocusSessionStatus
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
 import com.kaixu.domain.model.scheduling.WorkSessionDetail
-import com.kaixu.domain.model.scheduling.WorkSessionStageChange
 import com.kaixu.domain.model.scheduling.WorkSessionEditDraft
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.scheduling.plannedDurationMillis
@@ -152,7 +151,7 @@ internal fun WorkSessionRecordView(
     val sessionDate = remember(session.startsAt) { RecordZone.localDateOf(session.startsAt) }
     val today = remember(nowMillis) { RecordZone.localDateOf(nowMillis) }
 
-    val sessionExt = session.localNotes.toEditorState(session.stageId)
+    val sessionExt = session.localNotes.toEditorState(session.milestones)
     val inherited = RecordLinks(workspaceIds = content.linkedResourceIds).resolve(content.workspaceResources)
 
     val editor = remember(session.id) { RecordEditState(SessionEditFormState.from(session, sessionExt)) }
@@ -204,8 +203,7 @@ internal fun WorkSessionRecordView(
         submitEdit(
             WorkSessionEditDraft(
                 localNotes = form.extras.toNotes(),
-                stageChange = if (form.extras.selectedStageId != original.stageId)
-                    WorkSessionStageChange(form.extras.selectedStageId) else null,
+                milestones = form.extras.milestones,
                 startsAt = if (start == original.startsAt - original.startsAt.mod(60_000L)) original.startsAt else start,
                 endsAt = if (end == original.endsAt - original.endsAt.mod(60_000L)) original.endsAt else end,
                 note = form.note.trim().ifEmpty { null },
@@ -428,9 +426,6 @@ internal fun WorkSessionRecordView(
                         }
                     }
 
-                    linkedTask?.stages?.firstOrNull { it.id == sessionExt.selectedStageId }?.let { stage ->
-                        Text("阶段 · ${stage.name}", fontSize = 13.sp, color = palette.muted)
-                    }
                 }
             }
 
@@ -495,8 +490,8 @@ internal fun WorkSessionRecordView(
                     }
 
                     if (linkedTask != null && linkedTask.stages.isNotEmpty()) {
-                        RecordStageSelector(linkedTask.stages, form.extras.selectedStageId, !busy, "session-stage") {
-                            form = form.copy(extras = form.extras.copy(selectedStageId = it))
+                        MilestonePickerSection(linkedTask.stages, form.extras.milestones, !busy, "session-stage") {
+                            form = form.copy(extras = form.extras.copy(milestones = it))
                         }
                     }
                     RecordFormError(editor.error)
@@ -521,10 +516,12 @@ internal fun WorkSessionRecordView(
             }
 
             val edit = editing && detail.canEdit
+            if (!edit) SessionMilestones(detail, workSessionUseCases, busy)
             RecordSteps(
                 items = if (edit) form.extras.steps else sessionExt.steps,
                 accentColor = palette.sessionAccent,
                 tagPrefix = "session-steps",
+                title = "本段临时清单",
                 enabled = detail.canEdit && !busy,
                 editing = edit,
                 onChange = { steps ->
@@ -586,6 +583,17 @@ internal fun WorkSessionRecordView(
                         onBack = { rightView = SessionRightView.TIMER },
                     )
                     SessionRightView.FINISH_FEEDBACK -> SessionFinishFocusPanel(
+                        milestones = {
+                            SessionMilestones(detail, workSessionUseCases, busy) { next, draft ->
+                                scope.launchRecordAction(onToast) {
+                                    val result = viewModel.finishFocus(feedbackDraft)
+                                    if (result is RecordActionOutcome.Success) {
+                                        rightView = SessionRightView.TIMER
+                                        viewModel.rollover(session, next, draft)
+                                    } else result
+                                }
+                            }
+                        },
                         elapsedMillis = liveFocusElapsedMillis,
                         feedback = feedbackDraft,
                         busy = busy,
@@ -1139,6 +1147,7 @@ private fun SessionFocusHistoryPanel(
 
 @Composable
 private fun SessionFinishFocusPanel(
+    milestones: @Composable () -> Unit,
     elapsedMillis: Long,
     feedback: String,
     busy: Boolean,
@@ -1166,9 +1175,10 @@ private fun SessionFinishFocusPanel(
             modifier = Modifier.padding(bottom = 14.dp),
         )
         Column(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            milestones()
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
