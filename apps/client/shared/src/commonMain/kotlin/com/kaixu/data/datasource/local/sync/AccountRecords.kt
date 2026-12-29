@@ -6,6 +6,7 @@ import com.kaixu.data.datasource.local.database.KaiXuDatabase
 import com.kaixu.data.datasource.local.entity.*
 import com.kaixu.domain.model.resources.*
 import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.scheduling.syncedStageIds
 import com.kaixu.domain.model.workspaces.WorkspaceStatus
 import com.kaixu.domain.usecase.scheduling.requirePlannableTaskContext
 import kotlinx.serialization.json.*
@@ -33,13 +34,23 @@ internal class AccountSessions(
     override suspend fun listWorkSessionsInRange(ownerId: String, start: Long, end: Long) =
         if (ownerId == local.actorId) source.listWorkSessionsInRange(ownerId, start, end) else emptyList()
 
-    private suspend fun save(id: String, op: String, action: String? = null, before: WorkSession? = null) {
+    private suspend fun save(
+        id: String,
+        op: String,
+        action: String? = null,
+        before: WorkSession? = null,
+        after: WorkSession? = null,
+    ) {
         val row = requireNotNull(db.syncDao().session(id))
         require(row.ownerUserId == local.actorId)
+        val stageIds = (after ?: source.findWorkSessionById(id))?.syncedStageIds().orEmpty()
         val payload = buildJsonObject {
             if (action != null) put("action", action)
             else if (op != "DELETE") {
-                if (op == "CREATE") put("taskId", requireNotNull(row.taskId))
+                if (op == "CREATE") {
+                    put("taskId", requireNotNull(row.taskId))
+                    if (stageIds.isNotEmpty()) put("stageIds", JsonArray(stageIds.map(::JsonPrimitive)))
+                }
                 // 只提交相对于本次基线的差异。显式 null 清空备注，省略字段则保留账号内容。
                 val moved = before == null || row.startsAt != before.startsAt || row.endsAt != before.endsAt
                 if (moved) {
@@ -47,6 +58,9 @@ internal class AccountSessions(
                     put("endsAt", timestamp(row.endsAt))
                 }
                 if (before == null || before.note != row.note) put("note", row.note)
+                if (op == "UPDATE" && (before == null || before.syncedStageIds() != stageIds)) {
+                    put("stageIds", JsonArray(stageIds.map(::JsonPrimitive)))
+                }
                 if (before?.isLocked != row.isLocked) put("isLocked", row.isLocked)
                 if (moved || before?.overlapConfirmed != row.overlapConfirmed) put("overlapConfirmed", row.overlapConfirmed)
             }
@@ -62,7 +76,7 @@ internal class AccountSessions(
         for (taskId in values.map { requireNotNull(it.taskId) }.distinct()) {
             requirePlannableTaskContext(local.actorId, taskId, local.tasks::findTaskById, local.workspaces::findWorkspaceById)
         }
-        source.createWorkSessions(values).also { rows -> rows.forEach { save(it.id, "CREATE") } }
+        source.createWorkSessions(values).also { rows -> rows.forEach { save(it.id, "CREATE", after = it) } }
     }.also { sync.request() }
 
     override suspend fun updateWorkSession(value: WorkSession) = local.writeTransaction {
@@ -70,10 +84,11 @@ internal class AccountSessions(
         require(old.taskId != null && old.taskId == value.taskId) { "脱链时段仅可查看或删除，账号时段不能更换任务" }
         require(old.ownerUserId == local.actorId && value.ownerUserId == local.actorId)
         val changed = old.startsAt != value.startsAt || old.endsAt != value.endsAt ||
-            old.note != value.note || old.overlapConfirmed != value.overlapConfirmed || old.isLocked != value.isLocked
+            old.note != value.note || old.overlapConfirmed != value.overlapConfirmed ||
+            old.isLocked != value.isLocked || old.syncedStageIds() != value.syncedStageIds()
         require(old.status == WorkSessionStatus.PLANNED || (!changed && old.status == value.status))
         source.updateWorkSession(value).also { updated ->
-            if (updated && changed) save(value.id, "UPDATE", before = old)
+            if (updated && changed) save(value.id, "UPDATE", before = old, after = value)
             if (updated && value.status != old.status) when (value.status) {
                 WorkSessionStatus.COMPLETED -> save(value.id, "UPDATE", "COMPLETE")
                 WorkSessionStatus.CANCELLED -> save(value.id, "DELETE") // 兼容旧协议的取消命令

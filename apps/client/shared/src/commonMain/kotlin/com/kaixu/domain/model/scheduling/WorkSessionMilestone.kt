@@ -30,6 +30,14 @@ fun Task.resolveMilestones(refs: List<MilestoneRef>): List<ResolvedMilestone> {
     return refs.mapNotNull(targets::get)
 }
 
+fun WorkSession.syncedStageIds(): List<String> =
+    milestones
+        .asSequence()
+        .filter { it.kind == MilestoneTargetKind.STAGE }
+        .map { it.targetId }
+        .distinct()
+        .toList()
+
 fun WorkSession.withMilestones(refs: List<MilestoneRef>): WorkSession {
     val unique = refs.distinct()
     return copy(milestones = unique, stageId = unique.singleOrNull { it.kind == MilestoneTargetKind.STAGE }?.targetId)

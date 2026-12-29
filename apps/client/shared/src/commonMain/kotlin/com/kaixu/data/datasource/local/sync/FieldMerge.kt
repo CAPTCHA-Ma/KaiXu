@@ -2,6 +2,7 @@ package com.kaixu.data.datasource.local.sync
 
 import com.kaixu.data.datasource.local.dao.SyncDao
 import com.kaixu.data.datasource.local.entity.*
+import com.kaixu.data.mapper.decodeTaskStages
 import com.kaixu.domain.model.workspaces.SyncState
 import kotlinx.serialization.json.*
 
@@ -109,6 +110,64 @@ internal suspend fun SyncDao.rebaseChanges(snapshot: Snapshot, operations: List<
             retry = true
         }
         replaceDependencies(ids.associateWith { next }.toMutableMap())
+    }
+    return retry
+}
+
+/**
+ * 共享项目或另一设备删除了任务的某些阶段后，清理待发送/因 stageIds 校验被拒的个人时段命令中的失效阶段 ID，
+ * 以全新 operationId 重排队列，避免陷入死冲突。
+ */
+internal suspend fun SyncDao.rebaseInvalidSessionStageIds(): Boolean {
+    var retry = false
+    val pending = outstanding()
+    val candidates = pending.filter {
+        it.entityType == "WORK_SESSION" &&
+            it.operationType in setOf("WORK_SESSION_CREATE", "WORK_SESSION_UPDATE") &&
+            (it.status in setOf("PENDING", "SKIPPED", "RETRYABLE") ||
+                (it.status == "REJECTED" && it.lastErrorCode == "VALIDATION_FAILED"))
+    }
+    for (op in candidates) {
+        val current = operation(op.operationId) ?: continue
+        if (current.status != op.status) continue
+        val payload = Json.parseToJsonElement(current.payloadJson).jsonObject
+        val rawStageIds = payload["stageIds"] as? JsonArray ?: continue
+        val taskId = payload["taskId"]?.jsonPrimitive?.contentOrNull
+            ?: session(current.entityId)?.taskId
+            ?: continue
+        val taskRow = task(taskId) ?: continue
+        val validStageIds = decodeTaskStages(taskRow.stagesJson).mapTo(mutableSetOf()) { it.id }
+        val originalIds = rawStageIds.mapNotNull { it.jsonPrimitive.contentOrNull }
+        val cleanedIds = originalIds.filter { it in validStageIds }.distinct()
+        if (cleanedIds == originalIds) continue
+
+        val updatedPayload = buildJsonObject {
+            payload.forEach { (key, value) ->
+                if (key == "stageIds") {
+                    if (current.operationType == "WORK_SESSION_UPDATE" || cleanedIds.isNotEmpty()) {
+                        put("stageIds", JsonArray(cleanedIds.map(::JsonPrimitive)))
+                    }
+                } else {
+                    put(key, value)
+                }
+            }
+        }
+        val nextId = newLocalId()
+        update(current.copy(status = "SUPERSEDED"))
+        enqueue(
+            current.copy(
+                operationId = nextId,
+                status = "PENDING",
+                attempts = 0,
+                lastErrorCode = null,
+                payloadJson = updatedPayload.toString(),
+            ),
+        )
+        session(current.entityId)?.let { row ->
+            if (row.syncState == SyncState.FAILED) merge(row.copy(syncState = SyncState.PENDING))
+        }
+        replaceDependencies(mutableMapOf(current.operationId to nextId))
+        retry = true
     }
     return retry
 }

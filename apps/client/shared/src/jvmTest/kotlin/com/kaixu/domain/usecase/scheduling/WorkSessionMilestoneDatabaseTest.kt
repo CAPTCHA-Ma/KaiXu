@@ -4,6 +4,7 @@ import com.kaixu.app.di.AppGraph
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.data.datasource.local.database.KaiXuDatabase
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
+import com.kaixu.data.datasource.local.sync.SessionProjection
 import com.kaixu.data.datasource.local.sync.mergeSession
 import com.kaixu.domain.model.scheduling.*
 import com.kaixu.domain.model.tasks.*
@@ -79,7 +80,7 @@ class WorkSessionMilestoneDatabaseTest {
         assertEquals(summary, calendar.blocks.single().milestoneSummary)
         val old = db.workSessionDao().findById(session.id)!!
         sources.writeTransaction {
-            mergeSession(db, old.copy(taskId = null, detachedAt = start, detachReason = "TASK_DELETED"), old)
+            mergeSession(db, SessionProjection(old.copy(taskId = null, detachedAt = start, detachReason = "TASK_DELETED"), null), old)
         }
         assertTrue(db.workSessionMilestoneDao().listBySession(session.id).isEmpty())
         assertTrue(cases.findById(session.id)!!.isDetached)
@@ -103,7 +104,7 @@ class WorkSessionMilestoneDatabaseTest {
         val session = assertIs<WorkSessionSaveResult.Saved>(cases.create(first)).session
         val dao = db.workSessionMilestoneDao()
         val before = db.workSessionDao().findById(session.id)!!
-        sources.writeTransaction { mergeSession(db, before.copy(startsAt = 11), before) }
+        sources.writeTransaction { mergeSession(db, SessionProjection(before.copy(startsAt = 11), null), before) }
         assertEquals(session.copy(startsAt = 11), cases.findById(session.id))
         val more = WorkSessionDraft(task.id, 30, 40, milestones = listOf(stage.ref))
         val second = assertIs<WorkSessionSaveResult.Saved>(cases.create(more)).session
