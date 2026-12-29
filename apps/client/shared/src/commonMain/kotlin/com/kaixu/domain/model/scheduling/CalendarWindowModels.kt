@@ -93,6 +93,7 @@ data class CalendarEventBlock(
     val reminderOffsetMinutes: Int? = null,
     val taskId: String? = null,
     val workSessionStatus: WorkSessionStatus? = null,
+    val milestoneSummary: String? = null,
     val canEdit: Boolean = false,
     val canDelete: Boolean = false,
 )

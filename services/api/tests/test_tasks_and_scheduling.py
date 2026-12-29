@@ -934,3 +934,40 @@ async def test_task_sync_removes_only_deleted_stage_dependencies(api_client, reg
     items = saved.json()["items"]
     assert [item["id"] for item in items] == [ids[1], ids[3]]
     assert [item["dependsOn"] for item in items] == [[], [ids[1]]]
+
+
+async def test_inline_task_stage_dependencies(api_client, register_user) -> None:
+    user = await register_user("inline-stages@example.com", "任务创建者")
+    url = f"{BASE}/tasks"
+    a, b = str(uuid4()), str(uuid4())
+    first = {"id": a, "name": "调研", "status": "TODO"}
+    second = {"id": b, "name": "撰写", "status": "TODO", "goal": "初稿", "dependsOn": [a]}
+
+    async def create(stages):
+        return await api_client.post(
+            url,
+            json={"id": str(uuid4()), "title": "报告", "stages": stages},
+            headers={**user["headers"], "Idempotency-Key": str(uuid4())},
+        )
+
+    saved = await create([second, first])
+    assert saved.status_code == 201, saved.text
+    stage = saved.json()["stages"][0]
+    assert stage["goal"] == "初稿" and stage["dependsOn"] == [a]
+    cycle = await create([second, dict(first, dependsOn=[b])])
+    assert cycle.status_code == 400 and "VALIDATION_FAILED" in cycle.text
+
+    async def update(version, row):
+        response = await api_client.patch(
+            url + "/" + saved.json()["id"],
+            json={"baseVersion": version, "stages": [first, row]},
+            headers={**user["headers"], "Idempotency-Key": str(uuid4())},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["stages"][1]
+
+    legacy = {"id": b, "name": "撰写", "status": "IN_PROGRESS"}
+    retained = await update(1, legacy)
+    assert retained["goal"] == "初稿" and retained["dependsOn"] == [a]
+    cleared = await update(2, dict(legacy, goal=None, dependsOn=[]))
+    assert not cleared.get("goal") and not cleared.get("dependsOn")

@@ -70,6 +70,46 @@ class SpaceMigrationTest {
     }
 
     @Test
+    fun versionSixteenBackfillsOnlyLiveStagesWithoutChangingSessionHistory() = runTest {
+        val root = Files.createTempDirectory("session-v16").toFile()
+        val file = root.resolve("kaixu.db")
+        val notes = """{"workspaceIds":[],"links":[],"steps":[{"id":"n","text":"备忘","done":true}]}"""
+        try {
+            file.sqlite {
+                createSchema(16)
+                execSQL("""
+                    INSERT INTO tasks (id,title,created_by,status,priority,created_at,updated_at,updated_by,local_revision,sync_state)
+                    VALUES ('task','原任务','$owner','TODO','NORMAL',10,20,'$owner',0,'LOCAL_ONLY')
+                """)
+                for (id in listOf("done", "free", "removed")) {
+                    execSQL("""
+                        INSERT INTO work_sessions (id,task_id,stage_id,starts_at,ends_at,owner_user_id,status,is_locked,
+                            overlap_confirmed,focus_target_seconds,created_at,updated_at,updated_by,local_revision,
+                            sync_state,local_notes,deleted_at)
+                        VALUES ('$id','task',CASE WHEN '$id'!='free' THEN 's' END,1000,2000,'$owner','COMPLETED',
+                            1,0,1500,10,20,'$owner',1,'LOCAL_ONLY','$notes',CASE WHEN '$id'='removed' THEN 30 END)
+                    """)
+                }
+                execSQL("PRAGMA user_version = 16")
+            }
+            val db = openDesktopDatabase(file)
+            try {
+                val row = db.workSessionMilestoneDao().milestonesByTask("task").single()
+                assertEquals(listOf("done", "STAGE", "s"), listOf(row.sessionId, row.targetKind, row.targetId))
+                assertEquals(20L, row.createdAt)
+                val session = requireNotNull(db.workSessionDao().findById("done"))
+                assertEquals(notes, session.localNotes)
+                assertEquals(1500L, session.focusTargetSeconds)
+                assertEquals("COMPLETED", session.status.name)
+            } finally {
+                db.close()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun versionFifteenKeepsSessionNoteAndFocusTargetWithoutSampleSteps() = runTest {
         val root = Files.createTempDirectory("session-v15").toFile()
         try {
@@ -226,14 +266,14 @@ class SpaceMigrationTest {
                 val structure = mutableListOf<String>()
                 file.sqlite {
                     prepare("PRAGMA foreign_key_check").use { assertTrue(!it.step()) }
-                    prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(16L, it.getLong(0)) }
+                    prepare("PRAGMA user_version").use { assertTrue(it.step()); assertEquals(17L, it.getLong(0)) }
                     prepare("SELECT status, depends_on_json, revision FROM sync_outbox, sync_scope_state WHERE operation_id='op'").use {
                         assertTrue(it.step())
                         assertEquals("PENDING", it.getText(0))
                         assertEquals("[]", it.getText(1))
                         assertEquals("90071992547409930001", it.getText(2))
                     }
-                    for (table in listOf("tasks", "workspaces", "sync_scope_state", "sync_outbox", "weekly_routine_windows")) {
+                    for (table in listOf("tasks", "work_session_milestones", "workspaces", "sync_scope_state", "sync_outbox", "weekly_routine_windows")) {
                         for (pragma in listOf("table_info", "index_list", "foreign_key_list")) {
                             prepare("PRAGMA $pragma($table)").use { rows ->
                                 while (rows.step()) {

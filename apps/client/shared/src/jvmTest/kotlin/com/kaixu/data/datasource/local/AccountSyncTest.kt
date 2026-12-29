@@ -292,7 +292,7 @@ class AccountSyncTest {
         val server = requireNotNull(dao.session(id)).copy(status = WorkSessionStatus.COMPLETED,
             serverVersion = 4, focusTargetSeconds = null)
         recovered.merge(listOf(Snapshot("me", "4", null, listOf(requireNotNull(dao.task(task.id))),
-            sessions = listOf(server))))
+            sessions = listOf(SessionProjection(server, null)))))
         assertEquals(FocusSessionStatus.INTERRUPTED, db.focusSessionDao().findById(focus.id)?.status)
         assertEquals(500L, local.workSessions.findWorkSessionById(id)?.focusTargetSeconds)
         assertTrue(dao.sessionChanges(id).isEmpty())
@@ -1012,7 +1012,7 @@ class AccountSyncTest {
         val op = dao.sessionChanges(slot.id).single()
         store.markSending(listOf(op))
         store.result(op, failure(op.envelope(), "CONFLICT", "VERSION_CONFLICT"))
-        sync.sessions.review(listOf(peer), dao.sessionChanges(slot.id))
+        sync.sessions.review(listOf(SessionProjection(peer, null)), dao.sessionChanges(slot.id))
         return draft to requireNotNull(sync.sessions.observe(slot.id).first().remote)
     }
 
@@ -1085,14 +1085,14 @@ class AccountSyncTest {
         for (ended in listOf(row.copy(status = WorkSessionStatus.CANCELLED),
             row.copy(status = WorkSessionStatus.COMPLETED), row.copy(deletedAt = draft.startsAt),
             row.copy(taskId = null, detachedAt = draft.startsAt, detachReason = "TASK_UNAVAILABLE"))) {
-            sync.sessions.review(listOf(ended), pending)
+            sync.sessions.review(listOf(SessionProjection(ended, null)), pending)
             val review = requireNotNull(sync.sessions.observe(draft.id).first().remote)
             assertFalse(review.canCombine(draft))
             assertFailsWith<IllegalArgumentException> {
                 sync.sessions.resolve(draft, review, setOf(SessionField.LOCK))
             }
         }
-        sync.sessions.review(listOf(row.copy(ownerUserId = id)), pending)
+        sync.sessions.review(listOf(SessionProjection(row.copy(ownerUserId = id), null)), pending)
         assertNull(sync.sessions.observe(draft.id).first().remote)
         assertFailsWith<IllegalArgumentException> { sync.sessions.resolve(draft, peer, setOf(SessionField.NOTE)) }
         assertEquals(draft, local.workSessions.findWorkSessionById(draft.id))

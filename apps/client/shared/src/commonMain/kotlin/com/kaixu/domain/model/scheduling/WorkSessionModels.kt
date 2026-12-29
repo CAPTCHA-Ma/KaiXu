@@ -20,6 +20,7 @@ data class WorkSessionDraft(
     val isLocked: Boolean = false,
     val focusTargetSeconds: Long? = null,
     val stageId: String? = null,
+    val milestones: List<MilestoneRef>? = null,
 )
 
 /** 未指定变更时保留原阶段，显式传入空 ID 时解除关联。 */
@@ -34,6 +35,7 @@ data class WorkSessionEditDraft(
     val focusTargetSeconds: Long? = null,
     val localNotes: WorkSessionNotes? = null,
     val stageChange: WorkSessionStageChange? = null,
+    val milestones: List<MilestoneRef>? = null,
 )
 
 /** 面向日历拖拽与边缘拉伸的轻量改期参数，仅变更起止时间，保留说明、锁定与计时目标。 */
@@ -63,6 +65,7 @@ fun WorkSession.toDraftOrNull(): WorkSessionDraft? = taskId?.let { linkedTaskId 
         endsAt = endsAt,
         id = id,
         stageId = stageId,
+        milestones = milestones,
         note = note,
         isLocked = isLocked,
         focusTargetSeconds = focusTargetSeconds,
@@ -175,6 +178,8 @@ data class WorkSessionDetail(
     val canDelete: Boolean = false,
     val canStartFocus: Boolean = false,
     val initialDraft: WorkSessionEditDraft? = null,
+    val canEditTask: Boolean = false,
+    val resolvedMilestones: List<ResolvedMilestone> = task?.resolveMilestones(session.milestones).orEmpty(),
 )
 
 /** 指定任务下单个本人工作时段及其专注统计明细。 */
@@ -188,6 +193,7 @@ data class TaskWorkSessionItem(
     val canComplete: Boolean = false,
     val canCancel: Boolean = false,
     val canDelete: Boolean = true,
+    val resolvedMilestones: List<ResolvedMilestone> = emptyList(),
     val canStartFocus: Boolean = false,
 ) {
     val plannedDurationMillis: Long
@@ -212,6 +218,9 @@ data class TaskWorkSessionsSnapshot(
 ) {
     val sessions: List<WorkSession>
         get() = items.map { it.session }
+
+    val milestoneAnchors = sessions.flatMap { session -> session.milestones.map { it to session } }
+        .groupBy({ it.first }, { it.second })
 
     val totalCount: Int
         get() = items.size

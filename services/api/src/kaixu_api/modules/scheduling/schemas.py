@@ -222,6 +222,18 @@ class FixedEventListResponse(ResponseModel):
 # ------------------------------------------------------------------ WorkSession（仅本人）
 
 
+def _dedupe_stage_ids(value: list[UUID]) -> list[UUID]:
+    seen: set[UUID] = set()
+    unique: list[UUID] = []
+    for item in value:
+        if item not in seen:
+            seen.add(item)
+            unique.append(item)
+    if len(unique) > 100:
+        raise ValueError("关联阶段不能超过 100 个。")
+    return unique
+
+
 class WorkSessionCreateFields(StrictRequestModel):
     """本人工作时段创建载荷（REST POST 与同步命令 WORK_SESSION_CREATE 共用）。"""
 
@@ -229,8 +241,14 @@ class WorkSessionCreateFields(StrictRequestModel):
     starts_at: datetime = Field(alias="startsAt")
     ends_at: datetime = Field(alias="endsAt")
     note: str | None = None
+    stage_ids: list[UUID] = Field(default_factory=list, alias="stageIds", max_length=100)
     is_locked: bool = Field(default=False, alias="isLocked", strict=True)
     overlap_confirmed: bool = Field(default=False, alias="overlapConfirmed")
+
+    @field_validator("stage_ids")
+    @classmethod
+    def validate_stage_ids(cls, v: list[UUID]) -> list[UUID]:
+        return _dedupe_stage_ids(v)
 
     @field_validator("starts_at", mode="before")
     @classmethod
@@ -253,9 +271,17 @@ class WorkSessionPatchFields(StrictRequestModel):
     starts_at: datetime | None = Field(default=None, alias="startsAt")
     ends_at: datetime | None = Field(default=None, alias="endsAt")
     note: str | None = None
+    stage_ids: list[UUID] | None = Field(default=None, alias="stageIds", max_length=100)
     is_locked: bool | None = Field(default=None, alias="isLocked", strict=True)
     action: Literal["COMPLETE", "REMOVE"] | None = None
     overlap_confirmed: bool | None = Field(default=None, alias="overlapConfirmed")
+
+    @field_validator("stage_ids")
+    @classmethod
+    def validate_stage_ids(cls, v: list[UUID] | None) -> list[UUID]:
+        if v is None:
+            raise ValueError("stageIds 不能为 null。")
+        return _dedupe_stage_ids(v)
 
     @field_validator("starts_at", mode="before")
     @classmethod
@@ -285,6 +311,8 @@ class WorkSessionPatchFields(StrictRequestModel):
             raise ValueError("完成或删除时段须作为独立操作提交。")
         if "is_locked" in fields and self.is_locked is None:
             raise ValueError("isLocked 不能为 null。")
+        if "stage_ids" in fields and self.stage_ids is None:
+            raise ValueError("stageIds 不能为 null。")
         if not fields:
             raise ValueError("至少需要提供一个可修改的工作时段字段。")
         return self
@@ -300,6 +328,7 @@ class WorkSessionResponse(ResponseModel):
     starts_at: datetime
     ends_at: datetime
     note: str | None
+    stage_ids: list[UUID] = Field(default_factory=list, alias="stageIds")
     overlap_confirmed: bool
     is_locked: bool = False
     completed_at: datetime | None = None
@@ -318,6 +347,7 @@ class WorkSessionResponse(ResponseModel):
             starts_at=to_shanghai(session.starts_at),  # type: ignore[arg-type]
             ends_at=to_shanghai(session.ends_at),  # type: ignore[arg-type]
             note=session.note,
+            stage_ids=[UUID(str(sid)) for sid in (session.stage_ids or [])],
             overlap_confirmed=session.overlap_confirmed,
             is_locked=session.is_locked,
             completed_at=to_shanghai(session.completed_at),

@@ -17,6 +17,7 @@ import com.kaixu.app.di.AppGraph
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.domain.model.scheduling.milestoneSummary
 import com.kaixu.domain.model.tasks.*
 import com.kaixu.domain.validation.scheduling.ShanghaiTime
 
@@ -82,22 +83,57 @@ internal fun TaskSummary(
             task.blockedNote?.let { Text("阻碍  $it", color = AndroidKaiXuColors.Muted) }
             task.assigneeUserId?.let { Text("负责人  " + if (it == sources.actorId) "我" else it, color = AndroidKaiXuColors.Muted) }
             task.sourceExcerpt?.let { Text("来源  $it", color = AndroidKaiXuColors.Muted) }
-            task.stages.forEach { stage ->
-                Text(stage.name, fontWeight = FontWeight.SemiBold, color = AndroidKaiXuColors.Ink)
-                stage.steps.forEach { step ->
-                    Text((if (step.done) "✓ " else "○ ") + step.text, color = AndroidKaiXuColors.Muted)
-                }
+            if (task.stages.isNotEmpty()) {
+                AndroidHairlineDivider()
+                ReadOnlyStagesSection(
+                    stages = task.stages,
+                    title = "阶段拆解",
+                    readOnlyBadge = "只读",
+                )
             }
             if (resources.isNotEmpty()) Text("关联资料  " + resources.joinToString("、") { it.resource.name },
                 color = AndroidKaiXuColors.Muted)
             val slots = detail.workSessions.filter { it.status != WorkSessionStatus.CANCELLED }.sortedBy { it.startsAt }
             if (slots.isNotEmpty()) {
                 AndroidHairlineDivider()
-                Text("工作时段", fontWeight = FontWeight.SemiBold, color = AndroidKaiXuColors.Ink)
-                slots.forEach {
-                    Text(ShanghaiTime.format(it.startsAt) + " – " + ShanghaiTime.format(it.endsAt).drop(5) +
-                        if (it.status == WorkSessionStatus.COMPLETED) "  已完成" else "",
-                        fontSize = 13.sp, color = AndroidKaiXuColors.Muted)
+                Text("工作时段", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = AndroidKaiXuColors.Ink)
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    slots.forEach { slot ->
+                        val stageSummary = slot.milestoneSummary(task)
+                        AndroidSubSurface(
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = ShanghaiTime.format(slot.startsAt) + " – " + ShanghaiTime.format(slot.endsAt).drop(5),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AndroidKaiXuColors.Ink,
+                                )
+                                if (slot.status == WorkSessionStatus.COMPLETED) {
+                                    AndroidStatusBadge(
+                                        text = "已完成",
+                                        backgroundColor = AndroidKaiXuColors.SessionTint,
+                                        contentColor = AndroidKaiXuColors.SessionAccent,
+                                    )
+                                }
+                            }
+                            stageSummary?.let { summary ->
+                                AndroidStatusBadge(
+                                    text = formatSliceMilestoneMarker(summary) ?: summary,
+                                    backgroundColor = AndroidKaiXuColors.SessionTint,
+                                    contentColor = AndroidKaiXuColors.SessionAccent,
+                                )
+                            }
+                            slot.note?.takeIf { it.isNotBlank() }?.let { note ->
+                                Text(note, fontSize = 12.sp, color = AndroidKaiXuColors.Muted)
+                            }
+                        }
+                    }
                 }
             }
         }

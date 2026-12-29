@@ -129,10 +129,15 @@ internal data class ResourceProjection(
     val row: ResourceEntity, val current: String?, val links: Set<String>,
 )
 
+internal data class SessionProjection(
+    val row: WorkSessionEntity,
+    val stageIds: List<String>?,
+)
+
 internal data class Snapshot(
     val key: String, val revision: String, val space: Projection?, val tasks: List<TaskEntity>,
     val events: List<EventProjection> = emptyList(),
-    val sessions: List<WorkSessionEntity> = emptyList(),
+    val sessions: List<SessionProjection> = emptyList(),
     val resources: List<ResourceProjection> = emptyList(),
     val remaining: Map<String, RemoteEstimate> = emptyMap(),
     val records: Map<Pair<String, String>, JsonObject> = emptyMap(),
@@ -144,7 +149,7 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
     val seen = mutableSetOf<String>()
     val tasks = mutableMapOf<String, TaskEntity>()
     val events = mutableMapOf<String, EventProjection>()
-    val sessions = mutableListOf<WorkSessionEntity>()
+    val sessions = mutableListOf<SessionProjection>()
     val resources = mutableListOf<ResourceProjection>()
     val remaining = mutableMapOf<String, RemoteEstimate>()
     val records = mutableMapOf<Pair<String, String>, JsonObject>()
@@ -181,19 +186,31 @@ internal suspend fun SyncRemote.snapshot(account: String, key: String, revision:
                     val cancelled = millisOrNull("cancelledAt") != null
                     val completed = millisOrNull("completedAt") != null
                     require(!cancelled || !completed)
-                    sessions += WorkSessionEntity(id, task, millis("startsAt"), millis("endsAt"),
-                        ownerUserId = account, note = optional("note"),
-                        status = when {
-                        cancelled -> WorkSessionStatus.CANCELLED
-                        completed -> WorkSessionStatus.COMPLETED
-                        else -> WorkSessionStatus.PLANNED
-                    },
-                    isLocked = this["isLocked"]?.jsonPrimitive?.boolean ?: false,
-                    deletedAt = millisOrNull("deletedAt"),
-                        overlapConfirmed = getValue("overlapConfirmed").jsonPrimitive.boolean,
-                        detachedAt = millisOrNull("detachedAt"), detachReason = "TASK_DELETED".takeIf { task == null },
-                        createdAt = millis("createdAt"), updatedAt = millis("updatedAt"),
-                        serverVersion = version("version"), syncState = SyncState.SYNCED)
+                    val stageIds = if ("stageIds" in this) {
+                        val arr = getValue("stageIds").jsonArray
+                        require(arr.size <= 100)
+                        arr.map { element ->
+                            val primitive = element.jsonPrimitive
+                            require(primitive.isString)
+                            Uuid.parseHexDash(primitive.content).toString()
+                        }.distinct()
+                    } else null
+                    sessions += SessionProjection(
+                        row = WorkSessionEntity(id, task, millis("startsAt"), millis("endsAt"),
+                            ownerUserId = account, note = optional("note"),
+                            status = when {
+                                cancelled -> WorkSessionStatus.CANCELLED
+                                completed -> WorkSessionStatus.COMPLETED
+                                else -> WorkSessionStatus.PLANNED
+                            },
+                            isLocked = this["isLocked"]?.jsonPrimitive?.boolean ?: false,
+                            deletedAt = millisOrNull("deletedAt"),
+                            overlapConfirmed = getValue("overlapConfirmed").jsonPrimitive.boolean,
+                            detachedAt = millisOrNull("detachedAt"), detachReason = "TASK_DELETED".takeIf { task == null },
+                            createdAt = millis("createdAt"), updatedAt = millis("updatedAt"),
+                            serverVersion = version("version"), syncState = SyncState.SYNCED),
+                        stageIds = stageIds,
+                    )
                 }
                 "RESOURCE" -> resources += record.resourceProjection(key)
                 "TASK_USER_STATE" -> {

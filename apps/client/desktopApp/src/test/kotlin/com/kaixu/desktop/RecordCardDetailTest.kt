@@ -1,5 +1,6 @@
 package com.kaixu.desktop
 
+import com.kaixu.domain.model.scheduling.ref
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -47,9 +48,16 @@ import com.kaixu.desktop.app.LocalResourceDirectory
 import com.kaixu.desktop.app.WorkspaceFiles
 import com.kaixu.desktop.presentation.ui.resources.LocalFilePicker
 import com.kaixu.desktop.presentation.theme.KaiXuTheme
+import com.kaixu.desktop.presentation.ui.records.AiBreakdownDialog
 import com.kaixu.desktop.presentation.ui.records.LocalRecordRoute
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
+import com.kaixu.desktop.presentation.ui.scheduling.SessionConflictDialog
+import com.kaixu.desktop.sync.ChatPreferences
+import com.kaixu.desktop.sync.ChatProfile
+import com.kaixu.domain.model.scheduling.withMilestones
+import com.kaixu.domain.repository.SessionField
+import com.kaixu.domain.repository.SessionVersion
 import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailContent
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailViewModel
@@ -64,7 +72,6 @@ import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionStageChange
 import com.kaixu.domain.model.scheduling.WorkSessionNotes
 import com.kaixu.domain.model.scheduling.toEditDraft
-import com.kaixu.desktop.presentation.ui.workspaces.LocalWorkspaceFeeds
 import com.kaixu.domain.model.tasks.TaskStage
 import com.kaixu.domain.model.tasks.TaskStep
 import com.kaixu.domain.model.scheduling.WorkSessionDraft
@@ -142,7 +149,6 @@ class RecordCardDetailTest {
         width: Dp = 1080.dp,
         dataSources: LocalDataSources = sources,
         pickedFiles: List<java.io.File> = emptyList(),
-        feeds: FeedTestEngine? = null,
     ) {
         compose.setContent {
             if (visible.value) {
@@ -150,7 +156,6 @@ class RecordCardDetailTest {
                     LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner,
                     LocalResourceDirectory provides directory.resolve("resources"),
                     LocalFilePicker provides { pickedFiles },
-                    LocalWorkspaceFeeds provides feeds,
                 ) {
                     KaiXuTheme {
                         Box(Modifier.width(width).height(760.dp)) {
@@ -449,51 +454,132 @@ class RecordCardDetailTest {
     }
 
     @Test
-    fun stageSuggestionsAreOptionalEditableAndUseTheTaskEstimate() {
-        val task = runBlocking {
-            sources.tasks.createTask(Task(newLocalId(), "交付报告", description = "收集材料\n复核\n提交", estimatedMinutes = 65))
+    fun sessionGoalsWriteThroughAndUnfinishedStepsMoveOnConfirmation() {
+        val graph = AppGraph(sources)
+        val a = TaskStep(newLocalId(), "核对数字", false)
+        val b = TaskStep(newLocalId(), "提交表格", false)
+        val stage = TaskStage(newLocalId(), "检查", 30, TaskStatus.TODO, listOf(a, b))
+        val task = runBlocking { sources.tasks.createTask(Task(title = "统计报告", stages = listOf(stage))) }
+        val now = System.currentTimeMillis()
+        val first = WorkSession(newLocalId(), task.id, now - 60000, now, milestones = listOf(a.ref, b.ref))
+        val next = WorkSession(newLocalId(), task.id, now + 3600000, now + 7200000)
+        runBlocking { sources.workSessions.createWorkSessions(listOf(first, next)) }
+        mountRecord(graph, LocalRecordTarget(RecordKind.SESSION, first.id))
+        awaitTag("manage-targets")
+        captureDetail("session-goals")
+        clickTag("milestone-${stage.id}-item-${a.id}")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.tasks.findTaskById(task.id)!!.stages.single().steps.first().done }
         }
-        val feeds = FeedTestEngine(emptyMap())
-        mountRecord(AppGraph(sources), LocalRecordTarget(RecordKind.TASK, task.id), feeds = feeds)
+        clickTag("session-complete-button")
+        awaitTag("settle-next")
+        captureDetail("settlement", "session-manager")
+        clickTag("settle-next")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.workSessions.findWorkSessionById(next.id)?.milestones == listOf(b.ref) }
+        }
+        assertEquals(WorkSessionStatus.COMPLETED, runBlocking { sources.workSessions.findWorkSessionById(first.id)?.status })
+    }
+
+    @Test
+    fun focusSettlementBooksSuggestedContinuationAndKeepsFeedback() {
+        val graph = AppGraph(sources)
+        val stage = TaskStage(newLocalId(), "初稿", 30, TaskStatus.TODO)
+        val task = runBlocking { sources.tasks.createTask(Task(title = "写报告", stages = listOf(stage))) }
+        val now = System.currentTimeMillis()
+        val first = WorkSession(newLocalId(), task.id, now - 60000, now + 60000, stageId = stage.id)
+        runBlocking { sources.workSessions.createWorkSession(first) }
+        mountRecord(graph, LocalRecordTarget(RecordKind.SESSION, first.id))
+        awaitTag("session-focus-start")
+        clickTag("session-focus-start")
+        awaitTag("session-focus-finish")
+        clickTag("session-focus-finish")
+        awaitTag("settle-slot-0")
+        compose.onNodeWithTag("session-focus-feedback-input").performTextReplacement("还差结论")
+        clickTag("settle-slot-0")
+        compose.waitUntil(5_000) {
+            runBlocking { graph.workSessionUseCases.listByTask(task.id).size == 2 }
+        }
+        val detail = runBlocking { graph.workSessionUseCases.getDetail(first.id)!! }
+        assertEquals(WorkSessionStatus.COMPLETED, detail.session.status)
+        assertEquals("还差结论", detail.focusSessions.single().feedback)
+        val added = runBlocking { graph.workSessionUseCases.listByTask(task.id).last() }
+        assertTrue(added.startsAt >= first.endsAt)
+        assertEquals(listOf(stage.ref), added.milestones)
+    }
+
+    @Test
+    fun createInlineStageAndBindStageToSessionWithoutOpeningPropertiesForm() {
+        val task = runBlocking { sources.tasks.createTask(Task(title = "调研报告")) }
+        val session = WorkSession(newLocalId(), task.id, at("2027-01-03", 14), at("2027-01-03", 15))
+        runBlocking { sources.workSessions.createWorkSession(session) }
+        mountRecord(AppGraph(sources), LocalRecordTarget(RecordKind.TASK, task.id))
         awaitTag("task-stage-create")
+        // 未启用 AI 时不显示 AI 建议与已移除的大纲入口
         compose.onNodeWithTag("task-stage-suggest").assertDoesNotExist()
-        compose.onNodeWithText("建议阶段").assertDoesNotExist()
-        feeds.state.value = feeds.state.value.copy(aiEnabled = true)
-        awaitTag("task-stage-suggest")
-        clickTag("task-stage-suggest")
-        awaitTag("stage-suggestion-dialog")
-        feeds.state.value = feeds.state.value.copy(aiEnabled = false)
-        compose.waitUntil(5_000) { compose.onAllNodesWithTag("stage-suggestion-dialog").fetchSemanticsNodes().isEmpty() }
-        compose.onNodeWithTag("task-stage-suggest").assertDoesNotExist()
-        compose.onNodeWithText("建议阶段").assertDoesNotExist()
-        compose.onNodeWithTag("task-stage-create").assertExists()
-        feeds.state.value = feeds.state.value.copy(aiEnabled = true)
-        awaitTag("task-stage-suggest")
-        compose.onNodeWithTag("stage-suggestion-dialog").assertDoesNotExist()
-        clickTag("task-stage-suggest")
-        awaitTag("stage-suggestion-1")
-        captureDetail("stage-suggestions", "stage-suggestion-dialog")
-        clickTag("stage-suggestion-1")
-        clickTag("stage-suggestion-adopt")
-        awaitTag("task-stage-name-0")
-        compose.onNodeWithTag("task-stage-name-0").assertTextEquals("收集材料")
-        compose.onNodeWithTag("task-stage-name-1").assertTextEquals("提交")
-        assertTrue(runBlocking { sources.tasks.findTaskById(task.id)!!.stages.isEmpty() })
-        clickTag("task-edit-cancel")
-        awaitTag("task-stage-suggest")
-        compose.onNodeWithTag("task-stage-row-1").assertDoesNotExist()
-        clickTag("task-stage-suggest")
-        awaitTag("stage-suggestion-adopt")
-        clickTag("stage-suggestion-adopt")
-        awaitTag("task-stage-name-0")
-        compose.onNodeWithTag("task-stage-name-1").performTextReplacement("复核引文")
-        clickTag("task-edit-save")
-        awaitTag("task-stage-row-3")
-        captureDetail("stage-saved")
-        val saved = runBlocking { sources.tasks.findTaskById(task.id)!!.stages }
-        assertEquals(listOf("收集材料", "复核引文", "提交"), saved.map { it.name })
-        assertEquals(65, saved.sumOf { it.estimatedMinutes ?: 0 })
-        assertTrue(saved.all { it.status == TaskStatus.TODO })
+        compose.onNodeWithTag("task-outline").assertDoesNotExist()
+        clickTag("task-stage-create")
+        compose.onNodeWithTag("inline-stage").performTextReplacement("访谈")
+        clickTag("inline-stage-add")
+        awaitTag("inline-step-open-0")
+        clickTag("inline-step-open-0")
+        awaitTag("inline-step-0")
+        compose.onNodeWithTag("inline-step-0").performTextReplacement("预约受访者")
+        clickTag("inline-step-add-0")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.tasks.findTaskById(task.id)?.stages?.firstOrNull()?.steps?.size == 1 }
+        }
+        val stage = runBlocking { sources.tasks.findTaskById(task.id)!!.stages.single() }
+        val step = stage.steps.single()
+        // 仅阶段可关联时段，步骤本身不提供关联时段按钮
+        compose.onNodeWithTag("anchor-${step.id}").assertDoesNotExist()
+        awaitTag("anchor-${stage.id}")
+        clickTag("anchor-${stage.id}")
+        clickTag("anchor-${stage.id}-${session.id}")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.workSessions.findWorkSessionById(session.id)?.milestones == listOf(stage.ref) }
+        }
+        compose.onNodeWithTag("task-stage-row-1").performScrollTo()
+        captureDetail("anchor-options")
+        clickTag("anchor-${stage.id}")
+        captureDetail("anchored-task")
+        clickTag("anchor-${stage.id}")
+        clickTag("anchor-${stage.id}-${session.id}")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.workSessions.findWorkSessionById(session.id)?.milestones?.isEmpty() == true }
+        }
+    }
+
+    @Test
+    fun stageEstimateSyncUpdatesTaskEstimateAndSessionShowsStageChecklist() {
+        val stepA = TaskStep(newLocalId(), "收集资料", false)
+        val stage1 = TaskStage(newLocalId(), "调研", 30, TaskStatus.TODO, listOf(stepA))
+        val stage2 = TaskStage(newLocalId(), "编写", 90, TaskStatus.TODO)
+        val task = runBlocking {
+            sources.tasks.createTask(
+                Task(newLocalId(), "交付报告", estimatedMinutes = 65, stages = listOf(stage1, stage2)),
+            )
+        }
+        val session = WorkSession(
+            newLocalId(),
+            task.id,
+            at("2027-01-03", 14),
+            at("2027-01-03", 15),
+            milestones = listOf(stage1.ref),
+        )
+        runBlocking { sources.workSessions.createWorkSession(session) }
+        val graph = AppGraph(sources)
+        mountRecord(graph, LocalRecordTarget(RecordKind.TASK, task.id))
+        awaitTag("sync-stage-total")
+        clickTag("sync-stage-total")
+        compose.waitUntil(5_000) { runBlocking { sources.tasks.findTaskById(task.id)?.estimatedMinutes == 120 } }
+        // 打开已关联阶段的个人时段，自动展示该阶段下的可勾选步骤清单并回写任务
+        mountRecord(graph, LocalRecordTarget(RecordKind.SESSION, session.id))
+        awaitTag("milestone-${stage1.id}-item-${stepA.id}")
+        clickTag("milestone-${stage1.id}-item-${stepA.id}")
+        compose.waitUntil(5_000) {
+            runBlocking { sources.tasks.findTaskById(task.id)!!.stages.first().steps.single().done }
+        }
     }
 
     @Test
@@ -1150,7 +1236,7 @@ class RecordCardDetailTest {
         }
         mountRecord(graph, LocalRecordTarget(RecordKind.SESSION, session.id))
         awaitTag("record-title")
-        compose.onNodeWithText("阶段 · 准备材料").assertExists()
+        compose.onNodeWithText("准备材料").assertExists()
         val nextStage = runBlocking { requireNotNull(sources.tasks.findTaskById(taskId)).stages.last() }
         compose.onNodeWithText("准备资料").assertDoesNotExist()
         clickTag("edit-record")
@@ -1164,6 +1250,7 @@ class RecordCardDetailTest {
         awaitTag("session-edit-start")
         awaitTag("session-edit-target")
 
+        clickTag("session-stage-${session.stageId}")
         clickTag("session-stage-${nextStage.id}")
         compose.onNodeWithTag("session-edit-note").performTextReplacement("更新后的时段目标")
         compose.onNodeWithTag("session-edit-start").performTextReplacement("10:30")
@@ -1239,5 +1326,124 @@ class RecordCardDetailTest {
                 cleared.close()
             }
         }
+    }
+
+    @Test
+    fun aiBreakdownDialogSupportsInlineEditAndReplaceTodoWithSessionWarning() {
+        val activeStage = TaskStage("stage-active", "进行中阶段", 40, TaskStatus.IN_PROGRESS)
+        val todoStage = TaskStage("stage-todo", "旧未开始阶段", 30, TaskStatus.TODO)
+        val task = Task(
+            id = newLocalId(),
+            title = "AI 拆解测试任务",
+            stages = listOf(activeStage, todoStage),
+        )
+        val preferences = ChatPreferences(directory, LOCAL_ACTOR_ID)
+        val profile = ChatProfile(enabled = true, endpoint = "https://example.invalid/v1/chat/completions", model = "demo", hasKey = true)
+        var applied: List<TaskStage>? = null
+
+        compose.setContent {
+            if (visible.value) {
+                CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {
+                    KaiXuTheme {
+                        AiBreakdownDialog(
+                            task = task,
+                            stage = null,
+                            preferences = preferences,
+                            profile = profile,
+                            resources = emptyList(),
+                            linkedSessionCountByStageId = mapOf(todoStage.id to 1),
+                            onDismiss = {},
+                            onApply = { applied = it },
+                            breakdown = {
+                                listOf(
+                                    TaskStage(
+                                        id = "ai-stage-1",
+                                        name = "AI 原阶段",
+                                        estimatedMinutes = 45,
+                                        status = TaskStatus.TODO,
+                                        goal = "原交付目标",
+                                        steps = listOf(
+                                            TaskStep("ai-step-1", "步骤一", false),
+                                            TaskStep("ai-step-2", "步骤二", false),
+                                        ),
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        awaitTag("ai-breakdown-send")
+        clickTag("ai-breakdown-send")
+        awaitTag("ai-stage-name-0")
+
+        compose.onNodeWithTag("ai-stage-name-0").performTextReplacement("调整后阶段")
+        compose.onNodeWithTag("ai-stage-duration-0").performTextReplacement("75")
+        compose.onNodeWithTag("ai-stage-goal-0").performTextReplacement("新交付目标")
+        compose.onNodeWithTag("ai-stage-0-step-0").performTextReplacement("修改后的步骤一")
+        clickTag("ai-stage-0-step-remove-1")
+        clickTag("ai-stage-0-step-add")
+        awaitTag("ai-stage-0-step-1")
+        compose.onNodeWithTag("ai-stage-0-step-1").performTextReplacement("新增步骤二")
+
+        clickTag("ai-apply-mode-replace-todo")
+        awaitTag("ai-replace-todo-notice")
+        compose.onNodeWithText("其中 1 个未开始阶段已关联计划时段，替换后将自动解除这些时段的阶段关联。").assertIsDisplayed()
+
+        clickTag("ai-breakdown-adopt")
+        compose.waitUntil(5_000) { applied != null }
+
+        val result = requireNotNull(applied)
+        assertEquals(listOf("stage-active", "ai-stage-1"), result.map { it.id })
+        val adopted = result[1]
+        assertEquals("调整后阶段", adopted.name)
+        assertEquals(75, adopted.estimatedMinutes)
+        assertEquals("新交付目标", adopted.goal)
+        assertEquals(listOf("修改后的步骤一", "新增步骤二"), adopted.steps.map { it.text })
+    }
+
+    @Test
+    fun sessionConflictDialogDisplaysAndSelectsStageBindings() {
+        val stageA = TaskStage("st-a", "方案设计", 30, TaskStatus.TODO)
+        val stageB = TaskStage("st-b", "接口联调", 45, TaskStatus.TODO)
+        val local = WorkSession(
+            id = "sess-1",
+            taskId = "task-1",
+            startsAt = at("2026-12-22", 9, 0),
+            endsAt = at("2026-12-22", 10, 0),
+            ownerUserId = LOCAL_ACTOR_ID,
+        ).withMilestones(listOf(stageA.ref))
+        val remote = local.withMilestones(listOf(stageB.ref))
+        val peer = SessionVersion(remote, version = 2, deleted = false)
+        var submitted: Set<SessionField>? = null
+
+        compose.setContent {
+            if (visible.value) {
+                CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {
+                    KaiXuTheme {
+                        SessionConflictDialog(
+                            local = local,
+                            peer = peer,
+                            task = "同步冲突任务",
+                            busy = false,
+                            error = null,
+                            fullScreen = true,
+                            close = {},
+                            stages = listOf(stageA, stageB),
+                            submit = { fields, _, _ -> submitted = fields },
+                        )
+                    }
+                }
+            }
+        }
+
+        awaitTag("session-local-STAGES")
+        compose.onNodeWithText("阶段：方案设计").assertIsDisplayed()
+        compose.onNodeWithText("阶段：接口联调").assertIsDisplayed()
+        clickTag("session-local-STAGES")
+        clickTag("session-sync-adopt")
+        assertEquals(setOf(SessionField.STAGES), submitted)
     }
 }

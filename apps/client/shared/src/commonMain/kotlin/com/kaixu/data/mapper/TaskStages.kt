@@ -11,6 +11,8 @@ internal fun encodeTaskStages(stages: List<TaskStage>): String? =
             addJsonObject {
                 put("id", stage.id)
                 put("name", stage.name)
+                stage.goal?.let { put("goal", it) }
+                if (stage.dependsOn.isNotEmpty()) put("dependsOn", JsonArray(stage.dependsOn.map(::JsonPrimitive)))
                 put("estimatedMinutes", stage.estimatedMinutes)
                 put("status", stage.status.name)
                 putJsonArray("steps") {
@@ -31,6 +33,8 @@ internal fun decodeTaskStages(raw: String?): List<TaskStage> =
         val row = element.jsonObject
         TaskStage(
             id = row.getValue("id").jsonPrimitive.content,
+            goal = row["goal"]?.jsonPrimitive?.contentOrNull,
+            dependsOn = row["dependsOn"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content },
             name = row.getValue("name").jsonPrimitive.content,
             estimatedMinutes = row["estimatedMinutes"]?.jsonPrimitive?.intOrNull,
             status = TaskStatus.valueOf(row.getValue("status").jsonPrimitive.content),

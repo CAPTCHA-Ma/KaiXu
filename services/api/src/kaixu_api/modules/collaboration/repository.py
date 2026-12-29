@@ -197,6 +197,7 @@ class CollaborationRepository:
             )
             .values(
                 task_id=None,
+                stage_ids=[],
                 detached_at=now,
                 version=WorkSession.version + 1,
                 updated_at=now,

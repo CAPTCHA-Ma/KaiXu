@@ -1,5 +1,6 @@
 package com.kaixu.domain.usecase.scheduling
 
+import com.kaixu.domain.model.scheduling.milestoneSummary
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.domain.model.scheduling.Recurrence
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
@@ -128,6 +129,7 @@ class QueryHomeAgendaUseCase(
                         time = session.startsAt,
                         endsAt = session.endsAt,
                         workspace = workspaceLabel(task?.workspaceId),
+                        milestoneSummary = session.milestoneSummary(task),
                         completed = session.status == WorkSessionStatus.COMPLETED,
                     ),
                 )

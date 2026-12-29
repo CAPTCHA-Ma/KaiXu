@@ -546,12 +546,13 @@ class TaskService:
     def _merge_stage_edits(
         current: list[dict[str, Any]], edits: list[TaskStageEdit]
     ) -> list[dict[str, Any]]:
-        # 客户端只编辑展示字段。保留阶段 API 写入的目标、依赖和原完成时间。
+        # 旧客户端不传目标和依赖，只有显式提交的 null / [] 才清空。
         previous = {row["id"]: row for row in current}
         result = []
         for order, edit in enumerate(edits, 1):
             row = dict(previous.get(str(edit.id), {"goal": None, "dependsOn": []}))
-            row.update(edit.model_dump(mode="json", by_alias=True))
+            omitted = {"goal", "depends_on"} - edit.model_fields_set
+            row.update(edit.model_dump(mode="json", by_alias=True, exclude=omitted))
             row["sortOrder"] = order
             if edit.status != "COMPLETED":
                 row["completedAt"] = None

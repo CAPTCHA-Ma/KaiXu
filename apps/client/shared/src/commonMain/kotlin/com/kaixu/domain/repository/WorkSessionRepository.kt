@@ -27,6 +27,7 @@ interface WorkSessionWriteScope {
     suspend fun listFocusSessions(workSessionId: String): List<FocusSession>
     suspend fun getFocusDuration(workSessionId: String): FocusDuration
 
+    suspend fun updateTaskProgress(task: Task, change: Task): Boolean
     suspend fun updateEstimate(task: Task, minutes: Int?): Boolean
     suspend fun insertSessions(values: List<WorkSession>): List<WorkSession>
     suspend fun replaceSession(value: WorkSession): Boolean

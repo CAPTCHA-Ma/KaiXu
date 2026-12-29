@@ -8,7 +8,13 @@ import com.kaixu.domain.model.tasks.*
 import java.util.UUID
 import kotlinx.serialization.json.*
 
-internal data class Focus(val id: String, val version: Long, val status: String)
+internal data class Focus(
+    val id: String,
+    val version: Long,
+    val status: String,
+    val taskId: String? = null,
+    val workSessionId: String? = null,
+)
 internal data class Device(val id: String, val current: Boolean, val lastUsed: String)
 
 internal sealed interface Action {
@@ -40,7 +46,9 @@ internal suspend fun AccountApi.devices() = call("/devices").rows().map {
 internal suspend fun AccountApi.focus(id: String): Focus {
     val row = call("/focus-sessions/$id")
     require(row.id() == id)
-    return Focus(id, row.version(), row.text("status"))
+    val taskId = row["taskId"]?.jsonPrimitive?.contentOrNull?.let { UUID.fromString(it).toString() }
+    val workSessionId = row["workSessionId"]?.jsonPrimitive?.contentOrNull?.let { UUID.fromString(it).toString() }
+    return Focus(id, row.version(), row.text("status"), taskId = taskId, workSessionId = workSessionId)
 }
 
 /** 只转换现有控件的参数。校验、持久化和待同步操作由共享用例负责。 */

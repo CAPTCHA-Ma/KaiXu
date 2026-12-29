@@ -67,7 +67,7 @@ object SchedulingInput {
             WorkSession(
                 id = clean.id,
                 taskId = clean.taskId,
-                stageId = clean.stageId,
+                milestones = clean.milestones ?: stageRefs(clean.stageId),
                 startsAt = clean.startsAt,
                 endsAt = clean.endsAt,
                 ownerUserId = ownerUserId,
@@ -86,8 +86,9 @@ object SchedulingInput {
         requireRange(value.startsAt, value.endsAt)
         requirePositiveFocusTarget(value.focusTargetSeconds)
         require(if (value.taskId != null) value.detachedAt == null && value.detachReason == null
-            else value.detachedAt != null && !value.detachReason.isNullOrBlank() && value.stageId == null) { "任务关联与脱链信息不一致" }
-        return value.copy(note = value.note?.trim()?.takeIf { it.isNotEmpty() })
+            else value.detachedAt != null && !value.detachReason.isNullOrBlank() && value.stageId == null &&
+                value.milestones.isEmpty()) { "任务关联与脱链信息不一致" }
+        return value.withMilestones(value.milestones).copy(note = value.note?.trim()?.takeIf { it.isNotEmpty() })
     }
 
     fun focusSession(value: FocusSession): FocusSession {

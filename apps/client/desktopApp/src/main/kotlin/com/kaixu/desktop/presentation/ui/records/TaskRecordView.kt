@@ -1,5 +1,11 @@
 package com.kaixu.desktop.presentation.ui.records
 
+import com.kaixu.domain.model.resources.Resource
+import com.kaixu.domain.model.scheduling.*
+import com.kaixu.domain.model.tasks.TaskStep
+import com.kaixu.desktop.sync.ChatPreferences
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.DisposableEffect
 import com.kaixu.domain.model.tasks.TaskStage
 import com.kaixu.desktop.presentation.ui.home.SharedDateField
 import androidx.compose.animation.AnimatedVisibility
@@ -10,7 +16,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,7 +42,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -52,7 +56,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -61,7 +64,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaixu.data.datasource.local.LocalDataSources
 import com.kaixu.desktop.presentation.ui.resources.AccountTaskResources
-import com.kaixu.desktop.presentation.ui.workspaces.LocalWorkspaceFeeds
 import com.kaixu.desktop.presentation.components.DesktopDurationUnit
 import com.kaixu.desktop.presentation.components.DesktopDurationUnitInput
 import com.kaixu.desktop.presentation.components.DesktopHairlineDivider
@@ -166,7 +168,7 @@ private fun TaskEditFormState.withNewStage() = copy(
 private data class NewSessionFormState(
     val time: RecordTimeInput,
     val note: String = "",
-    val stageId: String? = null,
+    val milestones: List<MilestoneRef> = emptyList(),
     val focusTargetMinutesText: String = "",
     val error: String? = null,
 ) {
@@ -196,6 +198,12 @@ internal fun TaskRecordView(
     val actorId = sources.actorId
     val workspace = detail.workspace
     val sessions = content.sessions
+    val hover = remember(task.id) { SessionHover() }
+    var confirmedResources by remember(sources, task.id, task.workspaceId) {
+        mutableStateOf(emptyList<Resource>())
+    }
+    val chat = (accountHost?.state?.value as? com.kaixu.desktop.app.DesktopSpace)
+        ?.takeIf { it.sources === sources && !it.invalidChatSettings }?.chatPreferences
     val today = remember(nowMillis) { RecordZone.localDateOf(nowMillis) }
     val isCompleted = task.status == TaskStatus.COMPLETED
 
@@ -371,7 +379,7 @@ internal fun TaskRecordView(
             }
             WorkSessionDraft(
                 taskId = task.id,
-                stageId = newSessionForm.stageId,
+                milestones = newSessionForm.milestones,
                 startsAt = start,
                 endsAt = end,
                 note = newSessionForm.note.trim().ifEmpty { null },
@@ -668,9 +676,23 @@ internal fun TaskRecordView(
 
                 TaskStagesDecompositionSection(
                     task = task,
-                    onAdopt = { added -> editor.begin(currentDraft().copy(stages = task.stages + added)) },
-                    canEdit = detail.canEdit && !busy,
-                    onAddStage = { editor.begin(currentDraft().withNewStage()) },
+                    sessions = sessions,
+                    hover = hover,
+                    nowMillis = nowMillis,
+                    canEdit = detail.canEdit,
+                    busy = busy,
+                    chat = chat,
+                    resources = confirmedResources,
+                    onUpdateMilestones = { session, targets ->
+                        scope.launchRecordAction(onToast) {
+                            viewModel.updateMilestones(session, targets)
+                        }
+                    },
+                    onSync = { minutes ->
+                        scope.launchRecordAction(onToast) {
+                            viewModel.saveTaskDraft(task.copy(estimatedMinutes = minutes).toDraft(), original = task)
+                        }
+                    },
                     onChange = { stages ->
                         scope.launchRecordAction(onToast) {
                             viewModel.saveTaskDraft(task.copy(stages = stages).toDraft(), original = task)
@@ -679,7 +701,7 @@ internal fun TaskRecordView(
                 )
                 val workspaceId = task.workspaceId
                 if (sources.sync != null && workspaceId != null) {
-                    AccountTaskResources(sources, workspaceId, task.id, onOpenResource)
+                    AccountTaskResources(sources, workspaceId, task.id, onOpenResource, onLinked = { confirmedResources = it })
                 } else {
                     RecordLinkedResourcesSection(
                         RecordLinks(workspaceIds = content.linkedResourceIds).resolve(content.workspaceResources),
@@ -709,6 +731,10 @@ internal fun TaskRecordView(
                         task = task,
                         sessions = sessions,
                         work = work,
+                        hover = hover,
+                        onRemaining = { remaining ->
+                            scope.launchRecordAction(onToast) { viewModel.syncRemaining(task, remaining) }
+                        },
                         onPersonal = { editingPersonal = true },
                         canEdit = detail.canEdit,
                         busy = busy || editing,
@@ -773,92 +799,80 @@ internal fun TaskRecordView(
     }
 }
 
-// 优先沿用用户列出的步骤；单段说明则提供可编辑的通用模板。
-private fun stageSuggestions(task: Task): List<String> {
-    val lines = task.description.orEmpty().lineSequence().map { it.trim().trimStart('-', '*', '•').trim() }
-        .filter { it.length in 1..120 }.distinct().take(5).toList()
-    val template = lines.takeIf { it.size > 1 } ?: listOf("梳理需求与资料", "完成核心内容", "检查与交付")
-    val existing = task.stages.map { it.name.trim() }.toSet()
-    return template.filterNot { it in existing }.take((100 - task.stages.size).coerceAtLeast(0))
-}
+private class SessionHover {
+    var id by mutableStateOf<String?>(null)
 
-@Composable
-private fun StageSuggestionsDialog(
-    task: Task,
-    suggestions: List<String>,
-    onDismiss: () -> Unit,
-    onAdopt: (List<TaskStage>) -> Unit,
-) {
-    val palette = currentKaiXuPalette
-    var selected by remember(suggestions) { mutableStateOf(suggestions.toSet()) }
-    val available = (task.estimatedMinutes ?: 0) - task.stages.sumOf { it.estimatedMinutes ?: 0 }
-    val chosen = suggestions.filter { it in selected }
-    // 按选中项分配未用估时，余数分到前几项；没有可用估时则留空。
-    val minutes = chosen.mapIndexed { index, name ->
-        name to if (available >= chosen.size) {
-            available / chosen.size + if (index < available % chosen.size) 1 else 0
-        } else null
-    }.toMap()
-    RecordModalShell(
-        title = "拆分建议",
-        modifier = Modifier.testTag("stage-suggestion-dialog"),
-        subtitle = "为「${task.title}」选择阶段。加入草稿后可调整名称、时长和步骤，保存任务后生效。",
-        onDismiss = onDismiss,
-    ) {
-        suggestions.forEachIndexed { index, name ->
-            val checked = name in selected
-            val shape = RoundedCornerShape(12.dp)
-            Row(
-                Modifier.fillMaxWidth().clip(shape)
-                    .background(if (checked) palette.primarySoft else DesktopSurfaceTokens.SubCardBg)
-                    .border(1.dp, if (checked) palette.primaryBorder else DesktopSurfaceTokens.HairlineDivider, shape)
-                    .testTag("stage-suggestion-$index")
-                    .toggleable(checked, role = Role.Checkbox) { selected = if (it) selected + name else selected - name }
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Box(Modifier.size(19.dp).clip(CircleShape)
-                    .background(if (checked) palette.primary else Color.Transparent)
-                    .border(1.dp, palette.primaryBorder, CircleShape), contentAlignment = Alignment.Center) {
-                    if (checked) RecordVectorIcon(RecordMenuIconKind.CHECK, Color.White, Modifier.size(12.dp))
-                }
-                Text(name, Modifier.weight(1f), color = palette.ink, fontSize = 13.sp)
-                minutes[name]?.let { Text(RecordTimeFormatter.formatDurationMinutes(it), color = palette.primary, fontSize = 12.sp) }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            DesktopPillButton("取消", onDismiss, tone = DesktopPillTone.GHOST)
-            DesktopPillButton(
-                "加入草稿（${chosen.size}）",
-                onClick = { onAdopt(chosen.map { TaskStage(UUID.randomUUID().toString(), it, minutes[it], TaskStatus.TODO) }) },
-                enabled = chosen.isNotEmpty(), tone = DesktopPillTone.PRIMARY,
-                modifier = Modifier.testTag("stage-suggestion-adopt"),
-            )
+    @Composable
+    fun Track(sessionId: String, active: Boolean) {
+        DisposableEffect(sessionId, active) {
+            if (active) id = sessionId
+            onDispose { if (active && id == sessionId) id = null }
         }
     }
 }
 
+private fun List<TaskStage>.withoutStage(id: String) = filterNot { it.id == id }.map {
+    it.copy(dependsOn = it.dependsOn - id)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TaskStagesDecompositionSection(
     task: Task,
-    onAdopt: (List<TaskStage>) -> Unit,
+    sessions: TaskWorkSessionsSnapshot,
+    hover: SessionHover,
+    nowMillis: Long,
     canEdit: Boolean,
-    onAddStage: () -> Unit,
+    busy: Boolean,
+    chat: ChatPreferences?,
+    resources: List<Resource>,
+    onUpdateMilestones: (WorkSession, List<MilestoneRef>) -> Unit,
+    onSync: (Int) -> Unit,
     onChange: (List<TaskStage>) -> Unit,
 ) {
     val palette = currentKaiXuPalette
     val stages = task.stages
-    val feeds = LocalWorkspaceFeeds.current
-    val aiEnabled = key(feeds) { feeds?.state?.collectAsState()?.value?.aiEnabled == true }
-    val suggestions = if (aiEnabled) remember(task.description, stages) { stageSuggestions(task) } else emptyList()
-    var suggesting by remember(feeds, task.id, suggestions) { mutableStateOf(false) }
-    if (suggesting && canEdit && suggestions.isNotEmpty()) {
-        StageSuggestionsDialog(task, suggestions, onDismiss = { suggesting = false }) {
-            suggesting = false
-            onAdopt(it)
+    val aiProfile = chat?.profile?.collectAsState()?.value
+    val aiEnabled = aiProfile?.enabled == true
+    var aiTargetStage by remember(task.id) { mutableStateOf<TaskStage?>(null) }
+    var showAiDialog by remember(task.id) { mutableStateOf(false) }
+    var adding by remember(task.id) { mutableStateOf(false) }
+
+    LaunchedEffect(aiEnabled) {
+        if (!aiEnabled) {
+            showAiDialog = false
+            aiTargetStage = null
         }
     }
+
+    val linkedSessionCountByStageId = remember(stages, sessions.milestoneAnchors) {
+        stages.associate { stage ->
+            stage.id to sessions.milestoneAnchors[stage.ref]
+                .orEmpty()
+                .count { it.status != WorkSessionStatus.CANCELLED }
+        }.filterValues { it > 0 }
+    }
+
+    if (showAiDialog && chat != null && aiProfile != null && aiProfile.enabled) {
+        AiBreakdownDialog(
+            task = task,
+            stage = aiTargetStage,
+            preferences = chat,
+            profile = aiProfile,
+            resources = resources,
+            linkedSessionCountByStageId = linkedSessionCountByStageId,
+            onDismiss = {
+                showAiDialog = false
+                aiTargetStage = null
+            },
+            onApply = { updated ->
+                showAiDialog = false
+                aiTargetStage = null
+                onChange(updated)
+            },
+        )
+    }
+
     val completedCount = remember(stages) { stages.count { it.status == TaskStatus.COMPLETED } }
     val totalStageMinutes = remember(stages) { stages.sumOf { it.estimatedMinutes ?: 0 } }
     val stageProgress = if (stages.isNotEmpty()) completedCount.toFloat() / stages.size.toFloat() else 0f
@@ -873,15 +887,25 @@ private fun TaskStagesDecompositionSection(
             trailing = if (canEdit) {
                 {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (suggestions.isNotEmpty()) RecordEditButton(
-                            "拆分建议", "task-stage-suggest", true,
-                        ) { suggesting = true }
+                        if (aiEnabled) {
+                            DesktopPillButton(
+                                text = "AI 建议",
+                                tone = DesktopPillTone.SECONDARY,
+                                enabled = !busy && stages.size < 100,
+                                padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                onClick = {
+                                    aiTargetStage = null
+                                    showAiDialog = true
+                                },
+                                modifier = Modifier.testTag("task-stage-suggest"),
+                            )
+                        }
                         DesktopPillButton(
-                            text = "添加阶段",
+                            text = if (adding) "收起" else "+ 添加阶段",
                             tone = DesktopPillTone.SOFT,
                             padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                            onClick = onAddStage,
-                            enabled = stages.size < 100,
+                            onClick = { adding = !adding },
+                            enabled = !busy && stages.size < 100,
                             modifier = Modifier.testTag("task-stage-create"),
                         )
                     }
@@ -889,152 +913,496 @@ private fun TaskStagesDecompositionSection(
             } else null,
         )
 
-        if (stages.isEmpty()) {
-            if (canEdit && suggestions.isNotEmpty()) {
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .background(palette.primary.copy(alpha = .055f)).padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text("建议阶段", color = palette.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Text(suggestions.joinToString(" → "), color = palette.ink, fontSize = 13.sp,
-                        lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                }
-            } else Text("还没有阶段", color = palette.muted, fontSize = 12.sp)
-        } else RecordProgressBar(progress = stageProgress, color = palette.primary)
+        if (canEdit && totalStageMinutes > 0 && task.estimatedMinutes != totalStageMinutes) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.primarySoft.copy(alpha = .55f))
+                    .border(1.dp, palette.primaryBorder.copy(alpha = .55f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "阶段估时合计 ${RecordTimeFormatter.formatDurationMinutes(totalStageMinutes)}，与当前任务预估不一致",
+                    style = TextStyle(fontSize = 12.sp),
+                    color = palette.ink,
+                    modifier = Modifier.weight(1f),
+                )
+                DesktopPillButton(
+                    text = "同步预估",
+                    tone = DesktopPillTone.SOFT,
+                    enabled = !busy,
+                    padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    onClick = { onSync(totalStageMinutes) },
+                    modifier = Modifier.testTag("sync-stage-total"),
+                )
+            }
+        }
 
-        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            stages.forEachIndexed { index, stage ->
-                val done = stage.status == TaskStatus.COMPLETED
-                val active = stage.status == TaskStatus.IN_PROGRESS
-                val fx = rememberRecordPointerFx()
-                val corner = 11.dp
-                val shape = RoundedCornerShape(corner)
+        if (adding && canEdit) {
+            var name by remember { mutableStateOf("") }
+            var minutes by remember { mutableStateOf<Int?>(null) }
+            fun add() {
+                if (busy || name.isBlank() || stages.size >= 100) return
+                onChange(stages + TaskStage(UUID.randomUUID().toString(), name.trim(), minutes, TaskStatus.TODO))
+                name = ""
+                minutes = null
+                adding = false
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(DesktopSurfaceTokens.SubCardBg)
+                    .border(1.dp, palette.primaryBorder.copy(alpha = .65f), RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RecordCompactInput(
+                        label = "",
+                        value = name,
+                        onValueChange = { name = it },
+                        placeholder = "输入新阶段名称，回车添加",
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                        inputTag = "inline-stage",
+                        onEnter = ::add,
+                    )
+                    DesktopDurationUnitInput(
+                        minutes = minutes,
+                        onMinutesChange = { minutes = it },
+                        placeholder = "时长（选填）",
+                        enabled = !busy,
+                        allowNull = true,
+                        compact = true,
+                        units = DesktopDurationUnit.entries,
+                        inputWidth = 112.dp,
+                        inputTag = "inline-stage-minutes",
+                        unitTriggerTag = "inline-stage-unit",
+                        unitItemTagPrefix = "inline-stage-unit",
+                        inputContentDescription = "新阶段预计时长",
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                ) {
+                    DesktopPillButton("取消", { adding = false }, tone = DesktopPillTone.GHOST, padding = PaddingValues(horizontal = 10.dp, vertical = 4.5.dp))
+                    DesktopPillButton(
+                        text = "添加阶段",
+                        onClick = ::add,
+                        tone = DesktopPillTone.PRIMARY,
+                        enabled = !busy && name.isNotBlank(),
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 4.5.dp),
+                        modifier = Modifier.testTag("inline-stage-add"),
+                    )
+                }
+            }
+        }
+
+        if (stages.isEmpty() && !adding) {
+            Text(
+                text = if (aiEnabled) "还没有拆分阶段，可点击「添加阶段」或使用「AI 建议」快速规划。" else "还没有拆分阶段，可点击右上角「+ 添加阶段」开始拆解。",
+                color = palette.muted,
+                fontSize = 12.sp,
+            )
+        }
+        if (stages.isNotEmpty()) RecordProgressBar(progress = stageProgress, color = palette.primary)
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            stages.forEachIndexed { index, stage ->
+                key(stage.id) {
+                    StageDecompositionCard(
+                        stage = stage,
+                        stages = stages,
+                        index = index,
+                        sessions = sessions,
+                        hover = hover,
+                        nowMillis = nowMillis,
+                        canEdit = canEdit,
+                        busy = busy,
+                        aiEnabled = aiEnabled,
+                        onUpdateMilestones = onUpdateMilestones,
+                        onRefineAi = {
+                            aiTargetStage = stage
+                            showAiDialog = true
+                        },
+                        onChangeStages = onChange,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StageDecompositionCard(
+    stage: TaskStage,
+    stages: List<TaskStage>,
+    index: Int,
+    sessions: TaskWorkSessionsSnapshot,
+    hover: SessionHover,
+    nowMillis: Long,
+    canEdit: Boolean,
+    busy: Boolean,
+    aiEnabled: Boolean,
+    onUpdateMilestones: (WorkSession, List<MilestoneRef>) -> Unit,
+    onRefineAi: () -> Unit,
+    onChangeStages: (List<TaskStage>) -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    val done = stage.status == TaskStatus.COMPLETED
+    val active = stage.status == TaskStatus.IN_PROGRESS
+    var editingStage by remember(stage.id) { mutableStateOf(false) }
+    var addingStep by remember(stage.id) { mutableStateOf(false) }
+    var linkingSessions by remember(stage.id) { mutableStateOf(false) }
+
+    val planned = remember(sessions.items) { sessions.items.filter { it.canEdit } }
+    val linked = sessions.milestoneAnchors[stage.ref].orEmpty().filter { it.status != WorkSessionStatus.CANCELLED }
+
+    fun replace(next: TaskStage) = onChangeStages(stages.map { if (it.id == stage.id) next else it })
+    fun cycleStatus() {
+        if (!canEdit || busy) return
+        val next = when (stage.status) {
+            TaskStatus.TODO -> TaskStatus.IN_PROGRESS
+            TaskStatus.IN_PROGRESS -> TaskStatus.COMPLETED
+            TaskStatus.COMPLETED -> TaskStatus.TODO
+        }
+        replace(stage.copy(status = next))
+    }
+
+    val shape = RoundedCornerShape(12.dp)
+    val borderColor = when {
+        editingStage -> palette.primaryBorder
+        active -> palette.primaryBorder.copy(alpha = .75f)
+        else -> DesktopSurfaceTokens.SubCardBorder
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color.White)
+            .border(1.dp, borderColor, shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        // 卡片头部：序号/完成态 + 阶段名称与交付目标 + 右上角统一状态与操作区
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val circleInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            done -> Color(0xFFECFDF5)
+                            active -> palette.primarySoft
+                            else -> DesktopSurfaceTokens.PillTrackBg
+                        },
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = when {
+                            done -> Color(0xFF10B981).copy(alpha = .45f)
+                            active -> palette.primaryBorder
+                            else -> Color.Transparent
+                        },
+                        shape = CircleShape,
+                    )
+                    .then(
+                        if (canEdit && !editingStage) {
+                            Modifier.desktopInteractive(circleInteraction, enabled = !busy, pressScale = .92f, onClick = ::cycleStatus)
+                        } else Modifier,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (done) {
+                    RecordVectorIcon(
+                        kind = RecordMenuIconKind.CHECK,
+                        color = Color(0xFF059669),
+                        modifier = Modifier.size(11.dp),
+                    )
+                } else {
+                    Text(
+                        text = "${index + 1}",
+                        style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                        color = if (active) palette.primary else palette.muted,
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stage.name,
+                    style = TextStyle(
+                        fontSize = 13.5.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                        textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
+                    ),
+                    color = if (done) palette.muted else palette.ink,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val metaParts = buildList {
+                    stage.goal?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    val deps = stages.filter { it.id in stage.dependsOn }.map { it.name }
+                    if (deps.isNotEmpty()) add("前置：${deps.joinToString("、")}")
+                }
+                if (metaParts.isNotEmpty() && !editingStage) {
+                    Text(
+                        text = metaParts.joinToString("  ·  "),
+                        style = TextStyle(fontSize = 11.5.sp),
+                        color = palette.muted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (!editingStage) {
+                stage.estimatedMinutes?.let { mins ->
+                    Text(
+                        text = RecordTimeFormatter.formatDurationMinutes(mins),
+                        style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+                        color = palette.muted,
+                    )
+                }
+
+                val statusInteraction = remember { MutableInteractionSource() }
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .recordHoverLift(
-                            fx = fx,
-                            shape = shape,
-                            shadowTint = palette.primary,
-                            lift = 1.dp,
-                            hoverElevation = 5.dp,
-                            pressScale = .988f,
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            when {
+                                done -> Color(0xFFECFDF5)
+                                active -> palette.primarySoft
+                                else -> DesktopSurfaceTokens.PillTrackBg
+                            },
                         )
-                        .clip(shape)
-                        .recordPorcelainCard(
-                            fx = fx,
-                            restBorder = if (active) palette.primaryBorder else DesktopSurfaceTokens.HairlineDivider,
-                            hoverBorder = palette.primary.copy(alpha = .45f),
-                            cornerRadius = corner,
-                        )
-                        .recordSpotlight(fx, glow = palette.primary, cornerRadius = corner, radius = 140.dp)
-                        .recordTrackPointer(fx)
                         .then(
                             if (canEdit) {
-                                Modifier.desktopInteractive(fx.interaction, pressScale = .988f) {
-                                    val next = when (stage.status) {
-                                        TaskStatus.TODO -> TaskStatus.IN_PROGRESS
-                                        TaskStatus.IN_PROGRESS -> TaskStatus.COMPLETED
-                                        TaskStatus.COMPLETED -> TaskStatus.TODO
-                                    }
-                                    onChange(stages.map { if (it.id == stage.id) it.copy(status = next) else it })
-                                }
+                                Modifier.desktopInteractive(statusInteraction, enabled = !busy, pressScale = .95f, onClick = ::cycleStatus)
                             } else Modifier,
                         )
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
                         .testTag("task-stage-row-${index + 1}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(11.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    done -> Color(0xFFECFDF5)
-                                    active -> palette.primarySoft
-                                    else -> DesktopSurfaceTokens.PillTrackBg
-                                },
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = when {
-                                    done -> Color(0xFF10B981).copy(alpha = .45f)
-                                    active -> palette.primaryBorder
-                                    else -> Color.Transparent
-                                },
-                                shape = CircleShape,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (done) {
-                            RecordVectorIcon(
-                                kind = RecordMenuIconKind.CHECK,
-                                color = Color(0xFF059669),
-                                modifier = Modifier.size(11.dp),
-                            )
-                        } else {
-                            Text(
-                                text = "${index + 1}",
-                                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
-                                color = if (active) palette.primary else palette.muted,
+                    Text(
+                        text = when (stage.status) {
+                            TaskStatus.COMPLETED -> "已完成"
+                            TaskStatus.IN_PROGRESS -> "进行中"
+                            TaskStatus.TODO -> "待办"
+                        },
+                        style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = when {
+                            done -> Color(0xFF047857)
+                            active -> palette.primary
+                            else -> palette.muted
+                        },
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (planned.isNotEmpty()) {
+                        DesktopPillButton(
+                            text = if (linkingSessions) "完成" else if (linked.isEmpty()) "关联时段" else "调整时段",
+                            tone = if (linkingSessions) DesktopPillTone.SOFT else DesktopPillTone.GHOST,
+                            enabled = !busy,
+                            padding = PaddingValues(horizontal = 7.dp, vertical = 3.5.dp),
+                            onClick = { linkingSessions = !linkingSessions },
+                            modifier = Modifier.testTag("anchor-${stage.id}"),
+                        )
+                    }
+                    if (canEdit) {
+                        DesktopPillButton(
+                            text = if (addingStep) "收起" else "添加步骤",
+                            tone = if (addingStep) DesktopPillTone.SOFT else DesktopPillTone.GHOST,
+                            enabled = !busy && stage.steps.size < 100,
+                            padding = PaddingValues(horizontal = 7.dp, vertical = 3.5.dp),
+                            onClick = { addingStep = !addingStep },
+                            modifier = Modifier.testTag("inline-step-open-$index"),
+                        )
+                        if (aiEnabled) {
+                            DesktopPillButton(
+                                text = "AI 细化",
+                                tone = DesktopPillTone.GHOST,
+                                enabled = !busy && stage.steps.size < 100,
+                                padding = PaddingValues(horizontal = 7.dp, vertical = 3.5.dp),
+                                onClick = onRefineAi,
+                                modifier = Modifier.testTag("refine-$index"),
                             )
                         }
                     }
+                }
+            }
 
-                    Text(
-                        text = stage.name,
-                        modifier = Modifier.weight(1f),
-                        style = TextStyle(
-                            fontSize = 13.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                            textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
-                        ),
-                        color = if (done) palette.muted else palette.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            if (canEdit) {
+                DesktopPillButton(
+                    text = if (editingStage) "取消" else "编辑",
+                    tone = DesktopPillTone.GHOST,
+                    enabled = !busy,
+                    padding = PaddingValues(horizontal = 7.dp, vertical = 3.5.dp),
+                    onClick = {
+                        editingStage = !editingStage
+                        addingStep = false
+                        linkingSessions = false
+                    },
+                    modifier = Modifier.testTag("inline-edit-$index"),
+                )
+            }
+        }
 
-                    Text(
-                        text = stage.estimatedMinutes?.let { "${it}m" } ?: "—",
-                        style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
-                        color = palette.muted,
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                when {
-                                    done -> Color(0xFFECFDF5)
-                                    active -> palette.primarySoft
-                                    else -> DesktopSurfaceTokens.PillTrackBg
-                                },
-                            )
-                            .padding(horizontal = 8.dp, vertical = 2.5.dp),
-                    ) {
-                        Text(
-                            text = when (stage.status) {
-                                TaskStatus.COMPLETED -> "已完成"
-                                TaskStatus.IN_PROGRESS -> "进行中"
-                                TaskStatus.TODO -> "待办"
+        if (editingStage) {
+            var draft by remember(stage) { mutableStateOf(stage) }
+            DesktopHairlineDivider()
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                StageFields(draft, stages, index, canEdit && !busy, { draft = it }) {
+                    editingStage = false
+                    onChangeStages(stages.withoutStage(stage.id))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (stages.size > 1) MoveButtons(stages, index, "stage") {
+                            onChangeStages(it)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        DesktopPillButton(
+                            text = "取消",
+                            tone = DesktopPillTone.GHOST,
+                            enabled = !busy,
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                            onClick = { editingStage = false },
+                        )
+                        DesktopPillButton(
+                            text = "保存阶段",
+                            tone = DesktopPillTone.PRIMARY,
+                            enabled = canEdit && !busy && draft.name.isNotBlank(),
+                            padding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                            onClick = {
+                                replace(draft)
+                                editingStage = false
                             },
-                            style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
-                            color = when {
-                                done -> Color(0xFF047857)
-                                active -> palette.primary
-                                else -> palette.muted
-                            },
+                            modifier = Modifier.testTag("inline-save-$index"),
                         )
                     }
                 }
-                key(stage.id) {
-                    RecordSteps(stage.steps, palette.primary, "task-steps-$index", canEdit, false) { steps ->
-                        onChange(stages.map { if (it.id == stage.id) it.copy(steps = steps) else it })
+            }
+        } else {
+            // 已关联时段胶囊展示（操作入口已统一收至右上角）
+            if (linked.isNotEmpty() && !linkingSessions) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    for (session in linked) {
+                        val source = remember(session.id) { MutableInteractionSource() }
+                        val hovered by source.collectIsHoveredAsState()
+                        hover.Track(session.id, hovered)
+                        val late = !done && session.endsAt < nowMillis
+                        val highlighted = hover.id == session.id
+                        val bg = when {
+                            late -> palette.liveTint
+                            highlighted -> palette.primarySoft
+                            else -> palette.sessionTint.copy(alpha = .72f)
+                        }
+                        val fg = when {
+                            late -> palette.liveAccent
+                            highlighted -> palette.primary
+                            else -> palette.sessionAccent
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(bg)
+                                .desktopInteractive(source, !busy && planned.isNotEmpty()) { linkingSessions = true }
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            RecordVectorIcon(RecordMenuIconKind.CALENDAR_LOCATE, fg, Modifier.size(10.dp))
+                            Text(
+                                text = (if (late) "原定 " else "") + RecordTimeFormatter.formatDateTimeCompact(session.startsAt),
+                                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+                                color = fg,
+                            )
+                        }
                     }
                 }
+            }
+            if (linkingSessions && planned.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(DesktopSurfaceTokens.SubCardBg)
+                        .border(1.dp, DesktopSurfaceTokens.HairlineDivider, RoundedCornerShape(9.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    RecordOptionChipRow(
+                        options = planned.map { it.session.id to it.session.displayRange() },
+                        selected = "",
+                        onSelect = { id ->
+                            val session = planned.first { it.session.id == id }.session
+                            val stageRefs = session.milestones.filter { it.kind == MilestoneTargetKind.STAGE }
+                            onUpdateMilestones(
+                                session,
+                                if (stage.ref in stageRefs) stageRefs - stage.ref else stageRefs + stage.ref,
+                            )
+                        },
+                        enabled = !busy,
+                        tagPrefix = "anchor-${stage.id}",
+                        selectedValues = linked.map { it.id },
+                    )
+                }
+            }
+
+            // 该阶段下的步骤清单与按需展开的新增输入
+            if (stage.steps.isNotEmpty() || (canEdit && addingStep)) {
+                DesktopHairlineDivider()
+            }
+            if (stage.steps.isNotEmpty()) {
+                RecordSteps(
+                    items = stage.steps,
+                    accentColor = palette.primary,
+                    tagPrefix = "task-steps-$index",
+                    enabled = canEdit && !busy,
+                    editing = false,
+                    showHeader = false,
+                ) { updatedSteps ->
+                    replace(stage.copy(steps = updatedSteps))
+                }
+            }
+            if (canEdit && addingStep) {
+                QuickStep(
+                    stage = stage,
+                    index = index,
+                    busy = busy,
+                    onClose = { addingStep = false },
+                    replace = ::replace,
+                )
             }
         }
     }
@@ -1174,6 +1542,8 @@ private fun TaskSessionsListPanel(
     task: Task,
     sessions: com.kaixu.domain.model.scheduling.TaskWorkSessionsSnapshot,
     work: SessionWorkload,
+    hover: SessionHover,
+    onRemaining: (Int) -> Unit,
     onPersonal: () -> Unit,
     canEdit: Boolean,
     busy: Boolean,
@@ -1261,6 +1631,36 @@ private fun TaskSessionsListPanel(
                     modifier = Modifier.weight(1f),
                 )
             }
+            val remaining = task.stages.filter { it.status != TaskStatus.COMPLETED }.sumOf { it.estimatedMinutes ?: 0 }
+            if (sessions.canScheduleMore && task.personalEstimate.minutes != null &&
+                task.personalEstimate.minutes != remaining && task.stages.any { it.estimatedMinutes != null }) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(palette.primarySoft.copy(alpha = .50f))
+                        .border(1.dp, palette.primaryBorder.copy(alpha = .50f), RoundedCornerShape(9.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "未完阶段合计 ${RecordTimeFormatter.formatDurationMinutes(remaining)}",
+                        style = TextStyle(fontSize = 11.5.sp),
+                        color = palette.ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    DesktopPillButton(
+                        text = "同步剩余估时",
+                        tone = DesktopPillTone.SOFT,
+                        enabled = !busy,
+                        padding = PaddingValues(horizontal = 9.dp, vertical = 3.5.dp),
+                        onClick = { onRemaining(remaining) },
+                        modifier = Modifier.testTag("sync-stage-remaining"),
+                    )
+                }
+            }
             val denominatorMinutes = work.requiredMinutes?.takeIf { it > 0 && sessions.canScheduleMore }
             if (denominatorMinutes != null) {
                 val ratio = (work.scheduledMinutes.toFloat() / denominatorMinutes).coerceIn(0f, 1f)
@@ -1318,6 +1718,7 @@ private fun TaskSessionsListPanel(
                 ) {
                     activeItems.forEach { item ->
                         TaskSessionRowCard(
+                            hover = hover,
                             item = item,
                             busy = busy,
                             onOpen = { onOpenSession(item.session) },
@@ -1389,6 +1790,7 @@ private fun TaskSessionsListPanel(
 
 @Composable
 private fun TaskSessionRowCard(
+    hover: SessionHover,
     item: TaskWorkSessionItem,
     busy: Boolean,
     onOpen: () -> Unit,
@@ -1399,6 +1801,7 @@ private fun TaskSessionRowCard(
     val session = item.session
     val done = session.status == WorkSessionStatus.COMPLETED
     val fx = rememberRecordPointerFx()
+    hover.Track(session.id, fx.isHovered)
     val corner = 12.dp
     val shape = RoundedCornerShape(corner)
     Row(
@@ -1415,7 +1818,7 @@ private fun TaskSessionRowCard(
             .clip(shape)
             .recordPorcelainCard(
                 fx = fx,
-                restBorder = DesktopSurfaceTokens.HairlineDivider,
+                restBorder = if (hover.id == session.id) palette.primaryBorder else DesktopSurfaceTokens.HairlineDivider,
                 hoverBorder = palette.sessionAccent.copy(alpha = .40f),
                 cornerRadius = corner,
             )
@@ -1460,6 +1863,15 @@ private fun TaskSessionRowCard(
                         color = palette.sessionAccent,
                     )
                 }
+            }
+            item.resolvedMilestones.summary()?.let { summary ->
+                Text(
+                    text = summary,
+                    style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                    color = palette.sessionAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             if (!session.note.isNullOrBlank()) {
                 Text(
@@ -1565,13 +1977,11 @@ private fun TaskScheduleNewSessionPanel(
                 onFormChange(form.copy(time = it, error = null))
             }
             if (stages.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    RecordStageSelector(stages, form.stageId, !busy, "new-session-stage") { id ->
-                        val previous = stages.firstOrNull { it.id == form.stageId }?.name
-                        val next = stages.firstOrNull { it.id == id }?.name.orEmpty()
-                        val note = if (form.note.isBlank() || form.note == previous) next else form.note
-                        onFormChange(form.copy(stageId = id, note = note, error = null))
-                    }
+                MilestonePickerSection(stages, form.milestones, !busy, "new-session-stage") { refs ->
+                    val previous = stages.firstOrNull { it.ref == form.milestones.singleOrNull() }?.name
+                    val next = stages.firstOrNull { it.ref == refs.singleOrNull() }?.name.orEmpty()
+                    val note = if (form.note.isBlank() || form.note == previous) next else form.note
+                    onFormChange(form.copy(milestones = refs, note = note, error = null))
                 }
             }
             RecordCompactInput(
@@ -1674,30 +2084,8 @@ private fun TaskExtrasEditor(
                     fun update(next: TaskStage) {
                         updateStages(form.stages.map { if (it.id == stage.id) next else it })
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RecordCompactInput(
-                            label = "", value = stage.name, placeholder = "阶段名称", enabled = enabled,
-                            onValueChange = { update(stage.copy(name = it)) },
-                            modifier = Modifier.weight(1f), inputTag = "task-stage-name-$index",
-                        )
-                        DesktopDurationUnitInput(
-                            minutes = stage.estimatedMinutes,
-                            onMinutesChange = { update(stage.copy(estimatedMinutes = it)) },
-                            placeholder = "时长",
-                            enabled = enabled,
-                            allowNull = true,
-                            compact = true,
-                            units = DesktopDurationUnit.entries,
-                            inputWidth = 116.dp,
-                            inputTag = "task-stage-minutes-$index",
-                            unitTriggerTag = "task-stage-unit-$index",
-                            unitItemTagPrefix = "task-stage-unit-$index",
-                            inputContentDescription = "阶段预计时长",
-                        )
-                        RecordEditButton("移除", "task-stage-remove-$index", enabled) { updateStages(form.stages - stage) }
-                    }
-                    RecordSteps(stage.steps, currentKaiXuPalette.primary, "task-steps-$index", enabled, true) {
-                        update(stage.copy(steps = it))
+                    StageFields(stage, form.stages, index, enabled, ::update) {
+                        updateStages(form.stages.withoutStage(stage.id))
                     }
                     DesktopHairlineDivider()
                 }
@@ -1731,5 +2119,115 @@ private fun TaskSource(excerpt: String?, url: String?) {
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun <T> MoveButtons(items: List<T>, index: Int, tag: String, change: (List<T>) -> Unit) {
+    fun move(to: Int) = change(items.toMutableList().apply { add(to, removeAt(index)) })
+    if (index > 0) RecordEditButton("上移", "$tag-up-$index", true) { move(index - 1) }
+    if (index < items.lastIndex) RecordEditButton("下移", "$tag-down-$index", true) { move(index + 1) }
+}
+
+@Composable
+private fun QuickStep(
+    stage: TaskStage,
+    index: Int,
+    busy: Boolean,
+    onClose: () -> Unit,
+    replace: (TaskStage) -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    fun add() {
+        if (busy || text.isBlank() || text.length > 240 || stage.steps.size >= 100) return
+        replace(stage.copy(steps = stage.steps + TaskStep(UUID.randomUUID().toString(), text.trim(), false)))
+        text = ""
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        RecordCompactInput(
+            label = "",
+            value = text,
+            onValueChange = { text = it },
+            placeholder = "输入步骤，回车继续添加",
+            enabled = !busy,
+            modifier = Modifier.weight(1f),
+            inputTag = "inline-step-$index",
+            onEnter = ::add,
+        )
+        DesktopPillButton(
+            text = "添加",
+            tone = DesktopPillTone.SOFT,
+            enabled = !busy && text.isNotBlank() && text.length <= 240,
+            padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            onClick = ::add,
+            modifier = Modifier.testTag("inline-step-add-$index"),
+        )
+        DesktopPillButton(
+            text = "收起",
+            tone = DesktopPillTone.GHOST,
+            enabled = !busy,
+            padding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+            onClick = onClose,
+        )
+    }
+}
+
+@Composable
+private fun StageFields(
+    stage: TaskStage, stages: List<TaskStage>, index: Int, enabled: Boolean,
+    update: (TaskStage) -> Unit, remove: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        RecordCompactInput(
+            label = "", value = stage.name, placeholder = "阶段名称", enabled = enabled,
+            onValueChange = { update(stage.copy(name = it)) },
+            modifier = Modifier.weight(1f), inputTag = "task-stage-name-$index",
+        )
+        DesktopDurationUnitInput(
+            minutes = stage.estimatedMinutes,
+            onMinutesChange = { update(stage.copy(estimatedMinutes = it)) },
+            placeholder = "时长",
+            enabled = enabled,
+            allowNull = true,
+            compact = true,
+            units = DesktopDurationUnit.entries,
+            inputWidth = 112.dp,
+            inputTag = "task-stage-minutes-$index",
+            unitTriggerTag = "task-stage-unit-$index",
+            unitItemTagPrefix = "task-stage-unit-$index",
+            inputContentDescription = "阶段预计时长",
+        )
+        DesktopPillButton(
+            text = "删除",
+            tone = DesktopPillTone.GHOST,
+            accentOverride = currentKaiXuPalette.liveAccent,
+            enabled = enabled,
+            padding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+            onClick = remove,
+            modifier = Modifier.testTag("task-stage-remove-$index"),
+        )
+    }
+    RecordCompactInput(
+        label = "交付标准（选填）",
+        value = stage.goal.orEmpty(),
+        onValueChange = { update(stage.copy(goal = it.takeIf(String::isNotBlank))) },
+        placeholder = "完成该阶段时要交付什么",
+        enabled = enabled,
+        inputTag = "stage-goal-$index",
+    )
+    if (stages.size > 1) {
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text("前置阶段（可多选）", color = currentKaiXuPalette.muted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            RecordOptionChipRow(stages.filterNot { it.id == stage.id }.map { it.id to it.name }, "", { id ->
+                val deps = stage.dependsOn
+                update(stage.copy(dependsOn = if (id in deps) deps - id else deps + id))
+            }, enabled, "stage-deps-$index", stage.dependsOn)
+        }
+    }
+    RecordSteps(stage.steps, currentKaiXuPalette.primary, "task-steps-$index", enabled, true, reorder = true) {
+        update(stage.copy(steps = it))
     }
 }

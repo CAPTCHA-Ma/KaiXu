@@ -19,6 +19,9 @@ class WorkSessionUseCases(
         requireNotNull(savePersonal)(task, minutes, acceptRemote)
     }
 
+    val updateMilestones = UpdateSessionMilestonesUseCase(repository)
+    val toggleMilestone = ToggleMilestoneStepFromSessionUseCase(repository)
+    val rollover = RolloverSessionMilestonesUseCase(repository, defaultZone)
     val create = CreateWorkSessionsCommandUseCase(repository, defaultZone)
     val suggestSlots = SuggestWorkSessionSlotsUseCase(repository, defaultZone)
     val weekly = WeeklyPlanning(repository)

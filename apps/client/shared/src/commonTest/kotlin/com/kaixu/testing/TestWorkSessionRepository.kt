@@ -1,5 +1,6 @@
 package com.kaixu.testing
 
+import com.kaixu.domain.usecase.tasks.canEditTask
 import com.kaixu.domain.model.scheduling.FixedEvent
 import com.kaixu.domain.model.scheduling.FocusDuration
 import com.kaixu.domain.model.scheduling.FocusMode
@@ -232,6 +233,15 @@ class TestWorkSessionRepository(
 
             override suspend fun getFocusDuration(workSessionId: String): FocusDuration =
                 this@TestWorkSessionRepository.getFocusDuration(workSessionId)
+
+            override suspend fun updateTaskProgress(task: Task, change: Task): Boolean {
+                val workspace = task.workspaceId?.let { findWorkspaceById(it) }
+                require(canEditTask(task, ownerUserId, workspace))
+                if (store.tasks[task.id] != task) return false
+                store.tasks[task.id] = change
+                if (task != change) mutated = true
+                return true
+            }
 
             override suspend fun updateEstimate(task: Task, minutes: Int?): Boolean {
                 if (store.tasks[task.id] != task || task.createdBy != ownerUserId) return false

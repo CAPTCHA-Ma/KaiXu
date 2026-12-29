@@ -137,13 +137,31 @@ data class WeeklyPlan(
 
     private data class StageWindow(val stage: TaskStage?, val quota: Int, val earliest: Long, val latest: Long)
 
-    private fun nextStage(task: Task, need: Int, bookings: List<WorkSession>, first: Long): StageWindow {
+    private fun stageWindows(task: Task, need: Int, bookings: List<WorkSession>, first: Long): List<StageWindow> {
         val active = task.stages.filter { it.status != TaskStatus.COMPLETED }
         val work = bookings.filter { it.taskId == task.id && it.status != WorkSessionStatus.CANCELLED &&
             (it.status == WorkSessionStatus.COMPLETED || it.endsAt > input.now) }
+        val explicit = task.stages.any { it.dependsOn.isNotEmpty() }
         val budgets = active.map { stage ->
             val booked = work.filter { it.stageId == stage.id }.sumOf { (it.endsAt - it.startsAt) / MINUTE }
-            stage.estimatedMinutes?.let { (it - booked).coerceAtLeast(0).toInt() } ?: need
+            when {
+                stage.estimatedMinutes != null -> (stage.estimatedMinutes - booked).coerceAtLeast(0).toInt()
+                !explicit -> need
+                booked > 0 -> 0
+                else -> minOf(need, rules.block)
+            }
+        }
+        if (explicit && budgets.any { it > 0 }) {
+            val remaining = active.mapIndexed { i, stage -> stage.id to budgets[i] }.toMap()
+            val deps = task.stages.prerequisites(skipCompleted = true)
+            return active.mapNotNull { stage ->
+                val prior = deps.getValue(stage.id)
+                val minutes = remaining.getValue(stage.id)
+                if (minutes == 0 || prior.any { (remaining[it] ?: 0) > 0 }) return@mapNotNull null
+                val earliest = work.filter { it.stageId in prior }.maxOfOrNull { it.endsAt } ?: first
+                val latest = work.filter { stage.id in deps[it.stageId].orEmpty() }.minOfOrNull { it.startsAt }
+                StageWindow(stage, minOf(need, minutes), earliest, latest ?: Long.MAX_VALUE)
+            }
         }
         val index = budgets.indexOfFirst { it > 0 }
         val stage = active.getOrNull(index)
@@ -153,14 +171,14 @@ data class WeeklyPlan(
         val latest = if (index < 0) Long.MAX_VALUE else work.filter { s ->
             s.status == WorkSessionStatus.PLANNED && active.drop(index + 1).any { it.id == s.stageId }
         }.minOfOrNull { it.startsAt } ?: Long.MAX_VALUE
-        return StageWindow(stage, quota, earliest, latest)
+        return listOf(StageWindow(stage, quota, earliest, latest))
     }
 
     private fun capacityReason(task: Task, missing: Int): String {
         val first = ((input.now / (5 * MINUTE)) + 1) * 5 * MINUTE
         val cutoff = task.deadline.cutoff(zone) ?: Long.MAX_VALUE
         val bookings = (existing + proposed).filter { it.status != WorkSessionStatus.CANCELLED }
-        val step = nextStage(task, missing, bookings, first)
+        val step = stageWindows(task, missing, bookings, first).firstOrNull() ?: return "请检查阶段依赖"
         val minLength = minOf(step.quota, rules.block, if (rules.pace == WeekPace.FOCUS) rules.block else rules.minBlock) * MINUTE
         val rest = rules.rest * MINUTE
         val fixed = input.events.map { WeekRange(it.startsAt, it.endsAt) }
@@ -253,6 +271,19 @@ data class WeeklyPlan(
         if (!task.blockedNote.isNullOrBlank()) return "任务受阻"
         val index = task.stages.indexOfFirst { it.id == slot.stageId }
         if (slot.stageId != null && (index < 0 || task.stages[index].status == TaskStatus.COMPLETED)) return "阶段已变化"
+        if (index >= 0 && task.stages.any { it.dependsOn.isNotEmpty() }) {
+            val deps = task.stages.prerequisites(skipCompleted = true)
+            val work = (existing + proposed).filter { it.taskId == task.id && it.status != WorkSessionStatus.CANCELLED }
+            val id = task.stages[index].id
+            for (prior in deps.getValue(id)) {
+                val bookings = work.filter { it.stageId == prior && (it.status == WorkSessionStatus.COMPLETED || it.endsAt > input.now) }
+                val required = task.stages.first { it.id == prior }.estimatedMinutes ?: 1
+                if (bookings.any { it.endsAt > slot.startsAt } ||
+                    bookings.sumOf { it.endsAt - it.startsAt } < required * MINUTE) return "请先安排前置阶段"
+            }
+            if (work.any { id in deps[it.stageId].orEmpty() && it.startsAt < slot.endsAt }) return "晚于后续阶段"
+            return null
+        }
         if (index >= 0 && (existing + proposed).any { other ->
                 other.taskId == task.id && other.status == WorkSessionStatus.PLANNED &&
                     task.stages.indexOfFirst { it.id == other.stageId } in 0 until index && other.endsAt > slot.startsAt
@@ -339,11 +370,13 @@ data class WeeklyPlan(
             for (task in ordered) {
                 val need = remaining.getValue(task)
                 if (need <= 0) continue
-                val (stage, quota, earliest, latest) = nextStage(task, need, saved + result, first)
-                val chosen = placement.choose(
-                    busy, maxOf(first, earliest), minOf(latest, task.deadline.cutoff(zone) ?: Long.MAX_VALUE),
-                    quota, task.id, result.lastOrNull { it.taskId == task.id }?.endsAt, compact,
-                ) ?: continue
+                val (stage, chosen) = stageWindows(task, need, saved + result, first)
+                    .mapNotNull { (stage, quota, earliest, latest) ->
+                        placement.choose(
+                            busy, maxOf(first, earliest), minOf(latest, task.deadline.cutoff(zone) ?: Long.MAX_VALUE),
+                            quota, task.id, result.lastOrNull { it.taskId == task.id }?.endsAt, compact,
+                        )?.let { stage to it }
+                    }.minByOrNull { it.second.start } ?: continue
                 val slot = WorkSession(nextId(task), task.id, chosen.start, chosen.end, input.owner, stageId = stage?.id)
                 result += slot
                 occupy(slot)

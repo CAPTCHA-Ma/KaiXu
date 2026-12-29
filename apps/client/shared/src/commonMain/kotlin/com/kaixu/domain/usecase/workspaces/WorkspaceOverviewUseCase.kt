@@ -1,5 +1,6 @@
 package com.kaixu.domain.usecase.workspaces
 
+import com.kaixu.domain.model.scheduling.milestoneSummary
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.domain.repository.WorkspaceOverviewRepository
 import com.kaixu.domain.model.scheduling.FixedEvent
@@ -37,6 +38,7 @@ data class WorkspaceOverview(
     val execution: WorkspaceExecution,
     val recurringOccurrences: List<ScheduleOccurrence> = emptyList(),
     val sessionTaskTitles: Map<String, String> = emptyMap(),
+    val milestoneSummaries: Map<String, String> = emptyMap(),
 )
 
 /** 按当前本地空间查询原记录，统计和日程不受任务列表筛选影响。读取失败交由页面呈现及重试。 */
@@ -79,7 +81,11 @@ class WorkspaceOverviewUseCase(private val repository: WorkspaceOverviewReposito
         val plannedTaskIds = personalSessions.mapNotNullTo(mutableSetOf()) { it.taskId }
         val completedCount = workspaceTasks.count { it.status == TaskStatus.COMPLETED }
 
+        val byId = workspaceTasks.associateBy { it.id }
         return WorkspaceOverview(
+            milestoneSummaries = personalSessions.mapNotNull { s ->
+                s.milestoneSummary(byId[s.taskId])?.let { s.id to it }
+            }.toMap(),
             workspaceId = workspaceId,
             tasks = workspaceTasks.visible(status, deadline, window),
             allTasks = workspaceTasks,

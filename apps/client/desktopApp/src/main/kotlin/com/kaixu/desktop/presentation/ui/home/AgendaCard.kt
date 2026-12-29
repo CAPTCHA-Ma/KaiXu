@@ -153,7 +153,7 @@ internal fun AgendaCard(entry: AgendaEntry, now: Long, today: String, onOpen: (A
                 meta = {
                     val meta = buildAnnotatedString {
                         status?.let { withStyle(SpanStyle(color = statusColor)) { append(it) }; append("   ") }
-                        append(listOfNotNull(kindLabel, dayLabel, entry.workspace).joinToString("  ·  "))
+                        append(listOfNotNull(entry.milestoneSummary, kindLabel, dayLabel, entry.workspace).joinToString("  ·  "))
                     }
                     Text(meta, style = MetaStyle, color = HomeAgendaStyle.Muted, textAlign = TextAlign.End,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)

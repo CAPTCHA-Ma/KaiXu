@@ -1,5 +1,6 @@
 package com.kaixu.domain.usecase.scheduling
 
+import com.kaixu.domain.model.scheduling.milestoneSummary
 import com.kaixu.core.platform.CalendarDate
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.domain.model.scheduling.CalendarBlockKind
@@ -116,6 +117,7 @@ class QueryCalendarWindowUseCase(
                     workspaceArchived = workspace?.status == WorkspaceStatus.ARCHIVED,
                     taskId = session.taskId,
                     workSessionStatus = session.status,
+                    milestoneSummary = session.milestoneSummary(task),
                     canEdit = editableSession,
                     canDelete = true,
                 )

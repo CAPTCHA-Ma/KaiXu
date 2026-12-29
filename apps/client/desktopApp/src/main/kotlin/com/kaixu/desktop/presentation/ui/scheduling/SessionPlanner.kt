@@ -1,10 +1,11 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
+import com.kaixu.domain.model.scheduling.*
+import com.kaixu.domain.model.tasks.Task
+import com.kaixu.domain.model.tasks.prerequisites
 import androidx.compose.runtime.*
 import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
 import com.kaixu.desktop.presentation.ui.records.RecordZone
-import com.kaixu.domain.model.scheduling.WorkSession
-import com.kaixu.domain.model.scheduling.WorkSessionDraft
 import com.kaixu.domain.model.tasks.deadline
 import com.kaixu.domain.usecase.scheduling.*
 import com.kaixu.domain.validation.scheduling.SchedulingInput
@@ -36,6 +37,7 @@ internal data class PlanPart(
     val endDays: Long = 0,
     val note: String = "",
     val earliestDate: LocalDate = date,
+    val milestones: List<MilestoneRef> = emptyList(),
 ) {
     val minutes get() = duration.toIntOrNull()?.takeIf { it > 0 }
     private val startMillis get() = clockMillis(start)?.let { RecordZone.atLocalDateTimeMillis(date.toString(), it) }
@@ -79,7 +81,7 @@ internal data class PlanPart(
 
     fun draft(taskId: String): WorkSessionDraft {
         val range = interval()
-        return WorkSessionDraft(taskId, range.startsAt, range.endsAt, id = id, note = note)
+        return WorkSessionDraft(taskId, range.startsAt, range.endsAt, id = id, note = note, milestones = milestones)
     }
 }
 
@@ -188,7 +190,7 @@ internal class SessionPlanner(
         } else {
             val part = PlanPart(page, data.durationMinutes.takeIf { it > 0 }?.toString().orEmpty(), earliestDate = today)
             initialDraft?.let {
-                part.copy(id = it.id, note = it.note.orEmpty()).place(WorkSessionSlot(it.startsAt, it.endsAt))
+                part.copy(id = it.id, note = it.note.orEmpty(), milestones = it.milestones ?: stageRefs(it.stageId)).place(WorkSessionSlot(it.startsAt, it.endsAt))
             } ?: data.slots.firstOrNull()?.let(part::place) ?: part
         }
         baseline = first
@@ -216,6 +218,10 @@ internal class SessionPlanner(
 
     fun edit(part: PlanPart) {
         if (part != active) set(batch.copy(parts = parts.toMutableList().also { it[index] = part }))
+    }
+
+    fun assignMilestones(task: Task) {
+        set(batch.copy(parts = parts.assignTargets(task)), reversible = true)
     }
 
     fun move(date: LocalDate) = edit(active.copy(date = date))
@@ -332,6 +338,7 @@ internal class SessionPlanner(
                 date = dayOf(matched.startsAt),
                 duration = segMinutes.toString(),
                 id = existing?.id ?: UUID.randomUUID().toString(),
+                milestones = existing?.milestones.orEmpty(),
                 note = if (i == 0) existing?.note ?: parts.firstOrNull()?.note.orEmpty() else existing?.note.orEmpty(),
                 earliestDate = segEarliest,
             )
@@ -446,4 +453,28 @@ internal class SessionPlanner(
         }
         return result
     }
+}
+
+/** 按实际时间顺序把未完成阶段按预估时长占比分配到各分段上（仅关联阶段，不细绑单步）。 */
+internal fun List<PlanPart>.assignTargets(task: Task): List<PlanPart> {
+    if (isEmpty()) return this
+    val stages = task.stages.associateBy { it.id }
+    val targets = task.stages.prerequisites(skipCompleted = true).keys.map { id ->
+        val stage = stages.getValue(id)
+        stage.ref to (stage.estimatedMinutes ?: 30).toDouble()
+    }
+    if (targets.isEmpty()) return this
+    val order = indices.sortedBy { this[it].slot?.startsAt ?: Long.MAX_VALUE }
+    val total = sumOf { it.minutes ?: 1 }
+    val weight = targets.sumOf { it.second }
+    val result = map { mutableListOf<MilestoneRef>() }
+    var elapsed = 0.0
+    var i = 0
+    var end = this[order.first()].minutes ?: 1
+    for ((ref, share) in targets) {
+        elapsed += share
+        while (i < lastIndex && end * weight + 1e-6 < total * elapsed) end += this[order[++i]].minutes ?: 1
+        result[order[i]].add(ref)
+    }
+    return mapIndexed { index, part -> part.copy(milestones = result[index]) }
 }

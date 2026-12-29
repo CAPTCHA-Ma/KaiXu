@@ -11,7 +11,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.VerticalScrollbar
@@ -20,8 +19,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -31,7 +28,6 @@ import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -1104,7 +1100,7 @@ private fun CalendarBlockCard(
 
                     if (cardHeight >= 46.dp) {
                         val narrowSession = isUltraNarrow && slice.kind == CalendarBlockKindUi.WORK_SESSION
-                        val meta = if (narrowSession) {
+                        val meta = slice.milestoneSummary?.let { "$it · $timeText" } ?: if (narrowSession) {
                             if (previewBadgeText == null) timeText
                             else if (cardHeight >= 60.dp) "$previewBadgeText\n$timeText" else previewBadgeText
                         } else buildString {
@@ -1653,6 +1649,7 @@ private fun StreamBlockRowCard(
                 )
                 val meta = listOfNotNull(
                     kindLabel,
+                    slice.milestoneSummary,
                     slice.workspaceName,
                     if (slice.isRecurring) "重复" else null,
                 ).joinToString(" · ")

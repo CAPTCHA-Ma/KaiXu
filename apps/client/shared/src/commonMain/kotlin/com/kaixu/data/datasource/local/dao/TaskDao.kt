@@ -4,7 +4,7 @@ import androidx.room.*
 import com.kaixu.data.datasource.local.entity.*
 
 @Dao
-abstract class TaskDao {
+abstract class TaskDao : MilestoneCleanup {
     @Query("SELECT * FROM tasks WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC")
     abstract suspend fun list(): List<TaskEntity>
 
@@ -28,6 +28,7 @@ abstract class TaskDao {
         val old = findById(task.id) ?: return 0
         require(task.deletedAt == null) { "请使用 deleteById 删除任务" }
         if (old.workspaceId != task.workspaceId) detachResources(task.id)
+        if (task.stagesJson != old.stagesJson) pruneMilestones(task)
         return updateRow(task.copy(createdAt = old.createdAt, updatedAt = currentTimeMillis(), localRevision = old.localRevision + 1))
     }
 
@@ -60,6 +61,7 @@ abstract class TaskDao {
         if (findById(id) == null) return 0
         val at = currentTimeMillis()
         interruptFocusSessions(id, at)
+        deleteByTask(id)
         detachSessions(id, at)
         forgetEstimate(id)
         detachResources(id)

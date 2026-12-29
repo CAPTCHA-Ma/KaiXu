@@ -323,7 +323,8 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
             }
         }
         // me may arrive before the project that owns a referenced task.
-        for (row in snapshots.flatMap { it.sessions }) {
+        for (projection in snapshots.flatMap { it.sessions }) {
+            val row = projection.row
             val old = queue.session(row.id)
             if (old != null) {
                 require(old.ownerUserId == local.actorId)
@@ -335,12 +336,15 @@ internal class SyncStore(private val local: LocalDataSources, private val db: Ka
                 if (old.syncState != SyncState.SYNCED) continue
                 require(row.serverVersion!! >= old.serverVersion!!)
             }
-            mergeSession(db, row, old)
+            mergeSession(db, projection, old)
         }
         var retry = false
-        if (allowRetry) for (snapshot in snapshots) {
-            val operations = pending[snapshot.key] ?: continue
-            if (queue.rebaseChanges(snapshot, operations)) retry = true
+        if (allowRetry) {
+            for (snapshot in snapshots) {
+                val operations = pending[snapshot.key] ?: continue
+                if (queue.rebaseChanges(snapshot, operations)) retry = true
+            }
+            if (queue.rebaseInvalidSessionStageIds()) retry = true
         }
         MergeResult(eventConflict, retry)
     }

@@ -1,5 +1,6 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
+import com.kaixu.domain.model.scheduling.milestoneSummary
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import com.kaixu.data.datasource.local.LocalDataSources
@@ -331,6 +332,7 @@ internal class CalendarWeeklyPlannerController(
             }
             CalendarPreviewSessionItem(
                 sessionId = slot.id,
+                milestoneSummary = slot.milestoneSummary(task),
                 taskId = slot.taskId,
                 title = if (slot.isLocked) "锁 · ${task.title}" else task.title,
                 startsAt = slot.startsAt,

@@ -227,7 +227,20 @@ internal fun TaskEntity.payload(old: TaskEntity? = null) = buildJsonObject {
     if (old?.deadlineAt != deadlineAt) put("deadlineAt", deadlineAt?.let(::timestamp))
     if (old?.estimatedMinutes != estimatedMinutes) put("estimatedMinutes", estimatedMinutes)
     if (old?.assigneeUserId != assigneeUserId) put("assigneeUserId", assigneeUserId)
-    if (old?.stagesJson != stagesJson) put("stages", Json.parseToJsonElement(stagesJson ?: "[]"))
+    if (old?.stagesJson != stagesJson) {
+        val previous = com.kaixu.data.mapper.decodeTaskStages(old?.stagesJson).associateBy { it.id }
+        putJsonArray("stages") {
+            for (element in Json.parseToJsonElement(stagesJson ?: "[]").jsonArray) {
+                val stage = element.jsonObject
+                val before = previous[stage.getValue("id").jsonPrimitive.content]
+                addJsonObject {
+                    stage.forEach { (key, value) -> put(key, value) }
+                    if (before?.goal != null && "goal" !in stage) put("goal", JsonNull)
+                    if (!before?.dependsOn.isNullOrEmpty() && "dependsOn" !in stage) put("dependsOn", JsonArray(emptyList()))
+                }
+            }
+        }
+    }
     if (old?.blockedNote != blockedNote) put("blockedNote", blockedNote)
     if (old != null && old.status != status && status != TaskStatus.COMPLETED &&
         (old.status != TaskStatus.COMPLETED || status != TaskStatus.TODO)) put("status", status.name)

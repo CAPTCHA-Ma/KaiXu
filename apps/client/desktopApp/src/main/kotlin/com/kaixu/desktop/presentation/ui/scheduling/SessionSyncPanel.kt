@@ -16,6 +16,7 @@ import com.kaixu.desktop.presentation.ui.records.RecordVectorIcon
 import com.kaixu.desktop.presentation.ui.records.displayRange
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.domain.model.scheduling.syncedStageIds
 import com.kaixu.domain.model.workspaces.SyncState
 import com.kaixu.domain.repository.SessionField
 import com.kaixu.domain.repository.SessionSyncStatus
@@ -90,7 +91,7 @@ internal fun SessionVersionReview(
             session.status == WorkSessionStatus.CANCELLED -> "另一台设备已取消这段安排"
             session.status == WorkSessionStatus.COMPLETED -> "另一台设备已完成这段安排"
             local.status != session.status -> "账号中仍保留这段安排"
-            changes.isEmpty() -> "两端的时间、备注和锁定状态一致"
+            changes.isEmpty() -> "两端的时间、备注、阶段和锁定状态一致"
             else -> "账号版本"
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -98,6 +99,10 @@ internal fun SessionVersionReview(
             if (!remote.deleted) {
                 if (SessionField.TIME in changes) Text(session.displayRange(), color = palette.ink, fontSize = 14.sp)
                 if (SessionField.NOTE in changes) Text(session.note ?: "无备注", color = palette.muted, fontSize = 13.sp)
+                if (SessionField.STAGES in changes) {
+                    val count = session.syncedStageIds().size
+                    Text(if (count == 0) "未关联阶段" else "已关联 $count 个阶段", color = palette.muted, fontSize = 13.sp)
+                }
                 if (SessionField.LOCK in changes) Text(if (session.isLocked) "已锁定" else "未锁定",
                     color = palette.muted, fontSize = 13.sp)
             }

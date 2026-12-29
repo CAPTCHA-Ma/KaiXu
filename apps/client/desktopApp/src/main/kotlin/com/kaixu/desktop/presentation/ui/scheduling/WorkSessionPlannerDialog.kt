@@ -1,5 +1,10 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
+import com.kaixu.domain.model.scheduling.resolveMilestones
+import com.kaixu.domain.model.scheduling.summary
+import com.kaixu.desktop.presentation.ui.records.MilestonePickerSection
+import com.kaixu.desktop.presentation.ui.records.RecordEditButton
+import com.kaixu.domain.model.tasks.TaskStatus
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -51,6 +56,7 @@ import com.kaixu.desktop.presentation.components.*
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.home.SharedDateTripletPicker
 import com.kaixu.desktop.presentation.ui.records.*
+import com.kaixu.desktop.window.LocalWindowsTitleBar
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
 import com.kaixu.domain.model.scheduling.WorkSessionDraft
@@ -159,6 +165,7 @@ internal fun WorkSessionPlannerDialog(
                         startsAt = preservePrecision(input.startsAt, original.startsAt),
                         endsAt = preservePrecision(input.endsAt, original.endsAt),
                         note = input.note,
+                        milestones = input.milestones,
                     )
                     useCases.update(original.id, draft, original, review, RecordZone, estimate)
                 }
@@ -189,6 +196,7 @@ internal fun WorkSessionPlannerDialog(
                     sessionId = part.id,
                     taskId = taskId,
                     title = data?.task?.title ?: "个人时段",
+                    milestoneSummary = data?.task?.resolveMilestones(part.milestones)?.summary(),
                     startsAt = slot.startsAt,
                     endsAt = slot.endsAt,
                     isDraft = true,
@@ -302,6 +310,11 @@ internal fun WorkSessionPlannerDialog(
                     }
                 }
             } else {
+                val titleBar = LocalWindowsTitleBar.current
+                DisposableEffect(titleBar) {
+                    val release = titleBar?.acquireDim()
+                    onDispose { release?.invoke() }
+                }
                 Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
                     if (activeAllocation != null && data != null) {
                         val current = data.copy(task = data.task.copy(estimatedMinutes = planner.estimate))
@@ -549,6 +562,7 @@ private fun PlanSummary(
                 Modifier.testTag("plan-edit-reset").semantics { contentDescription = "还原时间与备注" },
                 DesktopPillTone.GHOST, enabled = enabled && planner.dirty)
         }
+        PlanTargets(planner, data, part, true, enabled)
         @Composable fun preview(label: String, start: Long, end: Long, note: String?, active: Boolean) {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Canvas(Modifier.width(12.dp).fillMaxHeight()) {
@@ -642,6 +656,7 @@ private fun BatchSummary(
             Text("本次安排", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = palette.ink, fontSize = 15.sp)
             Text("${planner.parts.size} 段", color = palette.muted, fontSize = 13.sp)
         }
+        AssignTargetsButton(planner, data, enabled, Modifier.fillMaxWidth())
         PlannerWorkload(planner, data, slots, enabled) {
             val remaining = data.workload(slots).remainingMinutes
             if (remaining != null && remaining > 0) onOpenAllocation(AllocationRequest(remaining, append = true))
@@ -668,6 +683,7 @@ private fun BatchSummary(
                             Text(warning ?: listOfNotNull("${part.duration} 分钟", part.note.trim().ifBlank { null })
                                 .joinToString("  ·  "), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
                                 color = if (warning != null) palette.liveAccent else palette.muted, lineHeight = 15.sp)
+                            PlanTargets(planner, data, part, active, enabled)
                         }
                         if (planner.parts.size > 1) DesktopPillButton("×", { planner.remove(i) },
                             Modifier.testTag("plan-remove-$i").semantics { contentDescription = "移除第 ${i + 1} 段" },
@@ -802,6 +818,12 @@ private fun VerticalDrawerTaskPlanner(
             DesktopHairlineDivider()
         }
 
+        if (planner.original == null && data.task.stages.any { it.status != TaskStatus.COMPLETED }) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+                AssignTargetsButton(planner, data, enabled, Modifier.fillMaxWidth())
+            }
+            DesktopHairlineDivider()
+        }
         val snapshotCount = planner.snapshotCount
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
@@ -816,21 +838,24 @@ private fun VerticalDrawerTaskPlanner(
                     val candidates = remember(isSelected, data, snapshotCount, displayed, index, part.minutes, part.earliestDate) {
                         if (isSelected) planner.candidatesForPart(index, data, limit = 4) else emptyList()
                     }
-                    VerticalSegmentCard(
-                        index = index,
-                        totalCount = displayed.size,
-                        part = part,
-                        today = today,
-                        isSelected = isSelected,
-                        warning = warning,
-                        candidates = candidates,
-                        enabled = enabled,
-                        onSelect = { planner.select(index) },
-                        onRemove = { planner.remove(index) },
-                        onUpdateEarliestDate = { picked -> planner.updateEarliestDate(index, picked, data) },
-                        onChooseCandidate = planner::choose,
-                        onEditPart = planner::edit,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        VerticalSegmentCard(
+                            index = index,
+                            totalCount = displayed.size,
+                            part = part,
+                            today = today,
+                            isSelected = isSelected,
+                            warning = warning,
+                            candidates = candidates,
+                            enabled = enabled,
+                            onSelect = { planner.select(index) },
+                            onRemove = { planner.remove(index) },
+                            onUpdateEarliestDate = { picked -> planner.updateEarliestDate(index, picked, data) },
+                            onChooseCandidate = planner::choose,
+                            onEditPart = planner::edit,
+                        )
+                        PlanTargets(planner, data, part, isSelected, enabled)
+                    }
                 }
             }
             VerticalScrollbar(
@@ -1102,4 +1127,97 @@ private fun compactCandidateDayLabel(day: LocalDate, today: LocalDate): String =
     today.plusDays(1) -> "明天"
     today.plusDays(2) -> "后天"
     else -> "${day.monthValue}/${day.dayOfMonth} ${RecordTimeFormatter.weekdayLabel(day.toString())}"
+}
+
+@Composable
+private fun AssignTargetsButton(
+    planner: SessionPlanner,
+    data: WorkSessionSuggestions,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (planner.original == null && data.task.stages.any { it.status != TaskStatus.COMPLETED }) {
+        Row(
+            modifier = modifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "阶段排期联动",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = currentKaiXuPalette.muted,
+            )
+            DesktopPillButton(
+                text = "按阶段自动分配",
+                onClick = { planner.assignMilestones(data.task) },
+                tone = DesktopPillTone.SOFT,
+                enabled = enabled,
+                padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.testTag("plan-assign-targets"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlanTargets(
+    planner: SessionPlanner, data: WorkSessionSuggestions, part: PlanPart, active: Boolean, enabled: Boolean,
+) {
+    if (data.task.stages.isEmpty()) return
+    val palette = currentKaiXuPalette
+    var expanded by remember(part.id) { mutableStateOf(false) }
+    val summary = data.task.resolveMilestones(part.milestones).summary()
+    if (summary == null && !active) return
+    Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (summary != null) {
+                Text(
+                    text = summary,
+                    color = palette.sessionAccent,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (active) {
+                DesktopPillButton(
+                    text = if (expanded) "完成" else if (summary == null) "+ 关联阶段" else "调整阶段",
+                    onClick = { expanded = !expanded },
+                    tone = DesktopPillTone.GHOST,
+                    enabled = enabled,
+                    padding = PaddingValues(horizontal = 7.dp, vertical = 3.dp),
+                    modifier = Modifier.testTag("plan-targets-${part.id}"),
+                )
+            }
+        }
+        if (active && expanded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(DesktopSurfaceTokens.SubCardBg)
+                    .border(1.dp, DesktopSurfaceTokens.HairlineDivider, RoundedCornerShape(9.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                MilestonePickerSection(
+                    stages = data.task.stages,
+                    selected = part.milestones,
+                    enabled = enabled,
+                    tag = "plan-${part.id}",
+                    title = "",
+                ) {
+                    planner.edit(part.copy(milestones = it))
+                }
+            }
+        }
+    }
 }

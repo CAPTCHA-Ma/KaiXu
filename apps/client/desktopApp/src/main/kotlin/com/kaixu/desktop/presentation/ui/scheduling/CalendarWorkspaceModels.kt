@@ -149,6 +149,7 @@ internal data class CalendarBlockCardModel(
     val previewWarning: String? = null,
     val previewSessionId: String? = null,
     val previewIsDraft: Boolean = false,
+    val milestoneSummary: String? = null,
     val taskId: String? = null,
 )
 
@@ -161,6 +162,7 @@ internal data class CalendarPreviewSessionItem(
     val endsAt: Long,
     val accent: Color? = null,
     val isDraft: Boolean = true,
+    val milestoneSummary: String? = null,
     val isLocked: Boolean = false,
     val warning: String? = null,
 )
@@ -188,6 +190,7 @@ internal fun CalendarSnapshotUiModel.withPreviewOverlay(
                 target = LocalRecordTarget(RecordKind.SESSION, item.sessionId),
                 kind = CalendarBlockKindUi.WORK_SESSION,
                 title = item.title,
+                milestoneSummary = item.milestoneSummary,
                 sliceStartMillis = sliceStart,
                 sliceEndMillis = sliceEnd,
                 startMinuteOfDay = startMinute,
@@ -358,6 +361,7 @@ internal fun CalendarDaySlice.toUiModel(nowMillis: Long): CalendarBlockCardModel
         ),
         kind = mappedKind,
         title = block.title,
+        milestoneSummary = block.milestoneSummary,
         sliceStartMillis = sliceStartMillis,
         sliceEndMillis = sliceEndMillis,
         startMinuteOfDay = startMinuteOfDay,

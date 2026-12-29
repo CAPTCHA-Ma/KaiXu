@@ -478,8 +478,11 @@ class WorkspaceOverviewScreenTest {
         awaitTag(action)
         clickTag(action)
         awaitTag("plan-start")
-        compose.onNodeWithTag("plan-start").performTextReplacement("16:00")
-        compose.onNodeWithTag("plan-end").performTextReplacement("16:30")
+        // 首个建议随当前时间变化，下午运行时可能覆盖 16:00，避免误触发冲突确认。
+        val hour = java.time.Instant.ofEpochMilli(saved.startsAt).atZone(ZoneId.of("Asia/Shanghai")).hour
+        val secondHour = if (hour in 15..16) "19" else "16"
+        compose.onNodeWithTag("plan-start").performTextReplacement("$secondHour:00")
+        compose.onNodeWithTag("plan-end").performTextReplacement("$secondHour:30")
         clickTag("plan-save")
         compose.waitUntil(5_000) {
             runBlocking { sources.workSessions.listWorkSessionsByOwnerAndTask(LOCAL_ACTOR_ID, task.id).size == 2 }

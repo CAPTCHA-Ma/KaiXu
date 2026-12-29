@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.kaixu.android.data.Action
 import com.kaixu.android.presentation.components.*
 import com.kaixu.android.presentation.theme.AndroidKaiXuColors
+import com.kaixu.android.presentation.viewmodel.AccountData
 import com.kaixu.android.presentation.viewmodel.Content
 import com.kaixu.android.presentation.viewmodel.WorkspaceState
 import com.kaixu.android.presentation.viewmodel.WorkspaceViewModel
@@ -148,8 +149,22 @@ internal fun WorkspaceScreen(
             }
         }
 
+        val accountData by model.data.collectAsState()
+        val readyOverview = (accountData as? AccountData.Ready)?.overview
         if (content != Content.Loading) {
-            state.focus?.let { FocusControls(it, send) }
+            state.focus?.let { currentFocus ->
+                val fallbackStages = (content as? Content.Task)
+                    ?.takeIf { it.task.id == currentFocus.taskId }
+                    ?.task
+                    ?.stages
+                    .orEmpty()
+                FocusControls(
+                    focus = currentFocus,
+                    send = send,
+                    overview = readyOverview,
+                    fallbackTaskStages = fallbackStages,
+                )
+            }
         }
 
         when (content) {
@@ -310,6 +325,14 @@ internal fun WorkspaceScreen(
                                 AndroidSubSurface {
                                     Text(desc, fontSize = 13.5.sp, color = AndroidKaiXuColors.Ink, lineHeight = 20.sp)
                                 }
+                            }
+                            if (row.stages.isNotEmpty()) {
+                                AndroidHairlineDivider()
+                                ReadOnlyStagesSection(
+                                    stages = row.stages,
+                                    title = "阶段拆解",
+                                    readOnlyBadge = "只读",
+                                )
                             }
                             if (ws.status != WorkspaceStatus.ARCHIVED && "CREATE_TASK" in ws.allowedActions.orEmpty()) {
                                 AndroidHairlineDivider()

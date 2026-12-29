@@ -129,6 +129,7 @@ class TestTaskRepository(
                             workSessions[sessionId] = session.copy(
                                 taskId = null,
                                 stageId = null,
+                                milestones = emptyList(),
                                 detachedAt = 1L,
                                 detachReason = "TASK_DELETED",
                             )

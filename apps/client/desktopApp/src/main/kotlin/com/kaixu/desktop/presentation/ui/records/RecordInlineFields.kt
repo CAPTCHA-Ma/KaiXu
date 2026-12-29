@@ -1,5 +1,10 @@
 package com.kaixu.desktop.presentation.ui.records
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.animation.animateContentSize
+import androidx.compose.ui.input.key.*
+import com.kaixu.domain.model.scheduling.MilestoneRef
+import com.kaixu.domain.model.scheduling.ref
 import com.kaixu.domain.model.tasks.TaskStep
 import com.kaixu.domain.model.tasks.TaskStage
 import com.kaixu.desktop.presentation.ui.home.SharedDateField
@@ -236,6 +241,8 @@ internal fun RecordCompactInput(
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
     inputTag: String? = null,
+    lines: Int = 1,
+    onEnter: (() -> Unit)? = null,
     visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
 ) {
     val palette = currentKaiXuPalette
@@ -278,7 +285,9 @@ internal fun RecordCompactInput(
                 value = value,
                 onValueChange = { if (enabled) onValueChange(it) },
                 visualTransformation = visualTransformation,
-                singleLine = true,
+                singleLine = lines == 1,
+                maxLines = lines,
+                minLines = minOf(lines, 4),
                 enabled = enabled,
                 cursorBrush = SolidColor(palette.primary),
                 textStyle = TextStyle(
@@ -290,6 +299,12 @@ internal fun RecordCompactInput(
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { focused = it.isFocused }
+                    .then(if (onEnter == null) Modifier else Modifier.onPreviewKeyEvent {
+                        if (it.key != Key.Enter || !enabled) false else {
+                            if (it.type == KeyEventType.KeyDown) onEnter()
+                            true
+                        }
+                    })
                     .then(if (inputTag != null) Modifier.testTag(inputTag) else Modifier),
             )
         }
@@ -305,6 +320,8 @@ internal fun <T> RecordOptionChipRow(
     onSelect: (T) -> Unit,
     enabled: Boolean = true,
     tagPrefix: String? = null,
+    selectedValues: Collection<T>? = null,
+    tagValue: (T) -> String = { it.toString() },
 ) {
     val palette = currentKaiXuPalette
     FlowRow(
@@ -312,7 +329,7 @@ internal fun <T> RecordOptionChipRow(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         options.forEach { (value, label) ->
-            val active = value == selected
+            val active = selectedValues?.contains(value) ?: (value == selected)
             val interaction = remember { MutableInteractionSource() }
             val hovered by interaction.collectIsHoveredAsState()
             val bg by animateColorAsState(
@@ -328,7 +345,7 @@ internal fun <T> RecordOptionChipRow(
                 when {
                     active -> palette.primaryBorder
                     hovered && enabled -> DesktopSurfaceTokens.StrongNeutralBorder
-                    else -> Color.Transparent
+                    else -> DesktopSurfaceTokens.StrongNeutralBorder.copy(alpha = 0f)
                 },
                 DesktopSurfaceTokens.colorTween(150),
                 label = "chip-bd-$label",
@@ -342,13 +359,13 @@ internal fun <T> RecordOptionChipRow(
                     .desktopInteractive(
                         interactionSource = interaction,
                         enabled = enabled,
-                        role = Role.RadioButton,
+                        role = if (selectedValues == null) Role.RadioButton else Role.Checkbox,
                         pressScale = .95f,
                         onClick = { onSelect(value) },
                     )
                     .padding(horizontal = 11.dp, vertical = 5.dp)
                     .semantics { this.selected = active }
-                    .then(if (tagPrefix != null) Modifier.testTag("$tagPrefix-$value") else Modifier),
+                    .then(if (tagPrefix != null) Modifier.testTag("$tagPrefix-${tagValue(value)}") else Modifier),
             ) {
                 Text(
                     text = label,
@@ -637,15 +654,20 @@ internal fun RecordSteps(
     tagPrefix: String,
     enabled: Boolean,
     editing: Boolean,
+    title: String = "步骤",
+    reorder: Boolean = false,
+    showHeader: Boolean = true,
     onChange: (List<TaskStep>) -> Unit,
 ) {
     if (!editing && items.isEmpty()) return
     val palette = currentKaiXuPalette
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        RecordSectionTitle(
-            title = "步骤",
-            badge = if (items.isEmpty()) null else "${items.count { it.done }} / ${items.size}",
-        )
+    Column(verticalArrangement = Arrangement.spacedBy(if (showHeader) 8.dp else 4.dp)) {
+        if (showHeader) {
+            RecordSectionTitle(
+                title = title,
+                badge = if (items.isEmpty()) null else "${items.count { it.done }} / ${items.size}",
+            )
+        }
         if (editing) {
             items.forEachIndexed { index, item ->
                 key(item.id) {
@@ -661,6 +683,7 @@ internal fun RecordSteps(
                             modifier = Modifier.weight(1f),
                             inputTag = "$tagPrefix-text-$index",
                         )
+                        if (enabled && reorder) MoveButtons(items, index, tagPrefix, onChange)
                         RecordEditButton("移除", "$tagPrefix-remove-$index", enabled) { onChange(items - item) }
                     }
                 }
@@ -1153,19 +1176,35 @@ internal fun RecordSummaryCell(
 }
 
 @Composable
-internal fun RecordStageSelector(
+internal fun MilestonePickerSection(
     stages: List<TaskStage>,
-    selectedId: String?,
+    selected: List<MilestoneRef>,
     enabled: Boolean,
     tag: String,
-    onSelect: (String?) -> Unit,
+    title: String = "关联阶段（可多选）",
+    onSelect: (List<MilestoneRef>) -> Unit,
 ) {
-    Text("关联阶段", fontSize = 12.sp, color = currentKaiXuPalette.muted)
-    RecordOptionChipRow(
-        options = listOf(null to "无") + stages.map { it.id to it.name },
-        selected = stages.firstOrNull { it.id == selectedId }?.id,
-        onSelect = onSelect,
-        enabled = enabled,
-        tagPrefix = tag,
-    )
+    if (stages.isEmpty()) return
+    val stageSelected = selected.filter { it.kind == com.kaixu.domain.model.scheduling.MilestoneTargetKind.STAGE }
+    Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (title.isNotEmpty()) {
+            Text(
+                text = title,
+                style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                color = currentKaiXuPalette.muted,
+            )
+        }
+        RecordOptionChipRow(
+            options = stages.map { it.ref to it.name },
+            selected = stages.first().ref,
+            onSelect = { ref ->
+                val next = if (ref in stageSelected) stageSelected - ref else stageSelected + ref
+                onSelect(next)
+            },
+            enabled = enabled,
+            tagPrefix = tag,
+            selectedValues = stageSelected,
+            tagValue = { it.targetId },
+        )
+    }
 }

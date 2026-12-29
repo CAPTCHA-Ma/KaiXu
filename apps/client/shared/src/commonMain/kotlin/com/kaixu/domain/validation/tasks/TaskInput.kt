@@ -1,5 +1,7 @@
 package com.kaixu.domain.validation.tasks
 
+import com.kaixu.domain.model.tasks.prerequisites
+import com.kaixu.domain.model.tasks.TaskStage
 import com.kaixu.core.platform.CalendarDate
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.tasks.TaskDeadline
@@ -20,6 +22,7 @@ object TaskInput {
         require(task.deadlineDate == null || isValidDate(task.deadlineDate)) { "截止日期必须是有效的 YYYY-MM-DD" }
         require(task.estimatedMinutes == null || task.estimatedMinutes >= 0) { "预计时长不能为负数" }
         require((task.status == TaskStatus.COMPLETED) == (task.completedAt != null)) { "仅已完成任务必须填写完成时间" }
+        validateStages(task.stages)
         return task.copy(title = task.title.trim())
     }
 
@@ -33,17 +36,24 @@ object TaskInput {
         return null
     }
 
+    private fun validateStages(stages: List<TaskStage>) {
+        require(stages.size <= 100) { "阶段最多 100 个" }
+        stages.forEach { stage ->
+            requireId(stage.id)
+            require((stage.goal?.length ?: 0) <= 240) { "交付标准最多 240 字" }
+            require(stage.name.isNotBlank() && stage.name.length <= 120) { "阶段名称需为 1 至 120 字" }
+            require(stage.estimatedMinutes == null || stage.estimatedMinutes in 1..100_000) { "阶段估时无效" }
+            require(stage.steps.size <= 100 &&
+                stage.steps.all { it.id.isNotBlank() && it.text.isNotBlank() && it.text.length <= 240 }) { "请检查步骤数量和内容（每步 1 至 240 字）" }
+        }
+        val steps = stages.flatMap { it.steps }
+        require(steps.distinctBy { it.id }.size == steps.size) { "步骤编号不能重复" }
+        stages.prerequisites()
+    }
+
     fun normalizedDraft(draft: TaskDraft): TaskDraft {
         draftErrorOrNull(draft)?.let { throw IllegalArgumentException(it) }
-        draft.details?.stages?.let { stages ->
-            require(stages.size <= 100 && stages.distinctBy { it.id }.size == stages.size) { "阶段过多或重复" }
-            stages.forEach { stage ->
-                require(stage.name.isNotBlank() && stage.name.length <= 120) { "阶段名称需为 1 至 120 字" }
-                require(stage.estimatedMinutes == null || stage.estimatedMinutes in 1..100_000) { "阶段估时无效" }
-                require(stage.steps.size <= 100 && stage.steps.distinctBy { it.id }.size == stage.steps.size &&
-                    stage.steps.all { it.text.isNotBlank() && it.text.length <= 240 }) { "请检查步骤数量和内容（每步 1 至 240 字）" }
-            }
-        }
+        draft.details?.stages?.let(::validateStages)
         return draft.copy(
             title = draft.title.trim(),
             description = draft.description?.trim()?.ifEmpty { null },

@@ -25,11 +25,19 @@ import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
 import com.kaixu.desktop.presentation.ui.records.*
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionConfirmation
+import com.kaixu.domain.model.scheduling.syncedStageIds
 import com.kaixu.domain.model.tasks.TaskDeadline
+import com.kaixu.domain.model.tasks.TaskStage
 import com.kaixu.domain.repository.SessionField
 import com.kaixu.domain.repository.SessionVersion
 
 private val WorkSession.day get() = RecordZone.localDateOf(startsAt)
+
+private fun WorkSession.stageSummary(stagesById: Map<String, TaskStage>): String {
+    val ids = syncedStageIds()
+    if (ids.isEmpty()) return "未关联阶段"
+    return "阶段：" + ids.joinToString("、") { id -> stagesById[id]?.name ?: "已移除阶段" }
+}
 
 private fun WorkSession.hours(): String {
     val end = RecordZone.localDateOf(endsAt)
@@ -72,7 +80,7 @@ private fun Choice(
 @Composable
 private fun SessionChoices(
     local: WorkSession, peer: SessionVersion, fields: Set<SessionField>, selected: Set<SessionField>,
-    enabled: Boolean, choose: (SessionField, Boolean) -> Unit,
+    stagesById: Map<String, TaskStage>, enabled: Boolean, choose: (SessionField, Boolean) -> Unit,
 ) {
     val palette = currentKaiXuPalette
     val versions = listOf(local, peer.session)
@@ -105,18 +113,47 @@ private fun SessionChoices(
         Text(local.hours(), color = palette.ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
     }
     if (SessionField.NOTE in fields) {
-        Column(Modifier.fillMaxWidth().selectableGroup()) {
-            versions.forEachIndexed { index, session ->
-                val mine = index == 0
-                val chosen = mine == (SessionField.NOTE in selected)
-                Choice(SessionField.NOTE, mine, chosen, enabled, Modifier.fillMaxWidth(),
-                    { choose(SessionField.NOTE, mine) }) { source ->
-                    Box(Modifier.size(16.dp).border(if (chosen) 5.dp else 1.dp,
-                        if (chosen) palette.primary else palette.subtle, CircleShape))
-                    Text(session.note?.takeIf { it.isNotBlank() } ?: "不保留备注", Modifier.weight(1f),
-                        fontSize = 14.sp, lineHeight = 21.sp, color = if (chosen) palette.ink else palette.muted)
-                    Text(source, color = palette.muted, fontSize = 12.sp)
-                }
+        SessionRadioChoiceGroup(
+            field = SessionField.NOTE,
+            versions = versions,
+            selected = selected,
+            enabled = enabled,
+            choose = choose,
+            labelOf = { it.note?.takeIf(String::isNotBlank) ?: "不保留备注" },
+        )
+    }
+    if (SessionField.STAGES in fields) {
+        SessionRadioChoiceGroup(
+            field = SessionField.STAGES,
+            versions = versions,
+            selected = selected,
+            enabled = enabled,
+            choose = choose,
+            labelOf = { it.stageSummary(stagesById) },
+        )
+    }
+}
+
+@Composable
+private fun SessionRadioChoiceGroup(
+    field: SessionField,
+    versions: List<WorkSession>,
+    selected: Set<SessionField>,
+    enabled: Boolean,
+    choose: (SessionField, Boolean) -> Unit,
+    labelOf: (WorkSession) -> String,
+) {
+    val palette = currentKaiXuPalette
+    Column(Modifier.fillMaxWidth().selectableGroup()) {
+        versions.forEachIndexed { index, session ->
+            val mine = index == 0
+            val chosen = mine == (field in selected)
+            Choice(field, mine, chosen, enabled, Modifier.fillMaxWidth(), { choose(field, mine) }) { source ->
+                Box(Modifier.size(16.dp).border(if (chosen) 5.dp else 1.dp,
+                    if (chosen) palette.primary else palette.subtle, CircleShape))
+                Text(labelOf(session), Modifier.weight(1f),
+                    fontSize = 14.sp, lineHeight = 21.sp, color = if (chosen) palette.ink else palette.muted)
+                Text(source, color = palette.muted, fontSize = 12.sp)
             }
         }
     }
@@ -153,9 +190,11 @@ private fun ScheduleWarnings(review: WorkSessionConfirmation, day: String) {
 internal fun SessionConflictDialog(
     local: WorkSession, peer: SessionVersion, task: String?, busy: Boolean, error: String?,
     fullScreen: Boolean, close: () -> Unit,
+    stages: List<TaskStage> = emptyList(),
     submit: (Set<SessionField>, WorkSessionConfirmation?, (WorkSessionConfirmation) -> Unit) -> Unit,
 ) {
     val palette = currentKaiXuPalette
+    val stagesById = remember(stages) { stages.associateBy { it.id } }
     var seen by remember(local) { mutableStateOf(peer) }
     var fromLocal by remember(local, peer) { mutableStateOf(emptySet<SessionField>()) }
     var discard by remember(local, peer) { mutableStateOf(false) }
@@ -189,11 +228,13 @@ internal fun SessionConflictDialog(
                 }
                 if (SessionField.NOTE in fields) Text(result.note ?: "不保留备注", color = palette.muted,
                     fontSize = 14.sp, lineHeight = 21.sp)
+                if (SessionField.STAGES in fields) Text(result.stageSummary(stagesById), color = palette.muted,
+                    fontSize = 14.sp, lineHeight = 21.sp)
             }
             if (discard) Text("采用账号版本将放弃本机草稿。", color = palette.liveAccent, fontSize = 13.sp)
             if (warning != null) ScheduleWarnings(warning, result.day)
         } else {
-            SessionChoices(local, peer, fields, fromLocal, !busy, ::choose)
+            SessionChoices(local, peer, fields, fromLocal, stagesById, !busy, ::choose)
         }
         if (error != null) Text(error, fontSize = 13.sp, color = palette.liveAccent)
         DesktopHairlineDivider()
