@@ -3,7 +3,9 @@ package com.kaixu.data.datasource.remote
 import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.sync.*
 import com.kaixu.data.datasource.local.toDomain
+import com.kaixu.data.mapper.toDomain
 import com.kaixu.domain.model.tasks.TaskPriority
+import com.kaixu.domain.model.tasks.TaskStage
 import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.workspaces.Workspace
 import com.kaixu.domain.model.workspaces.WorkspaceKind
@@ -32,6 +34,7 @@ data class ReadTask(
     val deadlineDate: String?,
     val deadlineAt: OffsetDateTime?,
     val version: Long,
+    val stages: List<TaskStage> = emptyList(),
 )
 
 /** 单次认证的读取入口。复用冻结投影校验，不打开数据库，不保留响应原文。 */
@@ -75,8 +78,18 @@ class WorkspaceReads(context: SpaceContext, private val get: suspend (String) ->
     private fun JsonObject.readTask(workspaceId: String): ReadTask {
         val row = taskProjection(account)
         require(row.workspaceId == workspaceId)
-        return ReadTask(row.id, row.title, row.description, row.status, row.priority,
-            row.deadlineDate, optional("deadlineAt")?.let(OffsetDateTime::parse), version("version"))
+        val domain = row.toDomain()
+        return ReadTask(
+            id = row.id,
+            title = row.title,
+            description = row.description,
+            status = row.status,
+            priority = row.priority,
+            deadlineDate = row.deadlineDate,
+            deadlineAt = optional("deadlineAt")?.let(OffsetDateTime::parse),
+            version = version("version"),
+            stages = domain.stages,
+        )
     }
 
     private fun <T> JsonObject.page(cursor: String?, read: (JsonObject) -> T): ReadPage<T> {

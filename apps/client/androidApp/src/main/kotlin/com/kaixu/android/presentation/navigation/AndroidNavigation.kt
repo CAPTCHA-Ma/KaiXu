@@ -10,12 +10,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.Text
 import com.kaixu.android.data.Action
+import com.kaixu.android.presentation.viewmodel.AccountData
 import com.kaixu.android.presentation.viewmodel.Content
 import com.kaixu.android.presentation.ui.workspaces.FocusControls
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -120,7 +122,13 @@ internal fun AndroidNavigation(
         }
 
         if (currentRoute != AndroidDestination.ONLINE && !keyboardVisible) {
-            state.focus?.let { FocusControls(it, online::perform) }
+            val accountData by online.data.collectAsState()
+            val readyOverview = (accountData as? AccountData.Ready)?.overview
+            state.focus?.let {
+                Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    FocusControls(it, online::perform, overview = readyOverview)
+                }
+            }
             state.message?.takeIf { it.contains("专注") }?.let { Text(it, color = AndroidKaiXuColors.Muted) }
         }
         AnimatedVisibility(visible = !keyboardVisible) {

@@ -1,5 +1,11 @@
 package com.kaixu.android.presentation.ui.scheduling
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,8 +13,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -36,7 +44,9 @@ import com.kaixu.domain.model.scheduling.CalendarViewMode
 import com.kaixu.domain.model.tasks.TaskDeadline
 import com.kaixu.app.di.AppGraph
 import com.kaixu.domain.model.scheduling.CalendarEventBlock
+import com.kaixu.domain.model.scheduling.WorkSessionDetail
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import kotlinx.coroutines.CancellationException
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -452,43 +462,94 @@ fun ScheduleDayRoute(
             when (current) {
                 is ScheduleDetail.SliceDetail -> {
                     val block = current.slice.block
-                    AndroidSubSurface {
-                        Text(
-                            text = "${clockOf(current.slice.sliceStartMillis)} — ${clockOf(current.slice.sliceEndMillis)}",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AndroidKaiXuColors.Ink,
-                        )
-                        block.workspaceName?.let {
-                            Text("所属工作区：$it", fontSize = 12.5.sp, color = AndroidKaiXuColors.Muted)
+                    val work = block.kind == CalendarBlockKind.WORK_SESSION
+                    val sessionDetail by produceState<WorkSessionDetail?>(null, block.recordId, work, syncRevision) {
+                        value = if (work) {
+                            try {
+                                graph.workSessionUseCases.getDetail(block.recordId)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
+                        } else {
+                            null
                         }
                     }
-                    if (block.workspaceArchived) {
-                        Text("工作区已归档，安排只读", fontSize = 12.5.sp, color = AndroidKaiXuColors.Muted)
+                    val linkedStages = remember(sessionDetail) {
+                        sessionDetail?.resolvedMilestones
+                            .orEmpty()
+                            .map { it.stage }
+                            .distinctBy { it.id }
                     }
-                    block.description?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, maxLines = 4, overflow = TextOverflow.Ellipsis, color = AndroidKaiXuColors.Muted)
-                    }
-                    val workspace by produceState<com.kaixu.domain.model.workspaces.Workspace?>(null, block, syncRevision) {
-                        value = block.workspaceId?.let { sources.workspaces.findWorkspaceById(it) }
-                    }
-                    val personal = block.workspaceId == null || workspace?.visibility == "PERSONAL"
-                    val work = block.kind == CalendarBlockKind.WORK_SESSION
-                    if (block.canEdit && !block.workspaceArchived && (work ||
-                        (personal && block.kind == CalendarBlockKind.FIXED_EVENT))) {
-                        AndroidPillButton(if (block.isRecurring) "调整本次时间" else "调整时间", {
-                            selected = block
-                            detail = null
-                            editing = true
-                        })
-                    }
-                    val taskId = block.taskId
-                    if (work && block.canEdit && taskId != null && startFocus != null &&
-                        block.workSessionStatus == WorkSessionStatus.PLANNED) {
-                        AndroidPillButton("开始专注", { startFocus(taskId, block.recordId); detail = null })
-                    }
-                    if (block.isRecurring) {
-                        AndroidStatusBadge("每周重复课次", AndroidKaiXuColors.PrimarySoft, AndroidKaiXuColors.Primary)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        AndroidSubSurface {
+                            Text(
+                                text = "${clockOf(current.slice.sliceStartMillis)} — ${clockOf(current.slice.sliceEndMillis)}",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AndroidKaiXuColors.Ink,
+                            )
+                            block.workspaceName?.let {
+                                Text("所属工作区：$it", fontSize = 12.5.sp, color = AndroidKaiXuColors.Muted)
+                            }
+                        }
+                        if (block.workspaceArchived) {
+                            Text("工作区已归档，安排只读", fontSize = 12.5.sp, color = AndroidKaiXuColors.Muted)
+                        }
+                        block.description?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, maxLines = 4, overflow = TextOverflow.Ellipsis, color = AndroidKaiXuColors.Muted)
+                        }
+                        AnimatedVisibility(
+                            visible = linkedStages.isNotEmpty(),
+                            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+                            exit = fadeOut(tween(110)) + shrinkVertically(tween(130)),
+                        ) {
+                            ReadOnlyStagesSection(
+                                stages = linkedStages,
+                                title = "关联阶段与步骤",
+                                readOnlyBadge = "只读",
+                                showIndexBadge = false,
+                                showProgressBar = false,
+                                compact = true,
+                                accentColor = AndroidKaiXuColors.SessionAccent,
+                            )
+                        }
+                        val workspace by produceState<com.kaixu.domain.model.workspaces.Workspace?>(null, block, syncRevision) {
+                            value = block.workspaceId?.let { sources.workspaces.findWorkspaceById(it) }
+                        }
+                        val personal = block.workspaceId == null || workspace?.visibility == "PERSONAL"
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (block.canEdit && !block.workspaceArchived && (work ||
+                                (personal && block.kind == CalendarBlockKind.FIXED_EVENT))) {
+                                AndroidPillButton(if (block.isRecurring) "调整本次时间" else "调整时间", {
+                                    selected = block
+                                    detail = null
+                                    editing = true
+                                })
+                            }
+                            val taskId = block.taskId
+                            if (work && block.canEdit && taskId != null && startFocus != null &&
+                                block.workSessionStatus == WorkSessionStatus.PLANNED) {
+                                AndroidPillButton(
+                                    "开始专注",
+                                    { startFocus(taskId, block.recordId); detail = null },
+                                    tone = AndroidPillTone.SOFT,
+                                )
+                            }
+                        }
+                        if (block.isRecurring) {
+                            AndroidStatusBadge("每周重复课次", AndroidKaiXuColors.PrimarySoft, AndroidKaiXuColors.Primary)
+                        }
                     }
                 }
                 is ScheduleDetail.DeadlineDetail -> {
@@ -543,10 +604,11 @@ private fun blockKindLabel(kind: CalendarBlockKind): String = when (kind) {
     CalendarBlockKind.WORK_SESSION -> "个人时段"
 }
 
-private fun sliceMarkers(slice: CalendarDaySlice): String = buildList {
+internal fun sliceMarkers(slice: CalendarDaySlice): String = buildList {
     val block = slice.block
     add(blockKindLabel(block.kind))
     if (block.isRecurring) add("重复")
+    formatSliceMilestoneMarker(block.milestoneSummary)?.let(::add)
     block.workspaceName?.let(::add)
     if (block.workspaceArchived) add("已归档")
 }.joinToString(" · ")
