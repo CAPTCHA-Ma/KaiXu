@@ -51,9 +51,16 @@ class Draft(StrictRequestModel):
     "/work-sessions:accept-draft", operation_id="acceptWorkSessionDraft", summary="批量确认排程草案"
 )
 async def accept_draft(req: Draft, actor: Actor, db: Database, key: OperationKey):
-    # Legacy create-only receipts used a single sessions key.
+    # Legacy create-only receipts used a single sessions key without stageIds.
     body = req.model_dump(by_alias=True, mode="json", exclude_unset=True)
-    body["sessions"] = req.sessions
+    body["sessions"] = [
+        {
+            k: v
+            for k, v in item.model_dump(by_alias=True, mode="json").items()
+            if k != "stageIds" or v
+        }
+        for item in req.sessions
+    ]
     receipt = await reserve(db, actor.user_id, key, "draft", body)
     if receipt.result is not None:
         return receipt.result

@@ -135,6 +135,7 @@ class TaskRepository:
                 .where(WorkSession.task_id == task_id)
                 .values(
                     task_id=None,
+                    stage_ids=[],
                     detached_at=now,
                     version=WorkSession.version + 1,
                     updated_at=now,

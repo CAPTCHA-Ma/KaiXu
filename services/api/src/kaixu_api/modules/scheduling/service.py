@@ -44,6 +44,7 @@ from kaixu_api.modules.sync.scopes import (
     workspace_scope_key,
 )
 from kaixu_api.modules.tasks import policy as task_policy
+from kaixu_api.modules.tasks.models import Task
 from kaixu_api.modules.tasks.repository import TaskRepository
 from kaixu_api.modules.tasks.service import TaskService
 from kaixu_api.modules.workspaces import policy as ws_policy
@@ -435,9 +436,36 @@ class SchedulingService:
 
     # ------------------------------------------------------------ WorkSession 写命令（仅本人）
 
+    @staticmethod
+    def _validate_stage_ids(task: Task, stage_ids: list[UUID]) -> list[str]:
+        if not stage_ids:
+            return []
+        valid_ids = {
+            str(stage["id"])
+            for stage in (task.stages or [])
+            if isinstance(stage, dict) and stage.get("id") is not None
+        }
+        invalid = [str(sid) for sid in stage_ids if str(sid) not in valid_ids]
+        if invalid:
+            raise AppError(
+                status_code=400,
+                code="VALIDATION_FAILED",
+                title="Validation failed",
+                detail="所选阶段不属于当前任务或已删除。",
+                extra={
+                    "errors": [
+                        {
+                            "field": "stageIds",
+                            "message": "所选阶段不属于当前任务或已删除。",
+                        }
+                    ]
+                },
+            )
+        return [str(sid) for sid in stage_ids]
+
     async def _check_planning_access(
         self, user_id: UUID, task_id: UUID, *, allow_archived: bool, allow_completed: bool
-    ) -> None:
+    ) -> Task:
         # 与任务完成、成员退出保持相同锁序。私人安排只需读取任务的权限。
         probe = await self._task_repo.get(task_id)
         if probe is None or probe.deleted_at is not None:
@@ -468,26 +496,27 @@ class SchedulingService:
             raise task_policy.not_found()
         if task.status == "COMPLETED" and not allow_completed:
             raise task_policy.invalid_state("任务已完成，不能新增或调整安排。")
+        return task
 
     async def require_draft_task(self, user_id: UUID, task_id: UUID, version: int) -> None:
-        await self._check_planning_access(
+        task = await self._check_planning_access(
             user_id, task_id, allow_archived=False, allow_completed=False
         )
-        task = await self._task_repo.get(task_id, for_update=True)
-        if task is None or task.version != version:
+        if task.version != version:
             raise task_policy.invalid_state("任务已变化，请重新生成排程。")
 
     async def _session_for_change(
         self, user_id: UUID, session_id: UUID, *, action: str | None
-    ) -> WorkSession:
+    ) -> tuple[WorkSession, Task | None]:
         probe = await self._repo.get_session(session_id)
         if probe is None or probe.owner_user_id != user_id or probe.deleted_at is not None:
             raise policy.session_not_found()
         task_id = probe.task_id
+        locked_task: Task | None = None
         if action != "REMOVE":
             if task_id is None:
                 raise task_policy.invalid_state("时段已与任务脱链，只能查看或删除。")
-            await self._check_planning_access(
+            locked_task = await self._check_planning_access(
                 user_id,
                 task_id,
                 allow_archived=action != "COMPLETE",
@@ -498,7 +527,7 @@ class SchedulingService:
             raise policy.session_not_found()
         if row.task_id != task_id:
             raise task_policy.invalid_state("任务关联已变化，请重新核对时段。")
-        return row
+        return row, locked_task
 
     async def create_session(
         self,
@@ -516,9 +545,10 @@ class SchedulingService:
                 detail="该实体 ID 已被其他操作使用，请生成新的 ID。",
             )
 
-        await self._check_planning_access(
+        task = await self._check_planning_access(
             user_id, fields.task_id, allow_archived=False, allow_completed=False
         )
+        stage_ids = self._validate_stage_ids(task, fields.stage_ids)
         now = datetime.now(UTC)
         ws_session = WorkSession(
             id=session_id,
@@ -527,6 +557,7 @@ class SchedulingService:
             starts_at=as_utc(fields.starts_at),
             ends_at=as_utc(fields.ends_at),
             note=fields.note,
+            stage_ids=stage_ids,
             is_locked=fields.is_locked,
             overlap_confirmed=fields.overlap_confirmed,
             version=1,
@@ -546,7 +577,9 @@ class SchedulingService:
         base_version: int,
         fields: WorkSessionPatchFields,
     ) -> WorkSession:
-        ws_session = await self._session_for_change(user_id, session_id, action=fields.action)
+        ws_session, locked_task = await self._session_for_change(
+            user_id, session_id, action=fields.action
+        )
         policy.ensure_session_version(ws_session, base_version)
         if fields.action == "REMOVE":
             # 保留墓碑让离线设备清理同一条记录，不删除其历史专注片段。
@@ -571,7 +604,7 @@ class SchedulingService:
         )
         policy.ensure_time_order(next_start, next_end)
 
-        # 原确认只对核对过的时间有效。只改备注或锁定时保留，改期须显式重新确认。
+        # 原确认只对核对过的时间有效。只改备注、阶段或锁定时保留，改期须显式重新确认。
         if (next_start, next_end) != (as_utc(ws_session.starts_at), as_utc(ws_session.ends_at)):
             ws_session.overlap_confirmed = False
         if "starts_at" in provided and fields.starts_at is not None:
@@ -580,6 +613,9 @@ class SchedulingService:
             ws_session.ends_at = next_end
         if "note" in provided:
             ws_session.note = fields.note
+        if "stage_ids" in provided:
+            assert fields.stage_ids is not None and locked_task is not None
+            ws_session.stage_ids = self._validate_stage_ids(locked_task, fields.stage_ids)
         if "overlap_confirmed" in provided and fields.overlap_confirmed is not None:
             ws_session.overlap_confirmed = fields.overlap_confirmed
 
@@ -601,7 +637,7 @@ class SchedulingService:
         session_id: UUID,
         base_version: int | None = None,
     ) -> WorkSession:
-        ws_session = await self._session_for_change(user_id, session_id, action="CANCEL")
+        ws_session, _ = await self._session_for_change(user_id, session_id, action="CANCEL")
         if ws_session.cancelled_at is not None or ws_session.completed_at is not None:
             raise task_policy.invalid_state("该工作时段已结束。")
         if base_version is not None:

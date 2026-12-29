@@ -234,6 +234,7 @@ async def create_work_session(
         starts_at=req.starts_at,
         ends_at=req.ends_at,
         note=req.note,
+        stage_ids=req.stage_ids,
         overlap_confirmed=req.overlap_confirmed,
     )
     executor = CommandExecutor(db_session)
@@ -272,6 +273,7 @@ async def update_work_session(
         starts_at=req.starts_at,
         ends_at=req.ends_at,
         note=req.note,
+        stage_ids=req.stage_ids,
         overlap_confirmed=req.overlap_confirmed,
     )
     executor = CommandExecutor(db_session)
