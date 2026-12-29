@@ -33,9 +33,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.kaixu.desktop.presentation.components.DesktopPanelSurface
 import com.kaixu.desktop.presentation.components.DesktopPillButton
 import com.kaixu.desktop.presentation.components.DesktopPillTone
@@ -66,6 +68,7 @@ internal fun RecordModalShell(
     dismissEnabled: Boolean = true,
     modifier: Modifier = Modifier,
     fullScreen: Boolean = false,
+    maxWidth: Dp = 460.dp,
     headerAction: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -84,7 +87,7 @@ internal fun RecordModalShell(
             ) {
                 Surface(
                     modifier = modifier
-                        .widthIn(min = 420.dp, max = 540.dp)
+                        .widthIn(min = 420.dp, max = maxOf(540.dp, maxWidth))
                         .fillMaxWidth()
                         .graphicsLayer {
                             val p = enterAnim.value
@@ -105,10 +108,13 @@ internal fun RecordModalShell(
             val release = titleBar?.acquireDim()
             onDispose { release?.invoke() }
         }
-        Dialog(onDismissRequest = { if (dismissEnabled) onDismiss() }) {
+        Dialog(
+            onDismissRequest = { if (dismissEnabled) onDismiss() },
+            properties = DialogProperties(usePlatformDefaultWidth = maxWidth <= 460.dp),
+        ) {
             Surface(
                 modifier = modifier
-                    .widthIn(min = 380.dp, max = 460.dp)
+                    .widthIn(min = 380.dp, max = maxWidth)
                     .graphicsLayer {
                         val p = enterAnim.value
                         alpha = p.coerceIn(0f, 1f)

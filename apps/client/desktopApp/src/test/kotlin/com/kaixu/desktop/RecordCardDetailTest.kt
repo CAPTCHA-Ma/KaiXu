@@ -48,9 +48,16 @@ import com.kaixu.desktop.app.LocalResourceDirectory
 import com.kaixu.desktop.app.WorkspaceFiles
 import com.kaixu.desktop.presentation.ui.resources.LocalFilePicker
 import com.kaixu.desktop.presentation.theme.KaiXuTheme
+import com.kaixu.desktop.presentation.ui.records.AiBreakdownDialog
 import com.kaixu.desktop.presentation.ui.records.LocalRecordRoute
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
+import com.kaixu.desktop.presentation.ui.scheduling.SessionConflictDialog
+import com.kaixu.desktop.sync.ChatPreferences
+import com.kaixu.desktop.sync.ChatProfile
+import com.kaixu.domain.model.scheduling.withMilestones
+import com.kaixu.domain.repository.SessionField
+import com.kaixu.domain.repository.SessionVersion
 import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailContent
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailViewModel
@@ -1319,5 +1326,124 @@ class RecordCardDetailTest {
                 cleared.close()
             }
         }
+    }
+
+    @Test
+    fun aiBreakdownDialogSupportsInlineEditAndReplaceTodoWithSessionWarning() {
+        val activeStage = TaskStage("stage-active", "进行中阶段", 40, TaskStatus.IN_PROGRESS)
+        val todoStage = TaskStage("stage-todo", "旧未开始阶段", 30, TaskStatus.TODO)
+        val task = Task(
+            id = newLocalId(),
+            title = "AI 拆解测试任务",
+            stages = listOf(activeStage, todoStage),
+        )
+        val preferences = ChatPreferences(directory, LOCAL_ACTOR_ID)
+        val profile = ChatProfile(enabled = true, endpoint = "https://example.invalid/v1/chat/completions", model = "demo", hasKey = true)
+        var applied: List<TaskStage>? = null
+
+        compose.setContent {
+            if (visible.value) {
+                CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {
+                    KaiXuTheme {
+                        AiBreakdownDialog(
+                            task = task,
+                            stage = null,
+                            preferences = preferences,
+                            profile = profile,
+                            resources = emptyList(),
+                            linkedSessionCountByStageId = mapOf(todoStage.id to 1),
+                            onDismiss = {},
+                            onApply = { applied = it },
+                            breakdown = {
+                                listOf(
+                                    TaskStage(
+                                        id = "ai-stage-1",
+                                        name = "AI 原阶段",
+                                        estimatedMinutes = 45,
+                                        status = TaskStatus.TODO,
+                                        goal = "原交付目标",
+                                        steps = listOf(
+                                            TaskStep("ai-step-1", "步骤一", false),
+                                            TaskStep("ai-step-2", "步骤二", false),
+                                        ),
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        awaitTag("ai-breakdown-send")
+        clickTag("ai-breakdown-send")
+        awaitTag("ai-stage-name-0")
+
+        compose.onNodeWithTag("ai-stage-name-0").performTextReplacement("调整后阶段")
+        compose.onNodeWithTag("ai-stage-duration-0").performTextReplacement("75")
+        compose.onNodeWithTag("ai-stage-goal-0").performTextReplacement("新交付目标")
+        compose.onNodeWithTag("ai-stage-0-step-0").performTextReplacement("修改后的步骤一")
+        clickTag("ai-stage-0-step-remove-1")
+        clickTag("ai-stage-0-step-add")
+        awaitTag("ai-stage-0-step-1")
+        compose.onNodeWithTag("ai-stage-0-step-1").performTextReplacement("新增步骤二")
+
+        clickTag("ai-apply-mode-replace-todo")
+        awaitTag("ai-replace-todo-notice")
+        compose.onNodeWithText("其中 1 个未开始阶段已关联计划时段，替换后将自动解除这些时段的阶段关联。").assertIsDisplayed()
+
+        clickTag("ai-breakdown-adopt")
+        compose.waitUntil(5_000) { applied != null }
+
+        val result = requireNotNull(applied)
+        assertEquals(listOf("stage-active", "ai-stage-1"), result.map { it.id })
+        val adopted = result[1]
+        assertEquals("调整后阶段", adopted.name)
+        assertEquals(75, adopted.estimatedMinutes)
+        assertEquals("新交付目标", adopted.goal)
+        assertEquals(listOf("修改后的步骤一", "新增步骤二"), adopted.steps.map { it.text })
+    }
+
+    @Test
+    fun sessionConflictDialogDisplaysAndSelectsStageBindings() {
+        val stageA = TaskStage("st-a", "方案设计", 30, TaskStatus.TODO)
+        val stageB = TaskStage("st-b", "接口联调", 45, TaskStatus.TODO)
+        val local = WorkSession(
+            id = "sess-1",
+            taskId = "task-1",
+            startsAt = at("2026-12-22", 9, 0),
+            endsAt = at("2026-12-22", 10, 0),
+            ownerUserId = LOCAL_ACTOR_ID,
+        ).withMilestones(listOf(stageA.ref))
+        val remote = local.withMilestones(listOf(stageB.ref))
+        val peer = SessionVersion(remote, version = 2, deleted = false)
+        var submitted: Set<SessionField>? = null
+
+        compose.setContent {
+            if (visible.value) {
+                CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {
+                    KaiXuTheme {
+                        SessionConflictDialog(
+                            local = local,
+                            peer = peer,
+                            task = "同步冲突任务",
+                            busy = false,
+                            error = null,
+                            fullScreen = true,
+                            close = {},
+                            stages = listOf(stageA, stageB),
+                            submit = { fields, _, _ -> submitted = fields },
+                        )
+                    }
+                }
+            }
+        }
+
+        awaitTag("session-local-STAGES")
+        compose.onNodeWithText("阶段：方案设计").assertIsDisplayed()
+        compose.onNodeWithText("阶段：接口联调").assertIsDisplayed()
+        clickTag("session-local-STAGES")
+        clickTag("session-sync-adopt")
+        assertEquals(setOf(SessionField.STAGES), submitted)
     }
 }

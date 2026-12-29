@@ -187,7 +187,16 @@ internal fun SessionManagementDialog(
     val peer = state?.remote
     if (blocked && sync != null && peer != null && detail.canEdit &&
         peer.canCombine(original) && peer.differences(original).isNotEmpty()) {
-        SessionConflictDialog(original, peer, detail.task?.title, busy, error, inlineSurface, ::back) { fields, confirmed, review ->
+        SessionConflictDialog(
+            local = original,
+            peer = peer,
+            task = detail.task?.title,
+            busy = busy,
+            error = error,
+            fullScreen = inlineSurface,
+            close = ::back,
+            stages = detail.task?.stages.orEmpty(),
+        ) { fields, confirmed, review ->
             save {
                 if (fields.isEmpty()) {
                     sync.acceptServer(original, peer)

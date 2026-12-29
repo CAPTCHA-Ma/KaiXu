@@ -845,6 +845,14 @@ private fun TaskStagesDecompositionSection(
         }
     }
 
+    val linkedSessionCountByStageId = remember(stages, sessions.milestoneAnchors) {
+        stages.associate { stage ->
+            stage.id to sessions.milestoneAnchors[stage.ref]
+                .orEmpty()
+                .count { it.status != WorkSessionStatus.CANCELLED }
+        }.filterValues { it > 0 }
+    }
+
     if (showAiDialog && chat != null && aiProfile != null && aiProfile.enabled) {
         AiBreakdownDialog(
             task = task,
@@ -852,6 +860,7 @@ private fun TaskStagesDecompositionSection(
             preferences = chat,
             profile = aiProfile,
             resources = resources,
+            linkedSessionCountByStageId = linkedSessionCountByStageId,
             onDismiss = {
                 showAiDialog = false
                 aiTargetStage = null
