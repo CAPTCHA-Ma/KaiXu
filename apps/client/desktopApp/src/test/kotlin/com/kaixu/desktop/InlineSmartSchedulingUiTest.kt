@@ -36,7 +36,11 @@ import com.kaixu.desktop.presentation.ui.scheduling.CalendarWeeklyPlannerDrawer
 import com.kaixu.desktop.presentation.ui.scheduling.atMinute
 import com.kaixu.desktop.preview.seedDesktopCalendarShowcase
 import com.kaixu.domain.model.tasks.Task
+import com.kaixu.domain.model.tasks.TaskStage
+import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.scheduling.ref
+import com.kaixu.domain.model.scheduling.withMilestones
 import com.kaixu.data.datasource.local.entity.newLocalId
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.workspaces.WorkspaceKind
@@ -978,6 +982,76 @@ class InlineSmartSchedulingUiTest {
         awaitText("完成并返回日程")
         val saved = runBlocking { sources.workSessions.listWorkSessions() }
         assertTrue(saved.size == 2 && saved.all { it.taskId == task.id && it.overlapConfirmed })
+    }
+
+    @Test
+    fun weeklyDraftShowsStageOnGridAndOpensRightSidebarAndSessionSidebarSupportsInlineSmartAdjustAndStages() {
+        val nextMonday = LocalDate.now(zone).with(java.time.DayOfWeek.MONDAY).plusWeeks(1)
+        val stageA = TaskStage(newLocalId(), "领域建模", 30, TaskStatus.TODO)
+        val stageB = TaskStage(newLocalId(), "接口设计", 45, TaskStatus.TODO)
+        val (task, savedSession) = runBlocking {
+            val createdTask = sources.tasks.createTask(
+                Task(
+                    id = newLocalId(),
+                    title = "架构与原型",
+                    estimatedMinutes = 120,
+                    deadlineDate = nextMonday.plusDays(2).toString(),
+                    stages = listOf(stageA, stageB),
+                ),
+            )
+            val from = nextMonday.atTime(15, 0).atZone(zone).toInstant().toEpochMilli()
+            val session = sources.workSessions.createWorkSession(
+                WorkSession(newLocalId(), createdTask.id, from, from + 45 * 60_000L)
+                    .withMilestones(listOf(stageA.ref)),
+            )
+            createdTask to session
+        }
+
+        startApp()
+        clickTag("nav-schedule")
+        awaitTag("schedule-next-week")
+        clickTag("schedule-next-week")
+
+        // 1. 点击已确定个人工作时段：右侧边栏直接明确显示全部阶段（无需再点「调整阶段」），且「智能调整」原地替换日期与起止时间
+        val entry = "schedule-entry-${savedSession.id}"
+        awaitTag(entry)
+        clickTag(entry)
+        awaitTag("schedule-drawer-editor")
+        awaitTag("schedule-session-stage-${stageA.id}")
+        awaitTag("schedule-session-stage-${stageB.id}")
+        compose.onNodeWithTag("schedule-session-stage-${stageA.id}").assertIsSelected()
+        compose.onNodeWithTag("schedule-session-stage-${stageB.id}").assertIsNotSelected()
+        compose.onNodeWithText("调整阶段").assertDoesNotExist()
+        compose.onNodeWithText("查看空档").assertDoesNotExist()
+        compose.onNodeWithText("智能调整").assertIsDisplayed()
+
+        // 点击「智能调整」原地替换日期与起止时间，同时直接勾选 stageB 并保存
+        clickTag("session-manage-edit")
+        awaitTag("session-smart-adjust-panel")
+        awaitTag("plan-choice-0")
+        clickTag("schedule-session-stage-${stageB.id}")
+        compose.onNodeWithTag("schedule-session-stage-${stageB.id}").assertIsSelected()
+        clickTag("schedule-editor-save")
+        awaitTag("schedule-drawer-task-list")
+
+        val updatedSession = requireNotNull(runBlocking { sources.workSessions.findWorkSessionById(savedSession.id) })
+        assertTrue(updatedSession.milestones == listOf(stageA.ref, stageB.ref))
+
+        // 2. 打开整周安排：时间轴草案块直接显示分配阶段，点击草案在右侧边栏打开而非浮起弹窗
+        clickText("整周安排")
+        chooseStart(nextMonday)
+        awaitReady()
+        awaitTag("bar-draft-1")
+        compose.onNode(
+            hasTestTag("bar-draft-1") and (hasText("领域建模", substring = true) or hasText("接口设计", substring = true)),
+        ).assertExists()
+        clickTag("bar-draft-1")
+        awaitTag("weekly-draft-sidebar")
+        awaitTag("weekly-draft-stage-${stageA.id}")
+        awaitTag("weekly-draft-stage-${stageB.id}")
+        assertTrue(compose.onAllNodes(isPopup()).fetchSemanticsNodes().isEmpty())
+        clickText("关闭")
+        awaitTag("week-config-card")
     }
 }
 

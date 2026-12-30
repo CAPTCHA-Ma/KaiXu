@@ -4,8 +4,13 @@ import com.kaixu.core.platform.CalendarDate
 import com.kaixu.core.platform.LocalZone
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.domain.model.scheduling.bookedStageMinutes
+import com.kaixu.domain.model.scheduling.isEffectiveForStage
+import com.kaixu.domain.model.scheduling.linkedStageIds
 import com.kaixu.domain.model.scheduling.plannedDurationMillis
 import com.kaixu.domain.model.tasks.Task
+import com.kaixu.domain.model.tasks.TaskStage
+import com.kaixu.domain.model.tasks.prerequisites
 import com.kaixu.domain.usecase.tasks.canEditTask
 import com.kaixu.domain.model.tasks.deadline
 import com.kaixu.domain.repository.WorkSessionRepository
@@ -39,6 +44,32 @@ data class WorkSessionSuggestions(
 
     fun workload(drafts: List<WorkSessionSlot> = emptyList()) =
         sessionWorkload(task.estimatedMinutes, taskSessions, drafts, nowMillis, deadlineMillis, task.personalEstimate.minutes)
+
+    fun bookedStageMinutes(stageId: String): Int =
+        task.bookedStageMinutes(taskSessions, nowMillis)[stageId] ?: 0
+
+    fun stageSuggestedDuration(stage: TaskStage): Int {
+        val booked = bookedStageMinutes(stage.id)
+        val estimated = stage.estimatedMinutes
+        return if (estimated != null) {
+            val remaining = estimated - booked
+            if (remaining > 0) remaining.coerceAtLeast(15) else minOf(estimated, 60).coerceAtLeast(1)
+        } else {
+            durationMinutes.takeIf { it > 0 } ?: 60
+        }
+    }
+
+    fun stageEarliestStart(stage: TaskStage): Long {
+        if (stage.dependsOn.isEmpty()) return nowMillis
+        val prior = task.stages.prerequisites(skipCompleted = true)[stage.id].orEmpty()
+        if (prior.isEmpty()) return nowMillis
+        val priorLatestEnd = taskSessions
+            .asSequence()
+            .filter { it.isEffectiveForStage(task.id, nowMillis) }
+            .filter { session -> session.linkedStageIds().any { it in prior } }
+            .maxOfOrNull { it.endsAt }
+        return maxOf(nowMillis, priorLatestEnd ?: nowMillis)
+    }
 
     fun allocate(
         minutes: Int,

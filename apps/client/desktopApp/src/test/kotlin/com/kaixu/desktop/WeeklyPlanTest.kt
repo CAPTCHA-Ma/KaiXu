@@ -356,4 +356,163 @@ class WeeklyPlanTest {
         assertEquals(2, savedTight.size)
         assertTrue(savedTight.none { it.overlapConfirmed })
     }
+
+    @Test fun multiStageSessionsAllocateBudgetByWeightAndUniformSplit() {
+        val sA = TaskStage(id(), "阶段A", 30, TaskStatus.TODO)
+        val sB = TaskStage(id(), "阶段B", 60, TaskStatus.TODO)
+        val weightedTask = Task(title = "按权重分摊", estimatedMinutes = 90, stages = listOf(sA, sB))
+        val multi45 = WorkSession(id(), weightedTask.id, monday.atMinute(540), monday.atMinute(585), local.actorId)
+            .withMilestones(listOf(sA.ref, sB.ref))
+        assertNull(multi45.stageId)
+        assertEquals(mapOf(sA.id to 15, sB.id to 30), weightedTask.bookedStageMinutes(listOf(multi45), now))
+
+        // 最大余数法：50m 按 30:60 权重 -> 16.666 & 33.333 -> 17m & 33m
+        val multi50 = WorkSession(id(), weightedTask.id, monday.atMinute(540), monday.atMinute(590), local.actorId)
+            .withMilestones(listOf(sA.ref, sB.ref))
+        assertEquals(mapOf(sA.id to 17, sB.id to 33), weightedTask.bookedStageMinutes(listOf(multi50), now))
+
+        // 周排程扣减已排 45m（A=15m, B=30m），只补排剩余 A=15m 与 B=30m，且草案自动写入 milestones
+        val input = WeekInput(local.actorId, listOf(weightedTask), emptyMap(), listOf(multi45), emptyList(), now)
+        val plan = WeeklyPlan(input, rules.copy(days = 2), RecordZone).recalculate()
+        assertEquals(listOf(15L, 30L), plan.proposed.map { (it.endsAt - it.startsAt) / MINUTE_MS })
+        assertEquals(listOf(listOf(sA.ref), listOf(sB.ref)), plan.proposed.map { it.milestones })
+        assertEquals(listOf(sA.id, sB.id), plan.proposed.map { it.stageId })
+        assertTrue(plan.violations().isEmpty())
+
+        // 存在未设估时的阶段：45m 在 2 个有效阶段间均匀平摊为 23m + 22m
+        val unestimatedB = TaskStage(id(), "无估时阶段", null, TaskStatus.TODO)
+        val mixedTask = Task(title = "均分分摊", estimatedMinutes = 90, stages = listOf(sA, unestimatedB))
+        val mixedMulti = WorkSession(id(), mixedTask.id, monday.atMinute(540), monday.atMinute(585), local.actorId)
+            .withMilestones(listOf(sA.ref, unestimatedB.ref, MilestoneRef(MilestoneTargetKind.STAGE, "deleted-stage")))
+        assertEquals(mapOf(sA.id to 23, unestimatedB.id to 22), mixedTask.bookedStageMinutes(listOf(mixedMulti), now))
+    }
+
+    @Test fun multiStageSessionsRespectDagSequentialConstraintsAndAvoidCoBoundSelfLock() {
+        val a = TaskStage(id(), "需求调研", 30, TaskStatus.TODO)
+        val b = TaskStage(id(), "架构设计", 60, TaskStatus.TODO, dependsOn = listOf(a.id))
+        val c = TaskStage(id(), "编码联调", 30, TaskStatus.TODO, dependsOn = listOf(b.id))
+        val dagTask = Task(title = "DAG任务", estimatedMinutes = 120, stages = listOf(a, b, c))
+
+        // 场景 1：已有双阶段 [A, B] 共 90m（刚好覆盖 A 30m + B 60m），周排程应直接从其后排 C 30m
+        val fullAB = WorkSession(id(), dagTask.id, monday.atMinute(540), monday.atMinute(630), local.actorId)
+            .withMilestones(listOf(a.ref, b.ref))
+        val dagPlan = WeeklyPlan(
+            WeekInput(local.actorId, listOf(dagTask), emptyMap(), listOf(fullAB), emptyList(), now),
+            rules.copy(days = 2),
+            RecordZone,
+        ).recalculate()
+        assertEquals(1, dagPlan.proposed.size)
+        assertEquals(c.id, dagPlan.proposed.single().stageId)
+        assertEquals(listOf(c.ref), dagPlan.proposed.single().milestones)
+        assertTrue(dagPlan.proposed.single().startsAt >= fullAB.endsAt + 10 * MINUTE_MS)
+        assertTrue(dagPlan.violations().isEmpty())
+
+        // 拖动 C 到 fullAB 结束之前 -> 检出前置违例；把 fullAB 拖到 C 之后 -> 检出后续违例
+        val earlyC = dagPlan.proposed.single().copy(startsAt = monday.atMinute(540), endsAt = monday.atMinute(570))
+        assertEquals("请先安排前置阶段", dagPlan.problem(earlyC))
+        val lateAB = fullAB.copy(startsAt = monday.plusDays(1).atMinute(540), endsAt = monday.plusDays(1).atMinute(630))
+        assertEquals("晚于后续阶段", dagPlan.problem(lateAB))
+
+        // 关联阶段之一已完成 -> 检出阶段已变化
+        val completedStageTask = dagTask.copy(stages = listOf(a.copy(status = TaskStatus.COMPLETED), b, c))
+        val completedPlan = WeeklyPlan(
+            WeekInput(local.actorId, listOf(completedStageTask), emptyMap(), listOf(fullAB), emptyList(), now),
+            rules.copy(days = 2),
+            RecordZone,
+        )
+        assertEquals("阶段已变化", completedPlan.problem(fullAB))
+
+        // 场景 2：同段共绑 [A, B] 60m（A=20m, B=40m），剩余 A=10m、B=20m -> 不因同段共绑导致 A 自锁
+        val partialAB = WorkSession(id(), dagTask.id, monday.atMinute(540), monday.atMinute(600), local.actorId)
+            .withMilestones(listOf(a.ref, b.ref))
+        val coBoundPlan = WeeklyPlan(
+            WeekInput(local.actorId, listOf(dagTask), emptyMap(), listOf(partialAB), emptyList(), now),
+            rules.copy(days = 2),
+            RecordZone,
+        ).recalculate()
+        assertEquals(listOf(a.id, b.id, c.id), coBoundPlan.proposed.map { it.stageId })
+        assertEquals(listOf(10L, 20L, 30L), coBoundPlan.proposed.map { (it.endsAt - it.startsAt) / MINUTE_MS })
+        assertTrue(coBoundPlan.violations().isEmpty())
+
+        // 场景 3：顺序兜底模式（无 dependsOn）下多阶段时段的前后序违例校验
+        val seqA = TaskStage(id(), "序1", 30, TaskStatus.TODO)
+        val seqB = TaskStage(id(), "序2", 30, TaskStatus.TODO)
+        val seqC = TaskStage(id(), "序3", 30, TaskStatus.TODO)
+        val seqTask = Task(title = "顺序任务", estimatedMinutes = 90, stages = listOf(seqA, seqB, seqC))
+        val seqAB = WorkSession(id(), seqTask.id, monday.atMinute(600), monday.atMinute(660), local.actorId)
+            .withMilestones(listOf(seqA.ref, seqB.ref))
+        val seqSlotC = WorkSession(id(), seqTask.id, monday.atMinute(690), monday.atMinute(720), local.actorId)
+            .withMilestones(listOf(seqC.ref))
+        val seqPlan = WeeklyPlan(
+            WeekInput(local.actorId, listOf(seqTask), emptyMap(), listOf(seqAB, seqSlotC), emptyList(), now),
+            rules.copy(days = 2),
+            RecordZone,
+        )
+        assertTrue(seqPlan.violations().isEmpty())
+        val movedABLate = seqAB.copy(startsAt = monday.atMinute(730), endsAt = monday.atMinute(790))
+        assertTrue(seqPlan.problem(movedABLate).orEmpty().contains("后续阶段"))
+        val movedCEarly = seqSlotC.copy(startsAt = monday.atMinute(540), endsAt = monday.atMinute(570))
+        assertEquals("请先安排前置阶段", seqPlan.problem(movedCEarly))
+    }
+
+    @Test fun sessionPlannerPrefillsStageDurationRespectsDependsOnAndInheritsMilestonesOnSplit() = runBlocking {
+        val stageA = TaskStage(id(), "前置调研", 30, TaskStatus.TODO)
+        val stageB = TaskStage(id(), "核心开发", 90, TaskStatus.TODO, dependsOn = listOf(stageA.id))
+        val task = graph.taskUseCases.create(
+            Task(title = "单阶段排期测试", estimatedMinutes = 180, stages = listOf(stageA, stageB)),
+        )
+        // stageA 在 09:00-09:30，stageB 已排 30m（09:40-10:10），故 stageB 剩余 60m 且推荐不早于 09:30
+        local.workSessions.createWorkSession(
+            WorkSession(id(), task.id, monday.atMinute(540), monday.atMinute(570), local.actorId)
+                .withMilestones(listOf(stageA.ref)),
+        )
+        local.workSessions.createWorkSession(
+            WorkSession(id(), task.id, monday.atMinute(580), monday.atMinute(610), local.actorId)
+                .withMilestones(listOf(stageB.ref)),
+        )
+        val suggestions = graph.workSessionUseCases.suggestSlots(task.id, now, monday.toString(), zone = RecordZone)
+        val sessionPlanner = SessionPlanner(monday, initialDraft = null, initialStageId = stageB.id)
+        sessionPlanner.loaded(suggestions)
+
+        assertEquals(1, sessionPlanner.parts.size)
+        assertEquals(60, sessionPlanner.active.minutes)
+        assertEquals(listOf(stageB.ref), sessionPlanner.active.milestones)
+        assertTrue(requireNotNull(sessionPlanner.active.slot).startsAt >= monday.atMinute(570))
+
+        // splitInto(2) 拆分为 2 段 30m + 30m，均继承 stageB 关联
+        sessionPlanner.splitInto(2, suggestions)
+        assertEquals(listOf(30, 30), sessionPlanner.parts.map { it.minutes })
+        assertTrue(sessionPlanner.parts.all { it.milestones == listOf(stageB.ref) })
+
+        // add() 追加第 3 段也继承 stageB 关联
+        sessionPlanner.add(suggestions)
+        assertEquals(3, sessionPlanner.parts.size)
+        assertTrue(sessionPlanner.parts.all { it.milestones == listOf(stageB.ref) })
+
+        // applyAllocation(append = false) 拆分当前段 -> 全部子段继承 active.milestones
+        val activeSlot = requireNotNull(sessionPlanner.active.slot)
+        val splitAlloc = SessionAllocation(
+            slots = listOf(
+                WorkSessionSlot(activeSlot.startsAt, activeSlot.startsAt + 15 * MINUTE_MS),
+                WorkSessionSlot(activeSlot.startsAt + 25 * MINUTE_MS, activeSlot.startsAt + 40 * MINUTE_MS),
+            ),
+            requestedMinutes = 30,
+            truncated = false,
+            balancedFallback = false,
+        )
+        sessionPlanner.applyAllocation(splitAlloc, append = false)
+        assertEquals(4, sessionPlanner.parts.size)
+        assertTrue(sessionPlanner.parts.all { it.milestones == listOf(stageB.ref) })
+
+        // applyAllocation(append = true) 补齐追加 -> 继承 defaultMilestones
+        val appendAlloc = SessionAllocation(
+            slots = listOf(WorkSessionSlot(monday.plusDays(1).atMinute(540), monday.plusDays(1).atMinute(570))),
+            requestedMinutes = 30,
+            truncated = false,
+            balancedFallback = false,
+        )
+        sessionPlanner.applyAllocation(appendAlloc, append = true)
+        assertEquals(5, sessionPlanner.parts.size)
+        assertTrue(sessionPlanner.parts.all { it.milestones == listOf(stageB.ref) })
+    }
 }

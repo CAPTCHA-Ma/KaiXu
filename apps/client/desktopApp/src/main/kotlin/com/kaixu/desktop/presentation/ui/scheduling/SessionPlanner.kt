@@ -103,7 +103,9 @@ internal class SessionPlanner(
     private val initialDraft: WorkSessionDraft?,
     val original: WorkSession? = null,
     private val defaultDurationWhenUnset: Boolean = false,
+    val initialStageId: String? = null,
 ) {
+    private val defaultMilestones: List<MilestoneRef> = stageRefs(initialStageId)
     var page by mutableStateOf(initialDate)
         private set
     private var batch by mutableStateOf(Batch(emptyList(), 0, null))
@@ -182,13 +184,28 @@ internal class SessionPlanner(
         if (parts.isNotEmpty() && (!refreshed || keepsDraftOnRefresh ||
                 originalEstimate != data.task.estimatedMinutes)) return
         val today = dayOf(data.nowMillis)
-        val first = if (defaultDurationWhenUnset && initialDraft == null && data.durationMinutes <= 0) {
-            val part = PlanPart(page, "60", earliestDate = today)
+        val targetStage = if (original == null && initialDraft == null) {
+            initialStageId?.let { id -> data.task.stages.firstOrNull { it.id == id } }
+        } else null
+        val first = if (targetStage != null) {
+            val targetDuration = data.stageSuggestedDuration(targetStage)
+            val earliestStart = data.stageEarliestStart(targetStage)
+            val part = PlanPart(page, targetDuration.toString(), earliestDate = today, milestones = defaultMilestones)
+            val matched = data.freeTime(notBefore = earliestStart).fitSessions(targetDuration).firstOrNull()
+                ?: data.freeTime().fitSessions(targetDuration).firstOrNull()
+            matched?.let(part::place) ?: part
+        } else if (defaultDurationWhenUnset && initialDraft == null && data.durationMinutes <= 0) {
+            val part = PlanPart(page, "60", earliestDate = today, milestones = defaultMilestones)
             val fallbackStart = maxOf(data.nowMillis, page.atMinute(19 * 60))
             data.freeTime().fitSessions(60).firstOrNull()?.let(part::place)
                 ?: part.place(WorkSessionSlot(fallbackStart, fallbackStart + 60 * MINUTE_MS))
         } else {
-            val part = PlanPart(page, data.durationMinutes.takeIf { it > 0 }?.toString().orEmpty(), earliestDate = today)
+            val part = PlanPart(
+                page,
+                data.durationMinutes.takeIf { it > 0 }?.toString().orEmpty(),
+                earliestDate = today,
+                milestones = defaultMilestones,
+            )
             initialDraft?.let {
                 part.copy(id = it.id, note = it.note.orEmpty(), milestones = it.milestones ?: stageRefs(it.stageId)).place(WorkSessionSlot(it.startsAt, it.endsAt))
             } ?: data.slots.firstOrNull()?.let(part::place) ?: part
@@ -272,7 +289,12 @@ internal class SessionPlanner(
         val next = available.firstOrNull() ?: data.freeTime(window, occupied, segEarliest.atMinute(0)).fitSessions(length).let { slots ->
             slots.firstOrNull { dayOf(it.startsAt) == active.date } ?: slots.firstOrNull()
         }
-        val added = PlanPart(maxOf(active.date, segEarliest), length.toString(), earliestDate = segEarliest)
+        val added = PlanPart(
+            maxOf(active.date, segEarliest),
+            length.toString(),
+            earliestDate = segEarliest,
+            milestones = active.milestones.ifEmpty { defaultMilestones },
+        )
         set(batch.copy(parts + (next?.let(added::place) ?: added), parts.size), reversible = true)
     }
 
@@ -287,11 +309,16 @@ internal class SessionPlanner(
     fun splitInto(count: Int, data: WorkSessionSuggestions) {
         if (original != null || count < 1) return
         val work = data.workload()
-        val targetTotal: Int = work.planningTarget
-            ?.let { (it - work.savedMinutes).toInt().coerceAtLeast(count * 15) }
-            ?: parts.sumOf { it.minutes ?: 0 }.takeIf { it > 0 }
-            ?: data.durationMinutes.takeIf { it > 0 }
-            ?: (count * 45)
+        val draftTotal = parts.sumOf { it.minutes ?: 0 }.takeIf { it > 0 }
+        val targetTotal: Int = if (initialStageId != null && draftTotal != null) {
+            draftTotal
+        } else {
+            work.planningTarget
+                ?.let { (it - work.savedMinutes).toInt().coerceAtLeast(count * 15) }
+                ?: draftTotal
+                ?: data.durationMinutes.takeIf { it > 0 }
+                ?: (count * 45)
+        }
 
         val durations = if (count == 1) {
             listOf(targetTotal.coerceAtLeast(15))
@@ -310,10 +337,16 @@ internal class SessionPlanner(
         val today = dayOf(data.nowMillis)
         val placedSlots = mutableListOf<WorkSessionSlot>()
         val nextParts = mutableListOf<PlanPart>()
+        val targetStage = initialStageId?.let { id -> data.task.stages.firstOrNull { it.id == id } }
+        val stageEarliest = targetStage?.let(data::stageEarliestStart) ?: data.nowMillis
         var cursor = maxOf(
             data.nowMillis,
+            stageEarliest,
             initialDraft?.startsAt?.takeIf { count == 1 && !dirty } ?: data.nowMillis,
         )
+        val fallbackMilestones = active.milestones
+            .ifEmpty { parts.firstOrNull()?.milestones.orEmpty() }
+            .ifEmpty { defaultMilestones }
         val defaultWindow = DailyWorkWindow(480, 1380)
 
         for (i in 0 until count) {
@@ -338,7 +371,7 @@ internal class SessionPlanner(
                 date = dayOf(matched.startsAt),
                 duration = segMinutes.toString(),
                 id = existing?.id ?: UUID.randomUUID().toString(),
-                milestones = existing?.milestones.orEmpty(),
+                milestones = existing?.milestones?.ifEmpty { fallbackMilestones } ?: fallbackMilestones,
                 note = if (i == 0) existing?.note ?: parts.firstOrNull()?.note.orEmpty() else existing?.note.orEmpty(),
                 earliestDate = segEarliest,
             )
@@ -366,49 +399,16 @@ internal class SessionPlanner(
             }
         }
         val snapshot = snapshotForDate(part.earliestDate, data)
-        val minStart = maxOf(snapshot.nowMillis, part.earliestDate.atMinute(0))
-        val primaryGaps = snapshot.freeTime(DailyWorkWindow(480, 1380), otherBuffered, notBefore = minStart)
-            .filter { it.minutes >= minutes && !dayOf(it.startsAt).isBefore(part.earliestDate) }
-        val gaps = primaryGaps.ifEmpty {
-            snapshot.freeTime(DailyWorkWindow(0, 1440), otherBuffered, notBefore = minStart)
-                .filter { it.minutes >= minutes && !dayOf(it.startsAt).isBefore(part.earliestDate) }
-        }
-        if (gaps.isEmpty()) return emptyList()
-
-        val durationMs = minutes * MINUTE_MS
-        val anchorMinutesOfDay = listOf(540, 840, 960, 1140) // 09:00, 14:00, 16:00, 19:00
-        val candidates = mutableListOf<WorkSessionSlot>()
-
-        fun tryAdd(slot: WorkSessionSlot) {
-            if (!dayOf(slot.startsAt).isBefore(part.earliestDate) &&
-                candidates.none { kotlin.math.abs(it.startsAt - slot.startsAt) < 45 * MINUTE_MS }
-            ) {
-                candidates += slot
-            }
-        }
-
-        for (gap in gaps) {
-            tryAdd(WorkSessionSlot(gap.startsAt, gap.startsAt + durationMs))
-            if (gap.minutes >= minutes + 90) {
-                val gapDay = dayOf(gap.startsAt)
-                for (anchorMin in anchorMinutesOfDay) {
-                    val anchorStart = gapDay.atMinute(anchorMin)
-                    val anchorEnd = anchorStart + durationMs
-                    if (anchorStart >= gap.startsAt && anchorEnd <= gap.endsAt) {
-                        tryAdd(WorkSessionSlot(anchorStart, anchorEnd))
-                    }
-                }
-            }
-            if (candidates.size >= limit * 2) break
-        }
-        return candidates.sortedBy { it.startsAt }.take(limit)
+        return computeSlotCandidates(snapshot, part.earliestDate, minutes, otherBuffered, limit)
     }
 
     /** 补齐只追加，拆分只替换选中项；部分方案同样保留可一键撤销的完整批次。 */
     fun applyAllocation(allocation: SessionAllocation, append: Boolean) {
         if (original != null || allocation.slots.isEmpty()) return
+        val inherited = if (append) defaultMilestones else active.milestones.ifEmpty { defaultMilestones }
         val pieces = allocation.slots.mapIndexed { i, range ->
-            val part = if (!append && i == 0) active else PlanPart(active.date, range.minutes.toString())
+            val part = if (!append && i == 0) active.copy(milestones = inherited)
+            else PlanPart(active.date, range.minutes.toString(), milestones = inherited)
             part.place(range)
         }
         val next = if (append) batch.copy(parts + pieces, parts.size)
@@ -453,6 +453,60 @@ internal class SessionPlanner(
         }
         return result
     }
+}
+
+/** 根据「最早开始日期」与目标时长计算至多 limit 个互不重叠、跨时段分布的候选安排。 */
+internal fun computeSlotCandidates(
+    snapshot: WorkSessionSuggestions,
+    earliestDate: LocalDate,
+    minutes: Int,
+    reserved: List<WorkSessionSlot> = emptyList(),
+    limit: Int = 4,
+): List<WorkSessionSlot> {
+    if (minutes <= 0) return emptyList()
+    val minStart = maxOf(snapshot.nowMillis, earliestDate.atMinute(0))
+    val primaryGaps = snapshot.freeTime(DailyWorkWindow(480, 1380), reserved, notBefore = minStart)
+        .filter { it.minutes >= minutes && !dayOf(it.startsAt).isBefore(earliestDate) }
+    val gaps = primaryGaps.ifEmpty {
+        snapshot.freeTime(DailyWorkWindow(0, 1440), reserved, notBefore = minStart)
+            .filter { it.minutes >= minutes && !dayOf(it.startsAt).isBefore(earliestDate) }
+    }
+    if (gaps.isEmpty()) return emptyList()
+
+    val durationMs = minutes * MINUTE_MS
+    val anchorMinutesOfDay = listOf(540, 840, 960, 1140) // 09:00, 14:00, 16:00, 19:00
+    val candidates = mutableListOf<WorkSessionSlot>()
+
+    fun tryAdd(slot: WorkSessionSlot) {
+        if (!dayOf(slot.startsAt).isBefore(earliestDate) &&
+            candidates.none { kotlin.math.abs(it.startsAt - slot.startsAt) < 45 * MINUTE_MS }
+        ) {
+            candidates += slot
+        }
+    }
+
+    for (gap in gaps) {
+        tryAdd(WorkSessionSlot(gap.startsAt, gap.startsAt + durationMs))
+        if (gap.minutes >= minutes + 90) {
+            val gapDay = dayOf(gap.startsAt)
+            for (anchorMin in anchorMinutesOfDay) {
+                val anchorStart = gapDay.atMinute(anchorMin)
+                val anchorEnd = anchorStart + durationMs
+                if (anchorStart >= gap.startsAt && anchorEnd <= gap.endsAt) {
+                    tryAdd(WorkSessionSlot(anchorStart, anchorEnd))
+                }
+            }
+        }
+        if (candidates.size >= limit * 2) break
+    }
+    return candidates.sortedBy { it.startsAt }.take(limit)
+}
+
+internal fun compactCandidateDayLabel(day: LocalDate, today: LocalDate): String = when (day) {
+    today -> "今天"
+    today.plusDays(1) -> "明天"
+    today.plusDays(2) -> "后天"
+    else -> "${day.monthValue}/${day.dayOfMonth} ${RecordTimeFormatter.weekdayLabel(day.toString())}"
 }
 
 /** 按实际时间顺序把未完成阶段按预估时长占比分配到各分段上（仅关联阶段，不细绑单步）。 */

@@ -1,6 +1,7 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
 import com.kaixu.desktop.presentation.ui.home.SharedDateField
+import com.kaixu.desktop.presentation.ui.home.SharedDateTripletPicker
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -37,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -67,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.kaixu.core.platform.CalendarDate
+import com.kaixu.desktop.presentation.components.DesktopChoicePill
 import com.kaixu.desktop.presentation.components.DesktopDurationUnitInput
 import com.kaixu.desktop.presentation.components.DesktopHairlineDivider
 import com.kaixu.desktop.presentation.components.DesktopPillButton
@@ -88,6 +91,8 @@ import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.model.tasks.TaskWorkspaceFilter
 import com.kaixu.domain.model.workspaces.SyncState
 import com.kaixu.domain.repository.WorkSessionSync
+import com.kaixu.domain.usecase.scheduling.WorkSessionSlot
+import java.time.LocalDate
 
 /**
  * 右侧可折叠工作抽屉：
@@ -157,9 +162,19 @@ internal fun CalendarSideDrawer(
                         busy = editor.busy,
                         changed = editor.changed,
                         error = editor.error,
+                        smartAdjustOpen = editor.smartAdjustOpen,
+                        smartAdjustEarliest = editor.smartAdjustEarliest,
+                        smartAdjustLoading = editor.smartAdjustLoading,
+                        smartAdjustError = editor.smartAdjustError,
+                        smartAdjustSnapshotCount = editor.smartAdjustSnapshotCount,
+                        smartAdjustCandidates = { editor.smartAdjustCandidates() },
                         onDraftChange = editor::change,
                         onPlanDraft = editor::planDraft,
-                        onOpenSessionPlanner = editor::openSessionPlanner,
+                        onToggleSmartAdjust = editor::toggleSmartAdjust,
+                        onUpdateSmartAdjustEarliest = editor::updateSmartAdjustEarliest,
+                        onRetrySmartAdjust = editor::retrySmartAdjust,
+                        onApplySmartCandidate = editor::applySmartCandidate,
+                        onUpdateSmartStartClock = editor::updateSmartStartClock,
                         onReviewSessionConflict = editor::openSessionConflictReview,
                         onToggleSessionLock = editor::toggleSessionLock,
                         onApplySessionAction = { operation ->
@@ -950,9 +965,19 @@ private fun InlineEditorContent(
     busy: Boolean,
     changed: Boolean,
     error: String?,
+    smartAdjustOpen: Boolean,
+    smartAdjustEarliest: LocalDate?,
+    smartAdjustLoading: Boolean,
+    smartAdjustError: String?,
+    smartAdjustSnapshotCount: Int,
+    smartAdjustCandidates: () -> List<WorkSessionSlot>,
     onDraftChange: (CalendarEditorDraft) -> Unit,
     onPlanDraft: () -> Unit,
-    onOpenSessionPlanner: () -> Unit,
+    onToggleSmartAdjust: () -> Unit,
+    onUpdateSmartAdjustEarliest: (LocalDate) -> Unit,
+    onRetrySmartAdjust: () -> Unit,
+    onApplySmartCandidate: (WorkSessionSlot) -> Unit,
+    onUpdateSmartStartClock: (String) -> Unit,
     onReviewSessionConflict: () -> Unit,
     onToggleSessionLock: () -> Unit,
     onApplySessionAction: (SessionOperation) -> Unit,
@@ -1110,23 +1135,79 @@ private fun InlineEditorContent(
             if (draft.kind == CalendarEditorKind.TASK) {
                 TaskScheduleFields(draft, editable, onDraftChange)
             } else {
-                DrawerTimeFields(
-                    draft = draft,
-                    editable = editable,
-                    onDraftChange = onDraftChange,
-                    headerTrailing = if (sessionDetail?.canEdit == true) {
+                val showSmartAdjust = sessionDetail?.canEdit == true && smartAdjustOpen
+                EditorFieldBlock(
+                    label = if (showSmartAdjust) "智能调整" else "日期与起止时间",
+                    trailing = if (sessionDetail?.canEdit == true) {
                         {
                             SessionSlotPickerTrigger(
+                                active = showSmartAdjust,
                                 enabled = !busy,
                                 onClick = {
                                     pendingSessionOp = null
-                                    onOpenSessionPlanner()
+                                    onToggleSmartAdjust()
                                 },
                             )
                         }
                     } else null,
-                )
+                ) {
+                    AnimatedContent(
+                        targetState = showSmartAdjust,
+                        transitionSpec = {
+                            (fadeIn(tween(160)) + slideInVertically(tween(190)) { if (targetState) it / 6 else -it / 6 })
+                                .togetherWith(fadeOut(tween(120)))
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(spring(dampingRatio = .86f, stiffness = 420f)),
+                        label = "session-time-smart-adjust-transition",
+                    ) { inSmartMode ->
+                        if (inSmartMode) {
+                            val today = remember { dayOf(System.currentTimeMillis()) }
+                            val earliest = smartAdjustEarliest ?: today
+                            val candidates = remember(
+                                smartAdjustSnapshotCount,
+                                earliest,
+                                draft.date,
+                                draft.endDate,
+                                draft.startTimeText,
+                                draft.endTimeText,
+                            ) { smartAdjustCandidates() }
+                            InlineSessionSmartAdjustPanel(
+                                draft = draft,
+                                today = today,
+                                earliestDate = earliest,
+                                loading = smartAdjustLoading,
+                                error = smartAdjustError,
+                                candidates = candidates,
+                                enabled = editable && !busy,
+                                onUpdateEarliestDate = onUpdateSmartAdjustEarliest,
+                                onRetry = onRetrySmartAdjust,
+                                onChooseCandidate = onApplySmartCandidate,
+                                onDateChange = { onDraftChange(draft.copy(date = it, endDate = null)) },
+                                onStartChange = onUpdateSmartStartClock,
+                                onEndChange = { onDraftChange(draft.copy(endTimeText = it)) },
+                            )
+                        } else {
+                            DrawerTimeFieldsBody(
+                                draft = draft,
+                                editable = editable,
+                                onDraftChange = onDraftChange,
+                            )
+                        }
+                    }
+                }
                 if (!isSession) EventScheduleFields(draft, editable, onDraftChange)
+            }
+
+            if (sessionDetail?.task != null && sessionDetail.task!!.stages.isNotEmpty()) {
+                StageBindingSection(
+                    stages = sessionDetail.task!!.stages,
+                    selected = draft.milestones,
+                    editable = editable && !busy,
+                    tagPrefix = "schedule-session-stage",
+                    onChange = { next -> onDraftChange(draft.copy(milestones = next)) },
+                )
             }
 
             if (sessionDetail == null) {
@@ -1772,44 +1853,196 @@ private fun TaskScheduleFields(
 }
 
 @Composable
-private fun DrawerTimeFields(
+private fun DrawerTimeFieldsBody(
     draft: CalendarEditorDraft,
     editable: Boolean,
     onDraftChange: (CalendarEditorDraft) -> Unit,
-    headerTrailing: (@Composable () -> Unit)? = null,
 ) {
-    EditorFieldBlock(label = "日期与起止时间", trailing = headerTrailing) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SharedDateField(draft.date, "schedule-editor-date", editable) {
-                onDraftChange(draft.copy(date = it))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SharedDateField(draft.date, "schedule-editor-date", editable) {
+            onDraftChange(draft.copy(date = it))
+        }
+        if (draft.endDate != null) {
+            SharedDateField(draft.endDate, "schedule-editor-end-date", editable, label = "结束日期") {
+                onDraftChange(draft.copy(endDate = it))
             }
-            if (draft.endDate != null) {
-                SharedDateField(draft.endDate, "schedule-editor-end-date", editable, label = "结束日期") {
-                    onDraftChange(draft.copy(endDate = it))
-                }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(Modifier.weight(1f)) {
+                EditorTextInput(
+                    value = draft.startTimeText,
+                    placeholder = "09:00",
+                    enabled = editable,
+                    tag = "schedule-editor-start",
+                    onValueChange = { onDraftChange(draft.copy(startTimeText = it)) },
+                )
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(Modifier.weight(1f)) {
-                    EditorTextInput(
-                        value = draft.startTimeText,
-                        placeholder = "09:00",
-                        enabled = editable,
-                        tag = "schedule-editor-start",
-                        onValueChange = { onDraftChange(draft.copy(startTimeText = it)) },
+            Text("–", style = CalendarWorkspaceStyle.HeaderSubStyle, color = CalendarWorkspaceStyle.Muted)
+            Box(Modifier.weight(1f)) {
+                EditorTextInput(
+                    value = draft.endTimeText,
+                    placeholder = "10:00",
+                    enabled = editable,
+                    tag = "schedule-editor-end",
+                    onValueChange = { onDraftChange(draft.copy(endTimeText = it)) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineSessionSmartAdjustPanel(
+    draft: CalendarEditorDraft,
+    today: LocalDate,
+    earliestDate: LocalDate,
+    loading: Boolean,
+    error: String?,
+    candidates: List<WorkSessionSlot>,
+    enabled: Boolean,
+    onUpdateEarliestDate: (LocalDate) -> Unit,
+    onRetry: () -> Unit,
+    onChooseCandidate: (WorkSessionSlot) -> Unit,
+    onDateChange: (String) -> Unit,
+    onStartChange: (String) -> Unit,
+    onEndChange: (String) -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    val currentDate = runCatching { LocalDate.parse(draft.date) }.getOrNull() ?: today
+    val currentRange = remember(draft.date, draft.endDate, draft.startTimeText, draft.endTimeText) {
+        val from = RecordTimeFormatter.parseDateAndClock(draft.date, draft.startTimeText)
+        val until = RecordTimeFormatter.parseDateAndClock(draft.endDate ?: draft.date, draft.endTimeText)
+        if (from != null && until != null && until > from) WorkSessionSlot(from, until) else null
+    }
+    DesktopSubSurface(
+        modifier = Modifier.fillMaxWidth().testTag("session-smart-adjust-panel"),
+        backgroundColor = CalendarWorkspaceStyle.CardSurface,
+        borderColor = CalendarWorkspaceStyle.PrimaryBorder.copy(alpha = .72f),
+        cornerRadius = 12.dp,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "最早开始日期",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.muted,
+                    )
+                    Text(
+                        text = compactCandidateDayLabel(earliestDate, today) + "及之后",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.primary,
                     )
                 }
-                Text("–", style = CalendarWorkspaceStyle.HeaderSubStyle, color = CalendarWorkspaceStyle.Muted)
-                Box(Modifier.weight(1f)) {
-                    EditorTextInput(
-                        value = draft.endTimeText,
-                        placeholder = "10:00",
-                        enabled = editable,
-                        tag = "schedule-editor-end",
-                        onValueChange = { onDraftChange(draft.copy(endTimeText = it)) },
+                SharedDateTripletPicker(
+                    selectedDate = earliestDate,
+                    today = today,
+                    onDateChange = onUpdateEarliestDate,
+                    tagPrefix = "plan-earliest",
+                    enabled = enabled,
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    text = "推荐空闲时段",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.muted,
+                )
+                when {
+                    loading -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    error != null -> Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(error, fontSize = 11.5.sp, color = palette.liveAccent, modifier = Modifier.weight(1f))
+                        DesktopPillButton("重试", onRetry, tone = DesktopPillTone.SOFT, padding = PaddingValues(horizontal = 9.dp, vertical = 3.dp))
+                    }
+                    candidates.isEmpty() -> Text(
+                        text = "该日期起暂无合适空闲候选，可在下方手动微调",
+                        fontSize = 11.5.sp,
+                        color = palette.subtle,
+                        modifier = Modifier.testTag("plan-empty"),
                     )
+                    else -> Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        candidates.chunked(2).forEachIndexed { rowIdx, pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                pair.forEachIndexed { colIdx, candidate ->
+                                    val flatIdx = rowIdx * 2 + colIdx
+                                    val candDay = compactCandidateDayLabel(dayOf(candidate.startsAt), today)
+                                    val candRange = RecordTimeFormatter.formatClockRange(candidate.startsAt, candidate.endsAt)
+                                    DesktopChoicePill(
+                                        label = "$candDay $candRange",
+                                        selected = currentRange == candidate,
+                                        onClick = { onChooseCandidate(candidate) },
+                                        enabled = enabled,
+                                        padding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                                        modifier = Modifier.weight(1f).testTag("plan-choice-$flatIdx"),
+                                    )
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            DesktopHairlineDivider()
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "手动微调日期与时间",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.muted,
+                )
+                SharedDateTripletPicker(
+                    selectedDate = currentDate,
+                    today = today,
+                    onDateChange = { picked -> onDateChange(picked.toString()) },
+                    tagPrefix = "plan-date",
+                    enabled = enabled,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        EditorTextInput(
+                            value = draft.startTimeText,
+                            placeholder = "09:00",
+                            enabled = enabled,
+                            tag = "plan-start",
+                            onValueChange = onStartChange,
+                        )
+                    }
+                    Text("–", style = CalendarWorkspaceStyle.HeaderSubStyle, color = CalendarWorkspaceStyle.Muted)
+                    Box(Modifier.weight(1f)) {
+                        EditorTextInput(
+                            value = draft.endTimeText,
+                            placeholder = "10:00",
+                            enabled = enabled,
+                            tag = "plan-end",
+                            onValueChange = onEndChange,
+                        )
+                    }
                 }
             }
         }
@@ -1965,20 +2198,34 @@ private fun SessionLockTogglePill(
 
 @Composable
 private fun SessionSlotPickerTrigger(
+    active: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
     val fx = rememberCalendarPointerFx()
     val hovered = fx.isHovered && enabled
     val bg by animateColorAsState(
-        targetValue = if (hovered) CalendarWorkspaceStyle.PrimarySoft else CalendarWorkspaceStyle.PrimarySoft.copy(alpha = .72f),
+        targetValue = when {
+            active -> CalendarWorkspaceStyle.PrimaryAccent
+            hovered -> CalendarWorkspaceStyle.PrimarySoft
+            else -> CalendarWorkspaceStyle.PrimarySoft.copy(alpha = .72f)
+        },
         animationSpec = CalendarMotion.colorTween(150),
         label = "slot-trigger-bg",
     )
     val border by animateColorAsState(
-        targetValue = if (hovered) CalendarWorkspaceStyle.PrimaryAccent.copy(alpha = .45f) else CalendarWorkspaceStyle.PrimaryBorder,
+        targetValue = when {
+            active -> CalendarWorkspaceStyle.PrimaryAccent
+            hovered -> CalendarWorkspaceStyle.PrimaryAccent.copy(alpha = .45f)
+            else -> CalendarWorkspaceStyle.PrimaryBorder
+        },
         animationSpec = CalendarMotion.colorTween(150),
         label = "slot-trigger-bd",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (active) Color.White else CalendarWorkspaceStyle.PrimaryAccent,
+        animationSpec = CalendarMotion.colorTween(150),
+        label = "slot-trigger-fg",
     )
     val shape = RoundedCornerShape(999.dp)
     Row(
@@ -2003,18 +2250,18 @@ private fun SessionSlotPickerTrigger(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            text = "查看空档",
+            text = if (active) "手动输入" else "智能调整",
             style = CalendarWorkspaceStyle.SmallPillTextStyle,
             fontWeight = FontWeight.SemiBold,
-            color = CalendarWorkspaceStyle.PrimaryAccent,
+            color = fg,
             maxLines = 1,
         )
         CalendarChevronGlyph(
-            forward = true,
-            color = CalendarWorkspaceStyle.PrimaryAccent,
+            forward = !active,
+            color = fg,
             modifier = Modifier
                 .size(9.dp)
-                .graphicsLayer { translationX = 1.8.dp.toPx() * fx.hover },
+                .graphicsLayer { translationX = (if (active) -1.5f else 1.8f).dp.toPx() * fx.hover },
         )
     }
 }

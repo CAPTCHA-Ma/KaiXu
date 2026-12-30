@@ -11,6 +11,7 @@ import com.kaixu.desktop.presentation.ui.home.SharedDateField
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -251,6 +252,7 @@ internal fun TaskRecordView(
     var rightView by remember(task.id) { mutableStateOf(TaskRightView.LIST) }
     var showCancelled by remember(task.id) { mutableStateOf(false) }
     var planning by remember(task.id) { mutableStateOf(false) }
+    var planningStage by remember(task.id) { mutableStateOf<TaskStage?>(null) }
     var newSessionForm by remember(task.id) { mutableStateOf(NewSessionFormState(date = today)) }
 
     var futureSessionsPrompt by remember(task.id) { mutableStateOf<CompleteTaskResult.NeedsFutureSessionDecision?>(null) }
@@ -264,12 +266,24 @@ internal fun TaskRecordView(
             onToast(operation.feedback)
         }
     }
-    if (planning) {
-        WorkSessionPlannerDialog(task.id, workSessionUseCases, onDismiss = { planning = false },
+    if (planning || planningStage != null) {
+        val targetStage = planningStage
+        WorkSessionPlannerDialog(
+            taskId = task.id,
+            useCases = workSessionUseCases,
+            initialStageId = targetStage?.id,
+            onDismiss = {
+                planning = false
+                planningStage = null
+            },
             onSaved = { saved ->
                 planning = false
-                onToast("已保存 ${saved.size} 个个人时段")
-            })
+                planningStage = null
+                val label = targetStage?.let { "已为阶段「${it.name}」保存 ${saved.size} 个时段" }
+                    ?: "已保存 ${saved.size} 个个人时段"
+                onToast(label)
+            },
+        )
     }
 
     fun saveEdit() {
@@ -680,9 +694,11 @@ internal fun TaskRecordView(
                     hover = hover,
                     nowMillis = nowMillis,
                     canEdit = detail.canEdit,
+                    canSchedule = sessions.canScheduleMore,
                     busy = busy,
                     chat = chat,
                     resources = confirmedResources,
+                    onScheduleStage = { stage -> planningStage = stage },
                     onUpdateMilestones = { session, targets ->
                         scope.launchRecordAction(onToast) {
                             viewModel.updateMilestones(session, targets)
@@ -823,9 +839,11 @@ private fun TaskStagesDecompositionSection(
     hover: SessionHover,
     nowMillis: Long,
     canEdit: Boolean,
+    canSchedule: Boolean,
     busy: Boolean,
     chat: ChatPreferences?,
     resources: List<Resource>,
+    onScheduleStage: (TaskStage) -> Unit,
     onUpdateMilestones: (WorkSession, List<MilestoneRef>) -> Unit,
     onSync: (Int) -> Unit,
     onChange: (List<TaskStage>) -> Unit,
@@ -1026,8 +1044,10 @@ private fun TaskStagesDecompositionSection(
                         hover = hover,
                         nowMillis = nowMillis,
                         canEdit = canEdit,
+                        canSchedule = canSchedule && task.status != TaskStatus.COMPLETED,
                         busy = busy,
                         aiEnabled = aiEnabled,
+                        onScheduleStage = { onScheduleStage(stage) },
                         onUpdateMilestones = onUpdateMilestones,
                         onRefineAi = {
                             aiTargetStage = stage
@@ -1051,8 +1071,10 @@ private fun StageDecompositionCard(
     hover: SessionHover,
     nowMillis: Long,
     canEdit: Boolean,
+    canSchedule: Boolean,
     busy: Boolean,
     aiEnabled: Boolean,
+    onScheduleStage: () -> Unit,
     onUpdateMilestones: (WorkSession, List<MilestoneRef>) -> Unit,
     onRefineAi: () -> Unit,
     onChangeStages: (List<TaskStage>) -> Unit,
@@ -1079,15 +1101,20 @@ private fun StageDecompositionCard(
     }
 
     val shape = RoundedCornerShape(12.dp)
-    val borderColor = when {
-        editingStage -> palette.primaryBorder
-        active -> palette.primaryBorder.copy(alpha = .75f)
-        else -> DesktopSurfaceTokens.SubCardBorder
-    }
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            editingStage -> palette.primaryBorder
+            active -> palette.primaryBorder.copy(alpha = .75f)
+            else -> DesktopSurfaceTokens.SubCardBorder
+        },
+        animationSpec = DesktopSurfaceTokens.colorTween(160),
+        label = "stage-card-border-${stage.id}",
+    )
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .animateContentSize(animationSpec = spring(dampingRatio = .86f, stiffness = 420f))
             .clip(shape)
             .background(Color.White)
             .border(1.dp, borderColor, shape)
@@ -1221,6 +1248,16 @@ private fun StageDecompositionCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    if (canSchedule && !done) {
+                        DesktopPillButton(
+                            text = "排期",
+                            tone = DesktopPillTone.GHOST,
+                            enabled = !busy,
+                            padding = PaddingValues(horizontal = 7.dp, vertical = 3.5.dp),
+                            onClick = onScheduleStage,
+                            modifier = Modifier.testTag("stage-schedule-${stage.id}"),
+                        )
+                    }
                     if (planned.isNotEmpty()) {
                         DesktopPillButton(
                             text = if (linkingSessions) "完成" else if (linked.isEmpty()) "关联时段" else "调整时段",

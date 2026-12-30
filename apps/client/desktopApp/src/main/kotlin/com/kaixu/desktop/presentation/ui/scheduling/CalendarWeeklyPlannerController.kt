@@ -239,9 +239,11 @@ internal class CalendarWeeklyPlannerController(
         if (!current || reviewing) return
         try {
             val changed = before.change(item, next)
-            if (next != null && (item.startsAt != next.startsAt || item.endsAt != next.endsAt)) {
+            val timeChanged = next != null && (item.startsAt != next.startsAt || item.endsAt != next.endsAt)
+            val stageChanged = next != null && item.milestones != next.milestones
+            if (timeChanged || stageChanged) {
                 changed.problem(next)?.let { notice = it; return }
-                reveal = next
+                if (timeChanged) reveal = next
                 if (item in before.proposed) manual = manual + item.id
             } else if (next == null) {
                 val taskId = item.taskId

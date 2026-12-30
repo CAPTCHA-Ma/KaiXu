@@ -11,6 +11,7 @@ import com.kaixu.domain.model.scheduling.CalendarDeadlineItem
 import com.kaixu.domain.model.scheduling.CalendarViewMode
 import com.kaixu.domain.model.scheduling.CalendarWindowSnapshot
 import com.kaixu.domain.model.scheduling.FixedEventDetail
+import com.kaixu.domain.model.scheduling.MilestoneRef
 import com.kaixu.domain.model.scheduling.WorkSession
 import com.kaixu.domain.model.scheduling.WorkSessionDetail
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
@@ -310,6 +311,7 @@ internal data class CalendarEditorDraft(
     val workspaceName: String? = null,
     val linkedTaskId: String? = null,
     val linkedTaskTitle: String? = null,
+    val milestones: List<MilestoneRef> = emptyList(),
     val readOnlyHint: String? = null,
     val draftId: String = java.util.UUID.randomUUID().toString(),
 ) {

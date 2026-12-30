@@ -40,13 +40,13 @@ internal fun WeekInspector(
 ) {
     val p = currentKaiXuPalette
     val task = tasks.find { it.id == slot.taskId }
-    val stage = task?.stages?.find { it.id == slot.stageId }
+    val stageSummary = slot.milestoneSummary(task)
     val original = plan.input.sessions.find { it.id == slot.id }
     val editable = slot.taskId in plan.input.tasks.map { it.id } && slot.startsAt >= plan.input.now &&
         slot.status == WorkSessionStatus.PLANNED && slot.detachedAt == null
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(listOfNotNull(task?.title ?: "已有安排", stage?.name, period(slot)).joinToString(" · "),
+            Text(listOfNotNull(task?.title ?: "已有安排", stageSummary, period(slot)).joinToString(" · "),
                 Modifier.weight(1f), color = p.ink, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
             DesktopPillButton("收起", close, tone = DesktopPillTone.GHOST, padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp))
         }

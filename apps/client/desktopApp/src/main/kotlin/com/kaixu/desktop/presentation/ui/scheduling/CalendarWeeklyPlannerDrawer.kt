@@ -1,7 +1,14 @@
 package com.kaixu.desktop.presentation.ui.scheduling
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
@@ -12,13 +19,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -28,16 +38,23 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kaixu.desktop.presentation.components.*
 import com.kaixu.desktop.presentation.theme.currentKaiXuPalette
+import com.kaixu.desktop.presentation.ui.records.RecordTimeFormatter
 import com.kaixu.desktop.presentation.ui.records.RecordZone
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspacePorcelainCard
 import com.kaixu.desktop.presentation.ui.workspaces.WorkspaceTaskSummary
+import com.kaixu.domain.model.scheduling.WorkSession
+import com.kaixu.domain.model.scheduling.WorkSessionStatus
+import com.kaixu.domain.model.scheduling.plannedDurationMillis
+import com.kaixu.domain.model.scheduling.withMilestones
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.tasks.TaskPriority
 import com.kaixu.domain.usecase.scheduling.WeekPace
+import com.kaixu.domain.usecase.scheduling.WeeklyPlan
 import java.time.LocalDate
 
 @Composable
@@ -64,7 +81,36 @@ internal fun CalendarWeeklyPlannerDrawer(
     }
     val changes = plan?.changes.orEmpty()
     val saved = controller.savedCount > 0
-    Column(Modifier.fillMaxSize().testTag("weekly-panel").padding(horizontal = 16.dp, vertical = 12.dp),
+    val activeSlot = controller.activeSlot.takeIf { !saved && !controller.reviewing && plan != null }
+    AnimatedContent(
+        targetState = activeSlot?.id,
+        transitionSpec = {
+            val openingInspector = targetState != null && initialState == null
+            val closingInspector = targetState == null && initialState != null
+            when {
+                openingInspector -> (fadeIn(tween(170)) + slideInHorizontally(tween(210)) { it / 5 })
+                    .togetherWith(fadeOut(tween(130)) + slideOutHorizontally(tween(160)) { -it / 6 })
+                closingInspector -> (fadeIn(tween(170)) + slideInHorizontally(tween(210)) { -it / 5 })
+                    .togetherWith(fadeOut(tween(130)) + slideOutHorizontally(tween(160)) { it / 5 })
+                else -> fadeIn(tween(140)).togetherWith(fadeOut(tween(100)))
+            }
+        },
+        modifier = Modifier.fillMaxSize().testTag("weekly-panel"),
+        label = "weekly-drawer-transition",
+    ) { selectedId ->
+        val slot = if (selectedId != null && plan != null) {
+            (plan.proposed + plan.existing).find { it.id == selectedId }
+        } else null
+        if (slot != null && plan != null) {
+            WeeklyDraftSidebarPanel(
+                controller = controller,
+                plan = plan,
+                slot = slot,
+                onClose = { controller.active = null },
+            )
+            return@AnimatedContent
+        }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(when {
@@ -227,6 +273,270 @@ internal fun CalendarWeeklyPlannerDrawer(
             DesktopPillButton("核对并应用", { controller.active = null; controller.reviewing = true },
                 Modifier.testTag("week-review"), DesktopPillTone.PRIMARY, enabled = controller.canSave,
                 padding = PaddingValues(horizontal = 18.dp, vertical = 10.dp))
+        }
+    }
+    }
+}
+
+@Composable
+private fun WeeklyDraftSidebarPanel(
+    controller: CalendarWeeklyPlannerController,
+    plan: WeeklyPlan,
+    slot: WorkSession,
+    onClose: () -> Unit,
+) {
+    val palette = currentKaiXuPalette
+    val task = plan.input.tasks.find { it.id == slot.taskId }
+        ?: controller.tasks?.find { it.id == slot.taskId }
+    val isDraft = slot in plan.proposed
+    val editable = task != null && slot.taskId in plan.input.tasks.map { it.id } &&
+        slot.startsAt >= plan.input.now &&
+        slot.status == WorkSessionStatus.PLANNED &&
+        slot.detachedAt == null
+    val day = dayOf(slot.startsAt)
+    var date by remember(slot) { mutableStateOf(day) }
+    val times = remember(slot) { WeekSlotTimes(slot) }
+    var milestones by remember(slot) { mutableStateOf(slot.milestones) }
+    val next = times.adjusted(slot, date)?.let { adjusted ->
+        if (isDraft) adjusted.withMilestones(milestones) else adjusted
+    }
+    val issue = times.error ?: next?.let { plan.problem(it) }
+    val feedback = issue ?: next?.let { plan.warning(it) }
+    val badgeText = when {
+        slot.isLocked -> "已锁定"
+        isDraft -> "草案时段"
+        else -> "原定时段"
+    }
+    val badgeBg = when {
+        slot.isLocked -> palette.primarySoft
+        isDraft -> palette.sessionTint
+        else -> DesktopSurfaceTokens.PillTrackBg
+    }
+    val badgeFg = when {
+        slot.isLocked -> palette.primary
+        isDraft -> palette.sessionAccent
+        else -> palette.muted
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("weekly-draft-sidebar")
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            DesktopPillButton(
+                text = "关闭",
+                onClick = onClose,
+                tone = DesktopPillTone.GHOST,
+                padding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                leading = {
+                    CalendarArrowGlyph(
+                        forward = false,
+                        color = palette.muted,
+                        modifier = Modifier.size(11.dp),
+                    )
+                },
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(badgeBg)
+                    .padding(horizontal = 9.dp, vertical = 3.5.dp),
+            ) {
+                Text(
+                    text = badgeText,
+                    style = CalendarWorkspaceStyle.SmallPillTextStyle,
+                    fontWeight = FontWeight.SemiBold,
+                    color = badgeFg,
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            DesktopSubSurface(
+                modifier = Modifier.fillMaxWidth(),
+                backgroundColor = CalendarWorkspaceStyle.CardSurface,
+                borderColor = CalendarWorkspaceStyle.CardBorderTop,
+                cornerRadius = 12.dp,
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        DesktopRecordGlyph(
+                            kind = DesktopRecordGlyphKind.TASK_DIAMOND,
+                            color = palette.primary,
+                            modifier = Modifier.size(9.dp),
+                        )
+                        Text(
+                            text = task?.title ?: "已有安排",
+                            style = CalendarWorkspaceStyle.CardTitleStyle.copy(fontSize = 13.5.sp),
+                            color = palette.ink,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Text(
+                        text = "${period(slot)}  ·  ${RecordTimeFormatter.formatDurationMillis(slot.plannedDurationMillis)}",
+                        style = CalendarWorkspaceStyle.CardMetaStyle.copy(fontSize = 11.5.sp),
+                        color = palette.muted,
+                    )
+                }
+            }
+
+            if (task != null && task.stages.isNotEmpty()) {
+                StageBindingSection(
+                    stages = task.stages,
+                    selected = if (isDraft) milestones else slot.milestones,
+                    editable = isDraft && editable && !slot.isLocked,
+                    tagPrefix = "weekly-draft-stage",
+                    onChange = { milestones = it },
+                )
+            }
+
+            if (!editable || slot.isLocked) {
+                controller.warnings[slot.id]?.let { warning ->
+                    DesktopSubSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        backgroundColor = CalendarWorkspaceStyle.HighlightOngoingTint.copy(alpha = .55f),
+                        borderColor = CalendarWorkspaceStyle.HighlightOngoing.copy(alpha = .24f),
+                        cornerRadius = 10.dp,
+                    ) {
+                        Text(
+                            text = warning,
+                            color = palette.liveAccent,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+                if (editable) {
+                    DesktopPillButton(
+                        text = "解锁",
+                        onClick = { controller.edit(slot, slot.copy(isLocked = false)) },
+                        modifier = Modifier.fillMaxWidth().testTag("week-lock"),
+                        tone = DesktopPillTone.SOFT,
+                        padding = PaddingValues(vertical = 9.dp),
+                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "日期与起止时间",
+                        style = CalendarWorkspaceStyle.SmallPillTextStyle,
+                        color = CalendarWorkspaceStyle.Muted,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    DesktopSubSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        backgroundColor = CalendarWorkspaceStyle.CardSurface,
+                        borderColor = CalendarWorkspaceStyle.CardBorderTop,
+                        cornerRadius = 11.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            DesktopPillButton(
+                                text = "‹",
+                                onClick = { date = date.minusDays(1) },
+                                enabled = date > controller.form.day,
+                                tone = DesktopPillTone.GHOST,
+                                padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                            Text(
+                                text = "${date.monthValue} 月 ${date.dayOfMonth} 日   ${date.weekday()}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.ink,
+                            )
+                            DesktopPillButton(
+                                text = "›",
+                                onClick = { date = date.plusDays(1) },
+                                enabled = date < controller.form.dates.last(),
+                                tone = DesktopPillTone.GHOST,
+                                padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DesktopSoftInput("开始", times.start, times::updateStart, Modifier.weight(1f), inputTag = "slot-start")
+                        DesktopSoftInput("结束", times.end, times::updateEnd, Modifier.weight(1f), inputTag = "slot-end")
+                        DesktopSoftInput("分钟", times.minutes, times::updateMinutes, Modifier.weight(.86f), inputTag = "slot-minutes")
+                    }
+                }
+                if (feedback != null) {
+                    DesktopSubSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        backgroundColor = CalendarWorkspaceStyle.HighlightOngoingTint.copy(alpha = .55f),
+                        borderColor = CalendarWorkspaceStyle.HighlightOngoing.copy(alpha = .24f),
+                        cornerRadius = 10.dp,
+                    ) {
+                        Text(
+                            text = feedback,
+                            color = palette.liveAccent,
+                            fontSize = 12.sp,
+                            modifier = Modifier
+                                .padding(horizontal = 11.dp, vertical = 8.dp)
+                                .testTag("slot-feedback"),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (editable && !slot.isLocked) {
+            DesktopHairlineDivider()
+            if (isDraft) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DesktopPillButton(
+                        text = "删除时段",
+                        onClick = { controller.edit(slot, null) },
+                        modifier = Modifier.testTag("slot-delete"),
+                        tone = DesktopPillTone.DANGER,
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                    )
+                    DesktopPillButton(
+                        text = "应用到草案",
+                        onClick = { controller.edit(slot, requireNotNull(next)) },
+                        modifier = Modifier.weight(1f).testTag("slot-apply"),
+                        tone = DesktopPillTone.PRIMARY,
+                        enabled = issue == null && next != null && next != slot,
+                        padding = PaddingValues(vertical = 9.dp),
+                    )
+                }
+            } else {
+                DesktopPillButton(
+                    text = "应用到草案",
+                    onClick = { controller.edit(slot, requireNotNull(next)) },
+                    modifier = Modifier.fillMaxWidth().testTag("slot-apply"),
+                    tone = DesktopPillTone.PRIMARY,
+                    enabled = issue == null && next != null && next != slot,
+                    padding = PaddingValues(vertical = 9.dp),
+                )
+            }
         }
     }
 }
