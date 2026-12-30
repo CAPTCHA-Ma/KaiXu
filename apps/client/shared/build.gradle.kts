@@ -15,6 +15,8 @@ if (!desktopOnly) {
 
 kotlin {
     jvmToolchain(21)
+    // Room 的跨平台数据库构造器使用 expect/actual 类。
+    compilerOptions { freeCompilerArgs.add("-Xexpect-actual-classes") }
     jvm()
     if (!desktopOnly) {
         androidTarget {
