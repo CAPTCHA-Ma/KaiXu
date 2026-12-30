@@ -73,9 +73,6 @@ internal fun WeeklyGridBlock(
         }
     Box(position.then(gesture)) {
         card(Modifier.fillMaxSize())
-        if (planner.active == slice.previewSessionId && !slice.continuesFromPreviousDay) {
-            planner.activeSlot?.let { DraftTimePopover(planner, it) }
-        }
     }
     val next = target ?: return
     if (slot == null) return

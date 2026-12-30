@@ -14,8 +14,10 @@ import org.jetbrains.skia.Image
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -53,11 +55,15 @@ import com.kaixu.desktop.presentation.ui.records.LocalRecordRoute
 import com.kaixu.desktop.presentation.ui.records.LocalRecordTarget
 import com.kaixu.desktop.presentation.ui.records.RecordKind
 import com.kaixu.desktop.presentation.ui.scheduling.SessionConflictDialog
+import com.kaixu.desktop.presentation.ui.scheduling.WeekInspector
 import com.kaixu.desktop.sync.ChatPreferences
 import com.kaixu.desktop.sync.ChatProfile
 import com.kaixu.domain.model.scheduling.withMilestones
 import com.kaixu.domain.repository.SessionField
 import com.kaixu.domain.repository.SessionVersion
+import com.kaixu.domain.usecase.scheduling.WeekInput
+import com.kaixu.domain.usecase.scheduling.WeekRules
+import com.kaixu.domain.usecase.scheduling.WeeklyPlan
 import com.kaixu.desktop.presentation.viewmodel.records.RecordActionOutcome
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailContent
 import com.kaixu.desktop.presentation.viewmodel.records.RecordDetailViewModel
@@ -1445,5 +1451,113 @@ class RecordCardDetailTest {
         clickTag("session-local-STAGES")
         clickTag("session-sync-adopt")
         assertEquals(setOf(SessionField.STAGES), submitted)
+    }
+
+    @Test
+    fun weekInspectorDisplaysMultiStageSummaryForMultiStageSlot() {
+        val stageA = TaskStage("st-a", "方案设计", 30, TaskStatus.TODO)
+        val stageB = TaskStage("st-b", "接口联调", 45, TaskStatus.TODO)
+        val task = Task(id = "task-multi", title = "多阶段周排程任务", estimatedMinutes = 75, stages = listOf(stageA, stageB))
+        val slot = WorkSession(
+            id = "sess-multi",
+            taskId = task.id,
+            startsAt = at("2031-05-05", 9, 0),
+            endsAt = at("2031-05-05", 10, 0),
+            ownerUserId = LOCAL_ACTOR_ID,
+        ).withMilestones(listOf(stageA.ref, stageB.ref))
+        assertEquals(null, slot.stageId)
+        val plan = WeeklyPlan(
+            WeekInput(LOCAL_ACTOR_ID, listOf(task), emptyMap(), listOf(slot), emptyList(), at("2031-05-05", 8, 0)),
+            WeekRules("2031-05-05"),
+            zone,
+        )
+
+        compose.setContent {
+            if (visible.value) {
+                CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {
+                    KaiXuTheme {
+                        WeekInspector(
+                            plan = plan,
+                            slot = slot,
+                            tasks = listOf(task),
+                            problem = null,
+                            busy = false,
+                            edit = { _, _ -> },
+                            editTime = {},
+                            close = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        compose.onNodeWithText("方案设计 等 2 个阶段", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun stageCardQuickSchedulePrefillsStageBudgetInheritsAddedSegmentAndShowsLinkedChips() {
+        val graph = AppGraph(sources)
+        val stageDone = TaskStage(newLocalId(), "已完成阶段", 30, TaskStatus.COMPLETED)
+        val stageTodo = TaskStage(newLocalId(), "核心开发", 90, TaskStatus.TODO)
+        val task = runBlocking {
+            sources.tasks.createTask(
+                Task(
+                    id = newLocalId(),
+                    title = "单阶段就地排期任务",
+                    estimatedMinutes = 120,
+                    stages = listOf(stageDone, stageTodo),
+                ),
+            )
+        }
+        mountRecord(graph, LocalRecordTarget(RecordKind.TASK, task.id))
+        awaitTag("record-title")
+
+        // 任务尚无任何时段时，未完成阶段可见「排期」，已完成阶段不显示「排期」
+        awaitTag("stage-schedule-${stageTodo.id}")
+        compose.onNodeWithTag("stage-schedule-${stageTodo.id}").assertIsDisplayed()
+        compose.onNodeWithTag("stage-schedule-${stageDone.id}").assertDoesNotExist()
+
+        // 预先为 stageTodo 安排 30m 未来时段 -> 再次点击「排期」时应预填剩余 60m 并提示估时 90m · 已排 30m
+        val futureBase = System.currentTimeMillis() + 2 * 86_400_000L
+        val futureDate = zone.localDateOf(futureBase)
+        runBlocking {
+            sources.workSessions.createWorkSession(
+                WorkSession(
+                    id = newLocalId(),
+                    taskId = task.id,
+                    startsAt = zone.atLocalDateTimeMillis(futureDate, 9 * 60 * 60_000L),
+                    endsAt = zone.atLocalDateTimeMillis(futureDate, 9 * 60 * 60_000L + 30 * 60_000L),
+                    ownerUserId = LOCAL_ACTOR_ID,
+                ).withMilestones(listOf(stageTodo.ref)),
+            )
+        }
+        // 触发详情页刷新后点击阶段卡片「排期」
+        clickTag("stage-schedule-${stageTodo.id}")
+        awaitTag("plan-dialog")
+        awaitTag("plan-stage-context")
+        compose.onNodeWithText("正在为阶段「核心开发」排期").assertIsDisplayed()
+        compose.onNodeWithText("估时 90m · 已排 30m").assertIsDisplayed()
+        compose.onNodeWithTag("plan-total").assertTextEquals("60 分钟")
+        compose.onNode(
+            hasAnyAncestor(hasTestTag("plan-part-0")) and hasText("核心开发", substring = true),
+        ).assertIsDisplayed().assertIsSelected()
+
+        // 追加一段并保存 -> 两段均自动继承 stageTodo 绑定
+        clickTag("plan-add")
+        awaitTag("plan-part-1")
+        compose.onNode(
+            hasAnyAncestor(hasTestTag("plan-part-1")) and hasText("核心开发", substring = true),
+        ).assertIsDisplayed().assertIsSelected()
+        clickTag("plan-save")
+
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("plan-dialog").fetchSemanticsNodes().isEmpty()
+        }
+        val saved = runBlocking { sources.workSessions.listWorkSessionsByTask(task.id) }
+        assertEquals(3, saved.size)
+        assertTrue(saved.all { it.milestones == listOf(stageTodo.ref) && it.stageId == stageTodo.id })
+        // 返回详情页后阶段卡片下方立即可见关联时段胶囊
+        awaitTag("anchor-${stageTodo.id}")
+        compose.onNodeWithText("调整时段").assertIsDisplayed()
     }
 }

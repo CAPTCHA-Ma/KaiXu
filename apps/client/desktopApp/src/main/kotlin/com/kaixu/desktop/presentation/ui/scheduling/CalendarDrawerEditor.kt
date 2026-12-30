@@ -2,6 +2,7 @@ package com.kaixu.desktop.presentation.ui.scheduling
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.kaixu.core.platform.CalendarDate
@@ -23,6 +24,9 @@ import com.kaixu.domain.model.scheduling.WorkSessionDraft
 import com.kaixu.domain.model.scheduling.WorkSessionSaveResult
 import com.kaixu.domain.model.scheduling.WorkSessionStatus
 import com.kaixu.domain.model.scheduling.openFocusIds
+import com.kaixu.domain.model.scheduling.plannedDurationMillis
+import com.kaixu.domain.model.scheduling.resolveMilestones
+import com.kaixu.domain.model.scheduling.summary
 import com.kaixu.domain.model.scheduling.toEditDraft
 import com.kaixu.domain.model.tasks.CompleteTaskResult
 import com.kaixu.domain.model.tasks.FutureSessionPolicy
@@ -35,8 +39,11 @@ import com.kaixu.domain.repository.WorkSessionSync
 import com.kaixu.domain.usecase.scheduling.FixedEventConfirmation
 import com.kaixu.domain.usecase.scheduling.FixedEventSaveResult
 import com.kaixu.domain.usecase.scheduling.FixedEventUseCases
+import com.kaixu.domain.usecase.scheduling.WorkSessionSlot
+import com.kaixu.domain.usecase.scheduling.WorkSessionSuggestions
 import com.kaixu.domain.usecase.scheduling.WorkSessionUseCases
 import com.kaixu.domain.usecase.tasks.TaskUseCases
+import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -61,6 +68,17 @@ internal class CalendarDrawerEditor(
         private set
     var managing by mutableStateOf<SessionRequest?>(null)
         private set
+    var smartAdjustOpen by mutableStateOf(false)
+        private set
+    var smartAdjustEarliest by mutableStateOf<LocalDate?>(null)
+        private set
+    var smartAdjustLoading by mutableStateOf(false)
+        private set
+    var smartAdjustError by mutableStateOf<String?>(null)
+        private set
+    private val smartAdjustSnapshots = mutableStateMapOf<LocalDate, WorkSessionSuggestions>()
+    val smartAdjustSnapshotCount get() = smartAdjustSnapshots.size
+    private var smartAdjustJob: Job? = null
     private var initial by mutableStateOf(draft)
     private var loading: Job? = null
     private var writing: Job? = null
@@ -72,8 +90,19 @@ internal class CalendarDrawerEditor(
         private set
     private var prompt by mutableStateOf<DrawerPrompt?>(null)
 
+    private fun resetSmartAdjust() {
+        smartAdjustJob?.cancel()
+        smartAdjustJob = null
+        smartAdjustOpen = false
+        smartAdjustEarliest = null
+        smartAdjustLoading = false
+        smartAdjustError = null
+        smartAdjustSnapshots.clear()
+    }
+
     fun reset(value: CalendarEditorDraft = CalendarEditorDraft()) {
         loading?.cancel()
+        resetSmartAdjust()
         error = null
         prompt = null
         planning = null
@@ -82,13 +111,136 @@ internal class CalendarDrawerEditor(
         initial = value
     }
 
-    fun openSessionPlanner() {
+    fun toggleSmartAdjust() {
+        if (smartAdjustOpen) {
+            smartAdjustJob?.cancel()
+            smartAdjustOpen = false
+            smartAdjustLoading = false
+            smartAdjustError = null
+            return
+        }
         val current = draft.session ?: return
-        if (busy || draft.sessionDetail?.canEdit != true) return
-        leave {
-            managing = SessionRequest(current, SessionOperation.EDIT)
+        if (busy || draft.sessionDetail?.canEdit != true || current.taskId == null) return
+        val today = dayOf(System.currentTimeMillis())
+        val base = runCatching { LocalDate.parse(draft.date) }.getOrNull()?.takeIf { !it.isBefore(today) } ?: today
+        smartAdjustOpen = true
+        smartAdjustEarliest = base
+        loadSmartAdjust(base)
+    }
+
+    fun updateSmartAdjustEarliest(date: LocalDate) {
+        if (busy || !smartAdjustOpen) return
+        smartAdjustEarliest = date
+        loadSmartAdjust(date)
+    }
+
+    fun retrySmartAdjust() {
+        val earliest = smartAdjustEarliest ?: dayOf(System.currentTimeMillis())
+        smartAdjustSnapshots.clear()
+        loadSmartAdjust(earliest)
+    }
+
+    private fun loadSmartAdjust(fromDate: LocalDate) {
+        val current = draft.session ?: return
+        val taskId = current.taskId ?: return
+        if (coveringSmartSnapshot(fromDate) != null) {
+            smartAdjustError = null
+            smartAdjustLoading = false
+            return
+        }
+        smartAdjustJob?.cancel()
+        smartAdjustLoading = true
+        smartAdjustError = null
+        smartAdjustJob = scope.launch {
+            try {
+                val data = sessions.suggestSlots(
+                    taskId = taskId,
+                    nowMillis = System.currentTimeMillis(),
+                    fromDate = fromDate.toString(),
+                    zone = RecordZone,
+                    editing = current,
+                )
+                smartAdjustSnapshots[fromDate] = data
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                smartAdjustError = (failure as? IllegalArgumentException)?.message ?: "读取空闲时段失败，请重试。"
+            } finally {
+                smartAdjustLoading = false
+            }
         }
     }
+
+    private fun coveringSmartSnapshot(target: LocalDate): WorkSessionSuggestions? {
+        smartAdjustSnapshots[target]?.let { return it }
+        return smartAdjustSnapshots.entries
+            .filter { (start, _) -> !target.isBefore(start) && target.isBefore(start.plusDays(7)) }
+            .maxByOrNull { it.key }
+            ?.value
+    }
+
+    fun smartAdjustCandidates(limit: Int = 4): List<WorkSessionSlot> {
+        val earliest = smartAdjustEarliest ?: return emptyList()
+        val snapshot = coveringSmartSnapshot(earliest) ?: return emptyList()
+        val minutes = currentSessionDurationMinutes()
+        return computeSlotCandidates(snapshot, earliest, minutes, limit = limit)
+    }
+
+    private fun currentSessionDurationMinutes(): Int {
+        val original = draft.session
+        val parsed = runCatching { draft.times(original?.startsAt, original?.endsAt) }.getOrNull()
+        val millis = parsed?.let { (s, e) -> e - s } ?: original?.plannedDurationMillis ?: (60 * MINUTE_MS)
+        return (millis / MINUTE_MS).toInt().coerceAtLeast(1)
+    }
+
+    fun applySmartCandidate(slot: WorkSessionSlot) {
+        if (busy || draft.readOnlyHint != null) return
+        change(draft.withTimes(slot.startsAt, slot.endsAt))
+    }
+
+    fun updateSmartStartClock(text: String) {
+        if (busy || draft.readOnlyHint != null) return
+        val durationMinutes = currentSessionDurationMinutes()
+        val startDay = runCatching { LocalDate.parse(draft.date) }.getOrNull()
+        val startMs = if (startDay != null) {
+            clockMillis(text)?.let { RecordZone.atLocalDateTimeMillis(startDay.toString(), it) }
+        } else null
+        val updated = if (startDay != null && startMs != null) {
+            val endMs = startMs + durationMinutes * MINUTE_MS
+            val endDay = dayOf(endMs)
+            draft.copy(
+                startTimeText = RecordTimeFormatter.formatClock(startMs),
+                endTimeText = RecordTimeFormatter.formatClock(endMs),
+                endDate = endDay.toString().takeUnless { it == startDay.toString() },
+            )
+        } else {
+            draft.copy(startTimeText = text)
+        }
+        change(updated)
+    }
+
+    fun currentSessionPreview(): Pair<List<CalendarPreviewSessionItem>, Set<String>> {
+        val original = draft.session ?: return emptyList<CalendarPreviewSessionItem>() to emptySet()
+        if (!smartAdjustOpen && !changed) return emptyList<CalendarPreviewSessionItem>() to emptySet()
+        val range = runCatching { draft.times(original.startsAt, original.endsAt) }.getOrNull()
+            ?: return emptyList<CalendarPreviewSessionItem>() to emptySet()
+        val (start, end) = range
+        if (start == original.startsAt && end == original.endsAt && draft.milestones == original.milestones) {
+            return emptyList<CalendarPreviewSessionItem>() to emptySet()
+        }
+        val item = CalendarPreviewSessionItem(
+            sessionId = original.id,
+            taskId = original.taskId,
+            title = draft.linkedTaskTitle ?: "个人时段",
+            milestoneSummary = draft.sessionDetail?.task?.resolveMilestones(draft.milestones)?.summary(),
+            startsAt = start,
+            endsAt = end,
+            isDraft = true,
+        )
+        return listOf(item) to setOf(original.id)
+    }
+
+    fun openSessionPlanner() = toggleSmartAdjust()
 
     fun openSessionConflictReview() {
         if (busy) return
@@ -377,6 +529,7 @@ internal class CalendarDrawerEditor(
                     kind = CalendarEditorKind.WORK_SESSION,
                     linkedTaskId = session.taskId,
                     linkedTaskTitle = detail.task?.title,
+                    milestones = session.milestones,
                     workspaceId = detail.task?.workspaceId,
                     workspaceName = detail.workspace?.name,
                     description = session.note.orEmpty(),
@@ -460,12 +613,17 @@ internal class CalendarDrawerEditor(
         val (start, end) = input.times(original?.startsAt, original?.endsAt)
         val note = input.description.trim().ifBlank { null }
         if (original != null) {
-            val draft = original.toEditDraft().copy(startsAt = start, endsAt = end, note = note)
+            val draft = original.toEditDraft().copy(
+                startsAt = start,
+                endsAt = end,
+                note = note,
+                milestones = input.milestones,
+            )
             return sessions.update(original.id, draft, original, confirmed, RecordZone)
         }
         val draft = WorkSessionDraft(
             taskId = requireNotNull(input.linkedTaskId) { "请选择关联任务" },
-            startsAt = start, endsAt = end, note = note, id = input.draftId,
+            startsAt = start, endsAt = end, note = note, id = input.draftId, milestones = input.milestones,
         )
         return sessions.create(draft, confirmed, RecordZone)
     }
@@ -477,12 +635,13 @@ internal class CalendarDrawerEditor(
         return from to until
     }
 
-    // 输入框显示到分钟，未改动时保留原始时间戳的秒和毫秒。
+    // 输入框显示到分钟，未改动时保留原始时间戳的秒和毫秒。同时兼容 0930 / 2100 等紧凑输入。
     private fun timestamp(date: String, clock: String, original: Long?): Long {
-        if (original != null && RecordZone.localDateOf(original) == date && millisToClock(original) == clock) {
+        val normalizedClock = clockMillis(clock)?.let { RecordTimeFormatter.formatClock(RecordZone.atLocalDateTimeMillis(date, it)) } ?: clock
+        if (original != null && RecordZone.localDateOf(original) == date && millisToClock(original) == normalizedClock) {
             return original
         }
-        return requireNotNull(RecordTimeFormatter.parseDateAndClock(date, clock)) { "请输入有效的日期和时间" }
+        return requireNotNull(RecordTimeFormatter.parseDateAndClock(date, normalizedClock)) { "请输入有效的日期和时间" }
     }
 }
 

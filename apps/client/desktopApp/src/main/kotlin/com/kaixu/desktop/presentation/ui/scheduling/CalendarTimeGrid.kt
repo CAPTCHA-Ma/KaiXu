@@ -1022,14 +1022,64 @@ private fun CalendarBlockCard(
             .testTag(blockTag),
     ) {
         if (weekly && slice.previewIsDraft && slice.isPreview) {
-            val short = cardHeight < 39.dp
-            Column(Modifier.fillMaxSize().padding(horizontal = if (isUltraNarrow) 5.dp else 7.dp),
-                verticalArrangement = Arrangement.Center) {
-                Text(slice.title, color = accent, fontSize = if (isCompact) 11.sp else 12.sp,
-                    fontWeight = FontWeight.SemiBold, lineHeight = 14.sp,
-                    maxLines = if (cardHeight >= 65.dp) 2 else 1, overflow = TextOverflow.Ellipsis)
-                if (!short) Text(if (cardWidth < 86.dp) millisToClock(slice.sliceStartMillis) else timeText,
-                    fontSize = 10.5.sp, lineHeight = 13.sp, color = CalendarWorkspaceStyle.Muted, maxLines = 1)
+            val stage = slice.milestoneSummary
+            val timeLabel = if (cardWidth < 86.dp) millisToClock(slice.sliceStartMillis) else timeText
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = if (isUltraNarrow) 5.dp else 7.dp, vertical = if (cardHeight < 34.dp) 2.dp else 4.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                if (cardHeight < 30.dp) {
+                    Text(
+                        text = if (stage != null) "${slice.title} · $stage" else slice.title,
+                        color = accent,
+                        fontSize = if (isCompact) 10.5.sp else 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Text(
+                        text = slice.title,
+                        color = accent,
+                        fontSize = if (isCompact) 11.sp else 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (stage != null) {
+                        val showSeparateTime = cardHeight >= 56.dp
+                        Text(
+                            text = if (!showSeparateTime && cardHeight >= 42.dp && !isCompact) "$stage · $timeLabel" else stage,
+                            fontSize = 10.5.sp,
+                            lineHeight = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = accent.copy(alpha = .85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (showSeparateTime) {
+                            Text(
+                                text = timeLabel,
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                color = CalendarWorkspaceStyle.Muted,
+                                maxLines = 1,
+                            )
+                        }
+                    } else if (cardHeight >= 39.dp) {
+                        Text(
+                            text = timeLabel,
+                            fontSize = 10.5.sp,
+                            lineHeight = 13.sp,
+                            color = CalendarWorkspaceStyle.Muted,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
             return@Box
         }
@@ -1123,12 +1173,15 @@ private fun CalendarBlockCard(
                             maxLines = if (narrowSession) 2 else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                    } else if (slice.kind == CalendarBlockKindUi.WORK_SESSION && cardHeight >= 39.dp) {
+                    } else if (slice.kind == CalendarBlockKindUi.WORK_SESSION && cardHeight >= 30.dp) {
+                        val compactLine = slice.milestoneSummary
+                            ?: if (isCompact && previewBadgeText != null) previewBadgeText else timeText
                         Text(
-                            text = if (isCompact && previewBadgeText != null) previewBadgeText else timeText,
+                            text = compactLine,
                             style = TextStyleNow,
                             color = accent,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

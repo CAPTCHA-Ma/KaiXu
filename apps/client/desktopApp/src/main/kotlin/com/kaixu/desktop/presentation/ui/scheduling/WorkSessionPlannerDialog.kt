@@ -79,19 +79,20 @@ internal fun WorkSessionPlannerDialog(
     fromDate: String? = null,
     initialDraft: WorkSessionDraft? = null,
     original: WorkSession? = null,
+    initialStageId: String? = null,
     fullScreen: Boolean = false,
     embedInDrawer: Boolean = false,
     onPreviewChanged: ((List<CalendarPreviewSessionItem>, Set<String>) -> Unit)? = null,
     onDismiss: () -> Unit,
     onEstimateSaved: () -> Unit = onDismiss,
     onSaved: (List<WorkSession>) -> Unit,
-) = key(taskId, useCases, original?.id) {
+) = key(taskId, useCases, original?.id, initialStageId) {
     val scope = rememberCoroutineScope()
     val planner = remember {
         val today = dayOf(System.currentTimeMillis())
         val seed = original?.toDraftOrNull() ?: initialDraft
         val first = seed?.let { dayOf(it.startsAt) } ?: maxOf(today, fromDate?.let(LocalDate::parse) ?: today)
-        SessionPlanner(first, seed, original, defaultDurationWhenUnset = embedInDrawer)
+        SessionPlanner(first, seed, original, defaultDurationWhenUnset = embedInDrawer, initialStageId = initialStageId)
     }
     var retry by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
@@ -355,6 +356,12 @@ private fun PlannerContent(
 ) {
     val palette = currentKaiXuPalette
     val deadline = RecordTimeFormatter.formatDeadline(data.task.deadline, false, data.nowMillis)
+    val targetStage = remember(planner.initialStageId, data.task.stages) {
+        planner.initialStageId?.let { id -> data.task.stages.firstOrNull { it.id == id } }
+    }
+    val targetStageBooked = remember(targetStage?.id, data) {
+        targetStage?.let { data.bookedStageMinutes(it.id) } ?: 0
+    }
     Column(if (fullScreen) Modifier.fillMaxSize() else Modifier) {
         if (compactDrawer) {
             val draftTotal = planner.displayedParts.sumOf { it.minutes ?: 0 }
@@ -386,6 +393,9 @@ private fun PlannerContent(
                 }
                 Text(data.task.title, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = palette.ink,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (targetStage != null) {
+                    StagePlanningContextPill(targetStage, targetStageBooked, compact = true)
+                }
                 val context = when {
                     planner.original != null -> "调整工作时段"
                     draftTotal > 0 -> "已排 $draftTotal 分钟"
@@ -403,9 +413,12 @@ private fun PlannerContent(
                     drawLine(palette.sessionAccent, center, center - Offset(0f, 5.dp.toPx()), 1.8.dp.toPx())
                     drawLine(palette.sessionAccent, center, center + Offset(4.dp.toPx(), 2.dp.toPx()), 1.8.dp.toPx())
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(data.task.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.ink,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (targetStage != null) {
+                        StagePlanningContextPill(targetStage, targetStageBooked, compact = false)
+                    }
                     val context = when {
                         planner.original != null -> "调整工作时段"
                         data.sharedProjectName != null -> "我的排期"
@@ -537,6 +550,60 @@ private fun PlannerContent(
 // 时间选择器精确到分钟。只修改备注或单个端点时保留另一个端点原有的秒与毫秒。
 private fun preservePrecision(value: Long, original: Long) =
     if (value == original - original.mod(MINUTE_MS)) original else value
+
+@Composable
+private fun StagePlanningContextPill(
+    stage: com.kaixu.domain.model.tasks.TaskStage,
+    bookedMinutes: Int,
+    compact: Boolean = false,
+) {
+    val palette = currentKaiXuPalette
+    val metrics = buildList {
+        stage.estimatedMinutes?.let { add("估时 ${it}m") }
+        if (bookedMinutes > 0 || stage.estimatedMinutes != null) {
+            add("已排 ${bookedMinutes}m")
+        }
+    }.joinToString(" · ")
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(palette.sessionTint)
+            .border(1.dp, palette.sessionAccent.copy(alpha = .18f), RoundedCornerShape(999.dp))
+            .padding(
+                horizontal = if (compact) 8.dp else 10.dp,
+                vertical = if (compact) 3.dp else 4.dp,
+            )
+            .testTag("plan-stage-context"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(palette.sessionAccent),
+        )
+        Text(
+            text = "正在为阶段「${stage.name}」排期",
+            fontSize = if (compact) 11.sp else 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.sessionAccent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (metrics.isNotEmpty()) {
+            Text(
+                text = metrics,
+                fontSize = if (compact) 10.5.sp else 11.sp,
+                fontWeight = FontWeight.Medium,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                color = palette.muted,
+                maxLines = 1,
+            )
+        }
+    }
+}
 
 @Composable
 private fun PlanSummary(
@@ -1122,13 +1189,6 @@ private fun VerticalSegmentCard(
     }
 }
 
-private fun compactCandidateDayLabel(day: LocalDate, today: LocalDate): String = when (day) {
-    today -> "今天"
-    today.plusDays(1) -> "明天"
-    today.plusDays(2) -> "后天"
-    else -> "${day.monthValue}/${day.dayOfMonth} ${RecordTimeFormatter.weekdayLabel(day.toString())}"
-}
-
 @Composable
 private fun AssignTargetsButton(
     planner: SessionPlanner,
@@ -1165,59 +1225,15 @@ private fun PlanTargets(
     planner: SessionPlanner, data: WorkSessionSuggestions, part: PlanPart, active: Boolean, enabled: Boolean,
 ) {
     if (data.task.stages.isEmpty()) return
-    val palette = currentKaiXuPalette
-    var expanded by remember(part.id) { mutableStateOf(false) }
-    val summary = data.task.resolveMilestones(part.milestones).summary()
-    if (summary == null && !active) return
-    Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (summary != null) {
-                Text(
-                    text = summary,
-                    color = palette.sessionAccent,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-            if (active) {
-                DesktopPillButton(
-                    text = if (expanded) "完成" else if (summary == null) "+ 关联阶段" else "调整阶段",
-                    onClick = { expanded = !expanded },
-                    tone = DesktopPillTone.GHOST,
-                    enabled = enabled,
-                    padding = PaddingValues(horizontal = 7.dp, vertical = 3.dp),
-                    modifier = Modifier.testTag("plan-targets-${part.id}"),
-                )
-            }
-        }
-        if (active && expanded) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(DesktopSurfaceTokens.SubCardBg)
-                    .border(1.dp, DesktopSurfaceTokens.HairlineDivider, RoundedCornerShape(9.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-            ) {
-                MilestonePickerSection(
-                    stages = data.task.stages,
-                    selected = part.milestones,
-                    enabled = enabled,
-                    tag = "plan-${part.id}",
-                    title = "",
-                ) {
-                    planner.edit(part.copy(milestones = it))
-                }
-            }
-        }
-    }
+    if (!active && part.milestones.isEmpty()) return
+    StageBindingSection(
+        stages = data.task.stages,
+        selected = part.milestones,
+        editable = active && enabled,
+        tagPrefix = "plan-${part.id}",
+        showHeader = active,
+        compact = true,
+        modifier = Modifier.padding(top = 4.dp),
+        onChange = { planner.edit(part.copy(milestones = it)) },
+    )
 }

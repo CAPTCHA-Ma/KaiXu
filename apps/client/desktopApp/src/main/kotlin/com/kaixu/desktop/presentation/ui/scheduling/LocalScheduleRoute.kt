@@ -406,6 +406,7 @@ internal fun LocalScheduleRoute(
     val activePreviewOverlay = when (effectiveDrawerMode) {
         CalendarDrawerMode.WEEKLY_PLANNER -> weeklyController.buildPreviewOverlay(palette.liveAccent, palette.subtle, workspaceFilter)
         CalendarDrawerMode.TASK_PLANNER -> taskPlannerPreview
+        CalendarDrawerMode.EDITOR -> editor.currentSessionPreview()
         else -> emptyList<CalendarPreviewSessionItem>() to emptySet()
     }
     val focusedTask = weeklyController.focused.takeIf { inWeek && weeklyController.savedCount == 0 }
@@ -446,7 +447,19 @@ internal fun LocalScheduleRoute(
         }
     }
 
-    editor.Dialogs(onSaved = ::closeEditorToList)
+    fun onEditorSaved() {
+        val saved = editor.draft
+        val sessionId = if (saved.kind == CalendarEditorKind.WORK_SESSION) saved.session?.id else null
+        val sessionDate = if (sessionId != null && saved.date.isNotBlank()) saved.date else null
+        closeEditorToList()
+        if (sessionId != null && sessionDate != null) {
+            anchorDate = sessionDate
+            savedSessionId = sessionId
+            dateFocusSeq++
+        }
+    }
+
+    editor.Dialogs(onSaved = ::onEditorSaved)
     val errorMessage = calendarResult?.exceptionOrNull()?.let { "读取日程失败，请重试。" }
 
     CalendarWorkspaceScreen(
@@ -631,7 +644,7 @@ internal fun LocalScheduleRoute(
             }
         },
         onEditorBackToList = ::cancelEditor,
-        onEditorSave = { editor.save(::closeEditorToList) },
+        onEditorSave = { editor.save(::onEditorSaved) },
         onOpenFullRecord = {
             editor.draft.target?.let { target ->
                 editor.leave {
