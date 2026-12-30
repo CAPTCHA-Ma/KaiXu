@@ -1,6 +1,7 @@
 package com.kaixu.desktop
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.asSkiaBitmap
@@ -9,6 +10,9 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import com.kaixu.desktop.presentation.theme.KaiXuTheme
+import com.kaixu.desktop.presentation.ui.sources.SourceRoute
 import com.kaixu.desktop.app.DesktopApp
 import com.kaixu.desktop.app.DesktopAppContainer
 import com.kaixu.desktop.app.DesktopSpace
@@ -78,6 +82,7 @@ class SourceLiveTest {
         val first = DesktopAppContainer(root = root.resolve("a"))
         val second = DesktopAppContainer(root = root.resolve("b"))
         val mounted = mutableStateOf<DesktopAppContainer?>(first)
+        val simulator = mutableStateOf<SourceRepository?>(null)
         fun login(host: DesktopAppContainer) = runBlocking(Dispatchers.Main) {
             withTimeout(60_000) {
                 while (host.state.value !is DesktopSpace) delay(50)
@@ -92,17 +97,36 @@ class SourceLiveTest {
         try {
             compose.setContent {
                 CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                    mounted.value?.let { key(it) { DesktopApp(container = it) } }
+                    mounted.value?.let { host ->
+                        val space = host.state.collectAsState().value as? DesktopSpace
+                        val repo = simulator.value
+                        key(host, space) {
+                            if (space != null && repo != null && repo.isCurrent()) {
+                                CompositionLocalProvider(LocalViewModelStoreOwner provides space) {
+                                    KaiXuTheme { SourceRoute(repo, onLogin = {}) }
+                                }
+                            } else DesktopApp(container = host)
+                        }
+                    }
                 }
             }
             val a = login(first)
             val b = login(second)
-            fun open(online: Boolean = true) {
+            fun open(repository: SourceRepository? = null) {
                 compose.waitUntil(60_000) { compose.onAllNodesWithTag("titlebar-settings").fetchSemanticsNodes().isNotEmpty() }
                 tap(compose.onNodeWithTag("titlebar-settings"))
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("settings-sources").fetchSemanticsNodes().isNotEmpty() }
-                if (online) tap(compose.onNodeWithTag("settings-sources"))
-                if (online) compose.waitUntil(60_000) {
+                val bindings = compose.onNodeWithTag("settings-sources")
+                if (repository == null) {
+                    bindings.assertIsNotEnabled()
+                    return
+                }
+                tap(bindings)
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("source-card-canvas").fetchSemanticsNodes().isNotEmpty() }
+                // 设置页只绑定真实账号。模拟场景在隔离测试中单独挂载，沿用当前登录会话。
+                check(repository.allowTest)
+                compose.runOnIdle { simulator.value = repository }
+                compose.waitUntil(60_000) {
                     compose.onAllNodes(hasText("＋  连接来源") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
                 }
             }
@@ -118,7 +142,7 @@ class SourceLiveTest {
                 click("获取")
                 waitText("查看原文")
             }
-            open()
+            open(a)
             click("＋  连接来源")
             click("模拟 Canvas")
             click("连接")
@@ -167,15 +191,18 @@ class SourceLiveTest {
             click("重试")
             waitText("Canvas   /   已连接")
             compose.waitUntil(60_000) { latest().lastSuccessAt?.isAfter(before) == true }
-            compose.runOnIdle { mounted.value = second }
-            open()
+            compose.runOnIdle {
+                simulator.value = null
+                mounted.value = second
+            }
+            open(b)
             waitText("来源版本 2")
             capture("versions")
             check(rows() == updated)
             compose.runOnIdle { first.logout() }
             check(runCatching { runBlocking(Dispatchers.Main) { a.sources(null) } }.isFailure)
             compose.runOnIdle { second.logout() }
-            open(online = false)
+            open()
             compose.onAllNodesWithText("来源版本", substring = true).assertCountEquals(0)
         } finally {
             compose.runOnIdle { mounted.value = null }
