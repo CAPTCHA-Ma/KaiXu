@@ -2,6 +2,8 @@
 
 本目录保存开序（KaiXu）在实现前的设计依据。需求基线为 2026-10-23 的《Software Requirements Specification》，端能力、离线、AI 与番茄钟规则以 2026-11-01 的《KaiXu 用例分解》为准；两者冲突时以用例分解的修订规则为准，并在设计文档中明确记录差异。
 
+当前版本的行为见[需求基线](../01-requirements/README.md)。涉及旧库升级和权限时，请同时核对[交付指南](../07-delivery/README.md)和[验收结果](../07-delivery/m4-verification.md)。
+
 ## 系统设计
 
 | 文档 | 内容 | 主要读者 |
