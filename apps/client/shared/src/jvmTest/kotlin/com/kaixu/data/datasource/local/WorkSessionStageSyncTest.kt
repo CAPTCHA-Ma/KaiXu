@@ -2,15 +2,19 @@
 
 package com.kaixu.data.datasource.local
 
+import com.kaixu.core.platform.LocalZone
 import com.kaixu.core.session.SpaceContext
 import com.kaixu.data.datasource.local.database.openDesktopDatabase
 import com.kaixu.data.datasource.local.sync.*
+import com.kaixu.data.repository.DefaultWorkSessionRepository
 import com.kaixu.domain.model.scheduling.*
 import com.kaixu.domain.model.tasks.Task
 import com.kaixu.domain.model.tasks.TaskStage
 import com.kaixu.domain.model.tasks.TaskStatus
 import com.kaixu.domain.model.workspaces.SyncState
 import com.kaixu.domain.repository.SessionField
+import com.kaixu.domain.usecase.scheduling.WeekRules
+import com.kaixu.domain.usecase.scheduling.WeeklyPlanning
 import java.nio.file.Files
 import java.util.UUID
 import kotlin.test.*
@@ -338,6 +342,87 @@ class WorkSessionStageSyncTest {
                 buildJsonObject { putJsonArray("stageIds") { add(s2) } },
                 Json.parseToJsonElement(rebased.payloadJson),
             )
+        } finally {
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun weeklyPlanningPersistsMilestonesEnqueuesStageIdsAndPreservesMultiStageEdits() = runBlocking {
+        val (dir, db, local) = openAccount()
+        try {
+            val zone = LocalZone.of("Asia/Shanghai")
+            val monday = "2031-05-05"
+            val now = zone.atLocalDateTimeMillis(monday, 8 * 60 * 60_000L)
+            val s1 = UUID.randomUUID().toString()
+            val s2 = UUID.randomUUID().toString()
+            val s3 = UUID.randomUUID().toString()
+            val task = local.tasks.createTask(
+                Task(
+                    id = UUID.randomUUID().toString(),
+                    title = "周排程阶段同步任务",
+                    estimatedMinutes = 120,
+                    createdBy = account,
+                    stages = listOf(
+                        TaskStage(s1, "调研", 30, TaskStatus.TODO),
+                        TaskStage(s2, "设计", 45, TaskStatus.TODO),
+                        TaskStage(s3, "实现", 45, TaskStatus.TODO),
+                    ),
+                ),
+            )
+            // 既有跨阶段时段（绑定 s1 + s2，stageId == null，按估时 30:45 折算 45m -> 18m + 27m）
+            val multiExisting = local.workSessions.createWorkSession(
+                WorkSession(
+                    id = UUID.randomUUID().toString(),
+                    taskId = task.id,
+                    startsAt = zone.atLocalDateTimeMillis(monday, 9 * 60 * 60_000L),
+                    endsAt = zone.atLocalDateTimeMillis(monday, 9 * 60 * 60_000L + 45 * 60_000L),
+                    ownerUserId = account,
+                ).withMilestones(listOf(MilestoneRef(MilestoneTargetKind.STAGE, s1), MilestoneRef(MilestoneTargetKind.STAGE, s2))),
+            )
+            assertNull(multiExisting.stageId)
+            assertEquals(listOf(s1, s2), multiExisting.syncedStageIds())
+
+            val repo = DefaultWorkSessionRepository(
+                local.workSessions, local.tasks, local.fixedEvents, local.workspaces,
+                account, local.transaction, focus = local.focus,
+            )
+            val weekly = WeeklyPlanning(repo)
+            val rules = WeekRules(date = monday, days = 3)
+            val preview = weekly.preview(setOf(task.id), rules, now, zone)
+            // 已排 45m（s1: 18m, s2: 27m），剩余 75m：s1 12m, s2 18m, s3 45m
+            assertEquals(listOf(12L, 18L, 45L), preview.proposed.map { (it.endsAt - it.startsAt) / 60_000L })
+            assertEquals(listOf(listOf(s1), listOf(s2), listOf(s3)), preview.proposed.map { it.syncedStageIds() })
+
+            // 同时在周排程中改期既有双阶段时段（提前 10 分钟到 08:50-09:35？不，保留在 09:00 窗口内：09:05-09:50 会和后面冲突，改到第二天同时间无冲突）
+            // 把 multiExisting 改到周二 09:00-09:45（需先确保无顺序冲突，这里将其微调到周一 09:00-09:45 的下一空档或提前到 09:00 -> 09:05-09:50）
+            val movedExisting = multiExisting.copy(
+                startsAt = zone.atLocalDateTimeMillis(monday, 9 * 60 * 60_000L + 5 * 60_000L),
+                endsAt = zone.atLocalDateTimeMillis(monday, 9 * 60 * 60_000L + 50 * 60_000L),
+            )
+            val adjusted = preview.change(multiExisting, movedExisting)
+            assertTrue(adjusted.violations().isEmpty())
+            weekly.apply(adjusted, now)
+
+            // 1. 校验既有双阶段时段改期后仍完好保留双阶段关联
+            val reloadedExisting = requireNotNull(local.workSessions.findWorkSessionById(multiExisting.id))
+            assertEquals(movedExisting.startsAt, reloadedExisting.startsAt)
+            assertEquals(listOf(s1, s2), reloadedExisting.syncedStageIds())
+            assertNull(reloadedExisting.stageId)
+
+            // 2. 校验周排程新增草案均落库 work_session_milestones 且 WORK_SESSION_CREATE 同步出队含 stageIds
+            val createdSessions = local.workSessions.listWorkSessionsByTask(task.id).filter { it.id != multiExisting.id }
+            assertEquals(3, createdSessions.size)
+            val dao = db.syncDao()
+            for (created in createdSessions) {
+                val expectedStageId = requireNotNull(created.stageId)
+                assertEquals(listOf(expectedStageId), created.syncedStageIds())
+                val createOp = dao.sessionChanges(created.id).single { it.operationType == "WORK_SESSION_CREATE" }
+                val payload = Json.parseToJsonElement(createOp.payloadJson).jsonObject
+                val stageIds = payload.getValue("stageIds").jsonArray.map { it.jsonPrimitive.content }
+                assertEquals(listOf(expectedStageId), stageIds)
+            }
         } finally {
             db.close()
             dir.deleteRecursively()
