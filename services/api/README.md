@@ -20,13 +20,13 @@
 
 ## 本地运行
 
-在仓库根目录配置 `infra/.env`，变量可参考 [env.example](../../infra/env.example)。设置 PostgreSQL 容器的账号密码参数，并填写 `KAIXU_DATABASE_URL` 和 `KAIXU_REDIS_URL`。连接串须与容器的数据库名、用户和端口一致。
+在仓库根目录按[本地运行说明](../../README.md)创建 `infra/.env`，变量可参考 [env.example](../../infra/env.example)。设置 PostgreSQL 容器的账号密码参数，并填写 `KAIXU_DATABASE_URL` 和 `KAIXU_REDIS_URL`。连接串须与容器的数据库名、用户和端口一致。
 
 ```sh
-docker compose -f infra/compose.dev.yml --env-file infra/.env up -d
+docker compose -f infra/compose.dev.yml --env-file infra/.env up -d --wait
 cd services/api
-uv sync
-uv run alembic upgrade head
+uv sync --locked
+uv run --locked alembic upgrade head
 uv run --locked python -m kaixu_api --reload
 ```
 
@@ -64,4 +64,4 @@ uv run --locked uvicorn kaixu_api.main:app --host 127.0.0.1 --port 8000 --timeou
 - `POST /sources:manual-paste` 接收 text 和可选 title。`POST /timetable:import` 接收 csvText，首行为 `recordId,title,startsAt,endsAt`，时间带时区。默认预览，设置 confirm 为 true 后生成候选。相同日历和记录版本重复导入会复用候选。
 - 候选确认传 candidateVersion、targetType（TASK 或 EVENT）、fields 与可选 workspaceId。忽略仅传 candidateVersion。字段决策传 candidateVersion、targetVersion 和 decisions，逐个字段指定 ACCEPT 或 REJECT。
 - 来源检索依赖部署方提供的 HTTPS 适配器。设置 `KAIXU_SOURCE_ENDPOINTS`，例如 `{"CANVAS":"https://adapter.example/records"}`。支持 CANVAS、WECHAT、TIMETABLE。按 [#115 历史来源契约](../../contracts/81-local-bridge.md)，QQ 仅供本人查看历史与删除连接，旧端点配置和测试开关均不能重新启用。凭据加密要求 `KAIXU_CREDENTIAL_MASTER_KEY` 为 32 个随机字节的 Base64 编码。适配器接收 POST JSON（externalAccountId 和 scope）与可选 Bearer 凭据，返回记录数组，每项含 recordId、version（字符串）、fields（任务或事件字段）与可选 originalText。每次最多 500 条、4 MiB。进程内后台任务中断后，等待五分钟可再次触发检索。
-- 创建 ATTACHMENT 资料，调用 attachments:presign，向返回的相对 uploadUrl PUT 原始文件，再调用对应版本的 :complete。上传与下载均携带账号 Bearer 令牌，链接五分钟有效。单文件最多 20 MiB，使用小写十六进制 SHA-256。文件存入 PostgreSQL BYTEA，历史版本保留。多实例部署需配置同一组 JWT 签名密钥。
+- 创建 ATTACHMENT 资料，调用 attachments:presign，向返回的相对 uploadUrl PUT 原始文件，再调用对应版本的 :complete。上传与下载均携带账号 Bearer 令牌，链接五分钟有效。单文件最多 20 MiB，使用小写十六进制 SHA-256。默认将文件存入 PostgreSQL BYTEA。配置私有 S3 桶后，新文件写入对象存储，历史版本仍可读取。多实例部署需配置同一组 JWT 签名密钥。

@@ -1,9 +1,14 @@
-# 桌面账号会话边界
+# 账号和本地空间
 
-[SpaceContext](SpaceContext.kt) 记录空间、模式、账号和本次挂载序号。桌面启动先打开原有 local/kaixu.db。认证模块向 `KaiXuWindow(sessionEvents = …)` 提供按顺序交付的 `Flow<String?>`。每次登录、换号或重新绑定都发一次服务确认的 user.id 或 GET /me 的 id，同账号重登也要发送。只有显式退出发 null。不要把超时、401 或服务故障解释为退出或撤权。令牌留在认证模块。
+[SpaceContext](SpaceContext.kt) 记录当前空间、账号与挂载序号。同一账号重新登录也会创建新的上下文，避免旧请求把结果写到新会话。
 
-`DesktopAppContainer` 只用规范化 UUID 选择 accounts/<UUID>/kaixu.db，不复制独立库。每个 `DesktopSpace` 拥有单独的页面、订阅作用域、AppGraph 和 LocalDataSources。退出或换号先撤下旧页面，拒绝新调用，已接收的写入在原库执行完再关库。打开失败保持锁定。窗口关闭等待同样的收尾过程。
+| 场景 | 处理方式 |
+| --- | --- |
+| Windows 独立使用 | 打开 `local/kaixu.db`。登录不会复制其中的记录 |
+| Windows 登录 | 用服务端确认的账号 UUID 打开 `accounts/<UUID>/kaixu.db`，启动时尝试恢复上次账号 |
+| Android 登录 | 使用应用私有的 `kaixu-account-<UUID>.db`。退出后保留账号库，清除离线登录信息 |
+| 切换账号 | 撤下原空间的页面和订阅。异步结果只允许写回发起请求的空间 |
 
-后续同步模块应捕获发起请求时的 `DesktopSpace`，在其 `scope` 中订阅，通过 `publishIfCurrent(space)` 发布回调。持久化必须走同一个 `space.sources.writeTransaction`，禁止在回调到达时重新查询当前账号来选择写入库。
+刷新令牌与 API 地址绑定。Windows 使用 DPAPI，Android 使用 Keystore 管理的密钥。刷新成功后先保存新令牌，再核对账号。退出或换号后到达的旧响应不能恢复原凭据。
 
-默认会话流为空。暂未接入真实登录、服务器授权、业务与队列原子写入、回执或安卓账号入口。
+业务写入和待同步操作使用同一数据库事务。同步过程见[客户端说明](../../../../../../../../README.md)。

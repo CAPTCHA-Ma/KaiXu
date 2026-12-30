@@ -1,6 +1,6 @@
 # 本地持久化数据源
 
-桌面与 Android 共用 Room 数据库定义。版本 7 含七张业务表和两张同步预留表。
+桌面与 Android 共用 Room 数据库定义。当前为 v17，包含 14 张表。结构以 [KaiXuDatabase](database/KaiXuDatabase.kt) 和 Room 导出的快照为准。
 桌面工作区数据源按 [SpaceContext](../../../core/session/README.md) 固定绑定一次挂载。
 
 ## 表与字段
@@ -8,8 +8,12 @@
 | Entity | 内容 |
 | --- | --- |
 | TaskEntity | UUID、标题说明、工作区、创建者与负责人、状态、优先级、日期或时刻截止、总估时、阻碍、完成时间、确认后的来源摘录与链接 |
-| FixedEventEntity | UUID、工作区、创建者、标题说明、起止、提醒提前量，以及周期规则与例外预留字段 |
+| FixedEventEntity | UUID、工作区、创建者、标题说明、起止、提醒提前量，以及周期规则与例外日期 |
 | WorkSessionEntity | UUID、所有者、任务与可选阶段、计划起止、本人说明、状态、锁定与重叠确认、脱链信息、个人计时目标 |
+| WorkSessionMilestoneEntity | 个人时段与任务阶段的关联及显示顺序 |
+| PersonalEstimateEntity | 本人的任务剩余估时 |
+| RoutineWindowEntity | 每周各日的个人可用时段 |
+| ResourceTaskLink、ResourceEventLink | 资料与任务、固定事件之间的引用 |
 | WorkspaceEntity | UUID、所有者、类型、名称、说明、课程关系投影与可见课程 ID、归档状态与归档时间 |
 | SyncOutboxEntity | operation_id、范围、实体、操作、基准版本、本地修订、依赖、正文、尝试次数、错误与冲突快照 |
 | SyncScopeStateEntity | 当前库内的 scope_key、完整合并的 revision 字符串与更新时间 |
@@ -20,8 +24,7 @@
 任务、事件、计划时段、工作区、资料还包含创建和修改时间、修改人、serverVersion、localRevision、syncState。
 任务、事件、计划时段及资料有软删除时间。计时会话仅保存本地创建和修改时间；有效片段只追加，不提供修改或删除。
 UUID 存 TEXT；精确时刻存 UTC 毫秒 Long；日期存 YYYY-MM-DD，不转换为午夜时间戳。
-TaskPriority 暂定 LOW/NORMAL/HIGH；对接服务端前需确认统一枚举。
-新增记录默认 LOCAL_ONLY；预留同步字段不代表已实现同步。
+账号空间将需要同步的业务变更和待提交命令写入同一事务。收到服务端回执后更新同步状态。
 独立本地模式使用保留身份 LOCAL_ACTOR_ID。账号库的工作区写入和仓储使用绑定的账号 UUID。客户端身份不能作为权限凭据。
 
 ## 分层与 DAO
@@ -44,26 +47,25 @@ TaskPriority 暂定 LOW/NORMAL/HIGH；对接服务端前需确认统一枚举。
 所有常规查询排除软删除记录；删除返回受影响行数，重复删除返回 0。
 update 保留原创建时间，更新 updatedAt 并递增 localRevision；任务不可变更归属或创建者，时段不可转移所有者。
 TaskDao.deleteById 在同一事务中中断活动会话、对关联计划时段脱链并软删除任务，保留计划时间、本人说明与计时历史。
-计划时段取消、完成、脱链或软删除时同样中断活动会话。阶段、资料关联与同步队列接入后仍需扩展完整删除命令。
+计划时段取消、完成、脱链或软删除时同样中断活动会话。
 
 WorkSessionEntity.taskId 对 tasks.id 有 RESTRICT 外键；新增/修改时段还检查任务未软删除。
 workspaces.linked_course_id 引用同表课程 ID。任务和事件沿用 v2 的 workspace_id，以便打开已有独立记录和历史引用。用户、阶段、周期规则也沿用 ID 引用。
-状态、时间先后、截止互斥、日期格式、估时、完成时间及计时字段一致性在 Entity 构造时检查；
-不要绕过 DAO 直接写 SQL。阶段归属、权限、排期冲突确认、任务完成与本人未来时段处理仍需业务命令实现。
-周期字段仍是预留。计时记录已支持存取，尚未接入手机计时器或在线同步。
-计划批量事务、会话与有效片段规则见 [私人排期本地数据链路](../../../../../../../../../../../docs/03-design/private-schedule-datalink.md)。
+创建 Entity 时检查状态、起止时间、截止日期、估时和计时字段。
+业务层负责校验权限、阶段归属和排期冲突。Windows 本地专注记录不上传。
 
 ## 数据库文件与迁移
 
 默认文件为 LOCALAPPDATA/KaiXu/local/kaixu.db；无 LOCALAPPDATA 时使用
-用户目录下 .local/share/KaiXu/local/kaixu.db。Android 使用应用私有 databases/kaixu.db。
-账号库为同一 KaiXu 根目录的 accounts/<服务端 UUID>/kaixu.db。测试显式使用独立临时文件。
+用户目录下 .local/share/KaiXu/local/kaixu.db。Windows 账号库位于同一 KaiXu 根目录的 `accounts/<UUID>/kaixu.db`。
+Android 登录后使用 `databases/kaixu-account-<UUID>.db`，旧本地库独立保留。测试显式使用独立临时文件。
 
 shared/schemas/ 保留各版本的 Room 结构快照。
 Migration1To2 将旧整数任务主键转换为 UUID，保留标题并创建另外两表及索引。
 旧版没有创建时间，迁移时补入迁移时刻并按旧 ID 顺序补入毫秒偏移以保留列表顺序，不代表真实创建时间。
 版本 1 不存在其他关联表，因此无需重映射外部引用；旧整数 ID 不再保留。
-DatabaseFactory 注册 v1 到 v2 和 v6 到 v7 的手写迁移。KaiXuDatabase 声明 v2 到 v6 的自动迁移。首次新建使用版本 7。
+DatabaseFactory 注册 v1 到 v2 和 v6 到 v7 的手写迁移。其余版本由 KaiXuDatabase 声明自动迁移。首次建库使用 v17。
+[从 v16 升级](database/migrations/Migration16To17Spec.kt)时，将未删除任务和时段的非空阶段编号写入 `work_session_milestones`，保留原备注、专注目标与完成状态。
 v7 按所有者、类型、名称唯一，归档继续占用名称。PRIVATE 仅保留关联事实，ACCESSIBLE 才允许保存可访问课程 ID。新建与迁移都安装投影检查触发器。
 后续修改需升版本并新增迁移，不能改写已交付历史迁移或通过删库代替迁移。
 
