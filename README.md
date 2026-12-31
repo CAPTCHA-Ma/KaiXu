@@ -1,58 +1,76 @@
-# KaiXu 开序项目
+# KaiXu 开序
 
-这是 Windows 与 Android 双端应用的工程目录。客户端使用 Kotlin Multiplatform、Compose Multiplatform 与 MVVM，并增加清晰的业务动作和数据访问分层。
+开序把课程和项目里的任务安排到个人日历。小组可以一起维护任务、资料和截止时间，每个人自己决定何时做、做多久。Windows 端负责拆解任务和安排整周计划，Android 端方便随时查看日程、录入任务和更新进度。
 
-**第一次阅读先看 [客户端分层与功能开发指南](docs/03-design/client-mvvm-guide.md)**，其中包含后端分层类比、真实新增任务调用链、状态与 DTO 区别，以及 SRS 功能拆分方法。运行工程看 [客户端 README](apps/client/README.md)。
+例如，小组要在周五交一份调研报告。负责人把任务拆成访谈、整理和撰稿。组员在电脑上避开课表，给自己排出访谈和写作时间。手机同步后能看到每段要做的事，其他组员只看到共享任务的进度。
 
-软件系统设计（架构、数据库、接口、UI/UX、安全）见 [设计文档索引](docs/03-design/README.md)；可直接打开[高保真原型](docs/03-design/system-design/prototype/index.html)查看双端界面。
-
-## 项目目录
-
-| 目录 | 职责 |
-| --- | --- |
-| `apps/client/` | 双端 Gradle 工程，IDE 打开此处 |
-| `apps/client/shared/` | 共享业务、数据能力、可复用 ViewModel 与状态 |
-| `apps/client/androidApp/` | Android 入口、独立页面与导航、权限与安装配置 |
-| `apps/client/desktopApp/` | 桌面窗口、独立页面与导航、入口与安装包配置 |
-| `services/api/` | FastAPI 后端的预留结构，尚无可运行服务 |
-| `contracts/` | 客户端与后端共同确认的接口、规则与响应样本 |
-| `docs/` | 需求、设计、测试、迭代和交付记录 |
-| `tests/acceptance/` | 用户视角验收步骤 |
-| `infra/`、`scripts/` | 部署与辅助工具的开发位置 |
-| `.github/` | 已有 CI 配置与协作模板 |
-
-## 客户端主链条
-
-```text
-UI → ViewModel → UseCase → Repository 接口
-                              ↓ 注入的实现执行
-                         Repository 实现 → DataSource → 后端 API
-                              ↓
-                         已确认的数据 → UiState → UI 更新
+```mermaid
+flowchart LR
+    A[课程通知或手动录入] --> B[确认任务]
+    B --> C[拆分阶段和步骤]
+    C --> D[生成周计划草案]
+    E[课表、截止时间和可用时段] --> D
+    D --> F[调整并确认]
+    F --> G[在手机上查看今天的安排]
 ```
 
-当前 DataSource 是内存演示；后端 API 尚未接入。客户端 Model 范围包括业务对象、规则、仓储与数据源，不只是数据类。
+[功能与权限](docs/01-requirements/README.md) · [迭代总结](docs/05-iterations/README.md) · [部署与打包](docs/07-delivery/README.md) · [M4 验收报告](docs/07-delivery/m4-verification.md)
 
-页面与导航分别位于各端模块；下表其余公共层的共享源码根目录为 `apps/client/shared/src/commonMain/kotlin/com/kaixu/`：
+## 本地运行
 
-| 层 | 目录 | 从这里开始阅读 |
+Windows 本地空间可离线使用。构建需 JDK 21，建议用带 `jpackage` 的 JBRSDK 21。设置 `JAVA_HOME` 后，在仓库根目录执行以下命令。首次构建需要联网。
+
+```powershell
+Set-Location apps/client
+.\gradlew.bat -PdesktopOnly=true :desktopApp:run
+```
+
+要在两端使用同一账号，先启动服务。准备 Python 3.12 及以上版本、uv 和 Docker Compose。用下面的配置新建 `infra/.env`，将两处 `CHANGE_ME` 换成相同的本地密码。已有配置可直接沿用。其余选项见[环境变量说明](infra/env.example)，未用的可选项请删掉或注释。
+
+```dotenv
+POSTGRES_PASSWORD=CHANGE_ME
+KAIXU_DATABASE_URL=postgresql+asyncpg://kaixu:CHANGE_ME@127.0.0.1:5432/kaixu_dev
+KAIXU_REDIS_URL=redis://127.0.0.1:6379/0
+```
+
+从仓库根目录打开另一个终端，等 PostgreSQL 和 Redis 就绪后再迁移数据库。
+
+```powershell
+docker compose --env-file infra/.env -f infra/compose.dev.yml up -d --wait
+Set-Location services/api
+uv sync --locked
+uv run --locked alembic upgrade head
+uv run --locked python -m kaixu_api
+```
+
+打开[就绪检查](http://127.0.0.1:8000/api/v1/readyz)和[接口文档](http://127.0.0.1:8000/docs)。开发环境未配 JWT 密钥时，服务重启后需重新登录。
+
+Android 需要 SDK Platform 36、Build Tools 和 Android 10 及以上的设备。用 `ANDROID_HOME` 或 `apps/client/local.properties` 的 `sdk.dir` 指定 SDK。在 Android Studio 启动模拟器，再从仓库根目录运行以下命令。
+
+```powershell
+Set-Location apps/client
+.\gradlew.bat :androidApp:installDebug
+```
+
+Windows 默认连接 `127.0.0.1:8000`，模拟器通过 `10.0.2.2:8000` 访问同一服务。真机请在构建前设置 `KAIXU_API_URL`，指向真机可访问的 HTTPS 地址，路径为 `/api/v1`。在电脑上注册账号，在手机上登录同一账号。独立本地空间的记录不会自动转入账号库。
+
+## 构建与测试
+
+| 工作目录 | 命令 | 用途 |
 | --- | --- | --- |
-| Android 界面 | [androidApp/presentation](apps/client/androidApp/src/main/kotlin/com/kaixu/android/presentation/README.md) | AndroidNavigation、任务 Screen / Route |
-| 桌面界面 | [desktopApp/presentation](apps/client/desktopApp/src/main/kotlin/com/kaixu/desktop/presentation/README.md) | DesktopNavigation、任务 Screen / Route |
-| 状态 | [presentation/state](apps/client/shared/src/commonMain/kotlin/com/kaixu/presentation/state/README.md) | TaskEditorUiState |
-| 页面行为 | [presentation/viewmodel](apps/client/shared/src/commonMain/kotlin/com/kaixu/presentation/viewmodel/README.md) | TaskEditorViewModel |
-| 业务动作 | [domain/usecase](apps/client/shared/src/commonMain/kotlin/com/kaixu/domain/usecase/README.md) | CreateTaskUseCase |
-| 业务模型与规则 | [domain](apps/client/shared/src/commonMain/kotlin/com/kaixu/domain/README.md) | Task、TaskTitle |
-| 仓储契约 | [domain/repository](apps/client/shared/src/commonMain/kotlin/com/kaixu/domain/repository/README.md) | TaskRepository |
-| 数据访问 | [data](apps/client/shared/src/commonMain/kotlin/com/kaixu/data/README.md) | DefaultTaskRepository、InMemoryTaskDataSource |
-| 对象接线 | [app/di](apps/client/shared/src/commonMain/kotlin/com/kaixu/app/di/README.md) | AppGraph |
+| `services/api` | `uv run --locked pytest -q` | 接口、权限、同步和迁移 |
+| `apps/client` | `.\gradlew.bat :shared:jvmTest :desktopApp:test :androidApp:testDebugUnitTest` | 共享逻辑、桌面交互和 Android 单元测试 |
+| `apps/client` | `.\gradlew.bat :androidApp:assembleDebug` | 在 `androidApp/build/outputs/apk/debug/` 生成调试包 |
 
-## 当前交付范围
+安装包的版本、签名和升级限制见[交付指南](docs/07-delivery/README.md)。
 
-已实现可运行的标题录入、任务列表、保存状态、模拟失败、保留草稿、重试与取消示例。没有完整任务字段、账号、持久化、真实网络、双端同步或离线缓存；只有 README 的目录是后续位置。
+## 仓库导航
 
-最新重构检查见 [双端拆分验证](docs/04-testing/client-platform-split-verification.md)，较早的分层迁移见 [历史记录](docs/04-testing/client-layer-refactor-verification.md)，原始示例操作见 [验收步骤](tests/acceptance/new-task-demo.md)。
-
-已加入任务页与设置说明页之间的导航。AndroidNavigation 与 DesktopNavigation 分别为任务导航条目取得页面 ViewModel，返回时保留草稿；详见 [导航接入设计](docs/03-design/client-navigation.md)。
-
-双端根界面、导航和页面已拆分，各职责目录 README 说明适宜存放的文件、协作边界与当前实现状态。结构与命令见 [客户端总览](apps/client/README.md)，结果见 [双端拆分验证](docs/04-testing/client-platform-split-verification.md)。
+| 目录 | 内容 |
+| --- | --- |
+| [apps/client](apps/client/README.md) | Kotlin Multiplatform、Compose 双端界面、Room 数据库和同步队列 |
+| [services/api](services/api/README.md) | FastAPI 服务、Alembic 迁移和接口测试 |
+| [contracts](contracts/) | 接口约定、同步规则与请求示例 |
+| [infra](infra/README.md) | 数据库、缓存、附件存储和备份脚本 |
+| [docs](docs/README.md) | 需求、设计、验证记录和交付资料 |
+| [tests/acceptance](tests/acceptance/) | 分功能手工验收步骤 |

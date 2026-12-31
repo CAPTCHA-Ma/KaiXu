@@ -48,13 +48,25 @@ compose.desktop {
     application {
         configuredJbrHome?.let { javaHome = it }
         mainClass = "com.kaixu.desktop.MainKt"
+        val releaseApiUrl = rootProject.extra["releaseApiUrl"] as String
+        if (releaseApiUrl.isNotEmpty()) jvmArgs("-Dkaixu.api=$releaseApiUrl")
         nativeDistributions {
             modules("java.net.http", "java.instrument", "jdk.unsupported")
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
-            packageName = "KaiXuDemo"
-            packageVersion = "0.1.0"
+            packageName = "KaiXu"
+            packageVersion = rootProject.extra["clientVersion"] as String
+            windows {
+                iconFile.set(project.file("icons/KaiXu.ico"))
+                upgradeUuid = "e50cb3af-ae1c-4bd5-85a2-9a1fca125729"
+                shortcut = true
+                menu = true
+            }
         }
     }
+}
+
+tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>().configureEach {
+    dependsOn(":checkReleaseApi")
 }
 
 val desktopRuntimeHome = configuredJbrHome ?: System.getProperty("java.home")

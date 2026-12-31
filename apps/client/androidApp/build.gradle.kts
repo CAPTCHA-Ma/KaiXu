@@ -19,15 +19,30 @@ android {
     namespace = "com.kaixu.android"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.kaixu.demo"
+        applicationId = "com.kaixu"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
-        buildConfigField("String", "API_ROOT", "\"$apiRoot\"")
+        versionCode = 2
+        versionName = rootProject.extra["clientVersion"] as String
     }
-    if (providers.gradleProperty("isolatedAndroidTest").isPresent) {
-        buildTypes.getByName("debug").applicationIdSuffix = ".integration"
+    val releaseSigning = signingConfigs.create("release") {
+        storeFile = providers.environmentVariable("KAIXU_KEYSTORE").orNull?.let { file(it) }
+        storePassword = providers.environmentVariable("KAIXU_STORE_PASSWORD").orNull
+        keyAlias = providers.environmentVariable("KAIXU_KEY_ALIAS").orNull
+        keyPassword = providers.environmentVariable("KAIXU_KEY_PASSWORD").orNull
+    }
+    buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = if (providers.gradleProperty("isolatedAndroidTest").isPresent)
+                ".demo.integration" else ".demo"
+            buildConfigField("String", "API_ROOT", "\"$apiRoot\"")
+        }
+        getByName("release") {
+            applicationIdSuffix = ".android"
+            signingConfig = releaseSigning
+            val releaseApiUrl = rootProject.extra["releaseApiUrl"] as String
+            buildConfigField("String", "API_ROOT", "\"$releaseApiUrl\"")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
@@ -37,6 +52,19 @@ android {
         compose = true
         buildConfig = true
     }
+}
+val checkReleaseSigning = tasks.register("checkReleaseSigning") {
+    dependsOn(":checkReleaseApi")
+    val signing = android.signingConfigs.getByName("release")
+    doLast {
+        require(signing.storeFile?.isFile == true && !signing.storePassword.isNullOrBlank() &&
+            !signing.keyAlias.isNullOrBlank() && !signing.keyPassword.isNullOrBlank()) {
+            "请配置 KAIXU_KEYSTORE、KAIXU_STORE_PASSWORD、KAIXU_KEY_ALIAS 和 KAIXU_KEY_PASSWORD。"
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(checkReleaseSigning)
 }
 kotlin { jvmToolchain(21) }
 dependencies {

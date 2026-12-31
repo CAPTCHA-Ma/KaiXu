@@ -407,6 +407,10 @@ class WeeklyPlanTest {
         assertTrue(dagPlan.proposed.single().startsAt >= fullAB.endsAt + 10 * MINUTE_MS)
         assertTrue(dagPlan.violations().isEmpty())
 
+        // 同一时段从 A+B 改绑为 B 后，A 的 30 分钟已不再有安排。
+        assertNull(dagPlan.problem(fullAB))
+        assertEquals("请先安排前置阶段", dagPlan.problem(fullAB.withMilestones(listOf(b.ref))))
+
         // 拖动 C 到 fullAB 结束之前 -> 检出前置违例；把 fullAB 拖到 C 之后 -> 检出后续违例
         val earlyC = dagPlan.proposed.single().copy(startsAt = monday.atMinute(540), endsAt = monday.atMinute(570))
         assertEquals("请先安排前置阶段", dagPlan.problem(earlyC))

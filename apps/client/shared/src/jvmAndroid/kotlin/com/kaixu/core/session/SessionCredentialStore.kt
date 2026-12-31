@@ -36,8 +36,9 @@ class SessionCredentialStore(
             put("account", account)
             put("refresh", refresh)
         }.toString().encodeToByteArray())
-        Files.createDirectories(file.parentFile.toPath())
-        val temp = Files.createTempFile(file.parentFile.toPath(), "session", ".tmp")
+        val directory = requireNotNull(file.absoluteFile.parentFile).toPath()
+        Files.createDirectories(directory)
+        val temp = Files.createTempFile(directory, "session", ".tmp")
         try {
             Files.write(temp, bytes)
             Files.move(temp, file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)

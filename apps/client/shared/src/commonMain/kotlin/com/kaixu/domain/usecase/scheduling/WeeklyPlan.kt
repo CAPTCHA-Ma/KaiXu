@@ -290,13 +290,16 @@ data class WeeklyPlan(
         }
         if (stageIds.isNotEmpty() && task.stages.any { it.dependsOn.isNotEmpty() }) {
             val deps = task.stages.prerequisites(skipCompleted = true)
-            val work = (existing + proposed).filter { it.taskId == task.id && it.status != WorkSessionStatus.CANCELLED }
-            val bookedByStage = task.bookedStageMinutes(work, input.now)
+            // 侧栏还未提交时，旧时段不能继续抵扣前置阶段的工时。
+            val work = (existing + proposed).filter {
+                it.id != slot.id && it.taskId == task.id && it.status != WorkSessionStatus.CANCELLED
+            }
+            val bookedByStage = task.bookedStageMinutes(work + slot, input.now)
             val slotStageSet = stageIds.toSet()
             val allPriors = stageIds.flatMap { deps[it].orEmpty() }.toSet() - slotStageSet
             for (prior in allPriors) {
                 val priorSessions = work.filter {
-                    it.id != slot.id && it.isEffectiveForStage(task.id, input.now) && prior in it.linkedStageIds()
+                    it.isEffectiveForStage(task.id, input.now) && prior in it.linkedStageIds()
                 }
                 val required = stageById.getValue(prior).estimatedMinutes ?: 1
                 val bookedMinutes = bookedByStage[prior] ?: 0
@@ -305,7 +308,6 @@ data class WeeklyPlan(
                 }
             }
             if (work.any { other ->
-                    if (other.id == slot.id) return@any false
                     val otherIds = other.linkedStageIds()
                     other.startsAt < slot.endsAt && slotStageSet.any { stageId ->
                         stageId !in otherIds && otherIds.any { succ -> stageId in deps[succ].orEmpty() }

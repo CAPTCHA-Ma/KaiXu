@@ -1,27 +1,16 @@
-# Desktop 客户端
+# Windows 客户端
 
-本模块拥有独立界面、导航、主题和宿主生命周期，依赖 shared 提供业务与数据能力。当前仍是任务标题录入与设置说明的最小示例；页面初始内容保留原行为，后续可独立演进，不代表已实现完整 SRS。
+桌面端支持本地空间和账号空间。用户可在工作区维护课程、项目和资料，在任务详情中拆分阶段，再到日历按周安排时段。登录后，个人时段及关联阶段可在同一账号的 Android 端查看。
 
-SRS 5.7 节表 13 对本端的主要规划为：工作区组织、完整任务编辑、多个执行时段、全局排程和资源关联。
+## 从哪里读代码
 
-| 目录或文件 | 适宜存放的内容 |
-| --- | --- |
-| `src/main/kotlin/com/kaixu/desktop/` | 本端启动与应用代码，包名和目录对应 |
-| `app/`（上述源码根内） | DesktopApp 根界面、DesktopAppContainer 宿主依赖容器 |
-| `presentation/`（上述源码根内） | 页面、Route、导航、组件、主题及本端特有状态和 ViewModel |
-| `build.gradle.kts` | 本端依赖、编译与主类、MSI/EXE 等打包配置 |
+- [Main.kt](src/main/kotlin/com/kaixu/desktop/Main.kt) 打开窗口。[DesktopAppContainer](src/main/kotlin/com/kaixu/desktop/app/DesktopAppContainer.kt) 管理账号、数据库和在线服务。
+- [DesktopNavigation](src/main/kotlin/com/kaixu/desktop/presentation/navigation/DesktopNavigation.kt) 负责页面切换。桌面界面和窗口行为在本模块实现，排程规则和数据读写见 [shared](../shared/README.md)。
+- [DesktopSession](src/main/kotlin/com/kaixu/desktop/sync/DesktopSession.kt) 处理服务连接和凭据。开发时默认访问本机，安装包使用构建时指定的 HTTPS 地址。
 
-启动关系是 main() → DesktopApp → DesktopNavigation。导航为任务条目创建共享 TaskEditorViewModel，ViewModel 调用 shared 的 UseCase。不要在 Activity、Window 或 Screen 中直接发业务请求。
+## 选择桌面运行时
 
-本端页面可以与Android完全不同；只有交互流程相同才共用 ViewModel。不要复制 shared/domain 的标题、日期、权限规则或 shared/data 的仓储实现。需要宿主参与的平台能力可在这里实现公共接口并注入；纯库级平台驱动也可放 shared 的平台源集。
-
-菜单、窗口、托盘、快捷键和系统集成放本模块；JVM 桌面可在 Linux 开发，Windows 安装包及系统行为必须在 Windows 验证。构建命令：在客户端根目录运行 ./gradlew -PdesktopOnly=true :desktopApp:classes；启动使用 :desktopApp:run。
-
-详见 [客户端总览](../README.md) 和 [本端源码说明](src/main/kotlin/com/kaixu/desktop/README.md)。
-
-## 使用 JBR 21（不引入 Jewel）
-
-桌面启动、桌面测试和打包支持使用指定的 JetBrains Runtime。Windows 窗口已接入 JBR API 自定义标题栏，不使用 Jewel。标题栏布局、导航规则与 Windows 验收步骤见 [桌面标题栏说明](../../../docs/03-design/desktop-titlebar.md)。
+自定义标题栏使用 JBR API。要在 Windows 上启动、测试和打包，可按以下步骤配置 JBRSDK 21。
 
 1. 从 [JetBrains 官方发行页](https://github.com/JetBrains/JetBrainsRuntime/releases) 下载与本机系统、架构匹配的 **JBRSDK 21**，优先选择不附带 JCEF 的普通版本。Windows 常用 `windows-x64`；不要下载仅运行时的 `jbr` 或 `fastdebug` 包。
 2. 解压到固定目录，确认根目录包含 `release`，且 `bin` 下包含 `java`、`javac`、`jlink`、`jpackage`（Windows 为 `.exe`）。Android Studio 自带 JBR 可能缺少打包工具，可用于启动验证，但完整打包应使用 JBRSDK。
@@ -50,7 +39,7 @@ IDE 中将 Project SDK 和 Gradle JDK 选择为这个 JBRSDK 21，并重新同�
 
 第一条命令应显示预期的 `java.home`、`java.vendor = JetBrains s.r.o.` 和 Java 21 版本。`gradlew --version` 显示的是 Gradle 的 Java，不能替代这项检查。
 
-如需验证打包运行时，在 Windows 上执行：
+先按[交付指南](../../../docs/07-delivery/README.md)设置 HTTPS 服务地址，再在 Windows 上检查打包运行时：
 
 ```powershell
 .\gradlew.bat -PdesktopOnly=true :desktopApp:createDistributable
@@ -58,12 +47,10 @@ IDE 中将 Project SDK 和 Gradle JDK 选择为这个 JBRSDK 21，并重新同�
 .\gradlew.bat -PdesktopOnly=true :desktopApp:packageMsi
 ```
 
-Compose 的 `application.javaHome` 同时控制桌面 `run` 和打包工具使用的 Java，桌面 `Test` 任务也使用同一个显式配置的 JBR。编译目标仍为 Java 21，共享层与 Android 没有新增 JBR 依赖。未提供上述配置时保留原 Java 选择方式，方便现有 CI 和普通 JVM 开发；这意味着尚未强制要求所有环境都使用 JBR。路径、厂商或主版本不符合要求时会给出配置错误。
+桌面运行、测试和打包优先使用指定的 JBRSDK。编译目标为 Java 21。Linux 和 macOS 使用 `./gradlew`，Windows 安装包需在 Windows 上制作。
 
-Linux/macOS 使用 `./gradlew` 代替 `gradlew.bat`，且必须选择本机系统对应的 JBRSDK。Windows 安装包仍需在 Windows 上制作和验收。
+## 界面测试
 
-GitHub Actions 的 `client-tests.yml` 使用 JBRSDK 21.0.9（`setup-java` 的 `distribution: jetbrains`、`java-package: jdk`），通过 `-PjbrHome` 显式指定桌面测试运行时，并打印 `desktopRuntimeInfo`。Ubuntu 安装 Noto CJK 字体，在固定 96 DPI 的 Xvfb 显示中执行共享 JVM 与桌面测试。动画方向测试采样多个中间帧并参考两段文字各自的静止轮廓，减少单帧时序及字体差异造成的误报；测试仍验证新文字向下进入、旧文字向下退出，以及标题状态与草稿保留。
+在客户端根目录运行 `.\gradlew.bat -PdesktopOnly=true :desktopApp:test`。自动化流程在 Ubuntu 的 Xvfb 中运行，使用 Noto CJK 字体。报告和截图保存在 GitHub Actions 的 `client-test-results` 中，保留 7 天。
 
-每次未取消的 CI 运行将 JUnit XML、HTML 测试报告和标题栏截图一起保存到 `client-test-results` artifact，保留 7 天。界面回归失败时可直接查看报告中的断言信息及对应动画帧，无需仅凭控制台的失败行号判断运行时问题。
-
-本次验证（2026-11-12）：Linux 上显式选择现有 JetBrains JBR 21.0.10，`desktopRuntimeInfo` 确认厂商、版本与路径，`:desktopApp:classes` 和现有 `ResourceUrlTest` 通过。未执行 Windows 窗口交互及 MSI/EXE 打包验证；本机 Android Studio 附带 JBR 缺少 `jpackage`。
+本次打包和联调结果见 [M4 验收报告](../../../docs/07-delivery/m4-verification.md)。

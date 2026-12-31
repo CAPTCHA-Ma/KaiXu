@@ -28,7 +28,11 @@ import kotlinx.serialization.json.*
 
 /** 只允许 HTTPS 或本机回环开发服务。禁跟随重定向，不记录请求、Problem 或凭据。 */
 internal class DesktopApi(
-    base: String = System.getenv("KAIXU_API_URL") ?: "http://127.0.0.1:8000/api/v1",
+    base: String = if (System.getProperty("jpackage.app-path") != null) {
+        requireNotNull(System.getProperty("kaixu.api")) { "安装包缺少服务地址" }
+    } else {
+        System.getenv("KAIXU_API_URL") ?: "http://127.0.0.1:8000/api/v1"
+    },
     bridge: LocalBridge? = null,
     private val syntheticSources: Boolean = false,
     private val deviceId: () -> String = {
