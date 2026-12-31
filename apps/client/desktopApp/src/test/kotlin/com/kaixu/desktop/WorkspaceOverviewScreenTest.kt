@@ -1150,7 +1150,7 @@ class WorkspaceOverviewScreenTest {
         compose.onNodeWithTag("schedule-filter-${task.workspaceId}").assertIsSelected()
         awaitTag("plan-start")
         compose.onNodeWithTag("estimate-open").assertIsEnabled()
-        compose.onNodeWithTag("plan-date-date-day").performTextReplacement(day.dayOfMonth.toString().padStart(2, '0'))
+        compose.enterPlanDate(day)
         compose.onNodeWithTag("plan-start").performTextReplacement("10:00")
         compose.onNodeWithTag("plan-end").performTextReplacement("10:45")
         compose.onNodeWithTag("plan-note").performTextReplacement("核对原始录音")
@@ -1168,6 +1168,9 @@ class WorkspaceOverviewScreenTest {
         compose.onNodeWithTag("task-schedule-session").assertExists()
         val rows = runBlocking { sources.workSessions.listWorkSessionsByTask(task.id) }
         assertEquals(2, rows.size)
+        val first = rows.single { it.note == "核对原始录音" }
+        assertEquals("$day 10:00", formatEventEditTime(first.startsAt))
+        assertEquals("$day 10:45", formatEventEditTime(first.endsAt))
         rows.forEach {
             assertEquals(sources.actorId, it.ownerUserId)
             awaitTag("task-session-row-${it.id}")
