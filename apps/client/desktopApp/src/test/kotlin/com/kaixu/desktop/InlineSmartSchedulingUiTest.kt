@@ -288,6 +288,7 @@ class InlineSmartSchedulingUiTest {
         compose.waitForIdle()
         clickTag("plan-earliest-calendar-toggle")
         val tomorrow = today.plusDays(1)
+        if (tomorrow.month != today.month) clickTag("plan-earliest-cal-next-month")
         awaitTag("plan-earliest-cal-day-$tomorrow")
         captureScreenshot("14-schedule-single-task-earliest-calendar")
         clickTag("plan-earliest-cal-day-$tomorrow")
@@ -297,7 +298,7 @@ class InlineSmartSchedulingUiTest {
         captureScreenshot("15-schedule-single-task-candidates-after-earliest")
 
         // 4 & 5. 手动输入日期、起止时间、备注，并验证时段重叠时的变色告警效果
-        compose.onNodeWithTag("plan-date-date-day").performTextReplacement(tomorrow.dayOfMonth.toString().padStart(2, '0'))
+        compose.enterPlanDate(tomorrow)
         compose.onNodeWithTag("plan-start").performTextReplacement("10:00")
         compose.onNodeWithTag("plan-end").performTextReplacement("11:00")
         compose.onNodeWithTag("plan-note").performTextReplacement("第一阶段核心设计")
@@ -305,9 +306,7 @@ class InlineSmartSchedulingUiTest {
 
         compose.onNodeWithTag("plan-part-1").performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("plan-date-date-year").performTextReplacement(tomorrow.year.toString().padStart(4, '0'))
-        compose.onNodeWithTag("plan-date-date-month").performTextReplacement(tomorrow.monthValue.toString().padStart(2, '0'))
-        compose.onNodeWithTag("plan-date-date-day").performTextReplacement(tomorrow.dayOfMonth.toString().padStart(2, '0'))
+        compose.enterPlanDate(tomorrow)
         compose.onNodeWithTag("plan-start").performTextReplacement("10:00")
         compose.onNodeWithTag("plan-end").performTextReplacement("11:00")
         compose.waitForIdle()
